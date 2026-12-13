@@ -348,6 +348,10 @@ class PreTurnAnalysis(PreTurnLLMOutput):
     roll_was_pinned: bool = False
     party_action: PartyActionSpec | None = None
     routing_scores: list[RuleClassificationScore] = Field(default_factory=list)
+    phase1_selected_bundled_ids: list[str] = Field(
+        default_factory=list,
+        description="Raw world_bundled character IDs explicitly selected by Phase 1 before speaker fallback padding.",
+    )
     prose_guidance: str | None = Field(
         default=None,
         description="Ephemeral single-turn Phase 4 prose guidance stripped from user_message (never persisted into LLM context).",
@@ -478,6 +482,10 @@ class WorldStateSnapshot(BaseModel):
     location_search_last_turn_depth: dict[str, int] = Field(default_factory=dict)
     auto_spawned_prop_location_ids: list[str] = Field(default_factory=list)
     parties: list[PartyRecord] = Field(default_factory=list)
+    met_character_ids: list[str] = Field(
+        default_factory=list,
+        description="Character IDs physically co-located with the player on at least one turn in this branch.",
+    )
 
 
 NarrativeVoice = Literal["first_person", "storyteller"]

@@ -175,7 +175,9 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             (c) => !draftNpcParties.some((p) => p.member_ids.includes(c.id))
           ).length === 0 ? (
             <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-              All selected characters are assigned to NPC parties.
+              {selectedCharacters.length === 0
+                ? "No main library characters selected — bundled world characters will start at their authored defaults."
+                : "All selected characters are assigned to NPC parties."}
             </div>
           ) : (
             <div className="party-checkbox-row">

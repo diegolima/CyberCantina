@@ -1,0 +1,168 @@
+"""Extracted helper functions for turn execution context setup and Phase 1 prep."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.db.repos.turns import resolve_effective_location_props
+from app.engine.phase2_context import resolve_character_previous_state
+from app.engine.world_clock import format_wait_duration_label
+from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
+from app.schemas.character import format_item_names
+from app.schemas.turn import MechanicsTrigger, PreTurnAnalysis
+
+
+def collect_scene_and_world_entities(ctx: TurnExecutionContext) -> None:
+    """Populate active_scene_entities and world_pool_entities on TurnExecutionContext."""
+    world = ctx.world
+    parent_turn = ctx.parent_turn
+    active_location = ctx.active_location
+    present_characters = ctx.present_characters
+
+    active_scene_entities: list[str] = [c.name for c in present_characters]
+    active_scene_entities.append(active_location.name)
+    for loc_lore in active_location.lore_nodes:
+        if loc_lore.category != "secret":
+            active_scene_entities.extend(loc_lore.entity_tags)
+    for visible_prop in resolve_effective_location_props(
+        active_location, parent_turn.world_snapshot, include_hidden=False
+    ):
+        active_scene_entities.append(visible_prop.name)
+    for c in present_characters:
+        c_st = parent_turn.character_states.get(c.id, parent_turn.character_state)
+        if c_st is not None and c_st.character_id == c.id:
+            active_scene_entities.extend(format_item_names(c_st.equipped))
+            active_scene_entities.extend(format_item_names(c_st.inventory))
+        else:
+            active_scene_entities.extend(format_item_names(c.equipped))
+            active_scene_entities.extend(format_item_names(c.inventory))
+
+    major_event_entities: list[str] = []
+    other_world_lore_entities: list[str] = []
+    for lore in world.lore_nodes:
+        if lore.category == "secret":
+            continue
+        if lore.category == "history" and getattr(lore, "created_at_turn_id", None):
+            major_event_entities.append(lore.title)
+            major_event_entities.extend(lore.entity_tags)
+        else:
+            other_world_lore_entities.append(lore.title)
+            other_world_lore_entities.extend(lore.entity_tags)
+    active_scene_entities.extend(major_event_entities)
+
+    world_pool_entities: list[str] = []
+    for c in present_characters:
+        for shard in c.memory_shards:
+            world_pool_entities.extend(shard.keywords)
+    for loc in world.locations:
+        world_pool_entities.append(loc.name)
+    world_pool_entities.extend(other_world_lore_entities)
+    for loc in world.locations:
+        if loc.id == active_location.id:
+            continue
+        for loc_lore in loc.lore_nodes:
+            if loc_lore.category != "secret":
+                world_pool_entities.extend(loc_lore.entity_tags)
+    for cont in world.containers:
+        world_pool_entities.append(cont.name)
+        for cont_lore in cont.lore_nodes:
+            if cont_lore.category != "secret":
+                world_pool_entities.extend(cont_lore.entity_tags)
+    for chunk in ctx.episodic_chunks:
+        world_pool_entities.extend(chunk.keywords)
+
+    ctx.active_scene_entities = active_scene_entities
+    ctx.world_pool_entities = world_pool_entities
+
+
+def build_narrator_pre_turn(ctx: TurnExecutionContext) -> None:
+    """Populate deterministic PreTurnAnalysis for explicit/auto narrator turns."""
+    if ctx.req.narrative_mode == "complication":
+        subtext = "Introduce an unexpected external complication or inciting incident"
+        queries = [ctx.active_location.name, "hazard", "threat", "complication"] + (
+            [ctx.req.narrator_directive] if ctx.req.narrator_directive else []
+        )
+    elif ctx.req.narrative_mode == "advance":
+        wait_mins = ctx.locked_wait_minutes or ctx.req.duration_minutes
+        subtext = (
+            f"Depict the passage of time ({format_wait_duration_label(wait_mins)})"
+            if wait_mins
+            else "Depict the passage of time and shifting ambient conditions"
+        )
+        queries = [ctx.active_location.name, "time", "routine"]
+    else:
+        subtext = (
+            f"Narrator direction: {ctx.req.narrator_directive}"
+            if ctx.req.narrator_directive
+            else "Environmental narration without player character action"
+        )
+        queries = [ctx.active_location.name] + (
+            [ctx.req.narrator_directive] if ctx.req.narrator_directive else []
+        )
+    ctx.pre_turn = PreTurnAnalysis(
+        user_sentiment="objective, observational",
+        subtext_interpretation=subtext,
+        mentioned_entities=[ctx.active_location.name],
+        memory_search_queries=queries,
+        spatial_intent="stay",
+        active_speaker_id="__narrator__",
+        speaker_order=["__narrator__"],
+        dice_mode="disabled",
+        manual_dice_value=None,
+        mechanics_check=MechanicsTrigger(requires_roll=False),
+        character_rolls={},
+        resolved_roll=None,
+        locked_elapsed_minutes=ctx.locked_wait_minutes,
+    )
+    ctx.character = ctx.primary_character
+    ctx.actor_id = "__narrator__"
+    if ctx.primary_character is not None:
+        ctx.prev_char_state = resolve_character_previous_state(
+            ctx.branch_turns,
+            ctx.primary_character,
+            ctx.active_location.id if ctx.primary_is_present else ctx.primary_true_loc_id,
+        )
+
+
+def build_phase1_kwargs(
+    ctx: TurnExecutionContext,
+    *,
+    phase1_clerk_profile: Any,
+    target_character: Any,
+    present_chars: list[Any],
+    char_states: dict[str, Any],
+) -> dict[str, Any]:
+    """Assemble keyword arguments for run_phase1_pre_analysis."""
+    return dict(
+        user_message=ctx.effective_user_message,
+        character=target_character,
+        active_location=ctx.active_location,
+        neighbors=ctx.neighbors,
+        known_entities=ctx.known_entities,
+        dice_mode=ctx.req.dice_mode,
+        manual_dice_override=ctx.req.manual_dice_override,
+        present_characters=present_chars,
+        previous_speaker_id=ctx.parent_turn.actor_id,
+        character_states=char_states,
+        profile=phase1_clerk_profile,
+        prompt_template=ctx.effective_prompts.get("clerk_pre_turn_system"),
+        character_choices=ctx.applied_choices,
+        message_is_synthetic=ctx.message_is_synthetic,
+        persona_snapshot=ctx.persona_snapshot,
+        current_player_items=(
+            (ctx.current_player_state.equipped + ctx.current_player_state.inventory)
+            if ctx.current_player_state
+            else None
+        ),
+        disclosure_detection_mode=ctx.eff_disclosure_mode,
+        decomposed_message=ctx.decomposed_msg,
+        party_action=ctx.effective_party_action,
+        is_search_action=ctx.is_search_action,
+        search_focus=ctx.search_focus,
+        other_known_locations=ctx.candidate_known_locations,
+        recent_turns_excerpt=ctx.recent_turns_excerpt,
+        scene_flags=ctx.active_scene_flags,
+        routing_rules=ctx.phase1_routing_rules,
+        remote_characters=ctx.remote_comms_characters,
+        remote_overflow_names=ctx.remote_comms_overflow_names,
+    )

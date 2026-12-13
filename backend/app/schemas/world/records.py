@@ -58,6 +58,11 @@ class WorldRecord(BaseModel):
     edges: list[LocationEdge] = Field(default_factory=list)
     lore_nodes: list[LoreNode] = Field(default_factory=list)
     media: list[WorldMediaItem] = Field(default_factory=list)
+    bundled_cast_count: int = Field(
+        default=0,
+        ge=0,
+        description="Count of non-deleted world-bundled secondary characters belonging to this world.",
+    )
     unsupported_fields: dict[str, Any] = Field(
         default_factory=dict,
         description="Read-only deprecated or unrecognized future .zcc attributes excluded from LLM prompts.",

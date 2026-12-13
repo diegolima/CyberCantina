@@ -353,6 +353,7 @@ def _serialize_world_for_zcc(
     world_data = world.model_dump()
     world_data.pop("unsupported_fields", None)
     world_data.pop("seed_update", None)
+    world_data.pop("bundled_cast_count", None)
     if include_media and repo is not None and media_sources is not None:
         staged_media: list[dict[str, Any]] = []
         for m_item in world_data.get("media") or []:

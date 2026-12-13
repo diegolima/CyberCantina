@@ -658,55 +658,100 @@ export const CodexMasterPane: React.FC<CodexMasterPaneProps> = ({
               )}
             </div>
           ) : (
-            majorCharacterItems.map((item) => {
-              const isSelected = selectedEntryKey === item.key;
-              return (
-                <div
-                  key={item.key}
-                  role="option"
-                  aria-selected={isSelected}
-                  tabIndex={0}
-                  className={`codex-list-row ${isSelected ? "active" : ""}`}
-                  onClick={() => onSelectEntry(item.key, { clearCharFocus: true })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onSelectEntry(item.key, { clearCharFocus: true });
-                    }
-                  }}
-                >
-                  {item.kind === "persona" ? (
-                    <UserCheck
-                      size={12}
-                      color="var(--accent-emerald)"
-                      style={{ flexShrink: 0 }}
-                    />
-                  ) : (
-                    <User
-                      size={12}
-                      color="var(--accent-cyan)"
-                      style={{ flexShrink: 0 }}
-                    />
-                  )}
-                  <span className="codex-list-row-title">{item.title}</span>
-                  <div className="codex-list-row-meta">
-                    {item.kind === "persona" ? (
-                      <span className="badge codex-badge--persona">Persona</span>
-                    ) : typeof item.characterEntry?.isPresent === "boolean" ? (
-                      <span
-                        className={`badge ${
-                          item.characterEntry.isPresent
-                            ? "codex-badge--emerald"
-                            : "codex-badge--violet"
-                        }`}
-                      >
-                        {item.characterEntry.isPresent ? "Present" : "Elsewhere"}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
+            (() => {
+              const primaryCastItems = majorCharacterItems.filter(
+                (item) => item.group !== "world_bundled"
               );
-            })
+              const bundledCastItems = majorCharacterItems.filter(
+                (item) => item.group === "world_bundled"
+              );
+              const renderCastItem = (item: CodexMajorCharacterItem) => {
+                const isSelected = selectedEntryKey === item.key;
+                const isBundled = item.group === "world_bundled";
+                return (
+                  <div
+                    key={item.key}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={0}
+                    className={`codex-list-row ${isSelected ? "active" : ""}`}
+                    onClick={() => onSelectEntry(item.key, { clearCharFocus: true })}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectEntry(item.key, { clearCharFocus: true });
+                      }
+                    }}
+                  >
+                    {item.kind === "persona" ? (
+                      <UserCheck
+                        size={12}
+                        color="var(--accent-emerald)"
+                        style={{ flexShrink: 0 }}
+                      />
+                    ) : (
+                      <User
+                        size={12}
+                        color={isBundled ? "var(--accent-amber)" : "var(--accent-cyan)"}
+                        style={{ flexShrink: 0 }}
+                      />
+                    )}
+                    <span className="codex-list-row-title">{item.title}</span>
+                    <div className="codex-list-row-meta">
+                      {item.kind === "persona" ? (
+                        <span className="badge codex-badge--persona">Persona</span>
+                      ) : (
+                        <>
+                          {isBundled && (
+                            <span className="badge codex-badge--amber">Local</span>
+                          )}
+                          {typeof item.characterEntry?.isPresent === "boolean" && (
+                            <span
+                              className={`badge ${
+                                item.characterEntry.isPresent
+                                  ? "codex-badge--emerald"
+                                  : "codex-badge--violet"
+                              }`}
+                            >
+                              {item.characterEntry.isPresent ? "Present" : "Elsewhere"}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              };
+              return (
+                <>
+                  {primaryCastItems.map(renderCastItem)}
+                  {bundledCastItems.length > 0 && (
+                    <>
+                      <div
+                        className="codex-tree-toolbar"
+                        style={{
+                          marginTop: primaryCastItems.length > 0 ? 6 : 0,
+                          borderTop:
+                            primaryCastItems.length > 0
+                              ? "1px solid var(--border-subtle)"
+                              : undefined,
+                          paddingTop: primaryCastItems.length > 0 ? 8 : undefined,
+                          fontSize: "0.7rem",
+                          color: "var(--accent-amber)",
+                          fontWeight: 600,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.04em",
+                        }}
+                      >
+                        <span>World Cast / Locals</span>
+                        <span>{bundledCastItems.length}</span>
+                      </div>
+                      {bundledCastItems.map(renderCastItem)}
+                    </>
+                  )}
+                </>
+              );
+            })()
           )
         ) : activeSection === "mechanics" ? (
           <MechanicsTreeRows

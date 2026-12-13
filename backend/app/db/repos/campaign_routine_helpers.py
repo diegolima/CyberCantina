@@ -78,9 +78,17 @@ def validate_campaign_starting_routines(
             raise ValueError(
                 "Clock-driven routines require a canonical YYYY-MM-DD HH:MM starting world clock."
             )
-        if len(non_secret_reachable_ids) < 2:
+        has_library_routine = any(
+            getattr(characters_by_id.get(cid), "character_scope", "library") != "world_bundled"
+            for cid in (character_routines or {})
+        ) or any(spec.routine is not None for spec in normalized_npc_parties)
+        if has_library_routine and len(non_secret_reachable_ids) < 2:
             raise ValueError(
                 "Starting routines require at least 2 reachable locations in this world."
+            )
+        if not has_library_routine and len(valid_loc_ids) < 2:
+            raise ValueError(
+                "Starting routines require at least 2 locations in this world."
             )
 
     def _validate_routine(
@@ -122,9 +130,17 @@ def validate_campaign_starting_routines(
             if isinstance(raw_spec, StartingRoutineSpec)
             else StartingRoutineSpec.model_validate(raw_spec)
         )
+        target_char = characters_by_id.get(cid)
+        is_world_bundled = (
+            target_char is not None and target_char.character_scope == "world_bundled"
+        )
         _validate_routine(
             spec,
-            allowed_secret_ids=authored_default_stop_ids(characters_by_id.get(cid), world.id),
+            allowed_secret_ids=(
+                valid_loc_ids
+                if is_world_bundled
+                else authored_default_stop_ids(target_char, world.id)
+            ),
         )
         validated_solo[cid] = spec
 

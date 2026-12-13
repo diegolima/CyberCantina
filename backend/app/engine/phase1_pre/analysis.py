@@ -63,9 +63,11 @@ from app.schemas.world import LocationNode, NeighborLocationView
 def _build_phase1_present_desc(
     room_chars: list[CharacterRecord],
     character_states: dict[str, CharacterStateSnapshot] | None,
+    *,
+    empty_label: str = "None (protagonist is alone in this location)",
 ) -> str:
     if not room_chars:
-        return "None (protagonist is alone in this location)"
+        return empty_label
     lines: list[str] = []
     for c in room_chars:
         c_st = (character_states or {}).get(c.id)
@@ -97,7 +99,7 @@ def _build_phase1_present_desc(
 def _build_phase1_hints_and_user_prompt(
     *,
     user_message: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
     known_entities: list[str],
@@ -120,7 +122,29 @@ def _build_phase1_hints_and_user_prompt(
     neighbor_desc = (
         ", ".join(f"{n.destination.name} (via {n.direction_label})" for n in neighbors) or "None"
     )
-    present_desc = _build_phase1_present_desc(room_chars, character_states)
+    library_room_chars = [c for c in room_chars if c.character_scope != "world_bundled"]
+    bundled_room_chars = [c for c in room_chars if c.character_scope == "world_bundled"]
+    present_desc = _build_phase1_present_desc(
+        library_room_chars,
+        character_states,
+        empty_label=(
+            "None (only background locals are present)"
+            if bundled_room_chars
+            else "None (protagonist is alone in this location)"
+        ),
+    )
+    bundled_block = ""
+    if bundled_room_chars:
+        bundled_lines = [
+            f"- id='{bc.id}': {bc.name}"
+            + (f" — {bc.tagline}" if bc.tagline else "")
+            + (f" [aliases: {', '.join(bc.address_aliases)}]" if bc.address_aliases else "")
+            for bc in bundled_room_chars
+        ]
+        bundled_block = (
+            f"\nBackground Locals Present ({active_location.name} — include in active_speaker_id/speaker_order/character_checks ONLY if directly engaged or affected):\n"
+            + "\n".join(bundled_lines)
+        )
     mode_prompt_hint, remote_hint, mention_hint = _build_phase1_mode_and_remote_hints(
         is_solo=is_solo,
         dice_mode=dice_mode,
@@ -197,8 +221,8 @@ def _build_phase1_hints_and_user_prompt(
         )
 
     return (
-        f"Characters Present in Room ({active_location.name}):\n{present_desc}\n"
-        f"Previous Turn Speaker ID: {previous_speaker_id or ('__solo__' if is_solo else character.id)}\n"
+        f"Characters Present in Room ({active_location.name}):\n{present_desc}{bundled_block}\n"
+        f"Previous Turn Speaker ID: {previous_speaker_id or ('__solo__' if (is_solo or character is None) else character.id)}\n"
         f"Current Location: {active_location.name} ({active_location.summary})\n"
         f"Adjacent Exits: {neighbor_desc}{other_known_block}\n"
         f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n"
@@ -211,7 +235,7 @@ def _normalize_phase1_speakers(
     analysis: PreTurnAnalysis,
     *,
     is_solo: bool,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     room_chars: list[CharacterRecord],
     room_char_ids: set[str],
     fallback_order: list[str],
@@ -243,7 +267,11 @@ def _normalize_phase1_speakers(
             valid_order.append(cid)
     analysis.speaker_order = valid_order
     if analysis.active_speaker_id not in room_char_ids:
-        analysis.active_speaker_id = valid_order[0] if valid_order else character.id
+        analysis.active_speaker_id = (
+            valid_order[0]
+            if valid_order
+            else (character.id if character is not None else "__solo__")
+        )
     elif valid_order and valid_order[0] != analysis.active_speaker_id:
         analysis.speaker_order = [analysis.active_speaker_id] + [
             cid for cid in valid_order if cid != analysis.active_speaker_id
@@ -323,7 +351,7 @@ def _resolve_phase1_dice_and_choices(
     analysis: PreTurnAnalysis,
     *,
     user_message: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     active_location: LocationNode,
     room_chars: list[CharacterRecord],
     is_solo: bool,
@@ -427,7 +455,11 @@ def _resolve_phase1_dice_and_choices(
         if character_rolls:
             analysis.resolved_roll = (
                 character_rolls.get(analysis.active_speaker_id)
-                or (character_rolls.get(character.id) if character.id in room_char_id_set and character.id in character_rolls else None)
+                or (
+                    character_rolls.get(character.id)
+                    if character is not None and character.id in room_char_id_set and character.id in character_rolls
+                    else None
+                )
                 or next((r for cid, r in character_rolls.items() if cid in room_char_id_set), None)
             )
         else:
@@ -518,7 +550,7 @@ def _finalize_phase1_pre_analysis(
     *,
     raw_output: PreTurnLLMOutput,
     user_message: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     active_location: LocationNode,
     room_chars: list[CharacterRecord],
     room_char_ids: set[str],
@@ -556,13 +588,30 @@ def _finalize_phase1_pre_analysis(
         mode=disclosure_detection_mode,
         llm_revealed_keys=raw_output.revealed_persona_keys,
     )
+    bundled_ids = {c.id for c in room_chars if c.character_scope == "world_bundled"}
+    raw_selected_bundled: list[str] = []
+    for cand in (
+        raw_output.active_speaker_id,
+        *(raw_output.speaker_order or ()),
+        *(chk.character_id for chk in (raw_output.character_checks or ())),
+    ):
+        if cand and cand in bundled_ids and cand not in raw_selected_bundled:
+            raw_selected_bundled.append(cand)
+    analysis.phase1_selected_bundled_ids = raw_selected_bundled
+    has_library_in_room = any(c.character_scope != "world_bundled" for c in room_chars)
+    effective_fallback_order = (
+        [cid for cid in fallback_order if cid not in bundled_ids or cid in raw_selected_bundled]
+        if has_library_in_room
+        else fallback_order
+    )
+
     _normalize_phase1_speakers(
         analysis,
         is_solo=is_solo,
         character=character,
         room_chars=room_chars,
         room_char_ids=room_char_ids,
-        fallback_order=fallback_order,
+        fallback_order=effective_fallback_order,
         party_action=party_action,
         message_is_synthetic=message_is_synthetic,
         character_choices=character_choices,
@@ -597,7 +646,7 @@ def _finalize_phase1_pre_analysis(
 async def run_phase1_pre_analysis(
     *,
     user_message: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
     known_entities: list[str],
@@ -634,7 +683,11 @@ async def run_phase1_pre_analysis(
         dice_mode = "forced" if is_search_action else "auto"
         dice_mode_promoted = True
 
-    room_chars = list(present_characters) if present_characters is not None else [character]
+    room_chars = (
+        list(present_characters)
+        if present_characters is not None
+        else ([character] if character is not None else [])
+    )
     remote_chars = list(remote_characters)
     is_solo = len(room_chars) == 0
     room_char_ids = {c.id for c in room_chars}

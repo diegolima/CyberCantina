@@ -112,6 +112,7 @@
 | `DELETE` | `/api/characters/{character_id}` | `app.routers.characters.delete_character` | `dict` | `frontend/src/api/characters.ts` |
 | `GET` | `/api/characters/{character_id}` | `app.routers.characters.get_character` | `CharacterRecord` | `frontend/src/api/characters.ts` |
 | `PUT` | `/api/characters/{character_id}` | `app.routers.characters.update_character` | `CharacterRecord` | `frontend/src/api/characters.ts` |
+| `POST` | `/api/characters/{character_id}/copy-to-library` | `app.routers.world_cast.copy_character_to_library` | `CharacterRecord` | `frontend/src/api/worldCast.ts` |
 | `POST` | `/api/characters/{character_id}/gallery` | `app.routers.characters.upload_character_gallery_image` | `CharacterRecord` | `frontend/src/api/characters.ts` |
 | `POST` | `/api/characters/{character_id}/gallery/videos` | `app.routers.characters.upload_character_gallery_video` | `CharacterRecord` | `frontend/src/api/characters.ts` |
 | `DELETE` | `/api/characters/{character_id}/gallery/{image_id}` | `app.routers.characters.delete_character_gallery_image` | `CharacterRecord` | `frontend/src/api/characters.ts` |
@@ -224,6 +225,11 @@
 | `DELETE` | `/api/worlds/{world_id}` | `app.routers.worlds.delete_world` | `dict` | `frontend/src/api/worlds.ts` |
 | `GET` | `/api/worlds/{world_id}` | `app.routers.worlds.get_world` | `WorldRecord` | `frontend/src/api/worlds.ts` |
 | `PUT` | `/api/worlds/{world_id}` | `app.routers.worlds.update_world` | `WorldRecord` | `frontend/src/api/worlds.ts` |
+| `GET` | `/api/worlds/{world_id}/cast` | `app.routers.world_cast.list_world_cast` | `list` | `frontend/src/api/worldCast.ts` |
+| `POST` | `/api/worlds/{world_id}/cast` | `app.routers.world_cast.create_world_cast_member` | `CharacterRecord` | `frontend/src/api/worldCast.ts` |
+| `POST` | `/api/worlds/{world_id}/cast/import-from-library` | `app.routers.world_cast.import_library_character_into_world_cast` | `CharacterRecord` | `frontend/src/api/worldCast.ts` |
+| `DELETE` | `/api/worlds/{world_id}/cast/{character_id}` | `app.routers.world_cast.delete_world_cast_member` | `dict` | `frontend/src/api/worldCast.ts` |
+| `PUT` | `/api/worlds/{world_id}/cast/{character_id}` | `app.routers.world_cast.update_world_cast_member` | `CharacterRecord` | `frontend/src/api/worldCast.ts` |
 | `DELETE` | `/api/worlds/{world_id}/containers/{container_id}` | `app.routers.worlds.delete_world_container` | `WorldRecord` | *(backend-only / test / SSE)* |
 | `GET` | `/api/worlds/{world_id}/delete-impact` | `app.routers.worlds.get_world_delete_impact` | `dict` | `frontend/src/api/worlds.ts` |
 | `POST` | `/api/worlds/{world_id}/locations/{location_id}/convert-to-container` | `app.routers.worlds.convert_location_to_container` | `WorldRecord` | `frontend/src/api/worlds.ts` |
@@ -431,6 +437,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0007_remove_location_is_hub.py` | Drop legacy is_hub column from location_nodes and scrub override metadata. |
 | `backend/app/db/migrations/versions/m0008_appointment_history.py` | Add campaign_appointment_history table for archived terminal appointments. |
 | `backend/app/db/migrations/versions/m0009_gm_chapter_proposals.py` | Add chapter_proposals_json column to gm_chat_messages. |
+| `backend/app/db/migrations/versions/m0010_world_bundled_characters.py` | Add world-bundled character scope, address aliases, met tracking, and nullable campaign character_id. |
 
 #### `app.db.repos`
 
@@ -441,7 +448,7 @@ erDiagram
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
-| `backend/app/db/repos/campaign_defaults.py` | Initial campaign defaults derived from base WorldGlobalRules. |
+| `backend/app/db/repos/campaign_defaults.py` | Initial campaign defaults, persona resolution, party normalization, and Turn-0 prose helpers. |
 | `backend/app/db/repos/campaign_lore_items/__init__.py` | Campaign item, lore, and location prop repository mixins compatibility facade. |
 | `backend/app/db/repos/campaign_lore_items/items.py` | Campaign character/persona inventory item equip/add/update/remove mixin. |
 | `backend/app/db/repos/campaign_lore_items/lore.py` | Campaign scoped world/location/container lore update mixins. |
@@ -454,11 +461,13 @@ erDiagram
 | `backend/app/db/repos/campaign_spatial/appointment_groups.py` | Repository helpers for appointment runtime restoration, D2 locks, D3 group ops, and mirroring. |
 | `backend/app/db/repos/campaign_spatial/edges.py` | Campaign linked-location creation and branch-safe edge CRUD mixin. |
 | `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
+| `backend/app/db/repos/campaign_spatial/override_helpers.py` | Low-level SQLite connection persistence helpers for manual spatial/party overrides. |
 | `backend/app/db/repos/campaign_spatial/overrides.py` | Campaign location, character relocation, physical state, and objective overrides. |
 | `backend/app/db/repos/campaign_spatial/parties_and_plans.py` | NPC party creation/disbanding and campaign movement plan mutations. |
 | `backend/app/db/repos/campaign_spatial/plan_merge.py` | Pure helper functions for merging and validating layered MovementPlan updates. |
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
 | `backend/app/db/repos/chapters.py` | Compatibility shim preserving ``ChapterBoundaryConflictError`` import path. |
+| `backend/app/db/repos/character_clone_helpers.py` | Extracted character row hydration, SQL insert, and campaign usage helpers. |
 | `backend/app/db/repos/character_routine_helpers.py` | Validation, serialization, and remapping helpers for character default routines. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
@@ -474,8 +483,10 @@ erDiagram
 | `backend/app/db/repos/turns/slim_bundle.py` | Slim bundle projections, lightweight turn-tree queries, and lazy-loading endpoints. |
 | `backend/app/db/repos/turns/slim_projections.py` | Pure projection helpers for slim campaign bundles, turn-tree summaries, and Markdown export. |
 | `backend/app/db/repos/turns/subtree_delete.py` | Branch Graph subtree preview and atomic subtree/branch deletion repository mixin. |
+| `backend/app/db/repos/world_cast.py` | World-bundled cast CRUD and library cloning repository mixin. |
 | `backend/app/db/repos/world_locations.py` | Location containers, neighbors, and improvised location creation. |
 | `backend/app/db/repos/worlds/__init__.py` | World repository mixins compatibility facade. |
+| `backend/app/db/repos/worlds/cast_lifecycle.py` | World-bundled cast lifecycle helpers for world CoW forks, saves, deletes, and pruning. |
 | `backend/app/db/repos/worlds/create.py` | World draft persistence and async pre-embedding creation mixin. |
 | `backend/app/db/repos/worlds/history_clock_filter.py` | Pure temporal causality filter for Save World from Campaign history lore. |
 | `backend/app/db/repos/worlds/media.py` | World media attachment CRUD, hydration, ownership, and delete-impact queries. |
@@ -521,6 +532,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/appointment_extractor/__init__.py` | Opt-in Phase 5 Clerk extraction for explicitly agreed dialogue appointments. |
 | `backend/app/engine/appointment_extractor/matching.py` | Pre-filters, attendee token resolution, plan rebuild, and co-present mirroring. |
+
+#### `app.engine.bundled_activation`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/bundled_activation.py` | Deterministic pre-cognition wake-up gate and visibility promotion helpers for world-bundled cast. |
 
 #### `app.engine.chapter_novelizer`
 
@@ -889,6 +906,7 @@ erDiagram
 | `backend/app/routers/sse_keepalive.py` | Non-cancelling SSE keepalive heartbeat wrapper for long-running streaming endpoints. |
 | `backend/app/routers/themes.py` | Router for user UI theme library management, activation, and background media uploads. |
 | `backend/app/routers/workspace_gm.py` | Global Workspace Neuromancer REST & SSE streaming routes. |
+| `backend/app/routers/world_cast.py` | World-bundled cast CRUD and non-destructive library cloning router. |
 | `backend/app/routers/worlds.py` | Worlds and world creation wizard router. |
 
 #### `app.routers.campaign_routes`
@@ -897,6 +915,7 @@ erDiagram
 | :--- | :--- |
 | `backend/app/routers/campaign_routes/__init__.py` | Campaign REST & SSE endpoints package. |
 | `backend/app/routers/campaign_routes/chapter_routes.py` | REST and SSE streaming endpoints for user-defined campaign chapters. |
+| `backend/app/routers/campaign_routes/create_helpers.py` | Campaign creation validation helpers extracted from crud_and_state router. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_chapter_routes.py` | Confirm and cancel REST endpoints for Campaign Neuromancer chapter update proposals. |
 | `backend/app/routers/campaign_routes/gm_proposal_routes.py` | Extracted GM movement proposal masking, confirm, and cancel endpoints. |
@@ -911,6 +930,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/spatial_routes.py` | Campaign linked-location, edge distance, map layout, and lore endpoints. |
 | `backend/app/routers/campaign_routes/turn_delete_routes.py` | Campaign Branch Graph turn-subtree preview and deletion REST endpoints. |
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
+| `backend/app/routers/campaign_routes/turn_exec/context_helpers.py` | Extracted helper functions for turn execution context setup and Phase 1 prep. |
 | `backend/app/routers/campaign_routes/turn_exec/context_setup.py` | Campaign turn execution setup: branch/room loading, slash commands, and message validation. |
 | `backend/app/routers/campaign_routes/turn_exec/phase1_to_3.py` | Campaign turn execution Phases 1-3: routing, pre-analysis, discovery, RAG context, and cognition. |
 | `backend/app/routers/campaign_routes/turn_exec/phase4_stream.py` | Campaign turn execution Phase 4: prose streaming, content-filter fallback, and turn save. |
@@ -1012,6 +1032,7 @@ erDiagram
 | `backend/app/services/zcc/inspector.py` | Upload inspection, archive validation, conflict detection, and unlock helpers. |
 | `backend/app/services/zcc/media_and_serialization.py` | Media staging, unsupported-field handling, and entity/theme ZCC serializers. |
 | `backend/app/services/zcc/staging.py` | Archive ZIP safety guards, upload staging registry, and video staging helpers. |
+| `backend/app/services/zcc/world_cast_io.py` | World-bundled cast helpers for .zcc archive export, inspection, and import. |
 | `backend/app/services/zcc_campaign_io.py` | Campaign export extraction, active-timeline pruning, and atomic import facade for .zcc v2 archives. |
 
 #### `app.wizards`
@@ -1063,6 +1084,7 @@ erDiagram
 | `frontend/src/api/stream.ts` |
 | `frontend/src/api/themes.ts` |
 | `frontend/src/api/workspaceGm.ts` |
+| `frontend/src/api/worldCast.ts` |
 | `frontend/src/api/worlds.ts` |
 
 #### `components (root)`
@@ -1083,6 +1105,7 @@ erDiagram
 | `frontend/src/components/ExportCampaignModal.tsx` |
 | `frontend/src/components/HomeEntityPickerModal.tsx` |
 | `frontend/src/components/HomeScreen.tsx` |
+| `frontend/src/components/ImportEntityCountsGrid.tsx` |
 | `frontend/src/components/ImportPreviewModal.tsx` |
 | `frontend/src/components/LiveInspector.tsx` |
 | `frontend/src/components/MagicWandButton.tsx` |
@@ -1474,6 +1497,8 @@ erDiagram
 | `frontend/src/components/world/CodexCharacterDetail.tsx` |
 | `frontend/src/components/world/CodexLocationDetail.tsx` |
 | `frontend/src/components/world/CodexLoreEditor.tsx` |
+| `frontend/src/components/world/WorldCastQuickEditor.tsx` |
+| `frontend/src/components/world/WorldCastTab.tsx` |
 | `frontend/src/components/world/WorldCodexTab.tsx` |
 | `frontend/src/components/world/WorldInspectorModal.tsx` |
 | `frontend/src/components/world/WorldMediaTab.tsx` |
@@ -1484,6 +1509,7 @@ erDiagram
 | `frontend/src/components/world/codex/codexLeaveGuard.ts` |
 | `frontend/src/components/world/codex/useWorldCodexData.ts` |
 | `frontend/src/components/world/codex/useWorldCodexState.ts` |
+| `frontend/src/components/world/codexCastHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
@@ -1615,6 +1641,7 @@ erDiagram
 | `frontend/src/utils/appShellHelpers.ts` |
 | `frontend/src/utils/appointmentAttendeeHelpers.ts` |
 | `frontend/src/utils/appointmentHelpers.ts` |
+| `frontend/src/utils/bundledCastVisibility.ts` |
 | `frontend/src/utils/campaignLayout.ts` |
 | `frontend/src/utils/characterWorldFilter.ts` |
 | `frontend/src/utils/choiceCommand.ts` |

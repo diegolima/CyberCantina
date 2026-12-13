@@ -664,6 +664,15 @@ class WorldsReadMixin:
             )
             w_keys = w_row.keys()
             is_pending_del = bool(w_row["pending_deletion"]) if "pending_deletion" in w_keys else False
+            bundled_cast_row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM characters
+                WHERE world_id = ? AND character_scope = 'world_bundled' AND pending_deletion = 0
+                """,
+                (world_id,),
+            ).fetchone()
+            bundled_cast_count = int(bundled_cast_row["cnt"]) if bundled_cast_row else 0
             seed_update = self._build_world_seed_update_conn(
                 conn,
                 world_id,
@@ -699,6 +708,7 @@ class WorldsReadMixin:
             global_rules=WorldGlobalRules.model_validate(raw_rules_dict),
             pending_deletion=is_pending_del,
             created_at=w_row["created_at"],
+            bundled_cast_count=bundled_cast_count,
             containers=containers,
             locations=locations,
             edges=edges,

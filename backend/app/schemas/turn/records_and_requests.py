@@ -94,7 +94,7 @@ class CampaignRecord(BaseModel):
     id: str
     name: str
     world_id: str
-    character_id: str
+    character_id: str | None = None
     world_name: str | None = None
     character_name: str | None = None
     character_portrait_url: str | None = None
@@ -131,7 +131,7 @@ class CampaignStateBundle(BaseModel):
         default_factory=dict
     )
     current_world_snapshot: WorldStateSnapshot
-    current_character_state: CharacterStateSnapshot
+    current_character_state: CharacterStateSnapshot | None = None
     current_persona_turn_state: PersonaTurnStateSnapshot | None = None
     character_states: dict[str, CharacterStateSnapshot] = Field(default_factory=dict)
     character_records: dict[str, CharacterRecord] = Field(default_factory=dict)
@@ -179,7 +179,7 @@ class CampaignTurnDelta(BaseModel):
     campaign: CampaignRecord
     turn: TurnNodeRecord
     current_world_snapshot: WorldStateSnapshot
-    current_character_state: CharacterStateSnapshot
+    current_character_state: CharacterStateSnapshot | None = None
     current_persona_turn_state: PersonaTurnStateSnapshot | None = None
     character_states: dict[str, CharacterStateSnapshot] = Field(default_factory=dict)
     character_records: dict[str, CharacterRecord] = Field(default_factory=dict)

@@ -16,6 +16,7 @@ from app.schemas.persona import (
     PersonaRecord,
     PersonaTurnStateSnapshot,
 )
+from app.schemas.turn import NarrativeVoice
 from app.schemas.world import WorldRecord
 from dataclasses import dataclass
 
@@ -407,5 +408,58 @@ def build_zone1_ensemble_system_prompt(
         world,
         present_characters,
         prompt_template=prompt_template,
+        persona_snapshot=persona_snapshot,
+    )
+
+
+def resolve_zone1_system_prompt(
+    world: WorldRecord,
+    *,
+    character: CharacterRecord | None,
+    zone_pov_char: CharacterRecord | None,
+    present_characters: list[CharacterRecord] | None,
+    is_narrator: bool,
+    eff_is_solo: bool,
+    narrative_voice: NarrativeVoice | None,
+    actor_system_prompt_template: str | None = None,
+    persona_snapshot: PersonaRecord | None = None,
+) -> str:
+    """Select and render the appropriate Zone 1 system prompt for the active turn mode."""
+    if is_narrator:
+        return build_zone1_narrator_system_prompt(
+            world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot
+        )
+    if eff_is_solo or zone_pov_char is None:
+        return build_zone1_solo_system_prompt(
+            world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot
+        )
+    if narrative_voice == "storyteller":
+        return build_zone1_storyteller_system_prompt(
+            world,
+            present_characters or ([zone_pov_char] if zone_pov_char is not None else []),
+            prompt_template=actor_system_prompt_template,
+            persona_snapshot=persona_snapshot,
+        )
+    if narrative_voice == "first_person":
+        co_present = [c for c in (present_characters or []) if c.id != zone_pov_char.id]
+        return build_zone1_static_system_prompt(
+            world,
+            zone_pov_char,
+            prompt_template=actor_system_prompt_template,
+            persona_snapshot=persona_snapshot,
+            co_present_characters=co_present or None,
+        )
+    if present_characters and len(present_characters) > 1:
+        return build_zone1_ensemble_system_prompt(
+            world,
+            present_characters,
+            prompt_template=actor_system_prompt_template,
+            persona_snapshot=persona_snapshot,
+        )
+    eff_char = character or zone_pov_char
+    return build_zone1_static_system_prompt(
+        world,
+        eff_char,
+        prompt_template=actor_system_prompt_template,
         persona_snapshot=persona_snapshot,
     )

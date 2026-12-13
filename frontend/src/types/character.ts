@@ -221,8 +221,12 @@ export const BASELINE_MOOD_PRESETS: MoodPreset[] = [
   { id: "elated_triumphant", label: "Elated & Triumphant", valence: 0.8, arousal: 0.7 },
 ];
 
+export type CharacterScope = "library" | "world_bundled";
+
 export interface CharacterWizardDraft {
   name: string;
+  character_scope?: CharacterScope;
+  address_aliases?: string[];
   default_starting_location_id?: string | null;
   default_routine?: CharacterDefaultRoutineSpec | null;
   tagline: string;
@@ -267,6 +271,8 @@ export interface SillyTavernImportResponse {
 export interface CharacterRecord extends Omit<CharacterWizardDraft, "equipped" | "inventory"> {
   id: string;
   world_id?: string | null;
+  character_scope?: CharacterScope;
+  address_aliases?: string[];
   pending_deletion?: boolean;
   version: number;
   equipped?: ItemInstance[];
@@ -278,6 +284,28 @@ export interface CharacterRecord extends Omit<CharacterWizardDraft, "equipped" |
   gallery: GalleryImage[];
   created_at: string;
   seed_update?: SeedUpdateInfo | null;
+}
+
+export interface WorldCastCreatePayload {
+  name: string;
+  tagline: string;
+  address_aliases?: string[];
+  core_persona: string;
+  default_starting_location_id?: string | null;
+  default_routine?: CharacterDefaultRoutineSpec | null;
+  voice_anchors?: VoiceAnchor[];
+  baseline_psyche?: Partial<BaselinePsyche> | null;
+  tags?: string[];
+  creator_notes?: string;
+}
+
+export interface WorldCastImportFromLibraryRequest {
+  source_character_id: string;
+}
+
+export interface CopyToLibraryRequest {
+  name?: string | null;
+  clear_world_link?: boolean;
 }
 
 export interface CharacterVersionSummary {

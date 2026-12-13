@@ -11,6 +11,7 @@ from typing import Any
 
 from app.config import settings
 from app.db.repos.turns import resolve_effective_location_props
+from app.engine.bundled_activation import evaluate_bundled_character_activations
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.model_router import (
     ResolvedRouteExecution,
@@ -39,7 +40,10 @@ from app.engine.phase2_context import (
 from app.engine.phase3_cognition import run_phase3_multi_cognition
 from app.engine.prop_spawn import generate_crit_auto_spawn_prop, is_crit_auto_spawn_eligible
 from app.engine.spatial_geometry import select_candidate_known_locations
-from app.engine.world_clock import format_wait_duration_label
+from app.routers.campaign_routes.turn_exec.context_helpers import (
+    build_narrator_pre_turn as _build_narrator_pre_turn,
+    build_phase1_kwargs as _build_phase1_kwargs,
+)
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
     _PhaseQueueItem,
@@ -50,7 +54,6 @@ from app.routers.campaign_routes.turn_exec.types import (
 )
 from app.schemas.character import CognitionBlock
 from app.schemas.turn import (
-    MechanicsTrigger,
     Phase3ProgressEvent,
     PreTurnAnalysis,
     SpawnedLocationProp,
@@ -241,93 +244,60 @@ async def _resolve_pre_phase1_routing(ctx: TurnExecutionContext) -> None:
     ctx.phase1_routing_rules = phase1_routing_rules
 
 
-def _build_narrator_pre_turn(ctx: TurnExecutionContext) -> None:
-    if ctx.req.narrative_mode == "complication":
-        subtext = "Introduce an unexpected external complication or inciting incident"
-        queries = [ctx.active_location.name, "hazard", "threat", "complication"] + (
-            [ctx.req.narrator_directive] if ctx.req.narrator_directive else []
-        )
-    elif ctx.req.narrative_mode == "advance":
-        wait_mins = ctx.locked_wait_minutes or ctx.req.duration_minutes
-        subtext = (
-            f"Depict the passage of time ({format_wait_duration_label(wait_mins)})"
-            if wait_mins
-            else "Depict the passage of time and shifting ambient conditions"
-        )
-        queries = [ctx.active_location.name, "time", "routine"]
-    else:
-        subtext = (
-            f"Narrator direction: {ctx.req.narrator_directive}"
-            if ctx.req.narrator_directive
-            else "Environmental narration without player character action"
-        )
-        queries = [ctx.active_location.name] + (
-            [ctx.req.narrator_directive] if ctx.req.narrator_directive else []
-        )
-    ctx.pre_turn = PreTurnAnalysis(
-        user_sentiment="objective, observational",
-        subtext_interpretation=subtext,
-        mentioned_entities=[ctx.active_location.name],
-        memory_search_queries=queries,
-        spatial_intent="stay",
-        active_speaker_id="__narrator__",
-        speaker_order=["__narrator__"],
-        dice_mode="disabled",
-        manual_dice_value=None,
-        mechanics_check=MechanicsTrigger(requires_roll=False),
-        character_rolls={},
-        resolved_roll=None,
-        locked_elapsed_minutes=ctx.locked_wait_minutes,
+def _apply_bundled_activation_gate(ctx: TurnExecutionContext) -> None:
+    """Partition co-present cast into awake speakers vs. dormant background locals."""
+    raw_p1_selected = set(getattr(ctx.pre_turn, "phase1_selected_bundled_ids", ()) or ())
+    bundled_in_room = {
+        c.id for c in ctx.present_characters if c.character_scope == "world_bundled"
+    }
+    if not raw_p1_selected and bundled_in_room:
+        for cand in (
+            ctx.pre_turn.active_speaker_id,
+            *(chk.character_id for chk in ctx.pre_turn.character_checks),
+        ):
+            if cand and cand in bundled_in_room:
+                raw_p1_selected.add(cand)
+
+    activation = evaluate_bundled_character_activations(
+        present_characters=ctx.present_characters,
+        decomposed_message=ctx.decomposed_msg,
+        parent_turn=ctx.parent_turn,
+        phase1_selected_bundled_ids=raw_p1_selected,
     )
-    ctx.character = ctx.primary_character
-    ctx.actor_id = "__narrator__"
+    ctx.awake_present_characters = activation.awake_characters
+    ctx.dormant_bundled_characters = activation.dormant_bundled_characters
+    ctx.dormant_bundled_character_ids = {c.id for c in activation.dormant_bundled_characters}
+    if ctx.dormant_bundled_character_ids:
+        ctx.pre_turn.speaker_order = [
+            cid
+            for cid in ctx.pre_turn.speaker_order
+            if cid not in ctx.dormant_bundled_character_ids
+        ]
+        ctx.pre_turn.character_checks = [
+            chk
+            for chk in ctx.pre_turn.character_checks
+            if chk.character_id not in ctx.dormant_bundled_character_ids
+        ]
+        ctx.pre_turn.character_rolls = {
+            cid: roll
+            for cid, roll in ctx.pre_turn.character_rolls.items()
+            if cid not in ctx.dormant_bundled_character_ids
+        }
+
+    awake_char_pool = ctx.awake_present_characters or ctx.present_characters
+    awake_ids = {c.id for c in awake_char_pool}
+    ctx.character = (
+        ctx.participants_by_id.get(ctx.pre_turn.active_speaker_id or "")
+        if ctx.pre_turn.active_speaker_id in awake_ids
+        else None
+    ) or awake_char_pool[0]
+    if ctx.pre_turn.active_speaker_id not in awake_ids:
+        ctx.pre_turn.active_speaker_id = ctx.character.id
+    ctx.actor_id = ctx.character.id
     ctx.prev_char_state = resolve_character_previous_state(
         ctx.branch_turns,
-        ctx.primary_character,
-        ctx.active_location.id if ctx.primary_is_present else ctx.primary_true_loc_id,
-    )
-
-
-def _build_phase1_kwargs(
-    ctx: TurnExecutionContext,
-    *,
-    phase1_clerk_profile: Any,
-    target_character: Any,
-    present_chars: list[Any],
-    char_states: dict[str, Any],
-) -> dict[str, Any]:
-    return dict(
-        user_message=ctx.effective_user_message,
-        character=target_character,
-        active_location=ctx.active_location,
-        neighbors=ctx.neighbors,
-        known_entities=ctx.known_entities,
-        dice_mode=ctx.req.dice_mode,
-        manual_dice_override=ctx.req.manual_dice_override,
-        present_characters=present_chars,
-        previous_speaker_id=ctx.parent_turn.actor_id,
-        character_states=char_states,
-        profile=phase1_clerk_profile,
-        prompt_template=ctx.effective_prompts.get("clerk_pre_turn_system"),
-        character_choices=ctx.applied_choices,
-        message_is_synthetic=ctx.message_is_synthetic,
-        persona_snapshot=ctx.persona_snapshot,
-        current_player_items=(
-            (ctx.current_player_state.equipped + ctx.current_player_state.inventory)
-            if ctx.current_player_state
-            else None
-        ),
-        disclosure_detection_mode=ctx.eff_disclosure_mode,
-        decomposed_message=ctx.decomposed_msg,
-        party_action=ctx.effective_party_action,
-        is_search_action=ctx.is_search_action,
-        search_focus=ctx.search_focus,
-        other_known_locations=ctx.candidate_known_locations,
-        recent_turns_excerpt=ctx.recent_turns_excerpt,
-        scene_flags=ctx.active_scene_flags,
-        routing_rules=ctx.phase1_routing_rules,
-        remote_characters=ctx.remote_comms_characters,
-        remote_overflow_names=ctx.remote_comms_overflow_names,
+        ctx.character,
+        ctx.active_location.id,
     )
 
 
@@ -384,7 +354,22 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
     p1_elapsed_ms: int | None = None
     if ctx.is_narrator:
         _build_narrator_pre_turn(ctx)
+        has_lib_present = any(c.character_scope != "world_bundled" for c in ctx.present_characters)
+        if has_lib_present:
+            ctx.awake_present_characters = [
+                c for c in ctx.present_characters if c.character_scope != "world_bundled"
+            ]
+            ctx.dormant_bundled_characters = [
+                c for c in ctx.present_characters if c.character_scope == "world_bundled"
+            ]
+        else:
+            ctx.awake_present_characters = list(ctx.present_characters)
+            ctx.dormant_bundled_characters = []
+        ctx.dormant_bundled_character_ids = {c.id for c in ctx.dormant_bundled_characters}
     elif ctx.is_solo:
+        ctx.awake_present_characters = []
+        ctx.dormant_bundled_characters = []
+        ctx.dormant_bundled_character_ids = set()
         p1_kwargs = _build_phase1_kwargs(
             ctx,
             phase1_clerk_profile=phase1_clerk_profile,
@@ -397,10 +382,14 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
         p1_elapsed_ms = max(0, int((time.monotonic() - p1_started) * 1000))
         ctx.character = ctx.primary_character
         ctx.actor_id = "__solo__"
-        ctx.prev_char_state = resolve_character_previous_state(
-            ctx.branch_turns,
-            ctx.primary_character,
-            ctx.primary_true_loc_id,
+        ctx.prev_char_state = (
+            resolve_character_previous_state(
+                ctx.branch_turns,
+                ctx.primary_character,
+                ctx.primary_true_loc_id,
+            )
+            if ctx.primary_character is not None
+            else None
         )
     else:
         char_states_for_p1 = {
@@ -419,17 +408,7 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
         p1_started = time.monotonic()
         ctx.pre_turn = await _run_phase1_with_fallback(p1_kwargs)
         p1_elapsed_ms = max(0, int((time.monotonic() - p1_started) * 1000))
-        ctx.character = (
-            ctx.participants_by_id.get(ctx.pre_turn.active_speaker_id or "")
-            if ctx.pre_turn.active_speaker_id in ctx.present_char_ids
-            else None
-        ) or ctx.present_characters[0]
-        ctx.actor_id = ctx.character.id
-        ctx.prev_char_state = resolve_character_previous_state(
-            ctx.branch_turns,
-            ctx.character,
-            ctx.active_location.id,
-        )
+        _apply_bundled_activation_gate(ctx)
 
     if ctx.effective_applied_prose_hints or ctx.effective_prose_guidance:
         ctx.effective_prose_guidance, ctx.effective_applied_prose_hints = (
@@ -585,7 +564,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         user_message=ctx.effective_user_message,
         active_location=ctx.active_location,
         neighbors=ctx.neighbors,
-        present_characters=ctx.present_characters,
+        present_characters=ctx.awake_present_characters,
         character_name_map={c.id: c.name for c in ctx.participants},
         episodic_chunks=ctx.episodic_chunks,
         is_narrator=ctx.is_narrator,
@@ -622,14 +601,18 @@ async def run_phase1_and_discovery(ctx: TurnExecutionContext) -> AsyncIterator[d
 
     await _resolve_discovery_and_phase2_context(ctx)
 
-    recall_owner_id = (
-        ctx.primary_character.id
-        if (ctx.effective_narrative_voice == "first_person" and ctx.primary_is_present)
-        else ctx.character.id
-    )
+    recall_owner_id: str | None = None
+    if (
+        ctx.effective_narrative_voice == "first_person"
+        and ctx.primary_is_present
+        and ctx.primary_character is not None
+    ):
+        recall_owner_id = ctx.primary_character.id
+    elif ctx.character is not None:
+        recall_owner_id = ctx.character.id
     owner_char_items = (
         ctx.context_bundle.per_character_recalled_items.get(recall_owner_id, [])
-        if recall_owner_id in ctx.present_char_ids
+        if recall_owner_id is not None and recall_owner_id in ctx.present_char_ids
         else []
     )
     ctx.recalled_items = merge_zone4_recalled_items(

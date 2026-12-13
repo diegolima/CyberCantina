@@ -305,7 +305,7 @@ class TurnsEpisodesRollbackMixin:
         *,
         campaign_id: str,
         world_id: str,
-        campaign_character_id: str,
+        campaign_character_id: str | None,
         deleted_ids: list[str],
     ) -> None:
         """Remove turn-anchored vectors, memory shards, improvised lore/spatial rows, and orphan cast."""
@@ -403,14 +403,14 @@ class TurnsEpisodesRollbackMixin:
             """
             DELETE FROM campaign_characters
             WHERE campaign_id = ?
-              AND character_id != ?
+              AND (? IS NULL OR character_id != ?)
               AND NOT EXISTS (
                   SELECT 1 FROM character_states cs
                   JOIN turn_nodes t ON t.id = cs.turn_id
                   WHERE t.campaign_id = ? AND cs.character_id = campaign_characters.character_id
               )
             """,
-            [campaign_id, campaign_character_id, campaign_id],
+            [campaign_id, campaign_character_id, campaign_character_id, campaign_id],
         )
 
     def delete_last_turn(

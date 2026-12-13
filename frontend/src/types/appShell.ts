@@ -13,6 +13,7 @@ export type WorldTab =
   | "base"
   | "media"
   | "map"
+  | "cast"
   | "codex"
   | "settings"
   | "unsupported";
@@ -91,6 +92,7 @@ export type DeleteTarget =
       campaignsUsing: CampaignRecord[];
       siblingMediaCampaignsCount?: number;
       mediaCount?: number;
+      bundledCastCount?: number;
     }
   | { kind: "persona"; persona: PersonaRecord; campaignsUsing: CampaignRecord[] }
   | { kind: "campaign"; campaign: CampaignRecord };

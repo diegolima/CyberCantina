@@ -88,6 +88,7 @@ class CampaignSaveWorldPreviewResponse(BaseModel):
     )
     validation_errors: list[str] = Field(default_factory=list)
     update_impact: CampaignSaveWorldUpdateImpact | None = None
+    bundled_cast_count: int = 0
 
 
 class CampaignSaveWorldRequest(BaseModel):

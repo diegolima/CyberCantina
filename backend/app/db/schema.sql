@@ -241,8 +241,10 @@ CREATE TABLE IF NOT EXISTS characters (
     id TEXT PRIMARY KEY,
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
     world_id TEXT NULL REFERENCES worlds(id) ON DELETE SET NULL,
+    character_scope TEXT NOT NULL DEFAULT 'library' CHECK (character_scope IN ('library', 'world_bundled')),
     default_starting_location_id TEXT NULL REFERENCES location_nodes(id) ON DELETE SET NULL,
     default_routine_json TEXT NULL,
+    address_aliases_json TEXT NOT NULL DEFAULT '[]',
     name TEXT NOT NULL,
     tagline TEXT NOT NULL,
     species TEXT NOT NULL DEFAULT 'Human',
@@ -280,8 +282,11 @@ CREATE TABLE IF NOT EXISTS characters (
     seed_modified INTEGER NOT NULL DEFAULT 0,
     dismissed_seed_version INTEGER NULL,
     version INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    CHECK (character_scope != 'world_bundled' OR world_id IS NOT NULL)
 );
+
+CREATE INDEX IF NOT EXISTS idx_characters_scope_world ON characters(character_scope, world_id, pending_deletion);
 
 CREATE TABLE IF NOT EXISTS character_versions (
     id TEXT PRIMARY KEY,
@@ -326,7 +331,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE RESTRICT,
-    character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE RESTRICT,
+    character_id TEXT NULL REFERENCES characters(id) ON DELETE RESTRICT,
     persona_id TEXT NULL REFERENCES personas(id) ON DELETE SET NULL,
     persona_snapshot_json TEXT NULL,
     active_leaf_turn_id TEXT NULL,
@@ -441,7 +446,8 @@ CREATE TABLE IF NOT EXISTS world_state_snapshots (
     spawned_props_json TEXT NOT NULL DEFAULT '[]',
     location_search_last_turn_depth_json TEXT NOT NULL DEFAULT '{}',
     auto_spawned_prop_location_ids_json TEXT NOT NULL DEFAULT '[]',
-    parties_json TEXT NOT NULL DEFAULT '[]'
+    parties_json TEXT NOT NULL DEFAULT '[]',
+    met_character_ids_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS campaign_lore_tombstones (

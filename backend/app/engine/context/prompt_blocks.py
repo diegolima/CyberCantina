@@ -40,6 +40,7 @@ from app.schemas.turn import (
 from app.schemas.world import (
     LocationContainer,
     LocationNode,
+    LocationProp,
     NeighborLocationView,
     WorldRecord,
     format_distance_meters,
@@ -234,7 +235,7 @@ def _is_physically_present_fallback(turn: TurnNodeRecord, character_id: str) -> 
             turn.character_states[character_id].current_location_id
             == turn.world_snapshot.active_location_id
         )
-    if turn.character_state.character_id == character_id:
+    if turn.character_state is not None and turn.character_state.character_id == character_id:
         return turn.character_state.current_location_id == turn.world_snapshot.active_location_id
     return False
 
@@ -243,7 +244,7 @@ def _turn_had_physical_cast_presence(turn: TurnNodeRecord, was_present_fn: Any) 
     if turn.actor_id not in ("__solo__", "__narrator__", "__arrival__"):
         return True
     state_ids = list((turn.character_states or {}).keys())
-    if not state_ids and turn.character_state.character_id:
+    if not state_ids and turn.character_state is not None and turn.character_state.character_id:
         state_ids = [turn.character_state.character_id]
     return any(
         cid not in ("__solo__", "__narrator__", "__arrival__") and was_present_fn(turn, cid)
@@ -329,8 +330,8 @@ def format_zone3_working_window_entries(
     *,
     working_window: Sequence[TurnNodeRecord],
     present_characters: Sequence[CharacterRecord] | None,
-    zone_pov_char: CharacterRecord,
-    character: CharacterRecord,
+    zone_pov_char: CharacterRecord | None,
+    character: CharacterRecord | None,
     character_name_map: Mapping[str, str] | None,
     narrative_voice: NarrativeVoice | None,
     is_narrator: bool,
@@ -343,13 +344,15 @@ def format_zone3_working_window_entries(
     name_lookup["__solo__"] = "Narrator"
     for c in present_characters or []:
         name_lookup[c.id] = c.name
-    name_lookup[character.id] = character.name
-    name_lookup[zone_pov_char.id] = zone_pov_char.name
+    if character is not None:
+        name_lookup[character.id] = character.name
+    if zone_pov_char is not None:
+        name_lookup[zone_pov_char.id] = zone_pov_char.name
 
     active_actor_id = (
         "__narrator__"
         if is_narrator
-        else ("__solo__" if eff_is_solo else zone_pov_char.id)
+        else ("__solo__" if (eff_is_solo or zone_pov_char is None) else zone_pov_char.id)
     )
     roster_candidates = list(present_characters or [zone_pov_char])
     seen_ids = {c.id for c in roster_candidates}
@@ -611,3 +614,135 @@ def format_zone4_co_present_section(
         + "\n".join(other_lines)
         + "\n  </other_characters_in_room>"
     )
+
+
+def format_zone4_narrator_directive_block(
+    *,
+    narrative_mode: str | None,
+    narrator_directive: str | None,
+) -> str:
+    """Format the Zone 4 <narrator_directive> block."""
+    if narrative_mode == "describe":
+        default_dir = (
+            "Describe the immediate environment, lighting, acoustics, smells, visible points of interest, "
+            "and subtle observable details or lore markers with objective neutrality. "
+            "If any visible <location_props> are present, weave them naturally into the scene as subtle observable hints. "
+            "Do not speak or decide for the user's character."
+        )
+    elif narrative_mode == "advance":
+        default_dir = (
+            "Advance the story and depict the passage of time without player character actions. "
+            "Detail environmental shifts, ambient sounds, lighting cycles, weather, or machine cycles."
+        )
+    elif narrative_mode == "complication":
+        default_dir = (
+            "Introduce an unexpected external complication or inciting incident (e.g. a sudden power surge, "
+            "an unannounced arrival, mechanical failure, alarm, or environmental hazard). "
+            "Do NOT force the protagonist's emotional or physical reaction; present the event as external fact."
+        )
+    else:
+        default_dir = (
+            "Follow the director guidance with strict objective detachment: "
+            f"{narrator_directive or 'Depict the scene objectively.'}"
+        )
+    directive_text = (
+        narrator_directive
+        if narrator_directive and narrative_mode not in ("describe", "complication")
+        else default_dir
+    )
+    if narrator_directive and narrative_mode == "complication":
+        directive_text += f" (Focus hint: {narrator_directive})"
+    return (
+        f'  <narrator_directive mode="{narrative_mode or "custom"}">\n'
+        f"    Directive: {directive_text}\n"
+        f"    STRICT NEUTRALITY CONSTRAINTS:\n"
+        f"    - Zero emotional puppeteering (do not write 'you feel', 'relief', 'panic', 'dread').\n"
+        f"    - Zero helpful hints or editorial guidance (do not suggest what to do).\n"
+        f"    - Zero heroic sycophancy (no 'luckily', 'bravely', 'against all odds').\n"
+        f"    - The world is completely indifferent to the characters.\n"
+        f"  </narrator_directive>"
+    )
+
+
+def format_zone4_location_props_block(
+    *,
+    visible_location_props: Sequence[LocationProp] | None,
+    newly_revealed_prop_ids: set[str] | None,
+    newly_spawned_prop_ids: set[str] | None,
+    is_narrator: bool,
+    narrative_mode: str | None,
+) -> str:
+    """Format the Zone 4 <location_props> block for active location props."""
+    props_for_prompt = list(visible_location_props or [])
+    if not props_for_prompt:
+        return ""
+    rev_prop_ids = newly_revealed_prop_ids or set()
+    spawn_prop_ids = newly_spawned_prop_ids or set()
+    prop_lines: list[str] = []
+    for prop in props_for_prompt:
+        tags: list[str] = []
+        if prop.id in rev_prop_ids:
+            tags.append("NEWLY DISCOVERED")
+        if prop.id in spawn_prop_ids:
+            tags.append("NEWLY FOUND")
+        tag_prefix = f"[{' / '.join(tags)}] " if tags else ""
+        note_suffix = f": {prop.note}" if prop.note else ""
+        prop_lines.append(f"      - {tag_prefix}{prop.name}{note_suffix}")
+    prop_hint = (
+        "      *(Highlight these visible props naturally as observable environmental hints.)*\n"
+        if (is_narrator and narrative_mode == "describe")
+        else "      *(Portable items currently in this room; narrate discovery of NEWLY DISCOVERED/FOUND items without forcing pickup unless explicitly taken.)*\n"
+    )
+    return f"\n    <location_props>\n{prop_hint}" + "\n".join(prop_lines) + "\n    </location_props>"
+
+
+def format_zone4_epistemic_boundaries_block(
+    *,
+    is_narrator: bool,
+    is_solo: bool,
+    present_characters: Sequence[CharacterRecord] | None,
+    states_map: Mapping[str, CharacterStateSnapshot],
+    active_location_name: str,
+    recalled_items: Sequence[RecalledMemoryItem],
+) -> str:
+    """Format the Zone 4 <epistemic_boundaries> block when co-present characters have mixed entry depths."""
+    if is_narrator or is_solo or not present_characters:
+        return ""
+    floors: dict[str, int] = {}
+    cutoff_lines: list[str] = []
+    for pc in present_characters:
+        pc_st = states_map.get(pc.id)
+        jm = pc_st.join_meta if pc_st is not None else None
+        if jm is None:
+            floors[pc.id] = 0
+            continue
+        if jm.entry_mode == "arrived":
+            floor = jm.joined_at_depth + 1
+            floors[pc.id] = floor
+            cutoff_lines.append(
+                f"    - {pc.name}: Newly entered on Turn {jm.joined_at_depth}; has ZERO knowledge of campaign events, dialogue, or <recalled_memories_and_lore> at or before Turn {jm.joined_at_depth}."
+            )
+        else:
+            floor = (
+                jm.witness_from_depth
+                if jm.witness_from_depth is not None
+                else jm.joined_at_depth
+            )
+            floors[pc.id] = floor
+            if floor > 0:
+                cutoff_lines.append(
+                    f"    - {pc.name}: Only witnessed events in {active_location_name} from Turn {floor} onward; has ZERO knowledge of earlier campaign events, prior rooms, or <recalled_memories_and_lore> before Turn {floor}."
+                )
+    has_mixed_floors = len(set(floors.values())) > 1
+    has_recall_history = any(
+        m.source_type in ("episodic_chunk", "turn_verbatim")
+        for m in recalled_items
+    )
+    if cutoff_lines and (has_mixed_floors or has_recall_history):
+        return (
+            "\n  <epistemic_boundaries>\n"
+            + "\n".join(cutoff_lines)
+            + "\n    CRITICAL: Never allow characters listed above to reference, react to, or imply knowledge of events prior to their entry cutoff unless explicitly spoken aloud this turn.\n"
+            "  </epistemic_boundaries>"
+        )
+    return ""

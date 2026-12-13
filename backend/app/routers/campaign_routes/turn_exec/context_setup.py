@@ -9,7 +9,6 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.db.provider_store import ProviderStore
-from app.db.repos.turns import resolve_effective_location_props
 from app.dependencies import (
     get_effective_agent_dispatch_mode,
     get_effective_persona_disclosure_mode,
@@ -17,6 +16,7 @@ from app.dependencies import (
     get_repo,
     resolve_effective_models,
 )
+from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.choices import DIRECTOR_CONTINUE_MESSAGE, filter_choices_to_present
 from app.engine.mentions import (
     decompose_user_message,
@@ -49,13 +49,16 @@ from app.engine.world_clock import (
     parse_world_timestamp,
     resolve_target_timestamp_minutes,
 )
+from app.routers.campaign_routes.turn_exec.context_helpers import (
+    collect_scene_and_world_entities,
+)
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
     assert_parent_turn_finalized,
     parse_search_slash_command,
     resolve_turn_attr,
 )
-from app.schemas.character import CharacterRecord, format_item_names
+from app.schemas.character import CharacterRecord
 from app.schemas.prose_diagnostics import AppliedProseHintRecord
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaTurnStateSnapshot
@@ -105,15 +108,19 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
         campaign_id=campaign.id,
     )
     ctx.world = world
-    primary_character = repo.get_character(
-        campaign.character_id, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
+    primary_character = (
+        repo.get_character(
+            campaign.character_id, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
+        )
+        if campaign.character_id
+        else None
     )
     ctx.primary_character = primary_character
 
     participant_ids = (
         list(parent_turn.character_states.keys())
         if parent_turn.character_states
-        else [campaign.character_id]
+        else ([campaign.character_id] if campaign.character_id else [])
     )
     participants: list[CharacterRecord] = []
     for cid in participant_ids:
@@ -293,65 +300,7 @@ def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
 
 
 def _collect_scene_and_world_entities(ctx: TurnExecutionContext) -> None:
-    world = ctx.world
-    parent_turn = ctx.parent_turn
-    active_location = ctx.active_location
-    present_characters = ctx.present_characters
-
-    active_scene_entities: list[str] = [c.name for c in present_characters]
-    active_scene_entities.append(active_location.name)
-    for loc_lore in active_location.lore_nodes:
-        if loc_lore.category != "secret":
-            active_scene_entities.extend(loc_lore.entity_tags)
-    for visible_prop in resolve_effective_location_props(
-        active_location, parent_turn.world_snapshot, include_hidden=False
-    ):
-        active_scene_entities.append(visible_prop.name)
-    for c in present_characters:
-        c_st = parent_turn.character_states.get(c.id, parent_turn.character_state)
-        if c_st.character_id == c.id:
-            active_scene_entities.extend(format_item_names(c_st.equipped))
-            active_scene_entities.extend(format_item_names(c_st.inventory))
-        else:
-            active_scene_entities.extend(format_item_names(c.equipped))
-            active_scene_entities.extend(format_item_names(c.inventory))
-
-    major_event_entities: list[str] = []
-    other_world_lore_entities: list[str] = []
-    for lore in world.lore_nodes:
-        if lore.category == "secret":
-            continue
-        if lore.category == "history" and getattr(lore, "created_at_turn_id", None):
-            major_event_entities.append(lore.title)
-            major_event_entities.extend(lore.entity_tags)
-        else:
-            other_world_lore_entities.append(lore.title)
-            other_world_lore_entities.extend(lore.entity_tags)
-    active_scene_entities.extend(major_event_entities)
-
-    world_pool_entities: list[str] = []
-    for c in present_characters:
-        for shard in c.memory_shards:
-            world_pool_entities.extend(shard.keywords)
-    for loc in world.locations:
-        world_pool_entities.append(loc.name)
-    world_pool_entities.extend(other_world_lore_entities)
-    for loc in world.locations:
-        if loc.id == active_location.id:
-            continue
-        for loc_lore in loc.lore_nodes:
-            if loc_lore.category != "secret":
-                world_pool_entities.extend(loc_lore.entity_tags)
-    for cont in world.containers:
-        world_pool_entities.append(cont.name)
-        for cont_lore in cont.lore_nodes:
-            if cont_lore.category != "secret":
-                world_pool_entities.extend(cont_lore.entity_tags)
-    for chunk in ctx.episodic_chunks:
-        world_pool_entities.extend(chunk.keywords)
-
-    ctx.active_scene_entities = active_scene_entities
-    ctx.world_pool_entities = world_pool_entities
+    collect_scene_and_world_entities(ctx)
 
 
 def _detect_auto_narrator_and_search(ctx: TurnExecutionContext) -> bool:
@@ -719,7 +668,9 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
 
     _validate_and_finalize_user_message(ctx, saw_narrator_line=saw_narrator_line)
 
-    ctx.primary_is_present = ctx.primary_character.id in ctx.present_char_ids
+    ctx.primary_is_present = bool(
+        ctx.primary_character is not None and ctx.primary_character.id in ctx.present_char_ids
+    )
     campaign_voice = ctx.campaign.world_settings.narrative_voice
     ctx.effective_narrative_voice = (
         "storyteller"
@@ -740,25 +691,37 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
             else ctx.effective_prompts.get("actor_zone1_system")
         )
     )
-    parent_primary_state = ctx.parent_turn.character_states.get(
-        ctx.primary_character.id, ctx.parent_turn.character_state
-    )
-    ctx.primary_true_loc_id = (
-        parent_primary_state.current_location_id
-        if parent_primary_state.character_id == ctx.primary_character.id
-        else ctx.active_location.id
-    )
+    if ctx.primary_character is not None:
+        parent_primary_state = ctx.parent_turn.character_states.get(
+            ctx.primary_character.id, ctx.parent_turn.character_state
+        )
+        ctx.primary_true_loc_id = (
+            parent_primary_state.current_location_id
+            if parent_primary_state is not None
+            and parent_primary_state.character_id == ctx.primary_character.id
+            else ctx.active_location.id
+        )
+    else:
+        ctx.primary_true_loc_id = ctx.active_location.id
     remote_enabled = bool(getattr(ctx.campaign.world_settings, "remote_comms_enabled", True))
+    eligible_mention_chars = filter_eligible_mention_characters(
+        ctx.participants,
+        present_character_ids=ctx.present_char_ids,
+        met_character_ids=ctx.parent_turn.world_snapshot.met_character_ids,
+        parties=ctx.active_parties,
+        character_states=ctx.parent_turn.character_states,
+        unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),
+    )
     ctx.decomposed_msg = decompose_user_message(
         ctx.effective_user_message,
-        campaign_characters=ctx.participants,
+        campaign_characters=eligible_mention_chars,
         present_character_ids=ctx.present_char_ids,
         allow_remote_mentions=remote_enabled,
     )
     if not ctx.is_narrator and remote_enabled:
         ctx.remote_comms_characters, ctx.remote_comms_overflow_names = resolve_remote_comms_targets(
             ctx.decomposed_msg,
-            ctx.participants,
+            eligible_mention_chars,
             ctx.present_char_ids,
         )
     else:

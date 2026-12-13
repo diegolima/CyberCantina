@@ -62,13 +62,7 @@ from app.engine.context.remote_comms import (
     elevate_and_recall_remote_context,
     project_remote_character_states,
 )
-from app.engine.context.zone1_static import (
-    build_zone1_ensemble_system_prompt,
-    build_zone1_narrator_system_prompt,
-    build_zone1_solo_system_prompt,
-    build_zone1_static_system_prompt,
-    build_zone1_storyteller_system_prompt,
-)
+from app.engine.context.zone1_static import resolve_zone1_system_prompt
 from app.engine.context.zone2_episodic import (
     TurnContextBundle,
     pack_recalled_items_to_budget,
@@ -416,7 +410,7 @@ async def resolve_phase2_turn_context(
 def assemble_four_zone_messages(
     *,
     world: WorldRecord,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     branch_turns: list[TurnNodeRecord],
     episodic_chunks: list[EpisodicChunkRecord],
     active_location: LocationNode,
@@ -459,6 +453,7 @@ def assemble_four_zone_messages(
     prose_guidance: str | None = None,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    dormant_bundled_characters: Sequence[CharacterRecord] | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -466,30 +461,17 @@ def assemble_four_zone_messages(
         is_solo
         or (not is_narrator and present_characters is not None and len(present_characters) == 0)
     )
-    if is_narrator:
-        zone1_prompt = build_zone1_narrator_system_prompt(world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot)
-    elif eff_is_solo:
-        zone1_prompt = build_zone1_solo_system_prompt(world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot)
-    elif narrative_voice == "storyteller":
-        zone1_prompt = build_zone1_storyteller_system_prompt(
-            world,
-            present_characters or [character],
-            prompt_template=actor_system_prompt_template,
-            persona_snapshot=persona_snapshot,
-        )
-    elif narrative_voice == "first_person":
-        co_present = [c for c in (present_characters or []) if c.id != zone_pov_char.id]
-        zone1_prompt = build_zone1_static_system_prompt(
-            world,
-            zone_pov_char,
-            prompt_template=actor_system_prompt_template,
-            persona_snapshot=persona_snapshot,
-            co_present_characters=co_present or None,
-        )
-    elif present_characters and len(present_characters) > 1:
-        zone1_prompt = build_zone1_ensemble_system_prompt(world, present_characters, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot)
-    else:
-        zone1_prompt = build_zone1_static_system_prompt(world, character, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot)
+    zone1_prompt = resolve_zone1_system_prompt(
+        world,
+        character=character,
+        zone_pov_char=zone_pov_char,
+        present_characters=present_characters,
+        is_narrator=is_narrator,
+        eff_is_solo=eff_is_solo,
+        narrative_voice=narrative_voice,
+        actor_system_prompt_template=actor_system_prompt_template,
+        persona_snapshot=persona_snapshot,
+    )
     zone1_msg = {
         "role": "system",
         "content": zone1_prompt,
@@ -497,7 +479,7 @@ def assemble_four_zone_messages(
 
     # Determine where Working Memory (Zone 3) starts, filtering to turns witnessed by present cast
     leaf_turn = branch_turns[-1]
-    cast_for_meta = present_characters or [zone_pov_char]
+    cast_for_meta = present_characters or ([zone_pov_char] if zone_pov_char is not None else [])
     join_metas = {
         c.id: leaf_turn.character_states[c.id].join_meta
         for c in cast_for_meta
@@ -505,7 +487,7 @@ def assemble_four_zone_messages(
         and leaf_turn.character_states[c.id].join_meta is not None
     }
     max_summarized_depth = max((c.end_turn_depth for c in episodic_chunks), default=-1)
-    storyteller_cast = present_characters or [character]
+    storyteller_cast = present_characters or ([character] if character is not None else [])
     unsummarized_turns = [
         t
         for t in branch_turns
@@ -549,21 +531,25 @@ def assemble_four_zone_messages(
 
     # Zone 4: Ephemeral Turn Frame + latest user message at the very tail
     target_elapsed = leaf_turn.world_snapshot.campaign_elapsed_minutes
-    char_state = _project_snapshot_to_elapsed(
-        resolve_character_previous_state(branch_turns, zone_pov_char, active_location.id),
-        zone_pov_char,
-        target_elapsed,
+    char_state = (
+        _project_snapshot_to_elapsed(
+            resolve_character_previous_state(branch_turns, zone_pov_char, active_location.id),
+            zone_pov_char,
+            target_elapsed,
+        )
+        if zone_pov_char is not None
+        else None
     )
     resolved_all_states = (
         {}
-        if eff_is_solo
+        if (eff_is_solo or (not present_characters and zone_pov_char is None))
         else {
             c.id: _project_snapshot_to_elapsed(
                 resolve_character_previous_state(branch_turns, c, active_location.id),
                 c,
                 target_elapsed,
             )
-            for c in (present_characters or [zone_pov_char])
+            for c in (present_characters or ([zone_pov_char] if zone_pov_char is not None else []))
         }
     )
     if remote_comms_characters and not is_narrator:
@@ -635,6 +621,7 @@ def assemble_four_zone_messages(
         prose_guidance=prose_guidance,
         remote_comms_characters=remote_comms_characters,
         remote_comms_medium=remote_comms_medium,
+        dormant_bundled_characters=dormant_bundled_characters,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

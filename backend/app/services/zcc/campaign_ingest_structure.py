@@ -44,10 +44,10 @@ def _prepare_campaign_ids(
     existing_camp_names.add(final_name.lower())
 
     old_world_id = str(camp.get("world_id") or "")
-    old_char_id = str(camp.get("character_id") or "")
+    old_char_id = str(camp.get("character_id") or "").strip()
     new_world_id = id_remap.get(old_world_id)
-    new_char_id = id_remap.get(old_char_id)
-    if not new_world_id or not new_char_id:
+    new_char_id = id_remap.get(old_char_id) if old_char_id else None
+    if not new_world_id or (old_char_id and not new_char_id):
         raise ValueError(
             f"Campaign '{raw_name}' is missing required base world or primary character."
         )
@@ -207,7 +207,7 @@ def _insert_campaign_header_and_cast(
             """,
             (new_camp_id, mapped_cid, mapped_joined, str(cc.get("created_at") or now)),
         )
-    if new_char_id not in seen_cc:
+    if new_char_id and new_char_id not in seen_cc:
         conn.execute(
             """
             INSERT INTO campaign_characters (campaign_id, character_id, joined_at_turn_id, created_at)

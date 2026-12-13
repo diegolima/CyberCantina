@@ -341,6 +341,8 @@ def _resolve_imported_default_starting_location_id(
     new_world_id: str | None,
     raw_default_loc_id: Any,
     id_remap: dict[str, str],
+    *,
+    character_scope: str = "library",
 ) -> str | None:
     """Remap and validate an imported character's default_starting_location_id."""
     if not new_world_id or not raw_default_loc_id:
@@ -351,7 +353,7 @@ def _resolve_imported_default_starting_location_id(
     conn = repo._connect()
     try:
         return _sanitize_world_character_starting_location_id(
-            conn, new_world_id, mapped_default_loc_id
+            conn, new_world_id, mapped_default_loc_id, character_scope=character_scope
         )
     finally:
         conn.close()
@@ -399,6 +401,19 @@ def _resolve_imported_default_routine(
     return parse_character_default_routine_json(remapped_json)
 
 
+def _remap_imported_character_items(
+    raw_items: Any,
+    id_remap: dict[str, str],
+) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for it in raw_items or []:
+        it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
+        if it_copy.get("lore_id"):
+            it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
+        cleaned.append(it_copy)
+    return cleaned
+
+
 def _ingest_single_character(
     repo: CantinaRepository,
     zf: zipfile.ZipFile,
@@ -408,6 +423,7 @@ def _ingest_single_character(
     user_id: str,
     actor_user: UserProfile | None,
     strategy: str,
+    character_scope: str = "library",
     is_campaign_private_char: bool,
     eff_images: bool,
     prep: PreparedImportMedia,
@@ -421,7 +437,7 @@ def _ingest_single_character(
     new_c_id = f"char_{uuid.uuid4().hex[:10]}"
     id_remap[old_c_id] = new_c_id
     final_name = c_name
-    if not is_campaign_private_char and strategy == "copy":
+    if character_scope == "library" and not is_campaign_private_char and strategy == "copy":
         existing = [
             ec
             for ec in repo.list_characters(include_pending_deletion=False, owner_id=user_id)
@@ -433,7 +449,11 @@ def _ingest_single_character(
     raw_world_id = c.get("world_id")
     new_world_id = id_remap.get(raw_world_id) if raw_world_id else None
     clean_default_loc_id = _resolve_imported_default_starting_location_id(
-        repo, new_world_id, c.get("default_starting_location_id"), id_remap
+        repo,
+        new_world_id,
+        c.get("default_starting_location_id"),
+        id_remap,
+        character_scope=character_scope,
     )
 
     new_portraits: dict[str, str] = {}
@@ -483,19 +503,8 @@ def _ingest_single_character(
             elif rel_path.startswith(("http://", "https://")):
                 new_gallery.append(GalleryImage.model_validate(g_item))
 
-    clean_equipped = []
-    for it in c.get("equipped", []):
-        it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
-        if it_copy.get("lore_id"):
-            it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
-        clean_equipped.append(it_copy)
-
-    clean_inventory = []
-    for it in c.get("inventory", []):
-        it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
-        if it_copy.get("lore_id"):
-            it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
-        clean_inventory.append(it_copy)
+    clean_equipped = _remap_imported_character_items(c.get("equipped", []), id_remap)
+    clean_inventory = _remap_imported_character_items(c.get("inventory", []), id_remap)
 
     try:
         unsupported_fields = _extract_character_unsupported_fields(c, strict=True)
@@ -539,6 +548,7 @@ def _ingest_single_character(
         baseline_psyche=c.get("baseline_psyche") or {},
         memory_shards=c.get("memory_shards") or [],
         tags=c.get("tags") or [],
+        address_aliases=c.get("address_aliases") or [],
         creator=c.get("creator") or "",
         creator_notes=c.get("creator_notes") or "",
         portraits=new_portraits,
@@ -546,7 +556,11 @@ def _ingest_single_character(
         unsupported_fields=unsupported_fields,
     )
     repo.create_character_from_draft(
-        draft=draft, world_id=new_world_id, character_id=new_c_id, owner_id=user_id
+        draft=draft,
+        world_id=new_world_id,
+        character_id=new_c_id,
+        owner_id=user_id,
+        character_scope="world_bundled" if character_scope == "world_bundled" else "library",
     )
     return new_c_id, final_name
 
@@ -572,16 +586,26 @@ def ingest_characters(
     errors: list[str],
 ) -> None:
     """Ingest characters, CoW unsupported fields, portraits, galleries, and videos."""
+    from app.services.zcc.world_cast_io import normalize_imported_character_scope
+
     for c_idx, c in enumerate(characters_data):
         old_c_id = str(c.get("id") or "")
         c_name = str(c.get("name") or "Unnamed Character").strip()
+        char_scope = normalize_imported_character_scope(c.get("character_scope"))
+
+        if char_scope == "world_bundled":
+            raw_parent_wid = str(c.get("world_id") or "").strip()
+            if not raw_parent_wid or not id_remap.get(raw_parent_wid):
+                skipped_entities.append(f"World Cast: {c_name} (missing parent world)")
+                continue
+
         strategy = _resolve_conflict_strategy(req, old_c_id, c_name)
 
         is_camp_char = has_campaigns and old_c_id in campaign_char_ids
         is_campaign_private_char = False
         if is_camp_char and not standalone_campaign_assets:
             is_campaign_private_char = True
-        elif strategy == "skip":
+        elif char_scope == "library" and strategy == "skip":
             skipped_entities.append(f"Character: {c_name}")
             if is_camp_char:
                 is_campaign_private_char = True
@@ -599,6 +623,7 @@ def ingest_characters(
                 user_id=user_id,
                 actor_user=actor_user,
                 strategy=strategy,
+                character_scope=char_scope,
                 is_campaign_private_char=is_campaign_private_char,
                 eff_images=eff_images,
                 prep=prep,
@@ -609,7 +634,7 @@ def ingest_characters(
             )
             if is_campaign_private_char:
                 campaign_private_char_ids.add(new_c_id)
-            else:
+            elif char_scope == "library":
                 imported_characters.append(final_name)
         except HTTPException:
             for aid in registered_asset_ids:

@@ -5,6 +5,7 @@ import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelp
 import { DEPRECATED_WORLD_KEYS } from "../../utils/unsupportedFields";
 import { UnsupportedFieldsTab } from "../shared/UnsupportedFieldsTab";
 import { WorldCodexTab } from "./WorldCodexTab";
+import { WorldCastTab } from "./WorldCastTab";
 import { WorldMediaTab } from "./WorldMediaTab";
 import { useWorldInspectorState } from "./inspector/useWorldInspectorState";
 import {
@@ -119,6 +120,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
           world={world}
           activeTab={s.activeTab}
           mediaImageCount={s.media.filter((m) => m.media_type === "image").length}
+          bundledCastCount={s.bundledCastCount}
           locationCount={s.effectiveLocations.length}
           invalidLocationLoreCount={s.invalidLocationLoreCount}
           loreCount={s.effectiveLoreNodes.length}
@@ -155,6 +157,28 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             isAdmin={isAdmin}
             onWorldMutated={s.handleWorldMediaMutated}
           />
+          {!s.isCampaignMode && mode === "inspector" && (
+            <WorldCastTab
+              isActive={s.activeTab === "cast"}
+              mode={mode}
+              world={{
+                ...world,
+                id: s.activeWorldId,
+                name: s.name,
+                global_rules: s.globalRules,
+                containers: s.effectiveContainers,
+                locations: s.effectiveLocations,
+                edges: s.effectiveEdges,
+                lore_nodes: s.effectiveLoreNodes,
+                media: s.media,
+                bundled_cast_count: s.bundledCastCount,
+              }}
+              isDirty={s.isDirty}
+              appSettings={appSettings}
+              isAdmin={isAdmin}
+              onWorldMutated={s.handleWorldMediaMutated}
+            />
+          )}
 
           <WorldInspectorMapTab
             activeTab={s.activeTab}

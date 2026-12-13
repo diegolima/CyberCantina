@@ -228,7 +228,7 @@ class TurnExecutionContext:
     persona_snapshot: PersonaRecord | None = None
     current_player_state: PersonaTurnStateSnapshot | None = None
     world: WorldRecord = None  # type: ignore[assignment]
-    primary_character: CharacterRecord = None  # type: ignore[assignment]
+    primary_character: CharacterRecord | None = None
     participants: list[CharacterRecord] = field(default_factory=list)
     participants_by_id: dict[str, CharacterRecord] = field(default_factory=dict)
 
@@ -245,6 +245,9 @@ class TurnExecutionContext:
     episodic_chunks: list[Any] = field(default_factory=list)
     present_characters: list[CharacterRecord] = field(default_factory=list)
     present_char_ids: set[str] = field(default_factory=set)
+    awake_present_characters: list[CharacterRecord] = field(default_factory=list)
+    dormant_bundled_characters: list[CharacterRecord] = field(default_factory=list)
+    dormant_bundled_character_ids: set[str] = field(default_factory=set)
     remote_comms_characters: list[CharacterRecord] = field(default_factory=list)
     remote_comms_overflow_names: list[str] = field(default_factory=list)
     reachable_loc_ids: set[str] = field(default_factory=set)
@@ -295,9 +298,9 @@ class TurnExecutionContext:
     known_entities: list[str] = field(default_factory=list)
     candidate_known_locations: list[CandidateKnownLocation] = field(default_factory=list)
     pre_turn: PreTurnAnalysis = None  # type: ignore[assignment]
-    character: CharacterRecord = None  # type: ignore[assignment]
+    character: CharacterRecord | None = None
     actor_id: str = ""
-    prev_char_state: CharacterStateSnapshot = None  # type: ignore[assignment]
+    prev_char_state: CharacterStateSnapshot | None = None
     routing_prompt_addendum: str = ""
 
     # Discovery & props outputs
@@ -321,5 +324,5 @@ class TurnExecutionContext:
 
     # Phase 4 saved turn & canonical rollback outputs
     saved_turn: TurnNodeRecord = None  # type: ignore[assignment]
-    canonical_primary_state: CharacterStateSnapshot = None  # type: ignore[assignment]
+    canonical_primary_state: CharacterStateSnapshot | None = None
     canonical_extra_states: list[CharacterStateSnapshot] = field(default_factory=list)

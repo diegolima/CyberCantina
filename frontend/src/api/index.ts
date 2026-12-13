@@ -11,6 +11,7 @@ import { promptsApi } from "./prompts";
 import { providersApi } from "./providers";
 import { settingsApi } from "./settings";
 import { themesApi } from "./themes";
+import { worldCastApi } from "./worldCast";
 import { workspaceGmApi } from "./workspaceGm";
 import { worldsApi } from "./worlds";
 
@@ -36,6 +37,7 @@ export const api = {
   ...promptsApi,
   ...notesApi,
   ...worldsApi,
+  ...worldCastApi,
   ...charactersApi,
   ...importExportApi,
   ...personasApi,

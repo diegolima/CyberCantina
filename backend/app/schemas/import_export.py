@@ -107,6 +107,7 @@ class EntitySummary(BaseModel):
     name: str
     tagline: str = ""
     category: Literal["character", "world", "persona", "campaign"]
+    bundled_cast_count: int = 0
     extra_info: dict[str, Any] = Field(default_factory=dict)
 
 

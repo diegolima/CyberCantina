@@ -83,7 +83,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
 }) => {
   const liftedCodexCharacters = useMemo(
     () =>
-      bundle && campaignCharacter
+      bundle
         ? buildCampaignCharacterEntries(
             bundle,
             campaignCharacter,
@@ -241,7 +241,6 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
       {/* Lifted Campaign World Sheet / Codex Modal (rendered outside inspector container) */}
       {bundle &&
         campaignWorld &&
-        campaignCharacter &&
         shellModals.campaignWorldSheetTab !== null && (
           <WorldInspectorModal
             key={buildWorldInspectorModalKey(
@@ -284,7 +283,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             parties={getActiveParties(bundle)}
             characterStates={resolveActiveCampaignCharacterStates(
               bundle,
-              campaignCharacter.id
+              campaignCharacter?.id ?? undefined
             )}
             characterRecords={{
               ...Object.fromEntries(campaignParticipants.map((p) => [p.id, p])),
@@ -334,7 +333,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             onOverridePlayerPhysicalState={
               turnActions.handleOverridePlayerPhysicalState
             }
-            campaignPrimaryCharacterId={bundle.campaign.character_id}
+            campaignPrimaryCharacterId={bundle.campaign.character_id ?? undefined}
             leafTurn={activeLeafTurn}
             onOpenAddCharacterModal={() =>
               shellModals.setIsAddCharacterModalOpen(true)

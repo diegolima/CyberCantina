@@ -37,6 +37,7 @@ import {
   resolveActiveCampaignCharacterStates,
 } from "../utils/mapPresence";
 import { USER_PARTY_MEMBER_ID } from "../types";
+import { isBundledCharacterVisibleOnMapOrElsewhere } from "../utils/bundledCastVisibility";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
 import { getEntityPrimaryImage } from "../utils/entityImages";
 import {
@@ -85,7 +86,7 @@ interface LiveInspectorProps {
   onClose?: () => void;
   bundle: CampaignStateBundle;
   world: WorldRecord;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   /** All campaign participant records (primary character included). */
   participants?: CharacterRecord[];
   pendingLocationOverrideId?: string | null;
@@ -272,7 +273,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
       if (!entry.state) return [];
       const prevState =
         prevTurn?.character_states?.[entry.record.id] ??
-        (entry.record.id === character.id
+        (character && entry.record.id === character.id
           ? (prevTurn?.character_state ?? undefined)
           : undefined) ??
         bundle.previous_turn_character_states?.[entry.record.id];
@@ -296,20 +297,31 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     () => characterRows.filter((r) => r.isPresent),
     [characterRows]
   );
-  const absentRows = useMemo(
-    () => characterRows.filter((r) => !r.isPresent),
-    [characterRows]
-  );
-
+  const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
+  const activeParties = getActiveParties(bundle);
   const effectiveCharacterStates = useMemo(
-    () => resolveActiveCampaignCharacterStates(bundle, character.id),
-    [bundle, character.id]
+    () => resolveActiveCampaignCharacterStates(bundle, character?.id),
+    [bundle, character?.id]
+  );
+  const absentRows = useMemo(
+    () =>
+      characterRows.filter(
+        (r) =>
+          !r.isPresent &&
+          isBundledCharacterVisibleOnMapOrElsewhere({
+            char: r.record,
+            unlockLore,
+            activeParties,
+            movementPlan: effectiveCharacterStates[r.record.id]?.movement_plan ?? null,
+          })
+      ),
+    [characterRows, unlockLore, activeParties, effectiveCharacterStates]
   );
 
   const effectiveCharacterRecords = useMemo(() => {
     const map: Record<string, CharacterRecord> = {};
     for (const p of participants ?? []) map[p.id] = p;
-    map[character.id] = character;
+    if (character) map[character.id] = character;
     return { ...map, ...(bundle.character_records ?? {}) };
   }, [participants, character, bundle.character_records]);
 
@@ -327,7 +339,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
       : "Player";
     return [
       { id: "player", label: playerLabel },
-      ...characterRows.map((row) => ({
+      ...[...presentRows, ...absentRows].map((row) => ({
         id: row.record.id,
         label: row.isPresent
           ? row.record.name
@@ -336,7 +348,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
       })),
     ];
-  }, [bundle.campaign.persona_snapshot?.name, characterRows]);
+  }, [bundle.campaign.persona_snapshot?.name, presentRows, absentRows]);
 
   const effectiveContainers = useMemo(
     () => bundle.containers ?? world.containers ?? [],
@@ -409,7 +421,6 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     [immediateNeighbors, selectedLocation.id]
   );
 
-  const activeParties = getActiveParties(bundle);
   const mapPresence = useMemo(
     () =>
       computeVisibleMapPresence({

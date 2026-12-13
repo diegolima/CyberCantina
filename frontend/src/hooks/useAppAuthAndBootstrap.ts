@@ -140,7 +140,9 @@ export function useAppAuthAndBootstrap({
       if (seq !== campaignLoadSeqRef.current) return;
       const [w, c] = await Promise.all([
         api.getWorld(stateBundle.campaign.world_id),
-        api.getCharacter(stateBundle.campaign.character_id),
+        stateBundle.campaign.character_id
+          ? api.getCharacter(stateBundle.campaign.character_id)
+          : Promise.resolve(null),
       ]);
       if (seq !== campaignLoadSeqRef.current) return;
       setBundle(stateBundle);
@@ -153,7 +155,7 @@ export function useAppAuthAndBootstrap({
         (item) => !item.pending_deletion
       );
       setActiveWorld(resolveLiveAssetFallback(w, liveWorlds));
-      setActiveCharacter(resolveLiveAssetFallback(c, liveChars));
+      setActiveCharacter(c ? resolveLiveAssetFallback(c, liveChars) : null);
     },
     [
       campaignLoadSeqRef,

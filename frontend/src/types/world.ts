@@ -199,6 +199,7 @@ export interface WorldRecord {
   edges: LocationEdge[];
   lore_nodes: LoreNode[];
   media?: WorldMediaItem[];
+  bundled_cast_count?: number;
   unsupported_fields?: Record<string, unknown>;
   seed_update?: SeedUpdateInfo | null;
 }
@@ -347,6 +348,7 @@ export interface CampaignSaveWorldPreviewResponse {
   suggested_copy_name: string;
   can_update_existing: boolean;
   update_disabled_reason: CampaignSaveWorldDisabledReason | null;
+  bundled_cast_count?: number;
   current_world_timestamp: string;
   base_starting_timestamp: string;
   unlock_lore: boolean;

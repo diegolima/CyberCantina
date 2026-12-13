@@ -18,6 +18,8 @@ export interface NewCampaignReviewStepProps {
   charById: Map<string, CharacterRecord>;
   locById: Map<string, LocationNode>;
   effectiveLocations: Record<string, string>;
+  worldBundledCastCount?: number;
+  includeWorldCast?: boolean;
   onSelectFocus: (focus: "world" | "character") => void;
   onSelectFocusCharId: (id: string) => void;
   onSelectNarrativeVoice: (voice: NarrativeVoice) => void;
@@ -38,6 +40,8 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
   charById,
   locById,
   effectiveLocations,
+  worldBundledCastCount = 0,
+  includeWorldCast = false,
   onSelectFocus,
   onSelectFocusCharId,
   onSelectNarrativeVoice,
@@ -199,6 +203,22 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
             </option>
           ))}
         </select>
+      </div>
+    )}
+
+    {includeWorldCast && worldBundledCastCount > 0 && (
+      <div
+        style={{
+          fontSize: "0.75rem",
+          color: "var(--accent-amber)",
+          background: "rgba(245, 158, 11, 0.08)",
+          border: "1px solid rgba(245, 158, 11, 0.3)",
+          borderRadius: 6,
+          padding: "8px 10px",
+        }}
+      >
+        World Cast: {worldBundledCastCount} bundled character
+        {worldBundledCastCount === 1 ? "" : "s"} (defaults hidden)
       </div>
     )}
 
@@ -441,7 +461,9 @@ export const NewCampaignReviewStep: React.FC<NewCampaignReviewStepProps> = ({
                     fontSize: "0.72rem",
                   }}
                 >
-                  You begin alone at {startingLoc?.name ?? "the starting hub"}.
+                  {includeWorldCast && worldBundledCastCount > 0
+                    ? `You begin at ${startingLoc?.name ?? "the starting hub"} (world cast active at defaults).`
+                    : `You begin alone at ${startingLoc?.name ?? "the starting hub"}.`}
                 </div>
               )}
             </div>

@@ -62,6 +62,7 @@ export interface EntitySummary {
   name: string;
   tagline?: string;
   category: "character" | "world" | "persona" | "campaign";
+  bundled_cast_count?: number;
   extra_info?: Record<string, any>;
 }
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from app.engine.affective_engine import (
     compute_provisional_cognition_preview,
     ensure_snapshot_care_state,
@@ -50,7 +52,10 @@ from app.engine.context.lore_scope import (
 )
 from app.engine.context.prompt_blocks import (
     format_zone4_co_present_section,
+    format_zone4_epistemic_boundaries_block,
     format_zone4_exits_and_rng,
+    format_zone4_location_props_block,
+    format_zone4_narrator_directive_block,
     resolve_non_secret_reachable_ids,
 )
 from app.engine.context.zone2_episodic import format_arc_objective_prompt_line
@@ -119,7 +124,9 @@ def resolve_character_previous_state(
     parent_elapsed = parent_turn.world_snapshot.campaign_elapsed_minutes
     current_state = parent_turn.character_states.get(
         character.id,
-        parent_turn.character_state if parent_turn.character_state.character_id == character.id else None,
+        parent_turn.character_state
+        if parent_turn.character_state is not None and parent_turn.character_state.character_id == character.id
+        else None,
     )
     if current_state is None:
         seeded = seed_initial_care_state(
@@ -152,7 +159,9 @@ def resolve_character_previous_state(
                 continue
             hist_state = turn.character_states.get(
                 character.id,
-                turn.character_state if turn.character_state.character_id == character.id else None,
+                turn.character_state
+                if turn.character_state is not None and turn.character_state.character_id == character.id
+                else None,
             )
             if hist_state and hist_state.mood_label != "Objective / Detached":
                 rewound = current_state.model_copy(
@@ -211,9 +220,9 @@ def resolve_character_previous_state(
 def build_zone4_ephemeral_tail_frame(
     *,
     user_message: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     world_snapshot: WorldStateSnapshot,
-    character_state: CharacterStateSnapshot,
+    character_state: CharacterStateSnapshot | None,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
     recalled_items: list[RecalledMemoryItem],
@@ -244,6 +253,7 @@ def build_zone4_ephemeral_tail_frame(
     prose_guidance: str | None = None,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    dormant_bundled_characters: Sequence[CharacterRecord] | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     name_lookup_local = dict(character_name_map or {})
@@ -264,8 +274,8 @@ def build_zone4_ephemeral_tail_frame(
         if world_snapshot.scene_flags
         else "None"
     )
-    eq_names = format_item_names(character_state.equipped)
-    inv_names = format_item_names(character_state.inventory)
+    eq_names = format_item_names(character_state.equipped) if character_state is not None else []
+    inv_names = format_item_names(character_state.inventory) if character_state is not None else []
     equipped_text = ", ".join(eq_names) if eq_names else "None"
     inventory_text = ", ".join(inv_names) if inv_names else "None"
 
@@ -282,44 +292,12 @@ def build_zone4_ephemeral_tail_frame(
     )
 
     if is_narrator:
-        if narrative_mode == "describe":
-            default_dir = (
-                "Describe the immediate environment, lighting, acoustics, smells, visible points of interest, "
-                "and subtle observable details or lore markers with objective neutrality. "
-                "If any visible <location_props> are present, weave them naturally into the scene as subtle observable hints. "
-                "Do not speak or decide for the user's character."
-            )
-        elif narrative_mode == "advance":
-            default_dir = (
-                "Advance the story and depict the passage of time without player character actions. "
-                "Detail environmental shifts, ambient sounds, lighting cycles, weather, or machine cycles."
-            )
-        elif narrative_mode == "complication":
-            default_dir = (
-                "Introduce an unexpected external complication or inciting incident (e.g. a sudden power surge, "
-                "an unannounced arrival, mechanical failure, alarm, or environmental hazard). "
-                "Do NOT force the protagonist's emotional or physical reaction; present the event as external fact."
-            )
-        else:
-            default_dir = (
-                "Follow the director guidance with strict objective detachment: "
-                f"{narrator_directive or 'Depict the scene objectively.'}"
-            )
-        directive_text = narrator_directive if narrator_directive and narrative_mode not in ("describe", "complication") else default_dir
-        if narrator_directive and narrative_mode == "complication":
-            directive_text += f" (Focus hint: {narrator_directive})"
-        mind_state_section = (
-            f"  <narrator_directive mode=\"{narrative_mode or 'custom'}\">\n"
-            f"    Directive: {directive_text}\n"
-            f"    STRICT NEUTRALITY CONSTRAINTS:\n"
-            f"    - Zero emotional puppeteering (do not write 'you feel', 'relief', 'panic', 'dread').\n"
-            f"    - Zero helpful hints or editorial guidance (do not suggest what to do).\n"
-            f"    - Zero heroic sycophancy (no 'luckily', 'bravely', 'against all odds').\n"
-            f"    - The world is completely indifferent to the characters.\n"
-            f"  </narrator_directive>"
+        mind_state_section = format_zone4_narrator_directive_block(
+            narrative_mode=narrative_mode,
+            narrator_directive=narrator_directive,
         )
         user_tail = f"Director / Narrator Request:\n{user_message}"
-    elif is_solo:
+    elif is_solo or character is None or character_state is None:
         remote_solo_note = (
             "\n    - Remote comms exception: You MAY depict off-site characters listed in <remote_comms_participants> replying strictly over the comms channel without moving them into the room."
             if remote_comms_characters
@@ -639,14 +617,26 @@ def build_zone4_ephemeral_tail_frame(
             visited_location_ids=world_snapshot.visited_location_ids or (),
             active_location_id=active_location.id,
         )
-    z4_states = all_character_states if all_character_states is not None else {character.id: character_state}
-    eff_cognitions = established_cognitions if established_cognitions else ({character.id: established_cognition} if established_cognition is not None else None)
+    z4_states = (
+        all_character_states
+        if all_character_states is not None
+        else ({character.id: character_state} if character is not None and character_state is not None else {})
+    )
+    eff_cognitions = (
+        established_cognitions
+        if established_cognitions
+        else (
+            {character.id: established_cognition}
+            if character is not None and established_cognition is not None
+            else None
+        )
+    )
     addressed_ids = {w.character_id for w in decomposed_message.whispers if w.target_scope.value == "local"} if decomposed_message and decomposed_message.whispers else None
     party_and_movement_section = render_zone4_party_and_movement_blocks(
         active_parties=eff_parties,
         active_location_id=active_location.id,
         active_location_name=active_location.name,
-        present_characters=present_characters or ([] if is_solo else [character]),
+        present_characters=present_characters or ([] if (is_solo or character is None) else [character]),
         pre_turn=pre_turn,
         established_cognitions=eff_cognitions,
         character_name_map=name_lookup_local,
@@ -662,27 +652,13 @@ def build_zone4_ephemeral_tail_frame(
         addressed_character_ids=addressed_ids,
     )
 
-    rev_prop_ids = newly_revealed_prop_ids or set()
-    spawn_prop_ids = newly_spawned_prop_ids or set()
-    props_for_prompt = list(visible_location_props or [])
-    location_props_block = ""
-    if props_for_prompt:
-        prop_lines: list[str] = []
-        for prop in props_for_prompt:
-            tags: list[str] = []
-            if prop.id in rev_prop_ids:
-                tags.append("NEWLY DISCOVERED")
-            if prop.id in spawn_prop_ids:
-                tags.append("NEWLY FOUND")
-            tag_prefix = f"[{' / '.join(tags)}] " if tags else ""
-            note_suffix = f": {prop.note}" if prop.note else ""
-            prop_lines.append(f"      - {tag_prefix}{prop.name}{note_suffix}")
-        prop_hint = (
-            "      *(Highlight these visible props naturally as observable environmental hints.)*\n"
-            if (is_narrator and narrative_mode == "describe")
-            else "      *(Portable items currently in this room; narrate discovery of NEWLY DISCOVERED/FOUND items without forcing pickup unless explicitly taken.)*\n"
-        )
-        location_props_block = f"\n    <location_props>\n{prop_hint}" + "\n".join(prop_lines) + "\n    </location_props>"
+    location_props_block = format_zone4_location_props_block(
+        visible_location_props=visible_location_props,
+        newly_revealed_prop_ids=newly_revealed_prop_ids,
+        newly_spawned_prop_ids=newly_spawned_prop_ids,
+        is_narrator=is_narrator,
+        narrative_mode=narrative_mode,
+    )
 
     search_directive_block = ""
     if pre_turn.is_search_action:
@@ -721,46 +697,28 @@ def build_zone4_ephemeral_tail_frame(
         else ""
     )
 
-    epistemic_boundaries_block = ""
-    if not is_narrator and not is_solo and present_characters:
-        states_map = all_character_states or {character.id: character_state}
-        floors: dict[str, int] = {}
-        cutoff_lines: list[str] = []
-        for pc in present_characters:
-            pc_st = states_map.get(pc.id)
-            jm = pc_st.join_meta if pc_st is not None else None
-            if jm is None:
-                floors[pc.id] = 0
-                continue
-            if jm.entry_mode == "arrived":
-                floor = jm.joined_at_depth + 1
-                floors[pc.id] = floor
-                cutoff_lines.append(
-                    f"    - {pc.name}: Newly entered on Turn {jm.joined_at_depth}; has ZERO knowledge of campaign events, dialogue, or <recalled_memories_and_lore> at or before Turn {jm.joined_at_depth}."
-                )
-            else:
-                floor = (
-                    jm.witness_from_depth
-                    if jm.witness_from_depth is not None
-                    else jm.joined_at_depth
-                )
-                floors[pc.id] = floor
-                if floor > 0:
-                    cutoff_lines.append(
-                        f"    - {pc.name}: Only witnessed events in {active_location.name} from Turn {floor} onward; has ZERO knowledge of earlier campaign events, prior rooms, or <recalled_memories_and_lore> before Turn {floor}."
-                    )
-        has_mixed_floors = len(set(floors.values())) > 1
-        has_recall_history = any(
-            m.source_type in ("episodic_chunk", "turn_verbatim")
-            for m in recalled_items
+    epistemic_boundaries_block = format_zone4_epistemic_boundaries_block(
+        is_narrator=is_narrator,
+        is_solo=is_solo,
+        present_characters=present_characters,
+        states_map=all_character_states
+        or ({character.id: character_state} if character is not None and character_state is not None else {}),
+        active_location_name=active_location.name,
+        recalled_items=recalled_items,
+    )
+    background_locals_block = ""
+    if dormant_bundled_characters:
+        bg_lines = [
+            f"    - {c.name}"
+            + (f" — {c.tagline}" if c.tagline else "")
+            + " (passive ambiance unless directly addressed)"
+            for c in dormant_bundled_characters
+        ]
+        background_locals_block = (
+            "\n  <background_locals_present>\n"
+            + "\n".join(bg_lines)
+            + "\n  </background_locals_present>"
         )
-        if cutoff_lines and (has_mixed_floors or has_recall_history):
-            epistemic_boundaries_block = (
-                "\n  <epistemic_boundaries>\n"
-                + "\n".join(cutoff_lines)
-                + "\n    CRITICAL: Never allow characters listed above to reference, react to, or imply knowledge of events prior to their entry cutoff unless explicitly spoken aloud this turn.\n"
-                "  </epistemic_boundaries>"
-            )
 
     return (
         "<scene_context>\n"
@@ -769,7 +727,7 @@ def build_zone4_ephemeral_tail_frame(
         f"  <active_location name=\"{active_location.name}\">{spatial_hierarchy_block}{parent_container_block}\n"
         f"    {active_location.description}\n"
         f"    Props & Atmosphere: {env_tags}{local_lore_block}{location_props_block}\n"
-        f"  </active_location>{transition_cue_block}{co_present_section}{party_and_movement_section}{arrivals_block}{epistemic_boundaries_block}\n"
+        f"  </active_location>{transition_cue_block}{co_present_section}{background_locals_block}{party_and_movement_section}{arrivals_block}{epistemic_boundaries_block}\n"
         f"  <connected_locations>\n{exits_text}\n  </connected_locations>\n"
         f"  <recalled_memories_and_lore>\n{memories_text}\n  </recalled_memories_and_lore>\n"
         f"  <auxiliary_prompt_analysis>\n"

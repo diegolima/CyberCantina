@@ -215,7 +215,9 @@ export function useWorldCodexData({
       revealedLoreIds,
     });
     const castItems = isCampaignMode
-      ? buildCodexMajorCharacterList(activePersona, campaignCharacters)
+      ? buildCodexMajorCharacterList(activePersona, campaignCharacters, "", {
+          unlockLore,
+        })
       : [];
 
     return CODEX_SECTIONS.map((sec) => {
@@ -238,7 +240,7 @@ export function useWorldCodexData({
         const preview = isCampaignMode
           ? castItems.slice(0, 3).map((item) => item.title)
           : [];
-        const charCount = campaignCharacters.length;
+        const charCount = castItems.filter((item) => item.kind === "character").length;
         const countText = !isCampaignMode
           ? "Campaign only"
           : activePersona
@@ -368,8 +370,20 @@ export function useWorldCodexData({
 
   const majorCharacterItems = useMemo(() => {
     if (activeSection !== "major_characters" || !isCampaignMode) return [];
-    return buildCodexMajorCharacterList(activePersona, campaignCharacters, categoryQuery);
-  }, [activeSection, isCampaignMode, activePersona, campaignCharacters, categoryQuery]);
+    return buildCodexMajorCharacterList(
+      activePersona,
+      campaignCharacters,
+      categoryQuery,
+      { unlockLore }
+    );
+  }, [
+    activeSection,
+    isCampaignMode,
+    activePersona,
+    campaignCharacters,
+    categoryQuery,
+    unlockLore,
+  ]);
 
   const mechanicsTree = useMemo(() => {
     if (activeSection !== "mechanics") {

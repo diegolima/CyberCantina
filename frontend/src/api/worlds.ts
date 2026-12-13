@@ -127,6 +127,7 @@ export const worldsApi = {
       campaigns_using: number;
       sibling_campaigns_sharing_media: number;
       media_count: number;
+      bundled_cast_count?: number;
     }>(`${API_BASE}/worlds/${worldId}/delete-impact`),
 
   uploadWorldMedia: (worldId: string, file: File | Blob, label?: string) => {

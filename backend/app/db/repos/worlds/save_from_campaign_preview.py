@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from app.db.repos.worlds.cast_lifecycle import count_active_bundled_cast_conn
 from app.db.repos.worlds.history_clock_filter import (
     compute_future_history_excluded_counts,
     is_campaign_created_lore,
@@ -311,7 +312,7 @@ class WorldsSaveFromCampaignPreviewMixin:
         source_world_id = ctx.campaign.world_id
         char_rows = conn.execute(
             """
-            SELECT id, name, equipped_json, inventory_json
+            SELECT id, name, character_scope, equipped_json, inventory_json
             FROM characters
             WHERE world_id = ? AND pending_deletion = 0
             ORDER BY name COLLATE NOCASE ASC
@@ -334,7 +335,10 @@ class WorldsSaveFromCampaignPreviewMixin:
         for cr in char_rows:
             cid = str(cr["id"])
             cname = str(cr["name"])
-            linked_characters.append(CampaignSaveWorldLinkedCharSummary(id=cid, name=cname))
+            cr_keys = cr.keys()
+            c_scope = str(cr["character_scope"]) if "character_scope" in cr_keys else "library"
+            if c_scope != "world_bundled":
+                linked_characters.append(CampaignSaveWorldLinkedCharSummary(id=cid, name=cname))
             for raw_col in (cr["equipped_json"], cr["inventory_json"]):
                 try:
                     items = coerce_item_list(json.loads(raw_col or "[]"))
@@ -386,6 +390,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             update_impact = (
                 self._compute_update_impact(conn, ctx, materialized) if can_update else None
             )
+            bundled_cast_count = count_active_bundled_cast_conn(conn, ctx.base_world.id)
         finally:
             conn.close()
 
@@ -405,6 +410,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             future_history_excluded_counts=future_history_counts,
             validation_errors=materialized.validation_errors,
             update_impact=update_impact,
+            bundled_cast_count=bundled_cast_count,
         )
 
 

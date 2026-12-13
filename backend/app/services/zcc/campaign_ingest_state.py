@@ -101,9 +101,9 @@ def _insert_world_state_snapshots(
                 revealed_edge_ids_json, revealed_prop_ids_json,
                 claimed_prop_ids_json, spawned_props_json,
                 location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
-                parties_json
+                parties_json, met_character_ids_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mapped_tid,
@@ -121,6 +121,7 @@ def _insert_world_state_snapshots(
                 json.dumps(remapped_search_depths),
                 _remap_id_list_json(snap.get("auto_spawned_prop_location_ids_json") or "[]", id_remap),
                 _remap_parties_json(snap.get("parties_json"), id_remap),
+                _remap_id_list_json(snap.get("met_character_ids_json") or "[]", id_remap),
             ),
         )
 

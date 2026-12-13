@@ -113,6 +113,12 @@ export function useNewCampaignState({
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(() =>
     resolveInitialCharacterIds(selectableCharacters, initialCharacterId)
   );
+  const [includeWorldCast, setIncludeWorldCast] = useState<boolean>(
+    () => (selectedWorld?.bundled_cast_count ?? 0) > 0
+  );
+  const bundledCastCount = selectedWorld?.bundled_cast_count ?? 0;
+  const canLaunchWithCast =
+    selectedCharIds.length > 0 || (includeWorldCast && bundledCastCount > 0);
   const [charSearch, setCharSearch] = useState("");
   const [charWorldFilter, setCharWorldFilter] =
     useState<CharacterWorldFilterValue>("");
@@ -338,6 +344,7 @@ export function useNewCampaignState({
     setCharWorldFilter("");
     const w = selectableWorlds.find((item) => item.id === worldId);
     if (w) {
+      setIncludeWorldCast((w.bundled_cast_count ?? 0) > 0);
       worldEpochRef.current += 1;
       suggestTokenRef.current += 1;
       setSuggestingKey(null);
@@ -638,6 +645,7 @@ export function useNewCampaignState({
       selectedPersonaId: selectedPersona ? selectedPersona.id : undefined,
       canConfigureStartingRoutines,
       effectiveNarrativeVoice,
+      includeWorldCast,
     });
     if ("error" in result) {
       setErrorMsg(result.error);
@@ -687,6 +695,10 @@ export function useNewCampaignState({
     setSelectedPersonaId,
     selectedPersona,
     selectedCharIds,
+    includeWorldCast,
+    setIncludeWorldCast,
+    bundledCastCount,
+    canLaunchWithCast,
     charSearch,
     setCharSearch,
     setCharWorldFilter,

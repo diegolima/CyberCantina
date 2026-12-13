@@ -1,6 +1,7 @@
 import React from "react";
 import type {
   CharacterDefaultRoutineSpec,
+  CharacterScope,
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
   WorldRecord,
@@ -11,9 +12,11 @@ import { CharacterDefaultRoutineSection } from "./CharacterDefaultRoutineSection
 
 export interface CharacterBaseData {
   name: string;
+  character_scope?: CharacterScope;
   world_id?: string | null;
   default_starting_location_id?: string | null;
   default_routine?: CharacterDefaultRoutineSpec | null;
+  address_aliases?: string[];
   tagline: string;
   character_bio?: string;
   physical_appearance?: string;
@@ -53,6 +56,8 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
   const pronounsValue = data.pronouns ?? "";
   const ageValue = data.age ?? "";
   const tagsValue = data.tags ?? [];
+  const addressAliasesValue = data.address_aliases ?? [];
+  const isWorldBundled = data.character_scope === "world_bundled";
 
   const handleFieldChange = <K extends keyof CharacterBaseData>(
     field: K,
@@ -67,9 +72,11 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
   const ageShortcuts = ["Unknown", "Ageless", "Early 20s", "Mid 30s"];
   const speciesShortcuts = ["Human", "Cyborg", "Android", "Replicant", "Elf", "Synth"];
   const linkedWorld = data.world_id ? worlds.find((w) => w.id === data.world_id) ?? null : null;
-  const charStartLocations = (linkedWorld?.locations ?? []).filter(
-    (loc) => Boolean(loc.is_character_starting_location) && !loc.is_starting_location
-  );
+  const charStartLocations = isWorldBundled
+    ? [...(linkedWorld?.locations ?? [])]
+    : (linkedWorld?.locations ?? []).filter(
+        (loc) => Boolean(loc.is_character_starting_location) && !loc.is_starting_location
+      );
   const rawDefaultLocId = data.default_starting_location_id ?? "";
   const matchedDefaultLoc = rawDefaultLocId
     ? charStartLocations.find((loc) => loc.id === rawDefaultLocId) ?? null
@@ -93,53 +100,66 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
               {worlds.find((w) => w.id === data.world_id)?.name || "Standalone (No specific world)"}
             </div>
           ) : (
-            <select
-              className="field-select"
-              value={data.world_id ?? ""}
-              disabled={readOnly}
-              onChange={(e) => {
-                if (readOnly || !onChange) return;
-                const nextWorldId = e.target.value || null;
-                const hasRoutine = Boolean(data.default_routine?.routine_entries?.length);
-                if (
-                  hasRoutine &&
-                  nextWorldId !== (data.world_id ?? null) &&
-                  typeof window !== "undefined" &&
-                  typeof window.confirm === "function" &&
-                  !window.confirm(
-                    "Changing the Home World Association will clear this character's Default Daily Routine and Default Starting Location. Continue?"
-                  )
-                ) {
-                  return;
-                }
-                onChange({
-                  world_id: nextWorldId,
-                  default_starting_location_id: null,
-                  default_routine: null,
-                });
-              }}
-            >
-              <option value="">Standalone (No specific world)</option>
-              {worlds.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} ({w.global_rules.genre})
-                </option>
-              ))}
-            </select>
+            <>
+              <select
+                className="field-select"
+                value={data.world_id ?? ""}
+                disabled={readOnly || isWorldBundled}
+                onChange={(e) => {
+                  if (readOnly || isWorldBundled || !onChange) return;
+                  const nextWorldId = e.target.value || null;
+                  const hasRoutine = Boolean(data.default_routine?.routine_entries?.length);
+                  if (
+                    hasRoutine &&
+                    nextWorldId !== (data.world_id ?? null) &&
+                    typeof window !== "undefined" &&
+                    typeof window.confirm === "function" &&
+                    !window.confirm(
+                      "Changing the Home World Association will clear this character's Default Daily Routine and Default Starting Location. Continue?"
+                    )
+                  ) {
+                    return;
+                  }
+                  onChange({
+                    world_id: nextWorldId,
+                    default_starting_location_id: null,
+                    default_routine: null,
+                  });
+                }}
+              >
+                <option value="">Standalone (No specific world)</option>
+                {worlds.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} ({w.global_rules.genre})
+                  </option>
+                ))}
+              </select>
+              {isWorldBundled && (
+                <span style={{ fontSize: "0.72rem", color: "var(--accent-amber)" }}>
+                  World-bundled cast member (use &quot;Copy to Library&quot; to detach).
+                </span>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* Default Starting Location */}
       <div className="field-group">
-        <label>Default Starting Location (New Campaign Step 3)</label>
+        <label>
+          {isWorldBundled
+            ? "Starting Location (World Cast Default)"
+            : "Default Starting Location (New Campaign Step 3)"}
+        </label>
         {readOnly ? (
           <div className="editable-field-box read-only" style={{ cursor: "default" }}>
             {matchedDefaultLoc
               ? matchedDefaultLoc.name
               : rawDefaultLocId
                 ? "Previous / removed location"
-                : "Player Starting Location (Default)"}
+                : isWorldBundled
+                  ? "World Starting Location (Default)"
+                  : "Player Starting Location (Default)"}
           </div>
         ) : (
           <>
@@ -152,10 +172,15 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
                 handleFieldChange("default_starting_location_id", e.target.value || null)
               }
             >
-              <option value="">Player Starting Location (Default)</option>
+              <option value="">
+                {isWorldBundled
+                  ? "World Starting Location (Default)"
+                  : "Player Starting Location (Default)"}
+              </option>
               {charStartLocations.map((loc) => (
                 <option key={loc.id} value={loc.id}>
                   {loc.name}
+                  {isWorldBundled && loc.is_starting_location ? " (Start)" : ""}
                 </option>
               ))}
             </select>
@@ -308,6 +333,37 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
             />
           )}
         </div>
+      </div>
+
+      {/* Address Aliases (for @mentions / natural scene addressing) */}
+      <div className="field-group">
+        <label>
+          Address Aliases (role or nickname phrases players can address them by, e.g. bartender, boss)
+        </label>
+        {readOnly ? (
+          <div className="editable-field-box read-only" style={{ cursor: "default", display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {addressAliasesValue.length > 0 ? (
+              addressAliasesValue.map((alias, idx) => (
+                <span
+                  key={idx}
+                  className="badge badge-amber"
+                  style={{ fontSize: "0.75rem", padding: "2px 8px" }}
+                >
+                  @{alias}
+                </span>
+              ))
+            ) : (
+              <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>—</span>
+            )}
+          </div>
+        ) : (
+          <TagChipsInput
+            value={addressAliasesValue}
+            onChange={(next) => handleFieldChange("address_aliases", next)}
+            placeholder="e.g. bartender, boss, chef (press comma or enter)"
+            accentVariant="amber"
+          />
+        )}
       </div>
 
       {/* Creator Notes */}

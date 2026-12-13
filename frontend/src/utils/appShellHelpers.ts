@@ -72,7 +72,7 @@ export function computeCampaignActiveCharacterIds(
       ? branchStateIds
       : bundle.campaign.participant_character_ids?.length
         ? bundle.campaign.participant_character_ids
-        : [bundle.campaign.character_id].filter(Boolean);
+        : [bundle.campaign.character_id].filter((id): id is string => Boolean(id));
 
   const campaignRecords: CharacterRecord[] = [];
   for (const cid of campaignCharIds) {

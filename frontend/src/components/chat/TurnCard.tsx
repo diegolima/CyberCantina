@@ -32,7 +32,7 @@ export interface TurnCardProps {
   turn: TurnNodeRecord;
   turnIdx: number;
   bundle: CampaignStateBundle;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   allCampaignCharacters: CharacterRecord[];
   presentCharacterIds: string[];
   siblings: TurnTreeNodeLike[];
@@ -276,10 +276,10 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
 
   const renderSpeakerPortraitHeader = () => {
     if (isNarratorTurn || isSoloTurn) return null;
-    const actorId = turn.actor_id || character.id;
+    const actorId = turn.actor_id || character?.id || "";
     const speakerChar =
-      bundle.character_records?.[actorId] ||
-      (actorId === character.id ? character : null);
+      (actorId ? bundle.character_records?.[actorId] : undefined) ||
+      (character && actorId === character.id ? character : null);
     const speakerState =
       turn.character_states?.[actorId] ||
       (turn.character_state?.character_id === actorId ? turn.character_state : null);

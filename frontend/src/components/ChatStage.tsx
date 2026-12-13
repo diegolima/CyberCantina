@@ -230,7 +230,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   });
 
   const choicesState = useDirectorChoicesState({
-    initialCharId: character.id,
+    initialCharId: character?.id ?? "",
     presentCharacters,
     activeTray,
     setActiveTray,

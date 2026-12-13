@@ -104,22 +104,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     dialogRef,
   });
 
-  const activeWorlds = useMemo(
-    () => worlds.filter((w) => !w.pending_deletion),
-    [worlds]
-  );
-
+  const activeWorlds = useMemo(() => worlds.filter((w) => !w.pending_deletion), [worlds]);
+  const libraryCharacters = useMemo(() => characters.filter((c) => c.character_scope !== "world_bundled"), [characters]);
   const worldMap = useMemo(() => buildWorldMap(activeWorlds), [activeWorlds]);
-
-  const charWorldFilterOptions = useMemo(
-    () => buildCharacterWorldFilterOptions(characters, worldMap),
-    [characters, worldMap]
-  );
-
-  const effectiveCharWorldFilter = useMemo(
-    () => resolveEffectiveWorldFilter(charWorldFilter, charWorldFilterOptions),
-    [charWorldFilter, charWorldFilterOptions]
-  );
+  const charWorldFilterOptions = useMemo(() => buildCharacterWorldFilterOptions(libraryCharacters, worldMap), [libraryCharacters, worldMap]);
+  const effectiveCharWorldFilter = useMemo(() => resolveEffectiveWorldFilter(charWorldFilter, charWorldFilterOptions), [charWorldFilter, charWorldFilterOptions]);
 
   const toggleCharWorldFilter = (targetWorldId: string) => {
     setCharWorldFilter((prev) =>
@@ -130,34 +119,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
   };
 
   // Filtered lists based on search queries
-  const visibleChars = useMemo(
-    () =>
-      filterCharacters(
-        characters,
-        charSearch,
-        activeWorlds,
-        effectiveCharWorldFilter
-      ),
-    [characters, charSearch, activeWorlds, effectiveCharWorldFilter]
-  );
-  const visibleWorlds = useMemo(
-    () => filterWorlds(worlds, worldSearch),
-    [worlds, worldSearch]
-  );
-  const visiblePersonas = useMemo(
-    () => filterPersonas(personas, personaSearch),
-    [personas, personaSearch]
-  );
-
-  // Auto-naming calculation based on current selection hierarchy
-  const selectedWorlds = useMemo(
-    () => worlds.filter((w) => selectedWorldIds.has(w.id)),
-    [worlds, selectedWorldIds]
-  );
-  const selectedChars = useMemo(
-    () => characters.filter((c) => selectedCharIds.has(c.id)),
-    [characters, selectedCharIds]
-  );
+  const visibleChars = useMemo(() => filterCharacters(libraryCharacters, charSearch, activeWorlds, effectiveCharWorldFilter), [libraryCharacters, charSearch, activeWorlds, effectiveCharWorldFilter]);
+  const visibleWorlds = useMemo(() => filterWorlds(worlds, worldSearch), [worlds, worldSearch]);
+  const visiblePersonas = useMemo(() => filterPersonas(personas, personaSearch), [personas, personaSearch]);
+  const selectedWorlds = useMemo(() => worlds.filter((w) => selectedWorldIds.has(w.id)), [worlds, selectedWorldIds]);
+  const selectedChars = useMemo(() => libraryCharacters.filter((c) => selectedCharIds.has(c.id)), [libraryCharacters, selectedCharIds]);
   const selectedPersonas = useMemo(
     () => personas.filter((p) => selectedPersonaIds.has(p.id)),
     [personas, selectedPersonaIds]
@@ -182,7 +148,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     () =>
       collectExportableVideos(
         worlds,
-        characters,
+        libraryCharacters,
         personas,
         selectedWorldIds,
         selectedCharIds,
@@ -191,7 +157,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
       ),
     [
       worlds,
-      characters,
+      libraryCharacters,
       personas,
       selectedWorldIds,
       selectedCharIds,
@@ -323,11 +289,11 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
     () =>
       findMissingWorldDependencies(
         selectedCharIds,
-        characters,
+        libraryCharacters,
         selectedWorldIds,
         worlds
       ),
-    [selectedCharIds, characters, selectedWorldIds, worlds]
+    [selectedCharIds, libraryCharacters, selectedWorldIds, worlds]
   );
 
   // Find unselected characters residing in selected worlds
@@ -337,9 +303,9 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
         selectedWorldIds,
         worlds,
         selectedCharIds,
-        characters
+        libraryCharacters
       ),
-    [selectedWorldIds, worlds, selectedCharIds, characters]
+    [selectedWorldIds, worlds, selectedCharIds, libraryCharacters]
   );
 
   const toggleTheme = (id: string) => {
@@ -529,7 +495,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <span style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 6, minWidth: "fit-content" }}>
                 <Users size={16} color="var(--accent-amber)" />
-                Characters ({selectedCharIds.size} / {characters.length})
+                Characters ({selectedCharIds.size} / {libraryCharacters.length})
               </span>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, justifyContent: "flex-end", minWidth: 260, flexWrap: "wrap" }}>
                 <div className="ui-search-wrap ui-search-wrap--export">
@@ -658,7 +624,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
               {visibleChars.length === 0 && (
                 <div style={{ padding: 8, color: "var(--text-muted)", fontSize: "0.8rem", gridColumn: "1 / -1", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                   <span>
-                    {characters.length === 0
+                    {libraryCharacters.length === 0
                       ? "No characters created yet."
                       : charSearch.trim() && effectiveCharWorldFilter
                         ? `No characters matching "${charSearch}" in the selected world filter.`
@@ -768,7 +734,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       <div style={{ fontSize: "0.85rem", fontWeight: 500 }}>{w.name}</div>
                       <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                        {w.global_rules?.genre ? `${w.global_rules.genre} • ` : ""}{w.locations?.length || 0} locations
+                        {w.global_rules?.genre ? `${w.global_rules.genre} • ` : ""}{w.locations?.length || 0} locations{(w.bundled_cast_count ?? 0) > 0 ? ` • ${w.bundled_cast_count} cast` : ""}
                       </div>
                     </div>
                   </div>

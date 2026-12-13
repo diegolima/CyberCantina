@@ -307,10 +307,12 @@ export function useWorkspaceCatalogAndNotes({
     const using = campaigns.filter((c) => c.world_id === world.id);
     let siblingMediaCampaignsCount = 0;
     let mediaCount = (world.media ?? []).length;
+    let bundledCastCount = world.bundled_cast_count ?? 0;
     try {
       const impact = await api.getWorldDeleteImpact(world.id);
       siblingMediaCampaignsCount = impact.sibling_campaigns_sharing_media || 0;
       mediaCount = impact.media_count ?? mediaCount;
+      bundledCastCount = impact.bundled_cast_count ?? bundledCastCount;
     } catch {
       // Fallback to local metadata if impact check fails
     }
@@ -320,6 +322,7 @@ export function useWorkspaceCatalogAndNotes({
       campaignsUsing: using,
       siblingMediaCampaignsCount,
       mediaCount,
+      bundledCastCount,
     });
   };
 

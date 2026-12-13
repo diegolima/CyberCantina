@@ -140,11 +140,21 @@ async def run_phase5_and_shield_worker(
                 current_player_state=ctx.current_player_state,
                 newly_discovered_edge_ids=ctx.newly_discovered_edge_ids,
                 on_progress=_phase5_progress_cb,
+                dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
             )
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
             _attach_optional_prompt_kwargs(phase5_runner, p5_kwargs, ctx.effective_prompts)
+            try:
+                sig_p5 = inspect.signature(phase5_runner)
+                if not any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig_p5.parameters.values()
+                ) and "dormant_bundled_character_ids" not in sig_p5.parameters:
+                    p5_kwargs.pop("dormant_bundled_character_ids", None)
+            except (TypeError, ValueError):
+                pass
             try:
                 updated_turn, _chunks = await phase5_runner(**p5_kwargs)
             except ContentFilterBlockedError:
@@ -226,10 +236,14 @@ def _resolve_retry_participants_and_room(
         valid_turn_ids=valid_turn_ids,
         campaign_id=campaign.id,
     )
-    primary_character = repo.get_character(
-        campaign.character_id,
-        campaign_id=campaign.id,
-        valid_turn_ids=valid_turn_ids,
+    primary_character = (
+        repo.get_character(
+            campaign.character_id,
+            campaign_id=campaign.id,
+            valid_turn_ids=valid_turn_ids,
+        )
+        if campaign.character_id
+        else None
     )
     retry_state_ids = list(
         dict.fromkeys(
@@ -243,7 +257,7 @@ def _resolve_retry_participants_and_room(
             ]
         )
     )
-    participant_ids = retry_state_ids or [campaign.character_id]
+    participant_ids = retry_state_ids or ([campaign.character_id] if campaign.character_id else [])
     participants: list[CharacterRecord] = []
     for cid in participant_ids:
         try:
@@ -257,7 +271,7 @@ def _resolve_retry_participants_and_room(
         except KeyError:
             continue
     if not participants:
-        participants = [primary_character]
+        participants = [primary_character] if primary_character is not None else []
     participants_by_id = {c.id: c for c in participants}
 
     active_location = repo.get_location(
@@ -472,11 +486,31 @@ async def execute_retry_turn_phase5(
                 persona_snapshot=resolved_room["persona_snapshot"],
                 current_player_state=resolved_room["current_player_state"],
                 newly_discovered_edge_ids=resolved_room["newly_discovered_edge_ids"],
+                dormant_bundled_character_ids={
+                    c.id
+                    for c in resolved_room["present_characters"]
+                    if c.character_scope == "world_bundled"
+                    and c.id != saved_turn.actor_id
+                    and (
+                        saved_turn.cognitions.get(c.id) is None
+                        or saved_turn.cognitions[c.id].skipped
+                    )
+                    and not saved_turn.pre_turn.character_rolls.get(c.id)
+                },
             )
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
             )
             _attach_optional_prompt_kwargs(phase5_runner, p5_retry_kwargs, effective_prompts)
+            try:
+                sig_p5_retry = inspect.signature(phase5_runner)
+                if not any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in sig_p5_retry.parameters.values()
+                ) and "dormant_bundled_character_ids" not in sig_p5_retry.parameters:
+                    p5_retry_kwargs.pop("dormant_bundled_character_ids", None)
+            except (TypeError, ValueError):
+                pass
             try:
                 try:
                     await phase5_runner(**p5_retry_kwargs)

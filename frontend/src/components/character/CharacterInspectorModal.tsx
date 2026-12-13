@@ -134,6 +134,7 @@ export const CharacterInspectorModal: React.FC<
   );
 
   const [tags, setTags] = useState<string[]>(character.tags ?? []);
+  const [addressAliases, setAddressAliases] = useState<string[]>(character.address_aliases ?? []);
   const [creator, setCreator] = useState<string>(character.creator ?? "");
   const [creatorNotes, setCreatorNotes] = useState<string>(character.creator_notes ?? "");
   const [version, setVersion] = useState<number>(character.version ?? 1);
@@ -250,6 +251,7 @@ export const CharacterInspectorModal: React.FC<
     setVoiceAnchors(snap.voice_anchors.map((v) => ({ ...v })));
     setMemoryShards(snap.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
     setTags(snap.tags ?? []);
+    setAddressAliases(snap.address_aliases ?? []);
     setCreator(snap.creator ?? "");
     setCreatorNotes(snap.creator_notes ?? "");
     setPortraits(snap.portraits ?? fallbackMedia?.portraits ?? {});
@@ -372,6 +374,7 @@ export const CharacterInspectorModal: React.FC<
         baseline_psyche: baselinePsyche,
         memory_shards: memoryShards,
         tags: tags,
+        address_aliases: addressAliases,
         creator: creator.trim(),
         creator_notes: creatorNotes.trim(),
         portraits: portraits,
@@ -379,7 +382,8 @@ export const CharacterInspectorModal: React.FC<
         world_id: worldId || null,
         default_starting_location_id: sanitizeDefaultStartingLocationForSave(
           defaultStartingLocationId,
-          selectedWorldObj
+          selectedWorldObj,
+          { allowAnyWorldLocation: character.character_scope === "world_bundled" }
         ),
         default_routine: sanitizeDefaultRoutineForSave(defaultRoutine, selectedWorldObj),
         unsupported_fields: remainingUnsupported,
@@ -425,6 +429,7 @@ export const CharacterInspectorModal: React.FC<
     if (updated.creator !== undefined) setCreator(updated.creator);
     if (updated.creator_notes !== undefined) setCreatorNotes(updated.creator_notes);
     if (updated.tags !== undefined) setTags(updated.tags);
+    if (updated.address_aliases !== undefined) setAddressAliases(updated.address_aliases);
     if (updated.default_starting_location_id !== undefined) {
       setDefaultStartingLocationId(updated.default_starting_location_id ?? "");
     }
@@ -792,20 +797,11 @@ export const CharacterInspectorModal: React.FC<
             <CharacterBaseTab
               characterId={characterId}
               data={{
-                name,
-                tagline,
-                world_id: worldId,
+                name, tagline, character_scope: character.character_scope, world_id: worldId,
                 default_starting_location_id: defaultStartingLocationId || null,
-                default_routine: defaultRoutine,
-                character_bio: characterBio,
-                species,
-                sex,
-                pronouns,
-                age,
-                initial_message: initialMessage,
-                creator,
-                creator_notes: creatorNotes,
-                tags,
+                default_routine: defaultRoutine, address_aliases: addressAliases,
+                character_bio: characterBio, species, sex, pronouns, age,
+                initial_message: initialMessage, creator, creator_notes: creatorNotes, tags,
               }}
               onChange={handleBaseChange}
               readOnly={viewingHistory}

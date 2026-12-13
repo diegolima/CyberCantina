@@ -13,6 +13,7 @@ from app.db.repos.base import (
     format_lore_vector_fields,
 )
 from app.db.repos.character_routine_helpers import remap_and_prune_character_default_routine
+from app.db.repos.worlds.cast_lifecycle import clone_world_bundled_cast_conn
 from app.db.repos.worlds.read import _world_payload_differs
 from app.db.vector_store import current_embedding_fingerprint
 from app.schemas.world import (
@@ -284,8 +285,8 @@ class WorldsUpdateGraphMixin:
             )
         return loc_id_map, cont_id_map
 
-    @staticmethod
     def _replace_world_edges_and_repoint_chars_conn(
+        self,
         conn: sqlite3.Connection,
         *,
         source_world_id: str,
@@ -342,15 +343,34 @@ class WorldsUpdateGraphMixin:
                 ),
             )
 
+        valid_loc_ids = set(loc_id_map.values())
         if not reuse_ids:
-            # Repoint active (non-deleted) template characters to the new world version
+            # Repoint active (non-deleted) library characters to the new world version
             conn.execute(
-                "UPDATE characters SET world_id = ? WHERE world_id = ? AND pending_deletion = 0",
+                "UPDATE characters SET world_id = ? WHERE world_id = ? AND character_scope = 'library' AND pending_deletion = 0",
                 (target_world_id, source_world_id),
             )
             conn.execute(
-                "UPDATE vector_entries SET world_id = ? WHERE world_id = ? AND source_type = 'character_shard'",
-                (target_world_id, source_world_id),
+                """
+                UPDATE vector_entries
+                SET world_id = ?
+                WHERE world_id = ?
+                  AND source_type = 'character_shard'
+                  AND character_id IN (
+                      SELECT id FROM characters WHERE world_id = ? AND character_scope = 'library' AND pending_deletion = 0
+                  )
+                """,
+                (target_world_id, source_world_id, target_world_id),
+            )
+            clone_world_bundled_cast_conn(
+                conn,
+                self,
+                source_world_id=source_world_id,
+                target_world_id=target_world_id,
+                loc_id_map=loc_id_map,
+                valid_loc_ids=valid_loc_ids,
+                valid_edge_pairs=valid_edge_pairs,
+                mark_source_pending_deletion=True,
             )
 
         if char_default_locs:
@@ -366,16 +386,22 @@ class WorldsUpdateGraphMixin:
                 ).fetchall()
             }
             for cr in char_default_locs:
+                c_scope = str(cr["character_scope"]) if "character_scope" in cr.keys() else "library"
+                if not reuse_ids and c_scope == "world_bundled":
+                    continue
+                allowed_locs = valid_loc_ids if c_scope == "world_bundled" else valid_char_start_ids
                 mapped_loc_id = loc_id_map.get(str(cr["default_starting_location_id"]))
-                next_default_loc = mapped_loc_id if mapped_loc_id in valid_char_start_ids else None
+                next_default_loc = mapped_loc_id if mapped_loc_id in allowed_locs else None
                 conn.execute(
                     "UPDATE characters SET default_starting_location_id = ? WHERE id = ?",
                     (next_default_loc, str(cr["id"])),
                 )
 
         if char_default_routines:
-            valid_loc_ids = set(loc_id_map.values())
             for cr in char_default_routines:
+                c_scope = str(cr["character_scope"]) if "character_scope" in cr.keys() else "library"
+                if not reuse_ids and c_scope == "world_bundled":
+                    continue
                 next_routine_json = remap_and_prune_character_default_routine(
                     cr["default_routine_json"],
                     valid_loc_ids=valid_loc_ids,

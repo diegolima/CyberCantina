@@ -18,7 +18,7 @@ import { getTierBadgeClass } from "../chatHelpers";
 export interface TurnCognitionDrawerProps {
   turn: TurnNodeRecord;
   bundle: CampaignStateBundle;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   isSoloTurn: boolean;
   cogOpen: boolean;
   selectedCharId: string;
@@ -48,25 +48,29 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
   }
   const isNarratorTurn = isNarratorTurnNode(turn);
   const remoteIdSet = new Set(turn.pre_turn?.remote_comms_character_ids ?? []);
-  const charIds = hasMultiCognition ? Object.keys(turn.cognitions!) : [character.id];
+  const charIds = hasMultiCognition
+    ? Object.keys(turn.cognitions!)
+    : character
+      ? [character.id]
+      : [];
   const selectedCharId =
     rawSelectedCharId && charIds.includes(rawSelectedCharId)
       ? rawSelectedCharId
-      : charIds.includes(character.id)
+      : character && charIds.includes(character.id)
       ? character.id
-      : charIds[0];
+      : charIds[0] ?? "";
   const isSelectedRemote = remoteIdSet.has(selectedCharId);
   const activeCognition =
     (turn.cognitions && turn.cognitions[selectedCharId]) || turn.cognition;
   const activeCharName =
     (turn.cognition_character_names && turn.cognition_character_names[selectedCharId]) ||
     bundle.character_records?.[selectedCharId]?.name ||
-    (selectedCharId === character.id ? character.name : "Character");
+    (character && selectedCharId === character.id ? character.name : "Character");
 
   const isSkipped = isTurnCognitionSkipped(turn, activeCognition);
   const charRoll =
     turn.pre_turn?.character_rolls?.[selectedCharId] ??
-    (selectedCharId === character.id ? turn.pre_turn?.resolved_roll : undefined);
+    (character && selectedCharId === character.id ? turn.pre_turn?.resolved_roll : undefined);
   const choiceRes = turn.pre_turn?.choice_resolutions?.[selectedCharId];
   const choiceSet = turn.pre_turn?.character_choices?.[selectedCharId];
   const selectedChoice = activeCognition.selected_choice;
@@ -142,10 +146,10 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                 const cName =
                   turn.cognition_character_names?.[cid] ||
                   bundle.character_records?.[cid]?.name ||
-                  (cid === character.id ? character.name : cid);
+                  (character && cid === character.id ? character.name : cid);
                 const cBlock = turn.cognitions?.[cid];
                 const isRemoteTab = remoteIdSet.has(cid);
-                const isPrimary = cid === character.id && !isRemoteTab;
+                const isPrimary = Boolean(character && cid === character.id && !isRemoteTab);
                 return (
                   <button
                     key={cid}

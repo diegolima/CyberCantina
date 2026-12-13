@@ -93,6 +93,7 @@ export interface WorldStateSnapshot {
   location_search_last_turn_depth?: Record<string, number>;
   auto_spawned_prop_location_ids?: string[];
   parties?: PartyRecord[];
+  met_character_ids?: string[];
 }
 
 export type NarrativeVoice = "first_person" | "storyteller";
@@ -616,7 +617,7 @@ export interface CampaignRecord {
   id: string;
   name: string;
   world_id: string;
-  character_id: string;
+  character_id: string | null;
   world_name?: string | null;
   character_name?: string | null;
   character_portrait_url?: string | null;
@@ -643,6 +644,7 @@ export interface CreateCampaignPayload {
   starting_npc_parties?: StartingNpcPartySpec[];
   character_routines?: Record<string, import("./party").StartingRoutineSpec>;
   narrative_voice?: NarrativeVoice;
+  include_world_cast?: boolean;
 }
 
 export interface CampaignStateBundle {
@@ -655,7 +657,7 @@ export interface CampaignStateBundle {
   turn_window?: CampaignTurnWindowMeta | null;
   previous_turn_character_states?: Record<string, CharacterStateSnapshot>;
   current_world_snapshot: WorldStateSnapshot;
-  current_character_state: CharacterStateSnapshot;
+  current_character_state: CharacterStateSnapshot | null;
   current_persona_turn_state?: PersonaTurnStateSnapshot | null;
   character_states?: Record<string, CharacterStateSnapshot>;
   character_records?: Record<string, CharacterRecord>;
@@ -676,7 +678,7 @@ export interface CampaignTurnDelta {
   campaign: CampaignRecord;
   turn: TurnNodeRecord;
   current_world_snapshot: WorldStateSnapshot;
-  current_character_state: CharacterStateSnapshot;
+  current_character_state: CharacterStateSnapshot | null;
   current_persona_turn_state?: PersonaTurnStateSnapshot | null;
   character_states?: Record<string, CharacterStateSnapshot>;
   character_records?: Record<string, CharacterRecord>;

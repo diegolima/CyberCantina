@@ -232,6 +232,14 @@ export const SaveWorldFromCampaignModalContent: React.FC<
               <span>
                 <strong>{preview.counts.props}</strong> props
               </span>
+              {(preview.bundled_cast_count ?? 0) > 0 && (
+                <>
+                  <span>·</span>
+                  <span>
+                    <strong>{preview.bundled_cast_count}</strong> bundled cast
+                  </span>
+                </>
+              )}
             </div>
             {deltaPills.length > 0 ? (
               <div className="save-world-delta-row">

@@ -21,7 +21,8 @@ export type DeleteTarget =
       campaignsUsing: CampaignRecord[];
       siblingMediaCampaignsCount?: number;
       mediaCount?: number;
-    }
+      bundledCastCount?: number;
+}
   | {
       kind: "persona";
       persona: PersonaRecord;
@@ -156,6 +157,21 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
                         : deleteTarget.campaignsUsing.length > 0
                         ? `This world has ${deleteTarget.mediaCount} media file(s) that remain in your storage quota until active campaigns using this world are removed.`
                         : `This world's ${deleteTarget.mediaCount} unreferenced media file(s) will be removed from disk to free storage quota.`}
+                    </div>
+                  )}
+                  {(deleteTarget.bundledCastCount ?? 0) > 0 && (
+                    <div
+                      className="cog-step"
+                      style={{
+                        marginTop: 8,
+                        borderColor: "rgba(245, 158, 11, 0.35)",
+                        fontSize: "0.78rem",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {deleteTarget.campaignsUsing.length > 0
+                        ? `This world includes ${deleteTarget.bundledCastCount} bundled supporting character(s); active campaigns using them keep their snapshots until those campaigns are removed.`
+                        : `This world's ${deleteTarget.bundledCastCount} bundled supporting character(s) will be removed with the world.`}
                     </div>
                   )}
                 </>

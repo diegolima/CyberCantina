@@ -29,6 +29,7 @@ import {
   formatMediaBytes,
   shouldShowEntityConflictControls,
 } from "../utils/importExportLogic";
+import { ImportEntityCountsGrid } from "./ImportEntityCountsGrid";
 
 export interface ImportPreviewModalProps {
   initialFile?: File | null;
@@ -653,60 +654,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                   )}
 
                   {/* Entity Breakdown */}
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(3, 1fr)",
-                      gap: 8,
-                      textAlign: "center",
-                    }}
-                  >
-                    <div
-                      style={{
-                        padding: 10,
-                        background: "var(--bg-card)",
-                        border: "1px solid var(--border-color)",
-                        borderRadius: 6,
-                      }}
-                    >
-                      <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--accent-amber)" }}>
-                        {inspectResult.characters.length}
-                      </div>
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        Characters
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        padding: 10,
-                        background: "var(--bg-card)",
-                        border: "1px solid var(--border-color)",
-                        borderRadius: 6,
-                      }}
-                    >
-                      <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--accent-cyan)" }}>
-                        {inspectResult.worlds.length}
-                      </div>
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        Worlds
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        padding: 10,
-                        background: "var(--bg-card)",
-                        border: "1px solid var(--border-color)",
-                        borderRadius: 6,
-                      }}
-                    >
-                      <div style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--accent-emerald)" }}>
-                        {inspectResult.personas.length}
-                      </div>
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                        Personas
-                      </div>
-                    </div>
-                  </div>
+                  <ImportEntityCountsGrid inspectResult={inspectResult} />
 
                   {/* UI Themes Preview */}
                   {inspectResult.themes && inspectResult.themes.length > 0 && (

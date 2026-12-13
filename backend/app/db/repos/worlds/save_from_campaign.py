@@ -12,6 +12,7 @@ from app.db.repos.base import (
     _compute_missing_embeddings,
     format_lore_vector_fields,
 )
+from app.db.repos.worlds.cast_lifecycle import clone_world_bundled_cast_conn
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.repos.worlds.save_from_campaign_preview import (
     SaveWorldValidationError,
@@ -529,6 +530,28 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 cached_blobs=cached_blobs,
                 precomputed_vecs=precomputed_vecs,
                 active_fp=active_fp,
+            )
+            valid_loc_ids = set(loc_id_map.values())
+            valid_edge_pairs: set[tuple[str, str]] = set()
+            for edge in materialized.edges:
+                src_l = loc_id_map.get(edge.from_location_id)
+                dst_l = loc_id_map.get(edge.to_location_id)
+                if src_l and dst_l:
+                    valid_edge_pairs.add((src_l, dst_l))
+                    valid_edge_pairs.add((dst_l, src_l))
+            clone_world_bundled_cast_conn(
+                conn,
+                self,
+                source_world_id=ctx.base_world.id,
+                target_world_id=target_world_id,
+                owner_id=effective_owner,
+                loc_id_map=loc_id_map,
+                valid_loc_ids=valid_loc_ids,
+                valid_edge_pairs=valid_edge_pairs,
+                artifact_id_map=artifact_id_map,
+                valid_artifact_ids=valid_new_artifact_ids,
+                mark_source_pending_deletion=False,
+                now=now,
             )
             self._insert_saved_location_props_and_lore_conn(
                 conn,

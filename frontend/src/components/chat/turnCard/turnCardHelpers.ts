@@ -64,7 +64,7 @@ export function getOrderedTurnRolls(
 export function resolveTurnRollCharacterName(
   turn: TurnNodeRecord,
   bundle: CampaignStateBundle,
-  character: CharacterRecord,
+  character: CharacterRecord | null,
   id: string,
   roll: DiceRollResult
 ): string | null | undefined {
@@ -73,7 +73,7 @@ export function resolveTurnRollCharacterName(
     roll.character_name ||
     (id !== "default" && turn.cognition_character_names?.[id]) ||
     (id !== "default" && bundle.character_records?.[id]?.name) ||
-    (id === character.id ? character.name : null)
+    (character && id === character.id ? character.name : null)
   );
 }
 

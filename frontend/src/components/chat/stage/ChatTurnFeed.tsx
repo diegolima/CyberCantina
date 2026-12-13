@@ -41,7 +41,7 @@ export interface ChatTurnFeedProps {
   turnFeedRef: React.RefObject<HTMLDivElement>;
   gmDrawerRef: React.RefObject<HTMLElement>;
   bundle: CampaignStateBundle;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   allCampaignCharacters: CharacterRecord[];
   presentCharacterIds: string[];
   siblingsByParent: Record<string, TurnTreeNodeLike[]>;

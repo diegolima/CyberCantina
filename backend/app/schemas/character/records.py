@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -258,6 +258,8 @@ CANONICAL_CHARACTER_RECORD_KEYS: frozenset[str] = frozenset(
     {
         "id",
         "world_id",
+        "character_scope",
+        "address_aliases",
         "default_starting_location_id",
         "default_routine",
         "pending_deletion",
@@ -332,10 +334,40 @@ def canonicalize_legacy_fields_into_unsupported(
     return "", [], sanitize_unsupported_fields(clean_unsupported, strict=False)
 
 
+CharacterScope = Literal["library", "world_bundled"]
+
+
+def normalize_address_aliases(raw_aliases: Sequence[Any] | None) -> list[str]:
+    """Sanitize, deduplicate (case-insensitive), and cap character address_aliases."""
+    if not raw_aliases:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_aliases:
+        if not isinstance(raw, str):
+            continue
+        clean = sanitize_character_markup(raw, single_line=True)[:40].strip()
+        if not clean:
+            continue
+        key = clean.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(clean)
+        if len(out) >= 20:
+            break
+    return out
+
+
 class _CharacterFieldsBase(BaseModel):
     """Shared persisted & draft character attributes with pure markup sanitization (no cross-field mutation)."""
 
     name: str
+    address_aliases: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Optional role/nickname aliases used to address this character in scene (e.g. 'bartender', 'doc').",
+    )
     default_starting_location_id: str | None = Field(
         default=None,
         description="Optional base Character Starting Location ID within the character's linked world.",
@@ -508,6 +540,8 @@ class _CharacterFieldsBase(BaseModel):
                 ]
                 setattr(self, list_field, cleaned_list)
 
+        self.address_aliases = normalize_address_aliases(self.address_aliases)
+
         for va in self.voice_anchors:
             va.context = sanitize_character_markup(va.context, single_line=True)
             va.snippet = sanitize_character_markup(va.snippet, preserve_italics=True)
@@ -568,6 +602,7 @@ class CharacterRecord(_CharacterFieldsBase):
 
     id: str
     world_id: str | None = None
+    character_scope: CharacterScope = "library"
     pending_deletion: bool = False
     version: int = Field(
         default=1,
@@ -581,6 +616,8 @@ class CharacterRecord(_CharacterFieldsBase):
 
     @model_validator(mode="after")
     def _clear_unlinked_default_routine(self) -> CharacterRecord:
+        if self.character_scope == "world_bundled" and not (self.world_id and str(self.world_id).strip()):
+            raise ValueError("world_bundled characters require a non-null world_id.")
         if not (self.world_id and str(self.world_id).strip()):
             self.default_routine = None
         return self
@@ -627,3 +664,72 @@ class CharacterUpdatePayload(CharacterWizardDraft):
         if "world_id" in self.model_fields_set and not (self.world_id and str(self.world_id).strip()):
             self.default_routine = None
         return self
+
+
+class WorldCastCreatePayload(BaseModel):
+    """Streamlined Quick-Edit or full payload for creating/updating a world-bundled character."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+    tagline: str = Field(..., min_length=1, max_length=240)
+    address_aliases: list[str] = Field(default_factory=list, max_length=20)
+    core_persona: str = Field(..., min_length=1)
+    voice_anchors: list[VoiceAnchor] = Field(default_factory=list)
+    temperament_archetype: str | None = None
+    baseline_psyche: BaselinePsyche | None = None
+    default_starting_location_id: str | None = None
+    default_routine: CharacterDefaultRoutineSpec | None = None
+    species: str = "Human"
+    sex: str = ""
+    pronouns: str = ""
+    age: str = ""
+    character_bio: str = ""
+    build_and_height: str = ""
+    distinctive_features: list[str] = Field(default_factory=list)
+    posture: str = ""
+    mannerisms: list[str] = Field(default_factory=list)
+    visual_aesthetic: str = ""
+    personality_traits: list[str] = Field(default_factory=list)
+    moral_code: list[str] = Field(default_factory=list)
+    quirks_flaws: list[str] = Field(default_factory=list)
+    communication_style: list[str] = Field(default_factory=list)
+    initial_message: str = ""
+    equipped: list[ItemInstance] = Field(default_factory=list)
+    inventory: list[ItemInstance] = Field(default_factory=list)
+    memory_shards: list[MemoryShard] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    creator: str = ""
+    creator_notes: str = ""
+    portraits: dict[str, str] = Field(default_factory=dict)
+    gallery: list[GalleryImage] = Field(default_factory=list)
+    unsupported_fields: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("address_aliases", mode="before")
+    @classmethod
+    def _clean_aliases(cls, val: Any) -> list[str]:
+        return normalize_address_aliases(val if isinstance(val, (list, tuple)) else [])
+
+    @field_validator("default_starting_location_id", mode="before")
+    @classmethod
+    def _clean_loc_id(cls, val: Any) -> str | None:
+        if val is None:
+            return None
+        trimmed = str(val).strip()
+        return trimmed or None
+
+    @field_validator("equipped", "inventory", mode="before")
+    @classmethod
+    def _coerce_items(cls, val: Any) -> list[ItemInstance]:
+        return coerce_item_list(val, strict_artifact_link=True)
+
+
+class WorldCastImportFromLibraryRequest(BaseModel):
+    """Clone a library character into a world's bundled cast."""
+
+    source_character_id: str = Field(..., min_length=1)
+
+
+class CopyToLibraryRequest(BaseModel):
+    """Clone a world-bundled character into the user's top-level Characters library."""
+
+    name: str | None = Field(default=None, max_length=120)
+    clear_world_link: bool = False

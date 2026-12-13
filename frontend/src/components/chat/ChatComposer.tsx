@@ -45,7 +45,7 @@ export interface ChatComposerProps {
   narratorBtnRef: React.RefObject<HTMLButtonElement>;
   exitsBtnRef: React.RefObject<HTMLButtonElement>;
   textareaRef: React.RefObject<HTMLTextAreaElement>;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   editingTurn: TurnNodeRecord | null;
   activeTray: ComposerTrayId;
   setActiveTray: React.Dispatch<React.SetStateAction<ComposerTrayId>>;
@@ -372,7 +372,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           totalStagedOptionsCount={totalStagedOptionsCount}
           presentCharactersCount={presentCharacters.length}
           activeLocationName={activeLocationName}
-          characterName={character.name}
+          characterName={character?.name ?? presentCharacters[0]?.name ?? "Narrator"}
           inputText={inputText}
           setInputText={setInputText}
           onComposerInputChange={onComposerInputChange}

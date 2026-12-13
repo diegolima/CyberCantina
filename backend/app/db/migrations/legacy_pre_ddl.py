@@ -141,9 +141,26 @@ def _ensure_pre_ddl_campaigns_and_users(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _ensure_pre_ddl_characters(conn: sqlite3.Connection) -> None:
+    if not _table_exists(conn, "characters"):
+        return
+    existing_char_cols = _table_columns(conn, "characters")
+    if "character_scope" not in existing_char_cols:
+        conn.execute(
+            "ALTER TABLE characters ADD COLUMN character_scope TEXT NOT NULL DEFAULT 'library' "
+            "CHECK (character_scope IN ('library', 'world_bundled'))"
+        )
+    if "address_aliases_json" not in existing_char_cols:
+        conn.execute(
+            "ALTER TABLE characters ADD COLUMN address_aliases_json TEXT NOT NULL DEFAULT '[]'"
+        )
+    conn.commit()
+
+
 def run_pre_ddl_legacy_upgrades(conn: sqlite3.Connection) -> None:
     """Execute pre-schema.sql upgrades so indexes in schema.sql always succeed on legacy DBs."""
     _ensure_pre_ddl_location_containers_and_nodes(conn)
     migrate_lore_schema_and_legacy_rows(conn)
     _ensure_pre_ddl_vector_entries(conn)
+    _ensure_pre_ddl_characters(conn)
     _ensure_pre_ddl_campaigns_and_users(conn)

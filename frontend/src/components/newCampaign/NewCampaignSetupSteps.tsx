@@ -226,6 +226,9 @@ export interface NewCampaignStep2CharactersProps {
   onToggleWorldFilterBadge: (worldId: string) => void;
   onToggleChar: (charId: string) => void;
   onClearFilters: () => void;
+  worldBundledCastCount?: number;
+  includeWorldCast?: boolean;
+  onChangeIncludeWorldCast?: (next: boolean) => void;
 }
 
 export const NewCampaignStep2Characters: React.FC<
@@ -244,8 +247,48 @@ export const NewCampaignStep2Characters: React.FC<
   onToggleWorldFilterBadge,
   onToggleChar,
   onClearFilters,
-}) => (
+  worldBundledCastCount = 0,
+  includeWorldCast = false,
+  onChangeIncludeWorldCast,
+}) => {
+  const worldCastActive = includeWorldCast && worldBundledCastCount > 0;
+  return (
   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    {worldBundledCastCount > 0 && onChangeIncludeWorldCast && (
+      <label
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 10,
+          padding: "10px 12px",
+          borderRadius: 8,
+          border: includeWorldCast
+            ? "1px solid rgba(245, 158, 11, 0.45)"
+            : "1px solid var(--border-subtle)",
+          background: includeWorldCast
+            ? "rgba(245, 158, 11, 0.08)"
+            : "rgba(255, 255, 255, 0.02)",
+          cursor: "pointer",
+        }}
+      >
+        <input
+          type="checkbox"
+          checked={includeWorldCast}
+          onChange={(e) => onChangeIncludeWorldCast(e.target.checked)}
+          style={{ marginTop: 3 }}
+        />
+        <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <span style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--accent-amber)" }}>
+            Include world cast ({worldBundledCastCount}{" "}
+            {worldBundledCastCount === 1 ? "character" : "characters"})
+          </span>
+          <span style={{ fontSize: "0.73rem", color: "var(--text-secondary)" }}>
+            Include bundled supporting characters with their authored starting defaults (spoiler-free until met in play).
+          </span>
+        </span>
+      </label>
+    )}
+
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
       <label
         style={{
@@ -260,7 +303,7 @@ export const NewCampaignStep2Characters: React.FC<
         Select Characters to Include ({selectedCharIds.length} selected)
       </label>
       <span style={{ fontSize: "0.72rem", color: "var(--text-secondary)" }}>
-        At least 1 required
+        {worldCastActive ? "Optional (world cast enabled)" : "At least 1 required"}
       </span>
     </div>
 
@@ -414,13 +457,14 @@ export const NewCampaignStep2Characters: React.FC<
       )}
     </div>
 
-    {selectedCharIds.length === 0 && (
+    {selectedCharIds.length === 0 && !worldCastActive && (
       <div style={{ fontSize: "0.74rem", color: "#fda4af" }}>
         Please select at least one character to participate in this campaign.
       </div>
     )}
   </div>
-);
+  );
+};
 
 export const NewCampaignPreparingOverlay: React.FC<{
   startFocus: "world" | "character";
@@ -476,14 +520,16 @@ export const NewCampaignPreparingOverlay: React.FC<{
 export const NewCampaignStepBadges: React.FC<{
   step: CampaignWizardStep;
   selectedCharCount: number;
+  canProceedCast?: boolean;
   isSubmitting: boolean;
   onSelectStep: (step: CampaignWizardStep) => void;
-}> = ({ step, selectedCharCount, isSubmitting, onSelectStep }) => {
+}> = ({ step, selectedCharCount, canProceedCast, isSubmitting, onSelectStep }) => {
+  const castReady = canProceedCast ?? selectedCharCount > 0;
   const pillStyle = (num: CampaignWizardStep, gated = false): React.CSSProperties => ({
-    cursor: (gated && selectedCharCount === 0) || isSubmitting ? (gated ? "not-allowed" : "default") : "pointer",
+    cursor: (gated && !castReady) || isSubmitting ? (gated ? "not-allowed" : "default") : "pointer",
     background: step === num ? "var(--accent-emerald)" : "rgba(255, 255, 255, 0.05)",
     color: step === num ? "#000" : "var(--text-secondary)",
-    opacity: gated && selectedCharCount === 0 ? 0.5 : 1,
+    opacity: gated && !castReady ? 0.5 : 1,
     fontSize: "0.7rem",
     padding: "2px 7px",
   });
@@ -509,9 +555,9 @@ export const NewCampaignStepBadges: React.FC<{
         type="button"
         className={`badge ${step === 3 ? "badge--active" : ""}`}
         onClick={() => {
-          if (!isSubmitting && selectedCharCount > 0) onSelectStep(3);
+          if (!isSubmitting && castReady) onSelectStep(3);
         }}
-        disabled={selectedCharCount === 0}
+        disabled={!castReady}
         style={pillStyle(3, true)}
       >
         3. Locations &amp; Parties
@@ -520,9 +566,9 @@ export const NewCampaignStepBadges: React.FC<{
         type="button"
         className={`badge ${step === 4 ? "badge--active" : ""}`}
         onClick={() => {
-          if (!isSubmitting && selectedCharCount > 0) onSelectStep(4);
+          if (!isSubmitting && castReady) onSelectStep(4);
         }}
-        disabled={selectedCharCount === 0}
+        disabled={!castReady}
         style={pillStyle(4, true)}
       >
         4. Opening Scene

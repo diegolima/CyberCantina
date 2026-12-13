@@ -13,7 +13,7 @@ import { getOrderedTurnRolls, resolveTurnRollCharacterName } from "./turnCardHel
 export interface TurnPreTurnBadgesProps {
   turn: TurnNodeRecord;
   bundle: CampaignStateBundle;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   isRoot: boolean;
   isNarratorTurn: boolean;
   isSoloTurn: boolean;
@@ -61,7 +61,7 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
               const cName =
                 turn.cognition_character_names?.[cid] ||
                 bundle.character_records?.[cid]?.name ||
-                (cid === character.id ? character.name : "Character");
+                (character && cid === character.id ? character.name : "Character");
               return (
                 <span
                   key={cid}

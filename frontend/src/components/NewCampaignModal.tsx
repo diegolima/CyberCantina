@@ -86,6 +86,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
           <NewCampaignStepBadges
             step={s.step}
             selectedCharCount={s.selectedCharIds.length}
+            canProceedCast={s.canLaunchWithCast}
             isSubmitting={s.isSubmitting}
             onSelectStep={s.setStep}
           />
@@ -173,6 +174,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
                 s.setCharSearch("");
                 s.setCharWorldFilter("");
               }}
+              worldBundledCastCount={s.bundledCastCount}
+              includeWorldCast={s.includeWorldCast}
+              onChangeIncludeWorldCast={s.setIncludeWorldCast}
             />
           )}
 
@@ -245,6 +249,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               charById={s.charById}
               locById={s.locById}
               effectiveLocations={s.effectiveLocations}
+              worldBundledCastCount={s.bundledCastCount}
+              includeWorldCast={s.includeWorldCast}
               onSelectFocus={s.setStartFocus}
               onSelectFocusCharId={s.setFocusCharId}
               onSelectNarrativeVoice={(voice) => {
@@ -297,7 +303,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
                 onClick={() => s.setStep((prev) => (prev + 1) as CampaignWizardStep)}
                 disabled={
                   s.isSubmitting ||
-                  (s.step === 2 && s.selectedCharIds.length === 0) ||
+                  (s.step === 2 && !s.canLaunchWithCast) ||
                   (s.step === 3 && s.hasInvalidDraftRoutines)
                 }
                 style={{ display: "flex", alignItems: "center", gap: 6 }}
@@ -312,7 +318,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
                 onClick={() => void s.handleSubmit()}
                 disabled={
                   s.isSubmitting ||
-                  s.selectedCharIds.length === 0 ||
+                  !s.canLaunchWithCast ||
                   s.hasInvalidDraftRoutines
                 }
                 style={{ display: "flex", alignItems: "center", gap: 6 }}

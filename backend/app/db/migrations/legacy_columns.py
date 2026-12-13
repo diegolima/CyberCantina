@@ -58,6 +58,8 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("quirks_flaws_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("communication_style_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("unsupported_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("character_scope", "TEXT NOT NULL DEFAULT 'library'"),
+            ("address_aliases_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
     (
@@ -144,6 +146,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("spawned_props_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("location_search_last_turn_depth_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("auto_spawned_prop_location_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("met_character_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
     (

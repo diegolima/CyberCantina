@@ -49,7 +49,7 @@ export function getTierBadgeClass(tier?: string): string {
 export interface ChatStageProps {
   bundle: CampaignStateBundle;
   world?: WorldRecord | null;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   pendingLocationOverrideId?: string | null;
   isStreaming: boolean;
   isPhase4Running?: boolean;

@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from app.db.repos.base import format_lore_vector_fields, utc_now_iso
+from app.db.repos.worlds.cast_lifecycle import clone_world_bundled_cast_conn
 from app.db.repos.character_routine_helpers import remap_and_prune_character_default_routine
 from app.db.repository import CantinaRepository
 from app.errors import DomainBadRequestError
@@ -183,6 +184,55 @@ def _load_base_edge_pairs_for_world(conn: Any, world_id: str) -> set[tuple[str, 
     return {(str(r["from_location_id"]), str(r["to_location_id"])) for r in rows}
 
 
+def _clone_cow_bundled_cast_with_artifacts(
+    conn: Any,
+    repo: CantinaRepository,
+    *,
+    source_world_id: str,
+    target_world_id: str,
+    owner_id: str,
+    loc_id_map: dict[str, str],
+    valid_loc_ids: set[str],
+    valid_edge_pairs: set[tuple[str, str]],
+    filter_char_ids: set[str],
+    old_artifact_by_id: dict[str, str],
+    new_artifact_by_title: dict[str, str],
+    now: str,
+) -> None:
+    """CoW-clone world_bundled cast onto target_world_id and remap artifact item IDs."""
+    cloned_bundled_map = clone_world_bundled_cast_conn(
+        conn,
+        repo,
+        source_world_id=source_world_id,
+        target_world_id=target_world_id,
+        owner_id=owner_id,
+        loc_id_map=loc_id_map,
+        valid_loc_ids=valid_loc_ids,
+        valid_edge_pairs=valid_edge_pairs,
+        mark_source_pending_deletion=True,
+        filter_char_ids=filter_char_ids,
+        now=now,
+    )
+    for new_bc_id in cloned_bundled_map.values():
+        bc_row = conn.execute(
+            "SELECT equipped_json, inventory_json FROM characters WHERE id = ?",
+            (new_bc_id,),
+        ).fetchone()
+        if not bc_row:
+            continue
+        n_eq, eq_c = _remap_items_json_by_title(
+            bc_row["equipped_json"] or "[]", old_artifact_by_id, new_artifact_by_title
+        )
+        n_inv, inv_c = _remap_items_json_by_title(
+            bc_row["inventory_json"] or "[]", old_artifact_by_id, new_artifact_by_title
+        )
+        if eq_c or inv_c:
+            conn.execute(
+                "UPDATE characters SET equipped_json = ?, inventory_json = ? WHERE id = ?",
+                (n_eq, n_inv, new_bc_id),
+            )
+
+
 def _remap_characters_for_updated_world(
     conn: Any,
     char_rows: list[Any],
@@ -236,16 +286,19 @@ def _remap_characters_for_updated_world(
             else None
         )
         if old_default_loc:
+            c_scope = str(cr["character_scope"]) if "character_scope" in cr_keys else "library"
+            allowed_loc_ids = resolved_valid_loc_ids if c_scope == "world_bundled" else valid_char_start_ids
+            name_loc_lookup = new_loc_id_by_name if c_scope == "world_bundled" else new_char_start_by_name
             if loc_id_remap is not None:
                 mapped_loc = loc_id_remap.get(str(old_default_loc))
                 next_default_loc = (
                     mapped_loc
-                    if mapped_loc and (valid_char_start_ids is None or mapped_loc in valid_char_start_ids)
+                    if mapped_loc and (allowed_loc_ids is None or mapped_loc in allowed_loc_ids)
                     else None
                 )
-            elif old_loc_name_by_id is not None and new_char_start_by_name is not None:
+            elif old_loc_name_by_id is not None and name_loc_lookup is not None:
                 old_loc_name = old_loc_name_by_id.get(str(old_default_loc), "").strip().casefold()
-                next_default_loc = new_char_start_by_name.get(old_loc_name) if old_loc_name else None
+                next_default_loc = name_loc_lookup.get(old_loc_name) if old_loc_name else None
             else:
                 next_default_loc = None
             conn.execute(
@@ -689,7 +742,8 @@ def update_seeded_world_for_user(
         }
         linked_chars = conn.execute(
             """
-            SELECT id, seed_key, seed_modified, default_starting_location_id, default_routine_json, equipped_json, inventory_json
+            SELECT id, seed_key, seed_modified, character_scope,
+                   default_starting_location_id, default_routine_json, equipped_json, inventory_json
             FROM characters
             WHERE world_id = ? AND pending_deletion = 0
             """,
@@ -779,9 +833,39 @@ def update_seeded_world_for_user(
             _, new_artifact_by_title = _load_artifact_lore_maps(conn, target_world_id)
             new_char_start_by_name = _load_char_start_location_ids_by_name(conn, target_world_id)
             new_loc_id_by_name = _load_all_base_location_ids_by_name(conn, target_world_id)
+            chars_to_remap = linked_chars
+            if active_campaigns > 0:
+                bundled_ids = {
+                    str(c["id"])
+                    for c in linked_chars
+                    if str(c["character_scope"] or "library") == "world_bundled"
+                }
+                if bundled_ids:
+                    replace_loc_id_map = {
+                        old_id: new_loc_id_by_name[old_name.strip().casefold()]
+                        for old_id, old_name in old_loc_name_by_id.items()
+                        if old_name and old_name.strip().casefold() in new_loc_id_by_name
+                    }
+                    _clone_cow_bundled_cast_with_artifacts(
+                        conn,
+                        repo,
+                        source_world_id=world_id,
+                        target_world_id=target_world_id,
+                        owner_id=user_id,
+                        loc_id_map=replace_loc_id_map,
+                        valid_loc_ids=set(new_loc_id_by_name.values()),
+                        valid_edge_pairs=_load_base_edge_pairs_for_world(conn, target_world_id),
+                        filter_char_ids=bundled_ids,
+                        old_artifact_by_id=old_artifact_by_id,
+                        new_artifact_by_title=new_artifact_by_title,
+                        now=now,
+                    )
+                    chars_to_remap = [
+                        c for c in linked_chars if str(c["id"]) not in bundled_ids
+                    ]
             _remap_characters_for_updated_world(
                 conn,
-                linked_chars,
+                chars_to_remap,
                 target_world_id,
                 old_artifact_by_id,
                 new_artifact_by_title,
@@ -828,9 +912,34 @@ def update_seeded_world_for_user(
                 )
                 _, copy_artifact_by_title = _load_artifact_lore_maps(conn, preserved_copy_id)
                 copy_valid_char_starts = set(_load_char_start_location_ids_by_name(conn, preserved_copy_id).values())
+                custom_bundled_ids = {
+                    str(c["id"])
+                    for c in custom_or_edited_chars
+                    if ("character_scope" in c.keys() and c["character_scope"] == "world_bundled")
+                }
+                if custom_bundled_ids:
+                    _clone_cow_bundled_cast_with_artifacts(
+                        conn,
+                        repo,
+                        source_world_id=world_id,
+                        target_world_id=preserved_copy_id,
+                        owner_id=user_id,
+                        loc_id_map=copy_id_remap,
+                        valid_loc_ids=set(copy_id_remap.values()),
+                        valid_edge_pairs=_load_base_edge_pairs_for_world(conn, preserved_copy_id),
+                        filter_char_ids=custom_bundled_ids,
+                        old_artifact_by_id=old_artifact_by_id,
+                        new_artifact_by_title=copy_artifact_by_title,
+                        now=now,
+                    )
+                custom_library_chars = [
+                    c
+                    for c in custom_or_edited_chars
+                    if str(c["id"]) not in custom_bundled_ids
+                ]
                 _remap_characters_for_updated_world(
                     conn,
-                    custom_or_edited_chars,
+                    custom_library_chars,
                     preserved_copy_id,
                     old_artifact_by_id,
                     copy_artifact_by_title,

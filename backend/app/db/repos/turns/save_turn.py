@@ -40,9 +40,14 @@ class TurnsSaveMixin:
     """Persist new turn nodes, world snapshots, and inherited character/persona states."""
 
     @staticmethod
-    def _merge_unique_str_list(current: list[str] | None, parent_raw_json: str | None) -> list[str]:
+    def _merge_unique_str_list(
+        current: list[str] | None,
+        parent_raw_json: str | None,
+        *,
+        always_union: bool = False,
+    ) -> list[str]:
         base = list(dict.fromkeys(current or []))
-        if current or not parent_raw_json:
+        if (current and not always_union) or not parent_raw_json:
             return base
         try:
             parent_vals = json.loads(parent_raw_json or "[]")
@@ -76,25 +81,16 @@ class TurnsSaveMixin:
         spawned_props = list(world_snapshot.spawned_props or [])
         search_depths = dict(world_snapshot.location_search_last_turn_depth or {})
         auto_spawned_locs = list(dict.fromkeys(world_snapshot.auto_spawned_prop_location_ids or []))
+        met_char_ids = list(dict.fromkeys(world_snapshot.met_character_ids or []))
 
-        if parent_turn_id is not None and (
-            not world_snapshot.visited_location_ids
-            or not world_snapshot.visited_container_ids
-            or not world_snapshot.revealed_lore_ids
-            or not world_snapshot.revealed_edge_ids
-            or not world_snapshot.revealed_prop_ids
-            or not world_snapshot.claimed_prop_ids
-            or not world_snapshot.spawned_props
-            or not world_snapshot.location_search_last_turn_depth
-            or not world_snapshot.auto_spawned_prop_location_ids
-        ):
+        if parent_turn_id is not None:
             parent_ws = conn.execute(
                 """
                 SELECT visited_location_ids_json, visited_container_ids_json,
                        revealed_lore_ids_json, revealed_edge_ids_json,
                        revealed_prop_ids_json, claimed_prop_ids_json,
                        spawned_props_json, location_search_last_turn_depth_json,
-                       auto_spawned_prop_location_ids_json
+                       auto_spawned_prop_location_ids_json, met_character_ids_json
                 FROM world_state_snapshots WHERE turn_id = ?
                 """,
                 (parent_turn_id,),
@@ -143,6 +139,12 @@ class TurnsSaveMixin:
                     auto_spawned_locs = cls._merge_unique_str_list(
                         None, parent_ws["auto_spawned_prop_location_ids_json"]
                     )
+                if "met_character_ids_json" in p_keys:
+                    met_char_ids = cls._merge_unique_str_list(
+                        world_snapshot.met_character_ids,
+                        parent_ws["met_character_ids_json"],
+                        always_union=True,
+                    )
 
         conn.execute(
             """
@@ -152,9 +154,9 @@ class TurnsSaveMixin:
                 revealed_lore_ids_json, revealed_edge_ids_json,
                 revealed_prop_ids_json, claimed_prop_ids_json, spawned_props_json,
                 location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
-                parties_json
+                parties_json, met_character_ids_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turn_id,
@@ -172,6 +174,7 @@ class TurnsSaveMixin:
                 json.dumps(search_depths),
                 json.dumps(auto_spawned_locs),
                 json.dumps([p.model_dump() for p in world_snapshot.parties]),
+                json.dumps(met_char_ids),
             ),
         )
 
@@ -182,12 +185,16 @@ class TurnsSaveMixin:
         turn_id: str,
         campaign_id: str,
         parent_turn_id: str | None,
-        character_state: CharacterStateSnapshot,
+        character_state: CharacterStateSnapshot | None,
         extra_character_states: list[CharacterStateSnapshot] | None,
         now: str,
     ) -> None:
         """Carry forward parent persona/character states and persist all character_states rows."""
-        states_by_char: dict[str, CharacterStateSnapshot] = {character_state.character_id: character_state}
+        states_by_char: dict[str, CharacterStateSnapshot] = (
+            {character_state.character_id: character_state}
+            if character_state is not None
+            else {}
+        )
         for st in extra_character_states or []:
             states_by_char[st.character_id] = st
         if parent_turn_id is not None:
@@ -297,7 +304,7 @@ class TurnsSaveMixin:
         whispers: list[CharacterWhisper] | None = None,
         pre_turn: PreTurnAnalysis,
         world_snapshot: WorldStateSnapshot,
-        character_state: CharacterStateSnapshot,
+        character_state: CharacterStateSnapshot | None = None,
         recalled_items: list[RecalledMemoryItem],
         post_turn: PostTurnStateDelta | None = None,
         extra_character_states: list[CharacterStateSnapshot] | None = None,

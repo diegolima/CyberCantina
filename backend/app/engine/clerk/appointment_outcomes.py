@@ -156,7 +156,7 @@ def _hydrate_observer_char_record(
     ch = chars_by_id.get(observer_id)
     if ch is not None:
         return ch
-    if ctx.character.id == observer_id:
+    if ctx.character is not None and ctx.character.id == observer_id:
         chars_by_id[observer_id] = ctx.character
         return ctx.character
     loaded = ctx.repo.get_character(observer_id)
@@ -242,7 +242,8 @@ def process_appointment_outcomes(
     chars_by_id: dict[str, CharacterRecord] = {
         ch.id: ch for ch in (*ctx.known_participants, *ctx.scene_characters)
     }
-    chars_by_id.setdefault(ctx.character.id, ctx.character)
+    if ctx.character is not None:
+        chars_by_id.setdefault(ctx.character.id, ctx.character)
     allowed_targets: set[str] = {"user", *chars_by_id.keys(), *ctx.char_name_map.keys()}
     player_label = ctx.eff_persona_name or "the player"
 

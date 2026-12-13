@@ -130,6 +130,7 @@ export function buildCreateCampaignPayload(params: {
   selectedPersonaId?: string;
   canConfigureStartingRoutines: boolean;
   effectiveNarrativeVoice: NarrativeVoice;
+  includeWorldCast?: boolean;
 }): CreateCampaignPayload | { error: string } {
   const {
     worldId,
@@ -151,13 +152,16 @@ export function buildCreateCampaignPayload(params: {
     selectedPersonaId,
     canConfigureStartingRoutines,
     effectiveNarrativeVoice,
+    includeWorldCast = true,
   } = params;
 
   if (!worldId) return { error: "Please select a world." };
   const effectiveCharIds = selectedCharIds.filter((cid) =>
     selectableCharacters.some((c) => c.id === cid)
   );
-  if (effectiveCharIds.length === 0) {
+  const bundledCastCount = selectedWorld?.bundled_cast_count ?? 0;
+  const usesWorldCast = Boolean(includeWorldCast && bundledCastCount > 0);
+  if (effectiveCharIds.length === 0 && !usesWorldCast) {
     return { error: "Please select at least one character in Step 2." };
   }
 
@@ -187,7 +191,9 @@ export function buildCreateCampaignPayload(params: {
     )
   );
   const effectiveFocus: "world" | "character" =
-    startFocus === "character" && coLocatedIds.size > 0 ? "character" : "world";
+    effectiveCharIds.length > 0 && startFocus === "character" && coLocatedIds.size > 0
+      ? "character"
+      : "world";
   const effectiveFocusCharId =
     effectiveFocus === "character" && coLocatedIds.has(focusCharId)
       ? focusCharId
@@ -248,5 +254,6 @@ export function buildCreateCampaignPayload(params: {
     ),
     character_routines: characterRoutinesPayload,
     narrative_voice: effectiveNarrativeVoice,
+    include_world_cast: Boolean(includeWorldCast),
   };
 }

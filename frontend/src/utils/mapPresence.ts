@@ -29,6 +29,7 @@ import {
   isCharacterInTransit,
   isMovementEdgeRevealed,
 } from "./movementHelpers";
+import { isBundledCharacterVisibleOnMapOrElsewhere } from "./bundledCastVisibility";
 
 export {
   canonicalLocationPairKey,
@@ -231,8 +232,26 @@ export function computeVisibleMapPresence(params: {
   // 1. Evaluate NPC party transit units
   for (const p of parties) {
     if (p.member_ids.includes(USER_PARTY_MEMBER_ID) || !p.movement_plan?.in_transit) continue;
-    const memberIds = p.member_ids.filter((m) => m !== USER_PARTY_MEMBER_ID);
-    for (const mid of memberIds) handledPartyTransitMemberIds.add(mid);
+    const rawMemberIds = p.member_ids.filter((m) => m !== USER_PARTY_MEMBER_ID);
+    const memberIds: string[] = [];
+    for (const mid of rawMemberIds) {
+      handledPartyTransitMemberIds.add(mid);
+      const rec = characterRecords[mid];
+      if (
+        rec &&
+        !isBundledCharacterVisibleOnMapOrElsewhere({
+          char: rec,
+          unlockLore,
+          activeParties: parties,
+          movementPlan: characterStates[mid]?.movement_plan ?? p.movement_plan,
+        })
+      ) {
+        hiddenCharacterIds.add(mid);
+      } else {
+        memberIds.push(mid);
+      }
+    }
+    if (memberIds.length === 0) continue;
     const unit = tryBuildVisibleTransitUnit({
       unitKind: "party",
       unitId: p.id,
@@ -257,7 +276,20 @@ export function computeVisibleMapPresence(params: {
   const partiesArr = [...parties];
   for (const [cid, st] of Object.entries(characterStates)) {
     if (cid === USER_PARTY_MEMBER_ID) continue;
-    const charName = characterRecords[cid]?.name || cid;
+    const rec = characterRecords[cid];
+    if (
+      rec &&
+      !isBundledCharacterVisibleOnMapOrElsewhere({
+        char: rec,
+        unlockLore,
+        activeParties: parties,
+        movementPlan: st.movement_plan ?? null,
+      })
+    ) {
+      hiddenCharacterIds.add(cid);
+      continue;
+    }
+    const charName = rec?.name || cid;
     const inTransit = isCharacterInTransit(cid, partiesArr, characterStates);
 
     if (inTransit) {
@@ -324,7 +356,7 @@ export function resolveActiveCampaignCharacterStates(
   const primaryId = primaryCharacterId ?? bundle.campaign.character_id;
   const allStates = bundle.character_states ?? {};
   const withPrimary =
-    allStates[primaryId] || !bundle.current_character_state
+    !primaryId || allStates[primaryId] || !bundle.current_character_state
       ? allStates
       : { ...allStates, [primaryId]: bundle.current_character_state };
   const participantIds = bundle.campaign.participant_character_ids;

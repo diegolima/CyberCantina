@@ -11,6 +11,10 @@ from app.db.repos.base import (
     _compute_missing_embeddings,
     format_lore_vector_fields,
 )
+from app.db.repos.worlds.cast_lifecycle import (
+    mark_world_cast_pending_deletion_conn,
+    prune_unreferenced_world_bundled_cast_conn,
+)
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.vector_store import combine_entry_text, current_embedding_fingerprint
 from app.schemas.world import WorldRecord, WorldUpdatePayload
@@ -63,7 +67,7 @@ class WorldsUpdateMixin:
 
             char_default_locs = conn.execute(
                 """
-                SELECT id, default_starting_location_id
+                SELECT id, character_scope, default_starting_location_id
                 FROM characters
                 WHERE world_id = ? AND pending_deletion = 0 AND default_starting_location_id IS NOT NULL
                 """,
@@ -71,7 +75,7 @@ class WorldsUpdateMixin:
             ).fetchall()
             char_default_routines = conn.execute(
                 """
-                SELECT id, default_routine_json
+                SELECT id, character_scope, default_routine_json
                 FROM characters
                 WHERE world_id = ? AND pending_deletion = 0 AND default_routine_json IS NOT NULL
                 """,
@@ -241,6 +245,7 @@ class WorldsUpdateMixin:
                 raise KeyError(f"World '{world_id}' not found")
 
             conn.execute("UPDATE worlds SET pending_deletion = 1 WHERE id = ?", (world_id,))
+            mark_world_cast_pending_deletion_conn(conn, world_id)
             usage_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM campaigns WHERE world_id = ?",
                 (world_id,),
@@ -283,6 +288,7 @@ class WorldsUpdateMixin:
                     "UPDATE vector_entries SET world_id = NULL WHERE world_id = ? AND source_type = 'character_shard'",
                     (w_id,),
                 )
+                prune_unreferenced_world_bundled_cast_conn(conn, self, w_id)
                 conn.execute("DELETE FROM worlds WHERE id = ?", (w_id,))
                 pruned_ids.append(w_id)
 

@@ -62,6 +62,7 @@ _TURN_HYDRATE_SELECT = """
         ws.location_search_last_turn_depth_json,
         ws.auto_spawned_prop_location_ids_json,
         ws.parties_json,
+        ws.met_character_ids_json,
         cs.character_id AS cs_character_id,
         cs.current_location_id,
         cs.mood_label,
@@ -82,7 +83,7 @@ _TURN_HYDRATE_SELECT = """
         cs.join_meta_json
     FROM turn_nodes t
     JOIN world_state_snapshots ws ON ws.turn_id = t.id
-    JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
+    LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
         CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__')
              THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
              ELSE t.actor_id END
@@ -390,7 +391,10 @@ class TurnsSlimBundleMixin:
             turn_window=window_meta,
             previous_turn_character_states=prev_char_states,
             current_world_snapshot=leaf_turn.world_snapshot,
-            current_character_state=leaf_turn.character_state or prev_char_states.get(campaign.character_id),  # type: ignore[arg-type]
+            current_character_state=(
+                leaf_turn.character_state
+                or (prev_char_states.get(campaign.character_id) if campaign.character_id else None)
+            ),  # type: ignore[arg-type]
             current_persona_turn_state=persona_turn_state,
             character_states=leaf_turn.character_states,
             character_records=char_records,

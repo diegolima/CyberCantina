@@ -176,8 +176,8 @@ def _build_offline_solo_prose(
 def build_offline_simulated_prose(
     *,
     user_message: str,
-    character: CharacterRecord,
-    previous_state: CharacterStateSnapshot,
+    character: CharacterRecord | None,
+    previous_state: CharacterStateSnapshot | None,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
     recalled_items: list[RecalledMemoryItem],
@@ -207,7 +207,7 @@ def build_offline_simulated_prose(
             narrator_directive=narrator_directive,
         )
 
-    if is_solo:
+    if is_solo or character is None or previous_state is None:
         return _build_offline_solo_prose(
             active_location=active_location,
             neighbors=neighbors,
@@ -418,38 +418,44 @@ def _build_phase4_stream_kwargs(
 
 def _resolve_initial_primary_cognition(
     *,
-    character: CharacterRecord,
-    previous_state: CharacterStateSnapshot,
+    character: CharacterRecord | None,
+    previous_state: CharacterStateSnapshot | None,
     active_location: LocationNode,
     established_cognitions: dict[str, CognitionBlock] | None,
     pregenerated_cognition: CognitionBlock | None,
     narrator_directive: str | None,
     is_sentinel_scene: bool,
 ) -> tuple[dict[str, CognitionBlock], bool, CognitionBlock]:
+    has_char = character is not None and previous_state is not None
     cogs_map = established_cognitions or (
         {character.id: pregenerated_cognition}
-        if pregenerated_cognition is not None and not is_sentinel_scene
+        if character is not None and pregenerated_cognition is not None and not is_sentinel_scene
         else {}
     )
     is_legacy_single_pass = (
         not is_sentinel_scene
+        and has_char
         and pregenerated_cognition is None
         and not bool(established_cognitions)
     )
     primary_cognition = (
         cogs_map[character.id]
-        if not is_sentinel_scene and character.id in cogs_map
+        if not is_sentinel_scene and character is not None and character.id in cogs_map
         else (
             pregenerated_cognition
             if pregenerated_cognition is not None and not is_sentinel_scene
             else CognitionBlock(
                 recall=f"Observing {active_location.name}",
-                feeling="Objective / Detached" if is_sentinel_scene else previous_state.mood_label,
-                valence=0.0 if is_sentinel_scene else previous_state.valence,
-                arousal=0.0 if is_sentinel_scene else previous_state.arousal,
-                want="Depict environment neutrally" if is_sentinel_scene else previous_state.active_want,
-                plan=narrator_directive or "Describe scene" if is_sentinel_scene else previous_state.active_plan,
-                skipped=is_sentinel_scene or is_legacy_single_pass,
+                feeling=(
+                    "Objective / Detached"
+                    if (is_sentinel_scene or not has_char)
+                    else previous_state.mood_label  # type: ignore[union-attr]
+                ),
+                valence=0.0 if (is_sentinel_scene or not has_char) else previous_state.valence,  # type: ignore[union-attr]
+                arousal=0.0 if (is_sentinel_scene or not has_char) else previous_state.arousal,  # type: ignore[union-attr]
+                want="Depict environment neutrally" if (is_sentinel_scene or not has_char) else previous_state.active_want,  # type: ignore[union-attr]
+                plan=narrator_directive or "Describe scene" if (is_sentinel_scene or not has_char) else previous_state.active_plan,  # type: ignore[union-attr]
+                skipped=is_sentinel_scene or not has_char or is_legacy_single_pass,
             )
         )
     )
@@ -460,8 +466,8 @@ async def stream_phase4_prose(
     *,
     messages: list[dict[str, str]],
     user_message: str,
-    character: CharacterRecord,
-    previous_state: CharacterStateSnapshot,
+    character: CharacterRecord | None,
+    previous_state: CharacterStateSnapshot | None,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
     recalled_items: list[RecalledMemoryItem],
@@ -503,7 +509,7 @@ async def stream_phase4_prose(
     p3_mod = sys.modules.get("app.engine.phase3_actor")
     effective_client = getattr(p3_mod, "llm_client", llm_client) if p3_mod else llm_client
 
-    prose_label = "Narrator Prose" if (is_narrator or is_solo) else f"Prose: {character.name}"
+    prose_label = "Narrator Prose" if (is_narrator or is_solo or character is None) else f"Prose: {character.name}"
 
     async def _token_generator() -> AsyncIterator[str]:
         try:

@@ -24,6 +24,7 @@ from app.services.zcc.media_and_serialization import (
     _serialize_world_for_zcc,
     _stage_entity_image_and_optional_video,
 )
+from app.services.zcc.world_cast_io import collect_world_bundled_cast_ids_for_worlds
 
 
 def _load_export_entities(
@@ -210,9 +211,16 @@ def build_zcc_export_to_file(
         base_only_worlds=base_only_worlds,
     )
     exported_world_ids = {w.id for w in worlds}
+    bundled_extra_ids = collect_world_bundled_cast_ids_for_worlds(
+        repo,
+        exported_world_ids=exported_world_ids,
+        already_included_ids=set(character_ids),
+        owner_id=owner_id,
+    )
+    all_export_character_ids = [*dict.fromkeys([*character_ids, *bundled_extra_ids])]
     media_sources: dict[str, Path] = {}
     exported_characters_json: list[dict[str, Any]] = []
-    for cid in character_ids:
+    for cid in all_export_character_ids:
         try:
             char = repo.get_character(cid, owner_id=owner_id)
         except KeyError:

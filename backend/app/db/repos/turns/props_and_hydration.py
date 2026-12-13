@@ -252,6 +252,7 @@ class TurnsHydrationMixin:
                     ws.location_search_last_turn_depth_json,
                     ws.auto_spawned_prop_location_ids_json,
                     ws.parties_json,
+                    ws.met_character_ids_json,
                     cs.character_id AS cs_character_id,
                     cs.current_location_id,
                     cs.mood_label,
@@ -272,7 +273,7 @@ class TurnsHydrationMixin:
                     cs.join_meta_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
-                JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
+                LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
                     CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
@@ -336,6 +337,7 @@ class TurnsHydrationMixin:
                     ws.location_search_last_turn_depth_json,
                     ws.auto_spawned_prop_location_ids_json,
                     ws.parties_json,
+                    ws.met_character_ids_json,
                     cs.character_id AS cs_character_id,
                     cs.current_location_id,
                     cs.mood_label,
@@ -357,7 +359,7 @@ class TurnsHydrationMixin:
                 FROM branch_path bp
                 JOIN turn_nodes t ON t.id = bp.id
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
-                JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
+                LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
                     CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
@@ -392,6 +394,7 @@ class TurnsHydrationMixin:
                     ws.location_search_last_turn_depth_json,
                     ws.auto_spawned_prop_location_ids_json,
                     ws.parties_json,
+                    ws.met_character_ids_json,
                     cs.character_id AS cs_character_id,
                     cs.current_location_id,
                     cs.mood_label,
@@ -412,7 +415,7 @@ class TurnsHydrationMixin:
                     cs.join_meta_json
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
-                JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
+                LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
                     CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
@@ -575,6 +578,7 @@ class TurnsHydrationMixin:
             location_search_last_turn_depth=search_depths_map,
             auto_spawned_prop_location_ids=_row_json("auto_spawned_prop_location_ids_json"),
             parties=parties_list,
+            met_character_ids=_row_json("met_character_ids_json"),
         )
 
     @classmethod
@@ -620,8 +624,12 @@ class TurnsHydrationMixin:
             pre_turn=PreTurnAnalysis.model_validate_json(r["pre_turn_json"]),
             post_turn=PostTurnStateDelta.model_validate_json(post_json) if post_json else None,
             world_snapshot=cls._parse_turn_world_snapshot(r),
-            character_state=_row_to_character_snapshot(
-                r, turn_id=r["id"], character_id=r["cs_character_id"], clear_pending_arrival_cue=False
+            character_state=(
+                _row_to_character_snapshot(
+                    r, turn_id=r["id"], character_id=r["cs_character_id"], clear_pending_arrival_cue=False
+                )
+                if "cs_character_id" in keys and r["cs_character_id"] is not None
+                else None
             ),
             recalled_items=[
                 RecalledMemoryItem.model_validate(item) for item in json.loads(r["recalled_items_json"] or "[]")

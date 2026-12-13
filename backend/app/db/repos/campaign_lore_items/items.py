@@ -340,6 +340,8 @@ class CampaignItemsMixin:
                 else campaign.character_id
             )
             target_char_id = character_id or default_actor or campaign.character_id
+            if not target_char_id:
+                raise ValueError("No target character specified or active for this campaign.")
             cs_row = conn.execute(
                 "SELECT equipped_json, inventory_json FROM character_states WHERE turn_id = ? AND character_id = ?",
                 (leaf_turn_id, target_char_id),

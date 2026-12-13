@@ -112,8 +112,11 @@ def should_fast_path_passive_bystander(
     decomposed_message: DecomposedUserMessage,
     has_mechanics_roll: bool,
     player_moved_location: bool,
+    dormant_bundled_character_ids: set[str] | None = None,
 ) -> bool:
     """Return True when a co-present bystander was completely unengaged and needs only deterministic CARE math."""
+    if dormant_bundled_character_ids and character.id in dormant_bundled_character_ids:
+        return True
     if completed_turn.actor_id in ("__narrator__", "__solo__"):
         return True
     if character.id == completed_turn.actor_id:
@@ -155,7 +158,7 @@ class ClerkTurnContext:
     repo: CantinaRepository
     campaign_id: str
     world_id: str
-    character: CharacterRecord
+    character: CharacterRecord | None
     completed_turn: TurnNodeRecord
     active_location: LocationNode
     neighbors: list[NeighborLocationView]
@@ -178,6 +181,7 @@ class ClerkTurnContext:
     current_player_state: PersonaTurnStateSnapshot | None = None
     newly_discovered_edge_ids: set[str] | None = None
     on_progress: Phase5ProgressCallback | Phase4ProgressCallback | None = None
+    dormant_bundled_character_ids: set[str] = field(default_factory=set)
 
     # Stage 0 derived setup & dispatch outputs
     clerk_prof: ModelProfile = None  # type: ignore[assignment]

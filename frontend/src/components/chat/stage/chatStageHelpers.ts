@@ -25,24 +25,26 @@ export interface StashedComposerDraft {
 export function buildPresentCharacters(
   presentCharacterIds: string[] | undefined,
   characterRecords: Record<string, CharacterRecord> | undefined,
-  fallbackCharacter: CharacterRecord
+  fallbackCharacter: CharacterRecord | null
 ): CharacterRecord[] {
   const rawIds =
     presentCharacterIds !== undefined
       ? presentCharacterIds
-      : [fallbackCharacter.id];
+      : fallbackCharacter
+        ? [fallbackCharacter.id]
+        : [];
   const uniqueIds = Array.from(new Set(rawIds));
   return uniqueIds.map((id) => {
     const rec = characterRecords?.[id];
     if (rec) return rec;
-    if (id === fallbackCharacter.id) return fallbackCharacter;
+    if (fallbackCharacter && id === fallbackCharacter.id) return fallbackCharacter;
     return { id, name: "Character" } as CharacterRecord;
   });
 }
 
 export function buildAllCampaignCharacters(
   characterRecords: Record<string, CharacterRecord> | undefined,
-  fallbackCharacter: CharacterRecord
+  fallbackCharacter: CharacterRecord | null
 ): CharacterRecord[] {
   const map = new Map<string, CharacterRecord>();
   if (characterRecords) {

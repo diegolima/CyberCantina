@@ -5,7 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from app.engine.cognition.heuristics import compute_heuristic_party_invite_decision
+from app.engine.affective_engine import (
+    compute_provisional_cognition_preview,
+    ensure_snapshot_care_state,
+)
+from app.engine.cognition.heuristics import (
+    PriorCognitionCue,
+    compute_heuristic_party_invite_decision,
+)
 from app.engine.cognition.xml_parser import (
     _format_cognition_bullets,
     _sanitize_cognition_text,
@@ -179,3 +186,46 @@ def reorder_excuse_dispatch_characters(
             leader_obj = char_list.pop(leader_idx)
             char_list.insert(min(follower_indices), leader_obj)
     return char_list
+
+
+def build_prior_cognition_cue_from_result(
+    *,
+    char: CharacterRecord,
+    char_prev: CharacterStateSnapshot,
+    cog: CognitionBlock,
+    char_w,
+    pre_turn: PreTurnAnalysis,
+    elapsed_minutes: int,
+) -> PriorCognitionCue:
+    """Build an outward-facing PriorCognitionCue for sequential Phase 3 dispatch without private leaks."""
+    first_plan_action = cog.plan.splitlines()[0] if cog.plan else "observing"
+    first_plan_action = re.sub(r"^[-*•\d.)\s]+", "", first_plan_action).strip()
+
+    c_roll = pre_turn.character_rolls.get(char.id)
+    c_tier = c_roll.outcome_tier if c_roll else None
+    c_consequence = ""
+    if c_roll and len(cog.plan.splitlines()) > 1:
+        c_consequence = re.sub(r"^[-*•\d.)\s]+", "", cog.plan.splitlines()[1]).strip()
+
+    has_secret_whisper = bool(char_w and char_w.sensory_parts)
+    cue_base_care = ensure_snapshot_care_state(
+        char_prev,
+        char.baseline_psyche,
+        elapsed_minutes=elapsed_minutes,
+    )
+    cue_preview = compute_provisional_cognition_preview(
+        cue_base_care,
+        cog.to_feeling_impulse(),
+        roll_outcome=c_tier,
+        composure_resilience=char.baseline_psyche.temperament.composure_resilience,
+    )
+    return PriorCognitionCue(
+        character_id=char.id,
+        character_name=char.name,
+        feeling_summary="Alert, assessing scene" if has_secret_whisper else cue_preview.outward_demeanor,
+        want_summary="Respond to immediate developments" if has_secret_whisper else cog.want,
+        observable_action_hint=first_plan_action,
+        roll_outcome_tier=c_tier,
+        observable_consequence_hint=c_consequence,
+        travel_intent=getattr(cog, "travel_intent", "default"),
+    )

@@ -63,6 +63,10 @@ from fastapi import (
     Depends,
     HTTPException,
 )
+from app.routers.campaign_routes.create_helpers import (
+    resolve_create_campaign_participants,
+    validate_create_campaign_starting_parties,
+)
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
     owned_campaign_turn_lock,
@@ -102,96 +106,31 @@ async def create_campaign(
     current_user: UserProfile = Depends(get_current_user),
 ) -> CampaignStateBundle:
     repo = _resolve_facade_attr("get_repo", get_repo)()
-
-    primary_char_id = req.focus_character_id or req.character_id or (req.character_ids[0] if req.character_ids else None)
-    if not primary_char_id:
-        raise HTTPException(status_code=400, detail="At least one character must be selected for the campaign.")
-
-    all_char_ids = list(dict.fromkeys(req.character_ids or []))
-    if primary_char_id not in all_char_ids:
-        all_char_ids.insert(0, primary_char_id)
-    if req.character_id and req.character_id not in all_char_ids:
-        all_char_ids.append(req.character_id)
-
-    try:
-        world = repo.get_world(req.world_id, owner_id=current_user.id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="World not found.") from exc
-    if world.pending_deletion:
-        raise HTTPException(
-            status_code=400,
-            detail="The selected world is archived or deleted and cannot be used to start a new campaign.",
-        )
-
-    start_loc = next(
-        (loc for loc in world.locations if loc.is_starting_location),
-        world.locations[0] if world.locations else None,
+    (
+        world,
+        start_loc,
+        valid_loc_ids,
+        primary_char_id,
+        all_char_ids,
+        loaded_chars,
+        loc_map,
+        selected_library_count,
+    ) = resolve_create_campaign_participants(
+        repo=repo,
+        req=req,
+        owner_id=current_user.id,
     )
-    if not start_loc:
-        raise HTTPException(status_code=400, detail="The selected world has no locations.")
 
-    loaded_chars: dict[str, CharacterRecord] = {}
-    for cid in all_char_ids:
-        try:
-            char_rec = repo.get_character(cid, owner_id=current_user.id)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Character not found.") from exc
-        if char_rec.pending_deletion:
-            raise HTTPException(
-                status_code=400,
-                detail="Archived or deleted characters cannot be used to start a new campaign.",
-            )
-        loaded_chars[cid] = char_rec
-
-    raw_loc_map = dict(req.character_locations or {})
-    valid_loc_ids = {loc.id for loc in world.locations}
-    for cid, lid in raw_loc_map.items():
-        if lid not in valid_loc_ids:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Unknown starting location '{lid}' for character '{cid}'.",
-            )
-    loc_map = {cid: lid for cid, lid in raw_loc_map.items() if cid in all_char_ids}
-
-    start_party_ids = [
-        cid for cid in dict.fromkeys(req.start_in_party_character_ids or []) if cid in all_char_ids
-    ]
-    assigned_party_members: set[str] = set(start_party_ids)
-    normalized_npc_parties = []
-    for spec in req.starting_npc_parties or []:
-        for mid in spec.member_ids:
-            if mid not in all_char_ids:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Starting NPC party references non-participant character '{mid}'.",
-                )
-            if mid in assigned_party_members:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Character '{mid}' cannot belong to multiple starting parties.",
-                )
-        assigned_party_members.update(spec.member_ids)
-        party_loc_id = spec.location_id or start_loc.id
-        if party_loc_id not in valid_loc_ids:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Unknown starting location '{party_loc_id}' for starting NPC party.",
-            )
-        party_leader_id = spec.leader_id or spec.member_ids[0]
-        if party_leader_id not in spec.member_ids:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Starting NPC party leader '{party_leader_id}' must be a member of that party.",
-            )
-        normalized_spec = spec.model_copy(
-            update={"location_id": party_loc_id, "leader_id": party_leader_id}
+    start_party_ids, assigned_party_members, normalized_npc_parties = (
+        validate_create_campaign_starting_parties(
+            all_char_ids=all_char_ids,
+            valid_loc_ids=valid_loc_ids,
+            default_loc_id=start_loc.id,
+            start_in_party_character_ids=req.start_in_party_character_ids,
+            starting_npc_parties=req.starting_npc_parties,
+            loc_map=loc_map,
         )
-        normalized_npc_parties.append(normalized_spec)
-        for mid in normalized_spec.member_ids:
-            loc_map[mid] = party_loc_id
-
-    for pid in start_party_ids:
-        loc_map[pid] = start_loc.id
+    )
 
     try:
         validate_campaign_starting_routines(
@@ -224,7 +163,8 @@ async def create_campaign(
             detail = "Invalid starting routine configuration."
         raise HTTPException(status_code=422, detail=detail) from exc
 
-    if req.start_focus == "character":
+    effective_start_focus = "world" if primary_char_id is None else req.start_focus
+    if effective_start_focus == "character" and primary_char_id is not None:
         focused_loc_id = loc_map.get(primary_char_id, start_loc.id)
         if focused_loc_id != start_loc.id:
             raise HTTPException(
@@ -235,7 +175,7 @@ async def create_campaign(
     opening_prose = req.opening_prose
     actor_id: str | None = None
 
-    if req.start_focus == "world":
+    if effective_start_focus == "world":
         actor_id = "__narrator__"
         world_starting_msg = (start_loc.starting_message or "").strip()
         if not world_starting_msg:
@@ -289,12 +229,14 @@ async def create_campaign(
             persona_id=req.persona_id,
             owner_id=current_user.id,
             actor_id=actor_id,
-            start_focus=req.start_focus,
+            start_focus=effective_start_focus,
             skip_turn_0_cognition=True,
             start_in_party_character_ids=start_party_ids,
             starting_npc_parties=normalized_npc_parties,
             character_routines=req.character_routines,
             narrative_voice=req.narrative_voice,
+            include_world_cast=req.include_world_cast,
+            selected_library_count=selected_library_count,
         )
         return repo.get_campaign_state_bundle(camp.id, owner_id=current_user.id)
 
@@ -957,8 +899,10 @@ async def update_campaign_character_memories(
             campaign_id,
             owner_id=current_user.id,
         )
-        participants = campaign.participant_character_ids or [campaign.character_id]
-        if character_id != campaign.character_id and character_id not in participants:
+        participants = list(campaign.participant_character_ids or [])
+        if campaign.character_id and campaign.character_id not in participants:
+            participants.insert(0, campaign.character_id)
+        if character_id not in participants:
             raise HTTPException(
                 status_code=400,
                 detail=f"Character '{character_id}' is not a participant in campaign '{campaign_id}'.",
@@ -1091,7 +1035,7 @@ async def summarize_campaign_turn_for_bookmark(
     participant_ids = list(
         dict.fromkeys(
             [
-                campaign.character_id,
+                *([campaign.character_id] if campaign.character_id else []),
                 *(campaign.participant_character_ids or []),
                 *(
                     [turn.actor_id]

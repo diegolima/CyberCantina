@@ -404,7 +404,9 @@ class CampaignPartiesMixin:
 
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
         all_char_locations = {cid: st.current_location_id for cid, st in leaf_turn.character_states.items()}
-        participant_ids = list(dict.fromkeys([campaign.character_id, *all_char_locations.keys()]))
+        participant_ids = list(
+            dict.fromkeys([*([campaign.character_id] if campaign.character_id else []), *all_char_locations.keys()])
+        )
         name_map = self._load_character_names(participant_ids)
         clean_member_ids = list(dict.fromkeys(str(m).strip() for m in member_ids if str(m).strip()))
         in_transit_ids = get_in_transit_character_ids(

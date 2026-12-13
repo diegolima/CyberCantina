@@ -48,7 +48,7 @@ def _assemble_p4_messages(
         recalled_items=ctx.recalled_items,
         pre_turn=ctx.pre_turn,
         user_message=ctx.effective_user_message,
-        present_characters=ctx.present_characters,
+        present_characters=ctx.awake_present_characters,
         character_name_map={c.id: c.name for c in ctx.participants},
         working_memory_turns=ctx.eff_wm_turns,
         actor_system_prompt_template=ctx.effective_zone1_template,
@@ -84,6 +84,7 @@ def _assemble_p4_messages(
         prose_guidance=ctx.effective_prose_guidance,
         remote_comms_characters=ctx.remote_comms_characters,
         remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
+        dormant_bundled_characters=ctx.dormant_bundled_characters,
     )
     try:
         sig = inspect.signature(assemble_fn)
@@ -92,6 +93,8 @@ def _assemble_p4_messages(
                 kwargs.pop("remote_comms_characters", None)
             if "remote_comms_medium" not in sig.parameters:
                 kwargs.pop("remote_comms_medium", None)
+            if "dormant_bundled_characters" not in sig.parameters:
+                kwargs.pop("dormant_bundled_characters", None)
     except (TypeError, ValueError):
         pass
     return assemble_fn(**kwargs)
@@ -106,7 +109,7 @@ def _build_extra_participant_snapshots(
     extra_character_states: list[CharacterStateSnapshot] = []
     canonical_extra_states: list[CharacterStateSnapshot] = []
     for p in ctx.participants:
-        if p.id == ctx.character.id or p.id not in ctx.context_bundle.all_character_states:
+        if (ctx.character is not None and p.id == ctx.character.id) or p.id not in ctx.context_bundle.all_character_states:
             continue
         raw_extra = ctx.context_bundle.all_character_states[p.id]
         next_extra_join_meta = (
@@ -159,7 +162,9 @@ def _build_primary_participant_snapshots(
     parent_elapsed: int,
     final_cognition: CognitionBlock,
     is_sentinel_scene: bool,
-) -> tuple[CharacterStateSnapshot, CharacterStateSnapshot]:
+) -> tuple[CharacterStateSnapshot | None, CharacterStateSnapshot | None]:
+    if ctx.character is None or ctx.prev_char_state is None:
+        return None, None
     base_primary_state = (
         ctx.context_bundle.all_character_states.get(ctx.character.id) or ctx.prev_char_state
     )
@@ -353,25 +358,30 @@ async def stream_phase4_and_persist_turn(
         ctx, ctx.actor_ctx_ceiling, ctx.actor_reserved_out, ctx.routing_prompt_addendum
     )
     is_sentinel_scene = ctx.is_narrator or ctx.is_solo
+    has_char = ctx.character is not None and ctx.prev_char_state is not None
     primary_cognition = (
         ctx.established_cognitions.get(ctx.character.id)
-        if not is_sentinel_scene and ctx.character.id in ctx.established_cognitions
+        if not is_sentinel_scene and ctx.character is not None and ctx.character.id in ctx.established_cognitions
         else CognitionBlock(
             recall=f"Observing {ctx.active_location.name}",
-            feeling="Objective / Detached" if is_sentinel_scene else ctx.prev_char_state.mood_label,
-            valence=0.0 if is_sentinel_scene else ctx.prev_char_state.valence,
-            arousal=0.0 if is_sentinel_scene else ctx.prev_char_state.arousal,
+            feeling=(
+                "Objective / Detached"
+                if (is_sentinel_scene or not has_char)
+                else ctx.prev_char_state.mood_label  # type: ignore[union-attr]
+            ),
+            valence=0.0 if (is_sentinel_scene or not has_char) else ctx.prev_char_state.valence,  # type: ignore[union-attr]
+            arousal=0.0 if (is_sentinel_scene or not has_char) else ctx.prev_char_state.arousal,  # type: ignore[union-attr]
             want=(
                 "Depict environment and world state neutrally"
-                if is_sentinel_scene
-                else ctx.prev_char_state.active_want
+                if (is_sentinel_scene or not has_char)
+                else ctx.prev_char_state.active_want  # type: ignore[union-attr]
             ),
             plan=(
                 ctx.req.narrator_directive or "Describe scene"
-                if is_sentinel_scene
-                else ctx.prev_char_state.active_plan
+                if (is_sentinel_scene or not has_char)
+                else ctx.prev_char_state.active_plan  # type: ignore[union-attr]
             ),
-            skipped=is_sentinel_scene,
+            skipped=is_sentinel_scene or not has_char,
         )
     )
     final_cognition = primary_cognition
@@ -394,7 +404,7 @@ async def stream_phase4_and_persist_turn(
             neighbors=ctx.neighbors,
             recalled_items=ctx.recalled_items,
             pre_turn=ctx.pre_turn,
-            present_characters=ctx.present_characters,
+            present_characters=ctx.awake_present_characters,
             all_character_states=ctx.context_bundle.all_character_states,
             established_cognitions=ctx.established_cognitions,
             profile=ctx.eff_actor,

@@ -35,7 +35,7 @@ import {
 export interface LiveStreamingTurnCardProps {
   liveStream: LiveStreamState;
   bundle: CampaignStateBundle;
-  character: CharacterRecord;
+  character: CharacterRecord | null;
   allCampaignCharacters: CharacterRecord[];
   presentCharacterIds: string[];
   phase3Progress: Phase3TurnProgress | null;
@@ -154,7 +154,7 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                     const charName =
                       r.character_name ||
                       bundle.character_records?.[cid]?.name ||
-                      (cid === character.id ? character.name : null);
+                      (character && cid === character.id ? character.name : null);
                     const label = charName && charName !== "Narrator" ? `${charName}: ` : "";
                     const isRemoteRoll = Boolean(
                       liveStream.preTurn?.remote_comms_character_ids?.includes(cid)
@@ -298,23 +298,25 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
               const liveCharIds =
                 phase3Progress && phase3Progress.orderedCharacterIds.length > 0
                   ? phase3Progress.orderedCharacterIds
-                  : [character.id];
+                  : character
+                    ? [character.id]
+                    : [];
               const liveSelectedId =
                 selectedLiveCognitionCharId &&
                 liveCharIds.includes(selectedLiveCognitionCharId)
                   ? selectedLiveCognitionCharId
-                  : liveCharIds.includes(character.id)
+                  : character && liveCharIds.includes(character.id)
                   ? character.id
-                  : liveCharIds[0];
-              const activeLiveAgent = phase3Progress?.agents[liveSelectedId];
+                  : liveCharIds[0] ?? "";
+              const activeLiveAgent = liveSelectedId ? phase3Progress?.agents[liveSelectedId] : undefined;
               const activeLiveCog =
                 activeLiveAgent?.cognition ??
-                (liveSelectedId === character.id
+                (character && liveSelectedId === character.id
                   ? liveStream.cognitionParsed
                   : null);
               const activeLiveName =
                 activeLiveAgent?.characterName ??
-                (liveSelectedId === character.id
+                (character && liveSelectedId === character.id
                   ? character.name
                   : "Character");
 

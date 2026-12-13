@@ -308,7 +308,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
         />
       )}
 
-      {bundle && campaignCharacter ? (
+      {bundle ? (
         <ChatStage
           bundle={bundle}
           world={campaignWorld}
@@ -497,7 +497,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
         />
       )}
 
-      {bundle && campaignWorld && campaignCharacter && (
+      {bundle && campaignWorld && (
         <LiveInspector
           mode={layout.rightMode}
           onClose={layout.toggleInspector}

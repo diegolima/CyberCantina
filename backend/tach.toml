@@ -101,6 +101,13 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.bundled_activation"
+depends_on = [
+    "app.engine.mentions",
+    "app.schemas",
+]
+
+[[modules]]
 path = "app.engine.movement"
 depends_on = [
     "app.engine.world_clock",
@@ -319,6 +326,7 @@ depends_on = [
     "app.db",
     "app.engine.affective_engine",
     "app.engine.appointment_extractor",
+    "app.engine.bundled_activation",
     "app.engine.character_agent",
     "app.engine.llm_client",
     "app.engine.mentions",
@@ -513,6 +521,7 @@ depends_on = [
     "app.db",
     "app.dependencies",
     "app.engine.affective_engine",
+    "app.engine.bundled_activation",
     "app.engine.chapter_novelizer",
     "app.engine.chapter_routing",
     "app.engine.choices",

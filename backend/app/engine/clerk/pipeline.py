@@ -65,7 +65,7 @@ async def run_phase5_post_turn_clerk(
     repo: CantinaRepository,
     campaign_id: str,
     world_id: str,
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     completed_turn: TurnNodeRecord,
     active_location: LocationNode,
     neighbors: list[NeighborLocationView],
@@ -88,6 +88,7 @@ async def run_phase5_post_turn_clerk(
     current_player_state: PersonaTurnStateSnapshot | None = None,
     newly_discovered_edge_ids: set[str] | None = None,
     on_progress: Phase5ProgressCallback | Phase4ProgressCallback | None = None,
+    dormant_bundled_character_ids: set[str] | None = None,
 ) -> tuple[TurnNodeRecord, list[EpisodicChunkRecord]]:
     """Phase 5: Async Post-Turn Global World Clerk + Character State Agents & Arbitration."""
     ctx = ClerkTurnContext(
@@ -117,6 +118,7 @@ async def run_phase5_post_turn_clerk(
         current_player_state=current_player_state,
         newly_discovered_edge_ids=newly_discovered_edge_ids,
         on_progress=on_progress,
+        dormant_bundled_character_ids=set(dormant_bundled_character_ids or ()),
     )
     await prepare_clerk_context(ctx)
     await dispatch_clerk_and_character_agents(ctx)

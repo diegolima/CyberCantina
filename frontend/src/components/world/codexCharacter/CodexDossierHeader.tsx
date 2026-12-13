@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Lock, Trash2, User, UserCheck, Users } from "lucide-react";
+import { Check, CopyPlus, Lock, Trash2, User, UserCheck, Users } from "lucide-react";
+import { api } from "../../../api";
 import {
   getTemperamentPresetMeta,
   type CharacterMapFocusTarget,
@@ -48,6 +49,9 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
   onRemoveLeafAddedCharacter,
 }) => {
   const [portraitBroken, setPortraitBroken] = useState(false);
+  const [copyingToLib, setCopyingToLib] = useState(false);
+  const [copiedToLib, setCopiedToLib] = useState(false);
+  const [copyToLibError, setCopyToLibError] = useState<string | null>(null);
 
   const portraitUrl =
     kind === "character" && character
@@ -58,6 +62,8 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
 
   useEffect(() => {
     setPortraitBroken(false);
+    setCopiedToLib(false);
+    setCopyToLibError(null);
   }, [kind, character?.id, persona?.id, portraitUrl]);
 
   if (kind === "persona" && persona) {
@@ -171,18 +177,63 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
           <div className="codex-char-header-copy">
             <div className="codex-detail-title-row">
               <h3 className="codex-detail-title">{character.name}</h3>
-              {canUndoRemove && onRemoveLeafAddedCharacter && (
-                <button
-                  type="button"
-                  className="btn btn-sm codex-char-undo-btn"
-                  disabled={isMutatingLocked}
-                  onClick={() => void onRemoveLeafAddedCharacter(character.id)}
-                  title="Undo adding this character on the active leaf turn"
-                >
-                  <Trash2 size={12} /> Remove (added this turn)
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                {character.character_scope === "world_bundled" && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={copyingToLib || copiedToLib}
+                    onClick={async () => {
+                      setCopyingToLib(true);
+                      setCopyToLibError(null);
+                      try {
+                        await api.copyCharacterToLibrary(character.id);
+                        setCopiedToLib(true);
+                      } catch (err) {
+                        setCopyToLibError(
+                          err instanceof Error ? err.message : String(err)
+                        );
+                      } finally {
+                        setCopyingToLib(false);
+                      }
+                    }}
+                    title="Copy this local character into your standalone Character Library"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      borderColor: copiedToLib ? "rgba(16, 185, 129, 0.45)" : undefined,
+                      color: copiedToLib ? "var(--accent-emerald)" : "var(--accent-amber)",
+                    }}
+                  >
+                    {copiedToLib ? <Check size={12} /> : <CopyPlus size={12} />}
+                    <span>
+                      {copyingToLib
+                        ? "Copying..."
+                        : copiedToLib
+                          ? "Saved to Library"
+                          : "Copy to Library"}
+                    </span>
+                  </button>
+                )}
+                {canUndoRemove && onRemoveLeafAddedCharacter && (
+                  <button
+                    type="button"
+                    className="btn btn-sm codex-char-undo-btn"
+                    disabled={isMutatingLocked}
+                    onClick={() => void onRemoveLeafAddedCharacter(character.id)}
+                    title="Undo adding this character on the active leaf turn"
+                  >
+                    <Trash2 size={12} /> Remove (added this turn)
+                  </button>
+                )}
+              </div>
             </div>
+            {copyToLibError && (
+              <div style={{ fontSize: "0.72rem", color: "#fda4af", marginTop: 2 }}>
+                {copyToLibError}
+              </div>
+            )}
             {character.tagline?.trim() && (
               <div className="codex-character-tagline">{character.tagline}</div>
             )}
@@ -190,7 +241,11 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
             {/* Line 1: Campaign / Mechanical Status */}
             <div className="codex-badge-row">
               <span className="badge codex-badge--character">
-                {isPrimary ? "Primary Character" : "Campaign Character"}
+                {isPrimary
+                  ? "Primary Character"
+                  : character.character_scope === "world_bundled"
+                    ? "World Local"
+                    : "Campaign Character"}
               </span>
               {typeof isPresent === "boolean" && (
                 <CharacterLocationPill

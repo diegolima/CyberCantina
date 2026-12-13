@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   SlidersHorizontal,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import type { WorldRecord } from "../../../types";
@@ -23,6 +24,7 @@ export interface WorldInspectorHeaderAndTabsProps {
   world: WorldRecord;
   activeTab: WorldTab;
   mediaImageCount: number;
+  bundledCastCount?: number;
   locationCount: number;
   invalidLocationLoreCount: number;
   loreCount: number;
@@ -45,6 +47,7 @@ export const WorldInspectorHeaderAndTabs: React.FC<
   world,
   activeTab,
   mediaImageCount,
+  bundledCastCount = 0,
   locationCount,
   invalidLocationLoreCount,
   loreCount,
@@ -175,6 +178,19 @@ export const WorldInspectorHeaderAndTabs: React.FC<
         <span>Media</span>
         <span className="modal-tab-badge">{mediaImageCount}</span>
       </button>
+      {!isCampaignMode && mode === "inspector" && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "cast"}
+          className={`modal-tab-btn ${activeTab === "cast" ? "active" : ""}`}
+          onClick={() => onSelectTab("cast")}
+        >
+          <Users size={14} />
+          <span>Cast</span>
+          <span className="modal-tab-badge">{bundledCastCount}</span>
+        </button>
+      )}
       <button
         type="button"
         role="tab"

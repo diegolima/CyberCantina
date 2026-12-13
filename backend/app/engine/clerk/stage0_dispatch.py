@@ -7,6 +7,7 @@ import inspect
 
 from app.config import settings
 from app.db.repos.turns import resolve_effective_location_props
+from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.character_agent import resolve_roll_for_character
 from app.engine.clerk.context import (
     ClerkTurnContext,
@@ -70,7 +71,12 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
         scene_chars = [
             c for c in ctx.present_characters if c.id not in ("__narrator__", "__solo__")
         ]
-    elif not is_narr and not is_solo and ctx.character.id not in ("__narrator__", "__solo__"):
+    elif (
+        not is_narr
+        and not is_solo
+        and ctx.character is not None
+        and ctx.character.id not in ("__narrator__", "__solo__")
+    ):
         scene_chars = [ctx.character]
     else:
         scene_chars = []
@@ -79,6 +85,7 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
         not is_narr
         and not is_solo
         and (ctx.present_characters is None or len(ctx.present_characters) > 0)
+        and ctx.character is not None
         and ctx.character.id not in ("__narrator__", "__solo__")
         and all(c.id != ctx.character.id for c in scene_chars)
     ):
@@ -228,7 +235,9 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         else "None"
     )
     speaker_label = (
-        "Narrator" if (ctx.is_narrator_turn or ctx.is_solo_turn) else ctx.character.name
+        "Narrator"
+        if (ctx.is_narrator_turn or ctx.is_solo_turn or ctx.character is None)
+        else ctx.character.name
     )
     active_loc_env_str = (
         ", ".join(ctx.active_location.environmental_tags)
@@ -281,7 +290,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         )
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
-        character_name=ctx.character.name,
+        character_name=(ctx.character.name if ctx.character is not None else "Narrator"),
     )
     ctx.world_user_prompt = (
         f"Current In-Game Time (start of this turn): {ctx.current_time_str}\n"
@@ -367,6 +376,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     )
 
     remote_enabled = True
+    unlock_lore = False
     ctx.remote_comms_medium = ""
     eff_persona_name: str | None = (
         ctx.persona_snapshot.name.strip()
@@ -376,6 +386,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     try:
         camp_rec = ctx.repo.get_campaign(ctx.campaign_id)
         remote_enabled = bool(getattr(camp_rec.world_settings, "remote_comms_enabled", True))
+        unlock_lore = bool(getattr(camp_rec.world_settings, "unlock_lore", False))
         ctx.remote_comms_medium = getattr(camp_rec.world_settings, "remote_comms_medium", "") or ""
         if eff_persona_name is None and camp_rec.persona_snapshot and camp_rec.persona_snapshot.name:
             eff_persona_name = camp_rec.persona_snapshot.name.strip()
@@ -383,9 +394,19 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         pass
     ctx.eff_persona_name = eff_persona_name
 
+    parent_snap = prior_turns[-1].world_snapshot if prior_turns else ctx.completed_turn.world_snapshot
+    parent_states = prior_turns[-1].character_states if prior_turns else ctx.completed_turn.character_states
+    eligible_mention_chars = filter_eligible_mention_characters(
+        ctx.known_participants,
+        present_character_ids={c.id for c in ctx.scene_characters},
+        met_character_ids=parent_snap.met_character_ids,
+        parties=parent_snap.parties,
+        character_states=parent_states,
+        unlock_lore=unlock_lore,
+    )
     ctx.decomposed_msg = decompose_user_message(
         ctx.completed_turn.user_message,
-        campaign_characters=ctx.known_participants,
+        campaign_characters=eligible_mention_chars,
         present_character_ids={c.id for c in ctx.scene_characters},
         allow_remote_mentions=remote_enabled,
     )
@@ -427,7 +448,8 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         else []
     )
     ctx.char_name_map = {c.id: c.name for c in ctx.known_participants}
-    ctx.char_name_map[ctx.character.id] = ctx.character.name
+    if ctx.character is not None:
+        ctx.char_name_map[ctx.character.id] = ctx.character.name
 
 
 async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
@@ -563,12 +585,16 @@ async def _run_single_char_agent(
         has_char_roll = (
             resolve_roll_for_character(ctx.completed_turn.pre_turn, ch.id) is not None
         )
-        if not disruption_note and should_fast_path_passive_bystander(
-            ch,
-            completed_turn=ctx.completed_turn,
-            decomposed_message=ctx.decomposed_msg,
-            has_mechanics_roll=has_char_roll,
-            player_moved_location=ctx.player_moved_intent,
+        if ch.id in ctx.dormant_bundled_character_ids or (
+            not disruption_note
+            and should_fast_path_passive_bystander(
+                ch,
+                completed_turn=ctx.completed_turn,
+                decomposed_message=ctx.decomposed_msg,
+                has_mechanics_roll=has_char_roll,
+                player_moved_location=ctx.player_moved_intent,
+                dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+            )
         ):
             ctx.fast_pathed_char_ids.add(ch.id)
             c_delta = CharacterAgentDelta(
@@ -652,8 +678,11 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
             wake_chars = [
                 ch
                 for ch in ctx.scene_characters
-                if ch.id in ctx.fast_pathed_char_ids
-                or ctx.prev_states_by_char[ch.id].arc_objective is not None
+                if ch.id not in ctx.dormant_bundled_character_ids
+                and (
+                    ch.id in ctx.fast_pathed_char_ids
+                    or ctx.prev_states_by_char[ch.id].arc_objective is not None
+                )
             ]
             if wake_chars:
                 me_note = f"Major Event ({ctx.world_delta.major_event.scope}): {ctx.world_delta.major_event.summary}"

@@ -16,6 +16,7 @@ from app.engine.clerk.memories import (
     apply_extracted_character_memories,
     compact_character_memories,
 )
+from app.engine.movement import get_in_transit_character_ids
 from app.engine.world_clock import extract_world_date_label
 from app.schemas.character import CharacterJoinMetadata, CharacterRecord, MemoryShard
 from app.schemas.persona import PersonaItemInstance, PersonaTurnStateSnapshot
@@ -350,7 +351,9 @@ async def _index_turn_vectors_and_chunks(
     persisted_major_event: MajorEventRecord | None,
 ) -> None:
     primary_witness_id = (
-        ctx.character.id if any(c.id == ctx.character.id for c in ctx.scene_characters) else None
+        ctx.character.id
+        if ctx.character is not None and any(c.id == ctx.character.id for c in ctx.scene_characters)
+        else None
     )
     if ctx.world_delta.notable_event_summary and persisted_major_event is None:
         await ctx.repo.vector_store.aupsert_entry(
@@ -365,13 +368,17 @@ async def _index_turn_vectors_and_chunks(
             keywords=ctx.completed_turn.pre_turn.mentioned_entities,
         )
 
+    fallback_chars = [ctx.character] if ctx.character is not None else []
     participant_name_lookup = {
-        c.id: c.name for c in (ctx.all_participants or ctx.scene_characters or [ctx.character])
+        c.id: c.name for c in (ctx.all_participants or ctx.scene_characters or fallback_chars)
     }
     speaker_label_tv = (
         "Narrator"
         if ctx.completed_turn.actor_id in ("__narrator__", "__solo__")
-        else participant_name_lookup.get(ctx.completed_turn.actor_id, ctx.character.name)
+        else participant_name_lookup.get(
+            ctx.completed_turn.actor_id,
+            ctx.character.name if ctx.character is not None else "Narrator",
+        )
     )
     verbatim_specs = build_turn_verbatim_index_specs(
         turn_id=ctx.completed_turn.id,
@@ -423,7 +430,11 @@ async def _index_turn_vectors_and_chunks(
         saved_chunk = await ctx.repo.asave_episodic_chunk(
             campaign_id=ctx.campaign_id,
             world_id=ctx.world_id,
-            character_id=ctx.character.id if ctx.character.id in chunk_witnesses else None,
+            character_id=(
+                ctx.character.id
+                if ctx.character is not None and ctx.character.id in chunk_witnesses
+                else None
+            ),
             start_turn_depth=ctx.chunk_slice[0].depth_index,
             end_turn_depth=ctx.chunk_slice[-1].depth_index,
             leaf_turn_id=ctx.completed_turn.id,
@@ -453,7 +464,7 @@ async def persist_and_index_turn_post_clerk(
     all_extracted_memories, modified_char_ids, compacted_char_ids = (
         await _process_character_memories_and_compaction(ctx)
     )
-    speaker_delta = ctx.char_deltas.get(ctx.character.id)
+    speaker_delta = ctx.char_deltas.get(ctx.character.id) if ctx.character is not None else None
     speaker_user_rel_note = None
     if speaker_delta is not None:
         speaker_user_rel_note = speaker_delta.stance_updates.get("user") or next(
@@ -520,15 +531,38 @@ async def persist_and_index_turn_post_clerk(
         objective_transitions=ctx.objective_transitions,
     )
 
-    primary_char_state = ctx.updated_states_by_char.get(
-        ctx.character.id,
-        ctx.completed_turn.character_state,
-    )
+    primary_char_state = (
+        ctx.updated_states_by_char.get(ctx.character.id)
+        if ctx.character is not None
+        else None
+    ) or ctx.completed_turn.character_state
     extra_char_states = [
         st
         for cid, st in ctx.updated_states_by_char.items()
-        if cid != primary_char_state.character_id
+        if primary_char_state is None or cid != primary_char_state.character_id
     ]
+    in_transit_post = get_in_transit_character_ids(
+        ctx.updated_world_snapshot.parties,
+        ctx.updated_states_by_char,
+    )
+    colocated_post = [
+        cid
+        for cid, st in ctx.updated_states_by_char.items()
+        if cid not in in_transit_post and st.current_location_id == ctx.new_location_id
+    ]
+    merged_met = list(
+        dict.fromkeys(
+            [
+                *(ctx.completed_turn.world_snapshot.met_character_ids or ()),
+                *(ctx.updated_world_snapshot.met_character_ids or ()),
+                *colocated_post,
+            ]
+        )
+    )
+    ctx.updated_world_snapshot = ctx.updated_world_snapshot.model_copy(
+        update={"met_character_ids": merged_met}
+    )
+
     updated_turn = ctx.repo.update_turn_post_clerk(
         turn_id=ctx.completed_turn.id,
         post_turn=composite_post_turn,

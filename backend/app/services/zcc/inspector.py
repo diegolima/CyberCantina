@@ -140,6 +140,8 @@ def _detect_archive_conflicts(
         for c in repo.list_characters(include_pending_deletion=False, owner_id=user_id)
     }
     for c in characters_raw:
+        if c.get("character_scope") == "world_bundled":
+            continue
         c_name = str(c.get("name") or "").strip()
         if c_name.lower() in user_char_names:
             conflicts.append(
@@ -265,6 +267,12 @@ def _build_entity_summaries(
     personas_raw: list[dict[str, Any]],
     campaigns_raw: list[dict[str, Any]],
 ) -> tuple[list[EntitySummary], list[EntitySummary], list[EntitySummary], list[EntitySummary]]:
+    from app.services.zcc.world_cast_io import (
+        count_bundled_cast_by_world,
+        normalize_imported_character_scope,
+    )
+
+    bundled_counts_by_world = count_bundled_cast_by_world(characters_raw)
     char_summaries = [
         EntitySummary(
             id=str(c.get("id") or ""),
@@ -274,12 +282,14 @@ def _build_entity_summaries(
             extra_info={"tags": c.get("tags", []), "has_portraits": bool(c.get("portraits"))},
         )
         for c in characters_raw
+        if normalize_imported_character_scope(c.get("character_scope")) != "world_bundled"
     ]
     world_summaries = [
         EntitySummary(
             id=str(w.get("id") or ""),
             name=str(w.get("name") or "Unnamed World"),
             category="world",
+            bundled_cast_count=bundled_counts_by_world.get(str(w.get("id") or "").strip(), 0),
             extra_info={
                 "containers_count": len(w.get("containers", [])),
                 "locations_count": len(w.get("locations", [])),
@@ -309,7 +319,7 @@ def _build_entity_summaries(
             EntitySummary(
                 id=str(camp.get("id") or ""),
                 name=str(camp.get("name") or "Imported Campaign"),
-                tagline=f"{camp.get('world_name') or 'World'} • {camp.get('character_name') or 'Companion'}",
+                tagline=f"{camp.get('world_name') or 'World'} • {camp.get('character_name') or ('No Main Character' if not camp.get('character_id') else 'Companion')}",
                 category="campaign",
                 extra_info={
                     "turns_count": len(camp_turns),

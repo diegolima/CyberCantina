@@ -59,18 +59,20 @@ export function sanitizeInspectorItemsForSave(
 }
 
 /**
- * Return `locationId` only if it is a valid Character Starting Location on `world`.
+ * Return `locationId` only if it is a valid starting location on `world`.
+ * World-bundled characters may start at any active location on their world.
  */
 export function sanitizeDefaultStartingLocationForSave(
   locationId: string,
-  world?: WorldRecord | null
+  world?: WorldRecord | null,
+  options?: { allowAnyWorldLocation?: boolean }
 ): string | null {
   if (!locationId || !world) return null;
+  const allowAny = Boolean(options?.allowAnyWorldLocation);
   const ok = world.locations.some(
     (loc) =>
       loc.id === locationId &&
-      Boolean(loc.is_character_starting_location) &&
-      !loc.is_starting_location
+      (allowAny || (Boolean(loc.is_character_starting_location) && !loc.is_starting_location))
   );
   return ok ? locationId : null;
 }

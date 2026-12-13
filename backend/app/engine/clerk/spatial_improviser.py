@@ -275,7 +275,9 @@ def _build_turn_excerpt(ctx: ClerkTurnContext) -> str:
         prose = prose[:1100] + "\n...\n" + prose[-1000:]
     user_msg = (ctx.completed_turn.user_message or "").strip()
     speaker_label = (
-        "Narrator" if (ctx.is_narrator_turn or ctx.is_solo_turn) else ctx.character.name
+        "Narrator"
+        if (ctx.is_narrator_turn or ctx.is_solo_turn or ctx.character is None)
+        else ctx.character.name
     )
     return f"User Message: {user_msg}\n{speaker_label} Response:\n{prose}"
 

@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from app.db.repos.worlds.read import _worlds_now_iso
+from app.db.repos.worlds.cast_lifecycle import count_active_bundled_cast_conn
 from app.schemas.world import WorldMediaItem, WorldRecord, WorldUpdatePayload
 
 
@@ -494,11 +495,13 @@ class WorldsMediaMixin:
                 """,
                 (world_id,),
             ).fetchone()
+            bundled_cast_count = count_active_bundled_cast_conn(conn, world_id)
             return {
                 "world_id": world_id,
                 "campaigns_using": int(direct_row["cnt"]) if direct_row else 0,
                 "sibling_campaigns_sharing_media": int(sibling_row["cnt"]) if sibling_row else 0,
                 "media_count": int(media_row["cnt"]) if media_row else 0,
+                "bundled_cast_count": bundled_cast_count,
             }
         finally:
             conn.close()

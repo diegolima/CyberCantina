@@ -189,7 +189,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
           if (!q) return true;
           const matchName = camp.name.toLowerCase().includes(q);
           const w = worldMap.get(camp.world_id);
-          const c = charMap.get(camp.character_id);
+          const c = camp.character_id ? charMap.get(camp.character_id) : undefined;
           const matchWorld = w?.name.toLowerCase().includes(q);
           const matchChar = c?.name.toLowerCase().includes(q);
           return Boolean(matchName || matchWorld || matchChar);
@@ -380,8 +380,8 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
               if (category === "campaigns") {
                 const camp = item as CampaignRecord;
                 const world = worldMap.get(camp.world_id);
-                const char = charMap.get(camp.character_id);
-                const charName = char?.name ?? camp.character_name ?? "Unknown";
+                const char = camp.character_id ? charMap.get(camp.character_id) : undefined;
+                const charName = char?.name ?? camp.character_name ?? (camp.character_id ? "Unknown" : "World Cast");
                 const worldName = world?.name ?? camp.world_name ?? "Unknown";
                 const charImg =
                   (char ? getEntityPrimaryImage("characters", char) : null) ??

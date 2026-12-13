@@ -12,17 +12,22 @@ from app.db.seed_catalog import compute_seed_update_info
 from app.db.vector_store import combine_entry_text, embed_text
 from app.errors import DomainBadRequestError
 from app.schemas.character import (
-    BaselinePsyche,
     CharacterRecord,
+    CharacterScope,
     CharacterWizardDraft,
     GalleryImage,
     MemoryShard,
-    VoiceAnchor,
     dump_items_json,
+    normalize_address_aliases,
 )
 from app.security.media_path import validate_safe_character_id
+from app.db.repos.character_clone_helpers import (
+    count_character_campaign_usage_conn,
+    insert_character_row_conn,
+    parse_character_row_record,
+)
+from app.db.repos.world_cast import WorldCastMixin
 from app.db.repos.character_routine_helpers import (
-    parse_character_default_routine_json,
     serialize_character_default_routine,
     validate_and_normalize_character_default_routine,
 )
@@ -38,7 +43,7 @@ from app.db.repos.base import (
 from app.db.repos.character_versions import CharacterVersionsMixin
 
 
-class CharactersMixin(CharacterVersionsMixin):
+class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
     """Character creation, access checks, media staging, portraits/gallery, and soft-deletion."""
 
     def create_character_from_draft(
@@ -48,8 +53,13 @@ class CharactersMixin(CharacterVersionsMixin):
         character_id: str | None = None,
         shard_embeddings: list[np.ndarray] | None = None,
         owner_id: str | None = None,
+        *,
+        character_scope: CharacterScope = "library",
     ) -> CharacterRecord:
         """Persist a CharacterWizardDraft and embed its backstory shards into the VectorStore."""
+        clean_world_id = str(world_id).strip() or None if isinstance(world_id, str) else world_id
+        if character_scope == "world_bundled" and not clean_world_id:
+            raise DomainBadRequestError("World-bundled characters require a non-null world_id.")
         c_id = (
             validate_safe_character_id(character_id)
             if character_id is not None
@@ -57,6 +67,8 @@ class CharactersMixin(CharacterVersionsMixin):
         )
         now = utc_now_iso()
         clean_tags = [slugify_tag(t) for t in draft.tags if t and t.strip()]
+        clean_aliases = normalize_address_aliases(getattr(draft, "address_aliases", []) or [])
+        address_aliases_json = json.dumps(clean_aliases)
         creator_str = draft.creator.strip()
         creator_notes_str = draft.creator_notes.strip()
         clean_portraits, clean_gallery = _sanitize_character_media(
@@ -87,89 +99,41 @@ class CharactersMixin(CharacterVersionsMixin):
                 if it.lore_id:
                     _validate_world_artifact_lore_id(conn, world_id, it.lore_id)
             default_loc_id = _validate_world_character_starting_location_id(
-                conn, world_id, draft.default_starting_location_id
+                conn,
+                clean_world_id,
+                draft.default_starting_location_id,
+                character_scope=character_scope,
             )
             default_routine = validate_and_normalize_character_default_routine(
-                conn, world_id, getattr(draft, "default_routine", None)
+                conn, clean_world_id, getattr(draft, "default_routine", None)
             )
             default_routine_json = serialize_character_default_routine(default_routine)
             equipped_json = dump_items_json(draft.equipped)
             inventory_json = dump_items_json(draft.inventory)
-            distinctive_features_json = json.dumps(draft.distinctive_features)
-            mannerisms_json = json.dumps(draft.mannerisms)
-            modifications_json = json.dumps(draft.modifications)
-            personality_traits_json = json.dumps(draft.personality_traits)
-            moral_code_json = json.dumps(draft.moral_code)
-            quirks_flaws_json = json.dumps(draft.quirks_flaws)
-            communication_style_json = json.dumps(draft.communication_style)
-            unsupported_fields_json = json.dumps(draft.unsupported_fields or {})
-            conn.execute(
-                """
-                INSERT INTO characters (
-                    id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
-                    character_bio, physical_appearance, build_and_height, distinctive_features_json,
-                    posture, mannerisms_json, modifications_json, visual_aesthetic,
-                    personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
-                    communication_style_json, initial_message, equipped_json, inventory_json,
-                    voice_anchors_json, baseline_psyche_json, memory_shards_json, tags_json,
-                    creator, creator_notes, portraits_json, gallery_json, unsupported_fields_json,
-                    version, created_at
-                )
-                VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?,
-                    1, ?
-                )
-                """,
-                (
-                    c_id,
-                    owner_id,
-                    world_id,
-                    default_loc_id,
-                    default_routine_json,
-                    draft.name,
-                    draft.tagline,
-                    draft.species,
-                    draft.sex,
-                    draft.pronouns,
-                    draft.age,
-                    draft.character_bio,
-                    draft.physical_appearance,
-                    draft.build_and_height,
-                    distinctive_features_json,
-                    draft.posture,
-                    mannerisms_json,
-                    modifications_json,
-                    draft.visual_aesthetic,
-                    personality_traits_json,
-                    draft.core_persona,
-                    moral_code_json,
-                    quirks_flaws_json,
-                    communication_style_json,
-                    draft.initial_message,
-                    equipped_json,
-                    inventory_json,
-                    json.dumps([v.model_dump() for v in draft.voice_anchors]),
-                    draft.baseline_psyche.model_dump_json(),
-                    json.dumps([m.model_dump() for m in draft.memory_shards]),
-                    json.dumps(clean_tags),
-                    creator_str,
-                    creator_notes_str,
-                    portraits_json,
-                    gallery_json,
-                    unsupported_fields_json,
-                    now,
-                ),
+            insert_character_row_conn(
+                conn,
+                character_id=c_id,
+                owner_id=owner_id,
+                character_scope=character_scope,
+                world_id=clean_world_id,
+                default_loc_id=default_loc_id,
+                default_routine_json=default_routine_json,
+                draft=draft,
+                equipped_json=equipped_json,
+                inventory_json=inventory_json,
+                clean_tags=clean_tags,
+                address_aliases_json=address_aliases_json,
+                creator_str=creator_str,
+                creator_notes_str=creator_notes_str,
+                portraits_json=portraits_json,
+                gallery_json=gallery_json,
+                now=now,
             )
 
             version_snapshot = _build_character_version_snapshot(
                 character_id=c_id,
-                world_id=world_id,
+                character_scope=character_scope,
+                world_id=clean_world_id,
                 default_starting_location_id=default_loc_id,
                 default_routine=default_routine,
                 source=draft,
@@ -178,6 +142,7 @@ class CharactersMixin(CharacterVersionsMixin):
                 equipped=draft.equipped,
                 inventory=draft.inventory,
                 tags=clean_tags,
+                address_aliases=clean_aliases,
                 creator=creator_str,
                 creator_notes=creator_notes_str,
                 unsupported_fields=draft.unsupported_fields or {},
@@ -225,6 +190,8 @@ class CharactersMixin(CharacterVersionsMixin):
         world_id: str | None = None,
         character_id: str | None = None,
         owner_id: str | None = None,
+        *,
+        character_scope: CharacterScope = "library",
     ) -> CharacterRecord:
         """Asynchronously pre-compute shard embeddings using embed_text and persist CharacterWizardDraft."""
         if character_id is not None:
@@ -247,35 +214,37 @@ class CharactersMixin(CharacterVersionsMixin):
             character_id=character_id,
             shard_embeddings=embeddings,
             owner_id=owner_id,
+            character_scope=character_scope,
         )
 
     def list_characters(
         self,
         include_pending_deletion: bool = False,
         owner_id: str | None = None,
+        *,
+        character_scope: CharacterScope | None = "library",
+        world_id: str | None = None,
     ) -> list[CharacterRecord]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if owner_id is not None:
+            clauses.append("owner_id = ?")
+            params.append(owner_id)
+        if character_scope is not None:
+            clauses.append("character_scope = ?")
+            params.append(character_scope)
+        if world_id is not None:
+            clauses.append("world_id = ?")
+            params.append(world_id)
+        if not include_pending_deletion:
+            clauses.append("pending_deletion = 0")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         conn = self._connect()
         try:
-            if owner_id is not None:
-                if include_pending_deletion:
-                    rows = conn.execute(
-                        "SELECT id FROM characters WHERE owner_id = ? ORDER BY created_at DESC, rowid DESC",
-                        (owner_id,),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        "SELECT id FROM characters WHERE owner_id = ? AND pending_deletion = 0 ORDER BY created_at DESC, rowid DESC",
-                        (owner_id,),
-                    ).fetchall()
-            else:
-                if include_pending_deletion:
-                    rows = conn.execute(
-                        "SELECT id FROM characters ORDER BY created_at DESC, rowid DESC"
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        "SELECT id FROM characters WHERE pending_deletion = 0 ORDER BY created_at DESC, rowid DESC"
-                    ).fetchall()
+            rows = conn.execute(
+                f"SELECT id FROM characters {where_sql} ORDER BY created_at DESC, rowid DESC",
+                tuple(params),
+            ).fetchall()
         finally:
             conn.close()
         return [self.get_character(r["id"]) for r in rows]
@@ -405,70 +374,11 @@ class CharactersMixin(CharacterVersionsMixin):
                 if self._is_shard_active_on_branch(shard, valid_turn_ids):
                     parsed_shards.append(shard)
 
-            rec = CharacterRecord(
-                id=row["id"],
-                world_id=row["world_id"],
-                default_starting_location_id=row["default_starting_location_id"] if "default_starting_location_id" in row_keys else None,
-                default_routine=(
-                    parse_character_default_routine_json(row["default_routine_json"])
-                    if "default_routine_json" in row_keys and row["world_id"]
-                    else None
-                ),
-                name=row["name"],
-                tagline=row["tagline"],
-                species=row["species"] if "species" in row_keys and row["species"] else "Human",
-                sex=row["sex"] if "sex" in row_keys and row["sex"] else "",
-                pronouns=row["pronouns"] if "pronouns" in row_keys and row["pronouns"] else "",
-                age=row["age"] if "age" in row_keys and row["age"] else "",
-                character_bio=row["character_bio"] if "character_bio" in row_keys and row["character_bio"] else "",
-                physical_appearance=row["physical_appearance"] if "physical_appearance" in row_keys and row["physical_appearance"] else "",
-                build_and_height=row["build_and_height"] if "build_and_height" in row_keys and row["build_and_height"] else "",
-                distinctive_features=json.loads(row["distinctive_features_json"] or "[]") if "distinctive_features_json" in row_keys and row["distinctive_features_json"] else [],
-                posture=row["posture"] if "posture" in row_keys and row["posture"] else "",
-                mannerisms=json.loads(row["mannerisms_json"] or "[]") if "mannerisms_json" in row_keys and row["mannerisms_json"] else [],
-                modifications=json.loads(row["modifications_json"] or "[]") if "modifications_json" in row_keys and row["modifications_json"] else [],
-                visual_aesthetic=row["visual_aesthetic"] if "visual_aesthetic" in row_keys and row["visual_aesthetic"] else "",
-                personality_traits=json.loads(row["personality_traits_json"] or "[]") if "personality_traits_json" in row_keys and row["personality_traits_json"] else [],
-                core_persona=row["core_persona"],
-                moral_code=json.loads(row["moral_code_json"] or "[]") if "moral_code_json" in row_keys and row["moral_code_json"] else [],
-                quirks_flaws=json.loads(row["quirks_flaws_json"] or "[]") if "quirks_flaws_json" in row_keys and row["quirks_flaws_json"] else [],
-                communication_style=json.loads(row["communication_style_json"] or "[]") if "communication_style_json" in row_keys and row["communication_style_json"] else [],
-                initial_message=row["initial_message"] if "initial_message" in row_keys else "",
-                equipped=json.loads(row["equipped_json"] or "[]") if "equipped_json" in row_keys else [],
-                inventory=json.loads(row["inventory_json"] or "[]") if "inventory_json" in row_keys else [],
-                voice_anchors=[
-                    VoiceAnchor.model_validate(v)
-                    for v in json.loads(row["voice_anchors_json"] or "[]")
-                ],
-                baseline_psyche=BaselinePsyche.model_validate_json(row["baseline_psyche_json"]),
-                memory_shards=parsed_shards,
-                tags=json.loads(row["tags_json"] or "[]") if "tags_json" in row_keys and row["tags_json"] else [],
-                creator=row["creator"] if "creator" in row_keys and row["creator"] else "",
-                creator_notes=row["creator_notes"] if "creator_notes" in row_keys and row["creator_notes"] else "",
-                portraits=json.loads(row["portraits_json"] or "{}") if "portraits_json" in row_keys and row["portraits_json"] else {},
-                gallery=[
-                    GalleryImage.model_validate(img)
-                    for img in json.loads(row["gallery_json"] or "[]")
-                ] if "gallery_json" in row_keys and row["gallery_json"] else [],
-                unsupported_fields=json.loads(row["unsupported_fields_json"] or "{}") if "unsupported_fields_json" in row_keys and row["unsupported_fields_json"] else {},
-                version=row["version"] if "version" in row_keys and row["version"] is not None else 1,
-                pending_deletion=bool(row["pending_deletion"]) if "pending_deletion" in row_keys else False,
-                created_at=row["created_at"],
-            )
+            rec = parse_character_row_record(row, parsed_shards)
             rec = self._hydrate_character_records_conn(conn, [rec])[0]
             seed_key_val = row["seed_key"] if "seed_key" in row_keys else None
             if campaign_id is None and valid_turn_ids is None and not rec.pending_deletion and seed_key_val:
-                usage_row = conn.execute(
-                    """
-                    SELECT COUNT(DISTINCT campaign_id) AS cnt
-                    FROM (
-                        SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                        UNION
-                        SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                    )
-                    """,
-                    (character_id, character_id),
-                ).fetchone()
+                campaigns_using_seed = count_character_campaign_usage_conn(conn, character_id)
                 has_custom_media = any(
                     bool(u) and not str(u).startswith("/api/media/public/")
                     for u in rec.portraits.values()
@@ -484,7 +394,7 @@ class CharactersMixin(CharacterVersionsMixin):
                     seed_modified=row["seed_modified"] if "seed_modified" in row_keys else 0,
                     dismissed_version=row["dismissed_seed_version"] if "dismissed_seed_version" in row_keys else None,
                     has_custom_media=has_custom_media,
-                    active_campaigns_count=int(usage_row["cnt"]) if usage_row else 0,
+                    active_campaigns_count=campaigns_using_seed,
                 )
             else:
                 rec.seed_update = None
@@ -499,18 +409,7 @@ class CharactersMixin(CharacterVersionsMixin):
         orig = self.get_character(character_id, owner_id=owner_id)
         conn = self._connect()
         try:
-            usage_row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT campaign_id) AS cnt
-                FROM (
-                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                    UNION
-                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                )
-                """,
-                (character_id, character_id),
-            ).fetchone()
-            campaigns_using = int(usage_row["cnt"]) if usage_row else 0
+            campaigns_using = count_character_campaign_usage_conn(conn, character_id)
         finally:
             conn.close()
         if campaigns_using == 0:
@@ -550,6 +449,7 @@ class CharactersMixin(CharacterVersionsMixin):
                 baseline_psyche=orig.baseline_psyche,
                 memory_shards=orig.memory_shards,
                 tags=orig.tags,
+                address_aliases=orig.address_aliases,
                 creator=orig.creator,
                 creator_notes=orig.creator_notes,
                 portraits=orig.portraits,
@@ -614,18 +514,7 @@ class CharactersMixin(CharacterVersionsMixin):
                 "UPDATE characters SET pending_deletion = 1 WHERE id = ?",
                 (character_id,),
             )
-            usage_row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT campaign_id) AS cnt
-                FROM (
-                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                    UNION
-                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                )
-                """,
-                (character_id, character_id),
-            ).fetchone()
-            campaigns_using = int(usage_row["cnt"]) if usage_row else 0
+            campaigns_using = count_character_campaign_usage_conn(conn, character_id)
             conn.commit()
         finally:
             conn.close()
@@ -720,17 +609,6 @@ class CharactersMixin(CharacterVersionsMixin):
         """Return the distinct count of campaigns referencing this character as focus or participant."""
         conn = self._connect()
         try:
-            row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT campaign_id) AS cnt
-                FROM (
-                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                    UNION
-                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                )
-                """,
-                (character_id, character_id),
-            ).fetchone()
-            return int(row["cnt"]) if row else 0
+            return count_character_campaign_usage_conn(conn, character_id)
         finally:
             conn.close()

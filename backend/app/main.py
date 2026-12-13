@@ -60,6 +60,7 @@ from app.routers.providers import router as providers_router
 from app.routers.settings import router as settings_router
 from app.routers.workspace_gm import router as workspace_gm_router
 from app.routers.worlds import router as worlds_router
+from app.routers.world_cast import router as world_cast_router
 from app.security.log_sanitize import sanitize_log_value
 from app.security.transport import should_emit_hsts
 
@@ -274,6 +275,7 @@ def create_app() -> FastAPI:
     app_instance.include_router(notes_router)
     app_instance.include_router(media_router)
     app_instance.include_router(worlds_router)
+    app_instance.include_router(world_cast_router)
     app_instance.include_router(characters_router)
     app_instance.include_router(personas_router)
     app_instance.include_router(persona_media_router)

@@ -76,6 +76,7 @@ class CampaignCreateRequest(BaseModel):
     start_focus: Literal["world", "character"] = "character"
     focus_character_id: str | None = None
     narrative_voice: NarrativeVoice | None = None
+    include_world_cast: bool = True
 
 
 class CampaignAddCharacterRequest(BaseModel):

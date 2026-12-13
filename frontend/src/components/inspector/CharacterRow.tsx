@@ -98,6 +98,15 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
           <span className="char-row-text">
             <span className="char-row-name-line">
               <span className="char-row-name">{character.name}</span>
+              {character.character_scope === "world_bundled" && (
+                <span
+                  className="badge badge-amber"
+                  style={{ fontSize: "0.62rem", padding: "1px 5px" }}
+                  title="World-bundled supporting local"
+                >
+                  Local
+                </span>
+              )}
               {partyRole === "player_party" && (
                 <span
                   className="party-pill party-pill--player"

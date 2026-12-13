@@ -299,7 +299,7 @@ def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bo
             turn.character_states[character_id].current_location_id
             == turn.world_snapshot.active_location_id
         )
-    if turn.character_state.character_id == character_id:
+    if turn.character_state is not None and turn.character_state.character_id == character_id:
         return turn.character_state.current_location_id == turn.world_snapshot.active_location_id
     return False
 

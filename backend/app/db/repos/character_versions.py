@@ -20,8 +20,10 @@ from app.schemas.character import (
     canonicalize_legacy_fields_into_unsupported,
     dump_items_json,
     merge_superseded_turn_ids,
+    normalize_address_aliases,
 )
 from app.schemas.turn import CampaignStateBundle
+from app.db.repos.character_clone_helpers import count_character_campaign_usage_conn
 from app.db.repos.character_routine_helpers import (
     resolve_character_update_world_and_routine,
     sanitize_character_default_routine,
@@ -365,18 +367,7 @@ class CharacterVersionsMixin:
                 else None
             )
 
-            usage_row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT campaign_id) AS cnt
-                FROM (
-                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                    UNION
-                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                )
-                """,
-                (character_id, character_id),
-            ).fetchone()
-            campaigns_using = int(usage_row["cnt"]) if usage_row else 0
+            campaigns_using = count_character_campaign_usage_conn(conn, character_id)
 
             # Cache existing shard vector blobs matching the active embedding space
             current_fp = current_embedding_fingerprint()
@@ -429,6 +420,8 @@ class CharacterVersionsMixin:
             shards_json = json.dumps([m.model_dump() for m in payload.memory_shards])
             clean_tags = [slugify_tag(t) for t in payload.tags if t and t.strip()]
             tags_json = json.dumps(clean_tags)
+            clean_aliases = normalize_address_aliases(payload.address_aliases)
+            address_aliases_json = json.dumps(clean_aliases)
             creator_str = payload.creator.strip()
             creator_notes_str = payload.creator_notes.strip()
             portraits_dict = (
@@ -512,6 +505,7 @@ class CharacterVersionsMixin:
                     or payload.baseline_psyche.model_dump() != orig.baseline_psyche.model_dump()
                     or [m.model_dump() for m in payload.memory_shards] != [m.model_dump() for m in orig.memory_shards]
                     or clean_tags != list(orig.tags)
+                    or clean_aliases != list(orig.address_aliases)
                     or creator_str != (orig.creator or "")
                     or creator_notes_str != (orig.creator_notes or "")
                     or clean_p != (orig.portraits or {})
@@ -537,7 +531,7 @@ class CharacterVersionsMixin:
                         personality_traits_json = ?, core_persona = ?, moral_code_json = ?, quirks_flaws_json = ?,
                         communication_style_json = ?, initial_message = ?, equipped_json = ?, inventory_json = ?,
                         voice_anchors_json = ?, baseline_psyche_json = ?, memory_shards_json = ?,
-                        tags_json = ?, creator = ?, creator_notes = ?,
+                        tags_json = ?, address_aliases_json = ?, creator = ?, creator_notes = ?,
                         portraits_json = ?, gallery_json = ?, unsupported_fields_json = ?,
                         seed_modified = ?, version = ?
                     WHERE id = ?
@@ -572,6 +566,7 @@ class CharacterVersionsMixin:
                         psyche_json,
                         shards_json,
                         tags_json,
+                        address_aliases_json,
                         creator_str,
                         creator_notes_str,
                         portraits_json,
@@ -589,6 +584,7 @@ class CharacterVersionsMixin:
 
                 version_snapshot = _build_character_version_snapshot(
                     character_id=target_char_id,
+                    character_scope=orig.character_scope,
                     world_id=target_world_id,
                     default_starting_location_id=target_default_loc_id,
                     default_routine=target_default_routine,
@@ -598,6 +594,7 @@ class CharacterVersionsMixin:
                     equipped=clean_equipped_items,
                     inventory=clean_inventory_items,
                     tags=clean_tags,
+                    address_aliases=clean_aliases,
                     creator=creator_str,
                     creator_notes=creator_notes_str,
                     unsupported_fields=clean_unsupported,
@@ -626,25 +623,25 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, character_scope, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
                         communication_style_json, initial_message, equipped_json, inventory_json,
                         voice_anchors_json, baseline_psyche_json, memory_shards_json,
-                        tags_json, creator, creator_notes,
+                        tags_json, address_aliases_json, creator, creator_notes,
                         portraits_json, gallery_json, unsupported_fields_json,
                         seed_key, seed_version, seed_modified, dismissed_seed_version, version,
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?,
-                        ?, ?, ?,
+                        ?, ?, ?, ?,
                         ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         0, ?
@@ -653,6 +650,7 @@ class CharacterVersionsMixin:
                     (
                         target_char_id,
                         effective_owner_id,
+                        orig.character_scope,
                         target_world_id,
                         target_default_loc_id,
                         target_default_routine_json,
@@ -682,6 +680,7 @@ class CharacterVersionsMixin:
                         psyche_json,
                         shards_json,
                         tags_json,
+                        address_aliases_json,
                         creator_str,
                         creator_notes_str,
                         portraits_json,
@@ -712,6 +711,7 @@ class CharacterVersionsMixin:
 
                 version_snapshot = _build_character_version_snapshot(
                     character_id=target_char_id,
+                    character_scope=orig.character_scope,
                     world_id=target_world_id,
                     default_starting_location_id=target_default_loc_id,
                     default_routine=target_default_routine,
@@ -721,6 +721,7 @@ class CharacterVersionsMixin:
                     equipped=clean_equipped_items,
                     inventory=clean_inventory_items,
                     tags=clean_tags,
+                    address_aliases=clean_aliases,
                     creator=creator_str,
                     creator_notes=creator_notes_str,
                     unsupported_fields=clean_unsupported,
@@ -923,18 +924,7 @@ class CharacterVersionsMixin:
                 else None
             )
 
-            usage_row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT campaign_id) AS cnt
-                FROM (
-                    SELECT campaign_id FROM campaign_characters WHERE character_id = ?
-                    UNION
-                    SELECT id AS campaign_id FROM campaigns WHERE character_id = ?
-                )
-                """,
-                (character_id, character_id),
-            ).fetchone()
-            campaigns_using = int(usage_row["cnt"]) if usage_row else 0
+            campaigns_using = count_character_campaign_usage_conn(conn, character_id)
 
             # Prepare serialized fields from snap
             equipped_json = dump_items_json(snap.equipped)
@@ -944,6 +934,7 @@ class CharacterVersionsMixin:
             shards_json = json.dumps([m.model_dump() for m in snap.memory_shards])
             clean_tags = [slugify_tag(t) for t in snap.tags if t and t.strip()]
             tags_json = json.dumps(clean_tags)
+            address_aliases_json = json.dumps(normalize_address_aliases(snap.address_aliases))
             distinctive_features_json = json.dumps(snap.distinctive_features)
             mannerisms_json = json.dumps(snap.mannerisms)
             modifications_json = json.dumps(snap.modifications)
@@ -955,22 +946,28 @@ class CharacterVersionsMixin:
                 current_char.portraits, current_char.gallery
             )
             unsupported_fields_json = json.dumps(snap.unsupported_fields or {})
+            restored_world_id = snap.world_id or (
+                current_char.world_id if current_char.character_scope == "world_bundled" else None
+            )
             restored_default_loc_id = _sanitize_world_character_starting_location_id(
-                conn, snap.world_id, snap.default_starting_location_id
+                conn,
+                restored_world_id,
+                snap.default_starting_location_id,
+                character_scope=current_char.character_scope,
             )
             restored_default_routine = sanitize_character_default_routine(
-                conn, snap.world_id, snap.default_routine
+                conn, restored_world_id, snap.default_routine
             )
             restored_default_routine_json = serialize_character_default_routine(
                 restored_default_routine
             )
 
             core_snap_fields = (
-                snap.world_id, restored_default_loc_id, restored_default_routine_json, snap.name, snap.tagline, snap.species, snap.sex, snap.pronouns,
+                restored_world_id, restored_default_loc_id, restored_default_routine_json, snap.name, snap.tagline, snap.species, snap.sex, snap.pronouns,
                 snap.age, snap.character_bio, snap.physical_appearance, snap.build_and_height, distinctive_features_json,
                 snap.posture, mannerisms_json, modifications_json, snap.visual_aesthetic, personality_traits_json,
                 snap.core_persona, moral_code_json, quirks_flaws_json, communication_style_json, snap.initial_message,
-                equipped_json, inventory_json, voice_json, psyche_json, shards_json, tags_json, snap.creator,
+                equipped_json, inventory_json, voice_json, psyche_json, shards_json, tags_json, address_aliases_json, snap.creator,
                 snap.creator_notes,
             )
 
@@ -990,7 +987,7 @@ class CharacterVersionsMixin:
                         personality_traits_json = ?, core_persona = ?, moral_code_json = ?, quirks_flaws_json = ?,
                         communication_style_json = ?, initial_message = ?, equipped_json = ?, inventory_json = ?,
                         voice_anchors_json = ?, baseline_psyche_json = ?, memory_shards_json = ?,
-                        tags_json = ?, creator = ?, creator_notes = ?,
+                        tags_json = ?, address_aliases_json = ?, creator = ?, creator_notes = ?,
                         portraits_json = ?, gallery_json = ?, unsupported_fields_json = ?,
                         seed_modified = ?, version = ?
                     WHERE id = ?
@@ -1016,32 +1013,32 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, character_scope, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
                         communication_style_json, initial_message, equipped_json, inventory_json,
                         voice_anchors_json, baseline_psyche_json, memory_shards_json,
-                        tags_json, creator, creator_notes,
+                        tags_json, address_aliases_json, creator, creator_notes,
                         portraits_json, gallery_json, unsupported_fields_json,
                         seed_key, seed_version, seed_modified, dismissed_seed_version, version,
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?,
-                        ?, ?, ?,
+                        ?, ?, ?, ?,
                         ?, ?, ?,
                         ?, ?, ?, ?, ?,
                         0, ?
                     )
                     """,
                     (
-                        target_char_id, effective_owner_id, *core_snap_fields,
+                        target_char_id, effective_owner_id, current_char.character_scope, *core_snap_fields,
                         portraits_json, gallery_json, unsupported_fields_json,
                         seed_key, seed_version, next_seed_modified, dismissed_seed_version, snap.version, now,
                     ),

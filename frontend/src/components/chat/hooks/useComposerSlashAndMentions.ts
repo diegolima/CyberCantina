@@ -40,6 +40,7 @@ import {
   type SlashPickerItem,
 } from "../../../utils/slashCommands";
 import { computeChoiceSlashWarning } from "../stage/chatStageHelpers";
+import { isBundledCharacterEligibleForRemoteMention } from "../../../utils/bundledCastVisibility";
 
 export interface UseComposerSlashAndMentionsParams {
   bundle: CampaignStateBundle;
@@ -269,14 +270,38 @@ export function useComposerSlashAndMentions({
 
   const remoteCommsEnabled =
     bundle.campaign.world_settings?.remote_comms_enabled ?? true;
+  const metCharacterIdSet = useMemo(
+    () => new Set(bundle.current_world_snapshot.met_character_ids ?? []),
+    [bundle.current_world_snapshot.met_character_ids]
+  );
+  const whisperEligibleCharacters = useMemo(() => {
+    const presentSet = new Set(presentCharacterIds);
+    return allCampaignCharacters.filter((c) =>
+      isBundledCharacterEligibleForRemoteMention({
+        char: c,
+        isColocated: presentSet.has(c.id),
+        unlockLore,
+        metCharacterIds: metCharacterIdSet,
+        activeParties,
+        movementPlan: bundle.character_states?.[c.id]?.movement_plan ?? null,
+      })
+    );
+  }, [
+    allCampaignCharacters,
+    presentCharacterIds,
+    unlockLore,
+    metCharacterIdSet,
+    activeParties,
+    bundle.character_states,
+  ]);
   const whisperPickerCharacters = useMemo(
     () =>
       selectWhisperPickerCharacters(
         remoteCommsEnabled,
-        allCampaignCharacters,
+        whisperEligibleCharacters,
         presentCharacters
       ),
-    [remoteCommsEnabled, allCampaignCharacters, presentCharacters]
+    [remoteCommsEnabled, whisperEligibleCharacters, presentCharacters]
   );
 
   const mentionPool =

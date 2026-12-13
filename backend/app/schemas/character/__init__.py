@@ -35,6 +35,7 @@ from app.schemas.character.items_and_markup import (
     sanitize_character_markup,
 )
 from app.schemas.character.records import (
+    CharacterScope,
     VoiceAnchor,
     CharacterObjective,
     CharacterObjectiveOverrideRequest,
@@ -44,6 +45,7 @@ from app.schemas.character.records import (
     GalleryImage,
     LEGACY_DEPRECATED_CHARACTER_KEYS,
     CANONICAL_CHARACTER_RECORD_KEYS,
+    normalize_address_aliases,
     sanitize_unsupported_fields,
     canonicalize_legacy_fields_into_unsupported,
     _CharacterFieldsBase,
@@ -52,6 +54,9 @@ from app.schemas.character.records import (
     CharacterSeedUpdateResponse,
     CharacterVersionSummary,
     CharacterUpdatePayload,
+    WorldCastCreatePayload,
+    WorldCastImportFromLibraryRequest,
+    CopyToLibraryRequest,
 )
 from app.schemas.character.wizard import (
     CharacterWizardSeed,
@@ -123,9 +128,14 @@ __all__ = [
     "_CharacterFieldsBase",
     "CharacterWizardDraft",
     "CharacterRecord",
+    "CharacterScope",
     "CharacterSeedUpdateResponse",
     "CharacterVersionSummary",
     "CharacterUpdatePayload",
+    "WorldCastCreatePayload",
+    "WorldCastImportFromLibraryRequest",
+    "CopyToLibraryRequest",
+    "normalize_address_aliases",
     "CognitionBlock",
     "CharacterJoinEntryMode",
     "CharacterJoinMetadata",

@@ -66,7 +66,7 @@ def _extract_turns(
 def _extract_characters_and_memories(
     conn: sqlite3.Connection,
     campaign_id: str,
-    primary_char_id: str,
+    primary_char_id: str | None,
     exported_turn_ids: set[str],
     timeline_scope: Literal["full", "active"],
 ) -> tuple[list[dict[str, Any]], list[str], set[str], list[dict[str, Any]]]:
@@ -84,7 +84,7 @@ def _extract_characters_and_memories(
         joined_turn = row.get("joined_at_turn_id")
         if (
             timeline_scope == "active"
-            and cid != primary_char_id
+            and cid != (primary_char_id or "")
             and joined_turn
             and str(joined_turn) not in exported_turn_ids
         ):
@@ -92,7 +92,7 @@ def _extract_characters_and_memories(
         filtered_cc.append(row)
         if cid not in included_char_ids:
             included_char_ids.append(cid)
-    if primary_char_id not in included_char_ids:
+    if primary_char_id and primary_char_id not in included_char_ids:
         included_char_ids.insert(0, primary_char_id)
 
     included_char_set = set(included_char_ids)
@@ -497,7 +497,7 @@ def extract_campaign_export_bundle(
         exported_turns, exported_turn_ids = _extract_turns(
             conn, campaign_id, camp_row["active_leaf_turn_id"], timeline_scope, strip_bookmark_comments
         )
-        primary_char_id = str(camp_row["character_id"])
+        primary_char_id = str(camp_row["character_id"]) if camp_row["character_id"] else None
         filtered_cc, included_char_ids, included_char_set, char_mem_rows = _extract_characters_and_memories(
             conn, campaign_id, primary_char_id, exported_turn_ids, timeline_scope
         )

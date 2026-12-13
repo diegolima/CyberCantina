@@ -222,6 +222,7 @@ CANONICAL_WORLD_RECORD_KEYS: frozenset[str] = frozenset(
         "edges",
         "lore_nodes",
         "media",
+        "bundled_cast_count",
         "unsupported_fields",
         "seed_update",
     }

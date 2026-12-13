@@ -58,7 +58,7 @@ class TurnsPostClerkMixin:
                    revealed_lore_ids_json, revealed_edge_ids_json,
                    revealed_prop_ids_json, claimed_prop_ids_json,
                    spawned_props_json, location_search_last_turn_depth_json,
-                   auto_spawned_prop_location_ids_json
+                   auto_spawned_prop_location_ids_json, met_character_ids_json
             FROM world_state_snapshots WHERE turn_id = ?
             """,
             (turn_id,),
@@ -88,59 +88,18 @@ class TurnsPostClerkMixin:
             except Exception:
                 existing_search_depths = {}
 
-        merged_visited = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "visited_location_ids_json"),
-                    *(updated_world_snapshot.visited_location_ids or []),
-                    *(
-                        [updated_world_snapshot.active_location_id]
-                        if updated_world_snapshot.active_location_id
-                        else []
-                    ),
-                ]
-            )
+        def _union_list(col: str, vals: list[str] | None) -> list[str]:
+            return list(dict.fromkeys([*cls._parse_existing_json_list(existing_ws, col), *(vals or [])]))
+
+        merged_visited = _union_list(
+            "visited_location_ids_json",
+            [*(updated_world_snapshot.visited_location_ids or []), *([updated_world_snapshot.active_location_id] if updated_world_snapshot.active_location_id else [])],
         )
-        merged_visited_containers = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "visited_container_ids_json"),
-                    *(updated_world_snapshot.visited_container_ids or []),
-                ]
-            )
-        )
-        merged_revealed_lore = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "revealed_lore_ids_json"),
-                    *(updated_world_snapshot.revealed_lore_ids or []),
-                ]
-            )
-        )
-        merged_revealed_edges = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "revealed_edge_ids_json"),
-                    *(updated_world_snapshot.revealed_edge_ids or []),
-                ]
-            )
-        )
-        merged_revealed_props = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "revealed_prop_ids_json"),
-                    *(updated_world_snapshot.revealed_prop_ids or []),
-                ]
-            )
-        )
-        merged_claimed_props = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "claimed_prop_ids_json"),
-                    *(updated_world_snapshot.claimed_prop_ids or []),
-                ]
-            )
-        )
+        merged_visited_containers = _union_list("visited_container_ids_json", updated_world_snapshot.visited_container_ids)
+        merged_revealed_lore = _union_list("revealed_lore_ids_json", updated_world_snapshot.revealed_lore_ids)
+        merged_revealed_edges = _union_list("revealed_edge_ids_json", updated_world_snapshot.revealed_edge_ids)
+        merged_revealed_props = _union_list("revealed_prop_ids_json", updated_world_snapshot.revealed_prop_ids)
+        merged_claimed_props = _union_list("claimed_prop_ids_json", updated_world_snapshot.claimed_prop_ids)
         merged_spawned_props = _merge_spawned_props(
             existing_spawned, list(updated_world_snapshot.spawned_props or [])
         )
@@ -148,14 +107,8 @@ class TurnsPostClerkMixin:
             **existing_search_depths,
             **(updated_world_snapshot.location_search_last_turn_depth or {}),
         }
-        merged_auto_spawned_locs = list(
-            dict.fromkeys(
-                [
-                    *cls._parse_existing_json_list(existing_ws, "auto_spawned_prop_location_ids_json"),
-                    *(updated_world_snapshot.auto_spawned_prop_location_ids or []),
-                ]
-            )
-        )
+        merged_auto_spawned_locs = _union_list("auto_spawned_prop_location_ids_json", updated_world_snapshot.auto_spawned_prop_location_ids)
+        merged_met_char_ids = _union_list("met_character_ids_json", updated_world_snapshot.met_character_ids)
 
         conn.execute(
             """
@@ -166,7 +119,8 @@ class TurnsPostClerkMixin:
                 revealed_edge_ids_json = ?, revealed_prop_ids_json = ?,
                 claimed_prop_ids_json = ?, spawned_props_json = ?,
                 location_search_last_turn_depth_json = ?,
-                auto_spawned_prop_location_ids_json = ?, parties_json = ?
+                auto_spawned_prop_location_ids_json = ?, parties_json = ?,
+                met_character_ids_json = ?
             WHERE turn_id = ?
             """,
             (
@@ -184,6 +138,7 @@ class TurnsPostClerkMixin:
                 json.dumps(merged_search_depths),
                 json.dumps(merged_auto_spawned_locs),
                 json.dumps([p.model_dump() for p in updated_world_snapshot.parties]),
+                json.dumps(merged_met_char_ids),
                 turn_id,
             ),
         )
@@ -245,7 +200,7 @@ class TurnsPostClerkMixin:
         conn: sqlite3.Connection,
         *,
         turn_id: str,
-        updated_character_state: CharacterStateSnapshot,
+        updated_character_state: CharacterStateSnapshot | None,
         extra_character_states: list[CharacterStateSnapshot] | None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
@@ -296,7 +251,10 @@ class TurnsPostClerkMixin:
                 ),
             )
 
-        for st in [updated_character_state, *(extra_character_states or [])]:
+        clerk_states = (
+            [updated_character_state] if updated_character_state is not None else []
+        ) + list(extra_character_states or [])
+        for st in clerk_states:
             live_row = conn.execute(
                 "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
                 (turn_id, st.character_id),
@@ -377,7 +335,7 @@ class TurnsPostClerkMixin:
         turn_id: str,
         post_turn: PostTurnStateDelta,
         updated_world_snapshot: WorldStateSnapshot,
-        updated_character_state: CharacterStateSnapshot,
+        updated_character_state: CharacterStateSnapshot | None,
         extra_character_states: list[CharacterStateSnapshot] | None = None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
         claimed_player_items: list[PersonaItemInstance] | None = None,

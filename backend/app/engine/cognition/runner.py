@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import re
 
 from collections.abc import Mapping, Sequence
 
 from app.config import settings
 from app.engine.affective_engine import (
-    compute_provisional_cognition_preview,
     ensure_snapshot_care_state,
     render_zone4_affective_block,
 )
@@ -75,6 +73,7 @@ from app.engine.cognition.heuristics import (
     select_cognition_recalled_items,
 )
 from app.engine.cognition.prompt_sections import (
+    build_prior_cognition_cue_from_result,
     post_process_cognition_block,
 )
 from app.engine.cognition.remote_comms import (
@@ -958,39 +957,14 @@ async def run_phase3_multi_cognition(
                 used_fallback = True
 
             results[char.id] = cog
-
-            first_plan_action = cog.plan.splitlines()[0] if cog.plan else "observing"
-            first_plan_action = re.sub(r"^[-*•\d.)\s]+", "", first_plan_action).strip()
-
-            c_roll = context.pre_turn.character_rolls.get(char.id)
-            c_tier = c_roll.outcome_tier if c_roll else None
-            c_consequence = ""
-            if c_roll and len(cog.plan.splitlines()) > 1:
-                c_consequence = re.sub(r"^[-*•\d.)\s]+", "", cog.plan.splitlines()[1]).strip()
-
-            # Prevent leaking private whisper states or composure-masked hidden distress into outward posture cues
-            has_secret_whisper = bool(char_w and char_w.sensory_parts)
-            cue_base_care = ensure_snapshot_care_state(
-                char_prev,
-                char.baseline_psyche,
-                elapsed_minutes=context.leaf_turn.world_snapshot.campaign_elapsed_minutes,
-            )
-            cue_preview = compute_provisional_cognition_preview(
-                cue_base_care,
-                cog.to_feeling_impulse(),
-                roll_outcome=c_tier,
-                composure_resilience=char.baseline_psyche.temperament.composure_resilience,
-            )
             prior_cues.append(
-                PriorCognitionCue(
-                    character_id=char.id,
-                    character_name=char.name,
-                    feeling_summary="Alert, assessing scene" if has_secret_whisper else cue_preview.outward_demeanor,
-                    want_summary="Respond to immediate developments" if has_secret_whisper else cog.want,
-                    observable_action_hint=first_plan_action,
-                    roll_outcome_tier=c_tier,
-                    observable_consequence_hint=c_consequence,
-                    travel_intent=getattr(cog, "travel_intent", "default"),
+                build_prior_cognition_cue_from_result(
+                    char=char,
+                    char_prev=char_prev,
+                    cog=cog,
+                    char_w=char_w,
+                    pre_turn=context.pre_turn,
+                    elapsed_minutes=context.leaf_turn.world_snapshot.campaign_elapsed_minutes,
                 )
             )
 

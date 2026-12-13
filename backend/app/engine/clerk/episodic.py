@@ -197,17 +197,18 @@ def _derive_fallback_episodic_fields(
 
 def _build_episodic_transcript(
     turns: list[TurnNodeRecord],
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     name_lookup: dict[str, str],
     whisper_roster: list[CharacterRecord],
 ) -> str:
     """Format an episodic slice with full-roster whisper sanitization."""
     transcript_lines: list[str] = []
+    fallback_name = character.name if character is not None else "Narrator"
     for t in turns:
         speaker_label = (
             "Narrator"
             if t.actor_id in ("__narrator__", "__solo__")
-            else name_lookup.get(t.actor_id, character.name)
+            else name_lookup.get(t.actor_id, fallback_name)
         )
         flags_str = (
             f" [Flags: {', '.join(t.world_snapshot.scene_flags[-3:])}]"
@@ -223,14 +224,18 @@ def _build_episodic_transcript(
 
 async def summarize_turn_chunk(
     turns: list[TurnNodeRecord],
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     profile: ModelProfile | None = None,
     prompt_template: str | None = None,
     character_name_map: dict[str, str] | None = None,
 ) -> str:
     """Summarize a slice of working memory turns into an objective storyline episodic paragraph."""
-    name_lookup = character_name_map or {character.id: character.name}
-    whisper_roster = build_full_whisper_roster([character], name_lookup)
+    name_lookup = character_name_map or (
+        {character.id: character.name} if character is not None else {}
+    )
+    whisper_roster = build_full_whisper_roster(
+        [character] if character is not None else [], name_lookup
+    )
     transcript = _build_episodic_transcript(turns, character, name_lookup, whisper_roster)
     system_prompt = render_template(
         prompt_template or get_default_prompt("clerk_episodic_summary_system")
@@ -277,7 +282,7 @@ _ORIGINAL_SUMMARIZE_TURN_CHUNK = summarize_turn_chunk
 
 async def summarize_turn_chunk_structured(
     turns: list[TurnNodeRecord],
-    character: CharacterRecord,
+    character: CharacterRecord | None,
     profile: ModelProfile | None = None,
     prompt_template: str | None = None,
     character_name_map: dict[str, str] | None = None,
@@ -297,8 +302,12 @@ async def summarize_turn_chunk_structured(
         )
         return _derive_fallback_episodic_fields(turns, raw_summary)
 
-    name_lookup = character_name_map or {character.id: character.name}
-    whisper_roster = build_full_whisper_roster([character], name_lookup)
+    name_lookup = character_name_map or (
+        {character.id: character.name} if character is not None else {}
+    )
+    whisper_roster = build_full_whisper_roster(
+        [character] if character is not None else [], name_lookup
+    )
     transcript = _build_episodic_transcript(turns, character, name_lookup, whisper_roster)
     system_prompt = render_template(
         prompt_template or get_default_prompt("clerk_episodic_summary_system")

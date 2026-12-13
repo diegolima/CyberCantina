@@ -10,8 +10,12 @@ import uuid
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.db.repos.base import (
     ForbiddenMovementPlanError,
-    _dump_join_meta_json,
-    _dump_movement_plan_json,
+)
+from app.db.repos.campaign_spatial.override_helpers import (
+    apply_character_relocation_conn,
+    apply_location_override_in_place_conn,
+    compute_merged_met_character_ids,
+    persist_party_relocation_conn,
 )
 from app.engine.movement import reroute_movement_plan_after_relocation
 from app.engine.parties import (
@@ -93,13 +97,21 @@ class CampaignOverridesMixin:
                 }
             )
 
-        primary_prev = all_prev_states.get(campaign.character_id) or leaf_turn.character_state
-        moved_primary = _moved_state(primary_prev)
+        primary_prev = all_prev_states.get(campaign.character_id or "") or leaf_turn.character_state
+        moved_primary = _moved_state(primary_prev) if primary_prev is not None else None
         moved_extras = [
-            _moved_state(st)
-            for cid, st in all_prev_states.items()
-            if cid != moved_primary.character_id
+            _moved_state(st) for cid, st in all_prev_states.items() if moved_primary is None or cid != moved_primary.character_id
         ]
+        all_moved_states = {
+            **({moved_primary.character_id: moved_primary} if moved_primary is not None else {}),
+            **{st.character_id: st for st in moved_extras},
+        }
+        merged_met = compute_merged_met_character_ids(
+            prior_met_ids=leaf_turn.world_snapshot.met_character_ids,
+            active_location_id=world_target_id,
+            parties=reconciled_parties,
+            states_by_char=all_moved_states,
+        )
         self.save_turn_node(
             turn_id=arrival_turn_id,
             campaign_id=campaign.id,
@@ -119,6 +131,7 @@ class CampaignOverridesMixin:
                 visited_location_ids=merged_visited,
                 visited_container_ids=merged_visited_containers,
                 parties=reconciled_parties,
+                met_character_ids=merged_met,
             ),
             character_state=moved_primary,
             extra_character_states=moved_extras,
@@ -158,83 +171,9 @@ class CampaignOverridesMixin:
     @staticmethod
     def _apply_location_override_in_place_conn(
         conn: sqlite3.Connection,
-        *,
-        turn_id: str,
-        old_loc_id: str,
-        world_target_id: str,
-        new_flags: list[str],
-        merged_visited: list[str],
-        merged_visited_containers: list[str],
-        reconciled_parties: list[Any],
-        moving_npcs: list[str],
-        all_prev_states: dict[str, Any],
-        updated_char_plans: dict[str, MovementPlan | None],
+        **kwargs: Any,
     ) -> None:
-        """Apply in-place leaf-turn location, party, NPC, and persona state updates."""
-        conn.execute(
-            """
-            UPDATE world_state_snapshots
-            SET active_location_id = ?, scene_flags_json = ?,
-                visited_location_ids_json = ?, visited_container_ids_json = ?,
-                parties_json = ?
-            WHERE turn_id = ?
-            """,
-            (
-                world_target_id,
-                json.dumps(new_flags),
-                json.dumps(merged_visited),
-                json.dumps(merged_visited_containers),
-                json.dumps([p.model_dump() for p in reconciled_parties]),
-                turn_id,
-            ),
-        )
-        for cid in moving_npcs:
-            prev_st = all_prev_states.get(cid)
-            if prev_st is not None:
-                next_stance, next_ctx, _ = resolve_post_turn_physical_state(
-                    prev_st.physical_stance,
-                    prev_st.physical_context,
-                    prev_st.physical_stance,
-                    prev_st.physical_context,
-                    location_changed=(world_target_id != prev_st.current_location_id),
-                    time_elapsed_minutes=0,
-                )
-                conn.execute(
-                    """
-                    UPDATE character_states
-                    SET current_location_id = ?, physical_stance = ?, physical_context = ?
-                    WHERE turn_id = ? AND character_id = ?
-                    """,
-                    (world_target_id, next_stance, next_ctx, turn_id, cid),
-                )
-            else:
-                conn.execute(
-                    "UPDATE character_states SET current_location_id = ? WHERE turn_id = ? AND character_id = ?",
-                    (world_target_id, turn_id, cid),
-                )
-        for cid, next_plan in updated_char_plans.items():
-            conn.execute(
-                "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
-                (_dump_movement_plan_json(next_plan), turn_id, cid),
-            )
-        if world_target_id != old_loc_id:
-            pts_row = conn.execute(
-                "SELECT physical_stance, physical_context FROM persona_turn_states WHERE turn_id = ?",
-                (turn_id,),
-            ).fetchone()
-            if pts_row:
-                next_ps, next_pc, _ = resolve_post_turn_physical_state(
-                    pts_row["physical_stance"],
-                    pts_row["physical_context"],
-                    pts_row["physical_stance"],
-                    pts_row["physical_context"],
-                    location_changed=True,
-                    time_elapsed_minutes=0,
-                )
-                conn.execute(
-                    "UPDATE persona_turn_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ?",
-                    (next_ps, next_pc, turn_id),
-                )
+        apply_location_override_in_place_conn(conn, **kwargs)
 
     def override_campaign_location(
         self,
@@ -259,7 +198,10 @@ class CampaignOverridesMixin:
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
         old_loc_id = leaf_turn.world_snapshot.active_location_id
         all_prev_states = dict(leaf_turn.character_states or {})
-        if leaf_turn.character_state.character_id not in all_prev_states:
+        if (
+            leaf_turn.character_state is not None
+            and leaf_turn.character_state.character_id not in all_prev_states
+        ):
             all_prev_states[leaf_turn.character_state.character_id] = leaf_turn.character_state
         all_char_locations = {cid: st.current_location_id for cid, st in all_prev_states.items()}
         name_map = self._load_character_names(list(all_char_locations.keys()))
@@ -335,6 +277,8 @@ class CampaignOverridesMixin:
                 moving_npcs=moving_npcs,
                 all_prev_states=all_prev_states,
                 updated_char_plans=updated_char_plans,
+                prior_met_ids=list(leaf_turn.world_snapshot.met_character_ids or ()),
+                updated_char_locs=updated_char_locs,
             )
             conn.commit()
         finally:
@@ -345,58 +289,9 @@ class CampaignOverridesMixin:
     @staticmethod
     def _apply_character_relocation_conn(
         conn: sqlite3.Connection,
-        *,
-        leaf_turn_id: str,
-        character_id: str,
-        target_location_id: str,
-        prev_st: Any,
-        updated_char_plan: MovementPlan | None,
-        has_updated_char_plan: bool,
-        split_transfers: dict[str, MovementPlan],
-        reconciled_parties: list[Any],
+        **kwargs: Any,
     ) -> None:
-        """Update character location/plan/join_meta, split transfers, and parties_json."""
-        if prev_st is not None:
-            next_stance, next_ctx, _ = resolve_post_turn_physical_state(
-                prev_st.physical_stance,
-                prev_st.physical_context,
-                prev_st.physical_stance,
-                prev_st.physical_context,
-                location_changed=(target_location_id != prev_st.current_location_id),
-                time_elapsed_minutes=0,
-            )
-            clear_join_arrival = bool(
-                prev_st.join_meta is not None
-                and prev_st.join_meta.arrival_cue_pending
-                and target_location_id != prev_st.join_meta.join_location_id
-            )
-            set_clauses = ["current_location_id = ?", "physical_stance = ?", "physical_context = ?"]
-            params: list[Any] = [target_location_id, next_stance, next_ctx]
-            if has_updated_char_plan:
-                set_clauses.append("movement_plan_json = ?")
-                params.append(_dump_movement_plan_json(updated_char_plan))
-            if clear_join_arrival and prev_st.join_meta is not None:
-                set_clauses.append("join_meta_json = ?")
-                params.append(_dump_join_meta_json(prev_st.join_meta.without_pending_arrival_cue()))
-            params.extend([leaf_turn_id, character_id])
-            conn.execute(
-                f"UPDATE character_states SET {', '.join(set_clauses)} WHERE turn_id = ? AND character_id = ?",
-                tuple(params),
-            )
-        else:
-            conn.execute(
-                "UPDATE character_states SET current_location_id = ? WHERE turn_id = ? AND character_id = ?",
-                (target_location_id, leaf_turn_id, character_id),
-            )
-        for rem_cid, rem_plan in split_transfers.items():
-            conn.execute(
-                "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
-                (_dump_movement_plan_json(rem_plan), leaf_turn_id, rem_cid),
-            )
-        conn.execute(
-            "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
-            (json.dumps([p.model_dump() for p in reconciled_parties]), leaf_turn_id),
-        )
+        apply_character_relocation_conn(conn, **kwargs)
 
     def override_character_location(
         self,
@@ -602,43 +497,13 @@ class CampaignOverridesMixin:
     ) -> None:
         conn = self._connect()
         try:
-            conn.execute(
-                "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
-                (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
+            persist_party_relocation_conn(
+                conn,
+                leaf_turn=leaf_turn,
+                member_ids=member_ids,
+                target_location_id=target_location_id,
+                updated_parties=updated_parties,
             )
-            for mid in member_ids:
-                if mid == USER_PARTY_MEMBER_ID:
-                    continue
-                prev_st = leaf_turn.character_states.get(mid)
-                if prev_st is None:
-                    conn.execute(
-                        "UPDATE character_states SET current_location_id = ? WHERE turn_id = ? AND character_id = ?",
-                        (target_location_id, leaf_turn.id, mid),
-                    )
-                    continue
-                next_stance, next_ctx, _ = resolve_post_turn_physical_state(
-                    prev_st.physical_stance,
-                    prev_st.physical_context,
-                    prev_st.physical_stance,
-                    prev_st.physical_context,
-                    location_changed=(target_location_id != prev_st.current_location_id),
-                    time_elapsed_minutes=0,
-                )
-                clear_join = (
-                    prev_st.join_meta is not None
-                    and prev_st.join_meta.arrival_cue_pending
-                    and target_location_id != prev_st.join_meta.join_location_id
-                )
-                if clear_join and prev_st.join_meta is not None:
-                    conn.execute(
-                        "UPDATE character_states SET current_location_id = ?, physical_stance = ?, physical_context = ?, join_meta_json = ? WHERE turn_id = ? AND character_id = ?",
-                        (target_location_id, next_stance, next_ctx, _dump_join_meta_json(prev_st.join_meta.without_pending_arrival_cue()), leaf_turn.id, mid),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE character_states SET current_location_id = ?, physical_stance = ?, physical_context = ? WHERE turn_id = ? AND character_id = ?",
-                        (target_location_id, next_stance, next_ctx, leaf_turn.id, mid),
-                    )
             conn.commit()
         finally:
             conn.close()

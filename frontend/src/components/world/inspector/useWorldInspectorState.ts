@@ -208,6 +208,13 @@ export function useWorldInspectorState({
 
   const [activeWorldId, setActiveWorldId] = useState(world.id);
   const [media, setMedia] = useState<WorldMediaItem[]>(() => [...(world.media ?? [])]);
+  const [bundledCastCount, setBundledCastCount] = useState<number>(
+    world.bundled_cast_count ?? 0
+  );
+
+  useEffect(() => {
+    setBundledCastCount(world.bundled_cast_count ?? 0);
+  }, [world.id, world.bundled_cast_count]);
   const [isDirty, setIsDirty] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -385,6 +392,7 @@ export function useWorldInspectorState({
   ) => {
     setActiveWorldId(updated.id);
     setMedia([...(updated.media ?? [])]);
+    setBundledCastCount(updated.bundled_cast_count ?? 0);
     if (deletedMediaId || updated.id !== activeWorldId) {
       setContainers((prev) =>
         prev.map((c) => {
@@ -555,6 +563,7 @@ export function useWorldInspectorState({
     setEdges(cloneWorldEdges(updated.edges));
     setLoreNodes(cloneWorldLoreNodes(updated.lore_nodes));
     setMedia([...(updated.media ?? [])]);
+    setBundledCastCount(updated.bundled_cast_count ?? 0);
     setPendingWorldLoreTagDrafts({});
     setStagedUnsupportedDeletes(new Set());
     setIsDirty(false);
@@ -683,6 +692,7 @@ export function useWorldInspectorState({
     setPendingWorldLoreTagDrafts,
     activeWorldId,
     media,
+    bundledCastCount,
     isDirty,
     effectiveIsDirty,
     justSaved,

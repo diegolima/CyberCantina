@@ -349,9 +349,27 @@ def _build_heuristic_llm_output(
         queries.append(" ".join(mentioned))
 
     room_chars = present_characters or []
+    has_library_room_chars = any(c.character_scope != "world_bundled" for c in room_chars)
+    pub_lower = (
+        decomposed_message.public_text.lower()
+        if decomposed_message is not None
+        else msg_lower
+    )
+    heuristic_speaker_pool = (
+        [
+            c
+            for c in room_chars
+            if c.character_scope != "world_bundled"
+            or (decomposed_message and c.id in decomposed_message.whispers_by_character_id)
+            or (party_action and c.id in (party_action.target_character_ids or ()))
+            or (c.name and c.name.lower() in pub_lower)
+        ]
+        if has_library_room_chars
+        else room_chars
+    ) or room_chars
     speaker_order = select_speaker_order(
         user_message,
-        room_chars,
+        heuristic_speaker_pool,
         previous_speaker_id=previous_speaker_id,
         decomposed_message=decomposed_message,
     )
