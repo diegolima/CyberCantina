@@ -5,6 +5,7 @@ import type {
   CopingLevel,
   FeelingTone,
   IntensityLevel,
+  TemperamentArchetype,
   TemperamentConfig,
   ThreatLevel,
   VoiceAnchor,
@@ -294,7 +295,8 @@ export interface WorldCastCreatePayload {
   default_starting_location_id?: string | null;
   default_routine?: CharacterDefaultRoutineSpec | null;
   voice_anchors?: VoiceAnchor[];
-  baseline_psyche?: Partial<BaselinePsyche> | null;
+  temperament_archetype?: TemperamentArchetype | null;
+  baseline_psyche?: BaselinePsyche | null;
   tags?: string[];
   creator_notes?: string;
 }

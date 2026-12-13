@@ -12,6 +12,61 @@ import { cropToSquareBlob } from "../character/characterMediaUtils";
 import { CharacterDefaultRoutineSection } from "../character/CharacterDefaultRoutineSection";
 import { TagChipsInput } from "../TagChipsInput";
 
+export interface BuildWorldCastQuickPayloadArgs {
+  worldName: string;
+  editingChar: CharacterRecord | null;
+  name: string;
+  tagline: string;
+  addressAliases: string[];
+  corePersona: string;
+  voiceQuote: string;
+  temperamentArchetype: TemperamentArchetype;
+  defaultStartingLocationId: string;
+  defaultRoutine: CharacterDefaultRoutineSpec | null;
+}
+
+/** Build a validated WorldCastCreatePayload omitting partial baseline_psyche objects. */
+export function buildWorldCastQuickPayload({
+  worldName,
+  editingChar,
+  name,
+  tagline,
+  addressAliases,
+  corePersona,
+  voiceQuote,
+  temperamentArchetype,
+  defaultStartingLocationId,
+  defaultRoutine,
+}: BuildWorldCastQuickPayloadArgs): WorldCastCreatePayload {
+  const cleanName = name.trim();
+  const cleanTagline = tagline.trim() || `Local of ${worldName}`;
+  const cleanPersona =
+    corePersona.trim() || `${cleanName}, local of ${worldName}.`;
+  const preset =
+    TEMPERAMENT_ARCHETYPE_OPTIONS.find(
+      (opt) => opt.archetype === temperamentArchetype
+    ) ?? TEMPERAMENT_ARCHETYPE_OPTIONS[0];
+  const nextVoiceAnchors = voiceQuote.trim()
+    ? [
+        { context: "Signature Line", snippet: voiceQuote.trim() },
+        ...(editingChar?.voice_anchors?.slice(1) ?? []),
+      ]
+    : editingChar?.voice_anchors ?? [];
+
+  return {
+    name: cleanName,
+    tagline: cleanTagline,
+    address_aliases: addressAliases,
+    core_persona: cleanPersona,
+    default_starting_location_id: defaultStartingLocationId || null,
+    default_routine: defaultRoutine,
+    voice_anchors: nextVoiceAnchors,
+    temperament_archetype: preset.archetype,
+    tags: editingChar?.tags ?? [],
+    creator_notes: editingChar?.creator_notes ?? "",
+  };
+}
+
 export interface WorldCastQuickEditorProps {
   world: WorldRecord;
   editingChar: CharacterRecord | null;
@@ -85,41 +140,19 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || saving) return;
-    const preset =
-      TEMPERAMENT_ARCHETYPE_OPTIONS.find(
-        (opt) => opt.archetype === temperamentArchetype
-      ) ?? TEMPERAMENT_ARCHETYPE_OPTIONS[0];
-    const basePsyche = editingChar?.baseline_psyche
-      ? {
-          ...editingChar.baseline_psyche,
-          temperament: preset.temperament,
-          initial_worldview:
-            editingChar.baseline_psyche.initial_worldview ?? preset.worldview,
-        }
-      : {
-          temperament: preset.temperament,
-          initial_worldview: preset.worldview,
-        };
-    const nextVoiceAnchors = voiceQuote.trim()
-      ? [
-          { context: "Signature Line", snippet: voiceQuote.trim() },
-          ...(editingChar?.voice_anchors?.slice(1) ?? []),
-        ]
-      : editingChar?.voice_anchors ?? [];
-
     await onSubmit(
-      {
-        name: name.trim(),
-        tagline: tagline.trim(),
-        address_aliases: addressAliases,
-        core_persona: corePersona.trim() || `${name.trim()}, local of ${world.name}.`,
-        default_starting_location_id: defaultStartLocId || null,
-        default_routine: defaultRoutine,
-        voice_anchors: nextVoiceAnchors,
-        baseline_psyche: basePsyche,
-        tags: editingChar?.tags ?? [],
-        creator_notes: editingChar?.creator_notes ?? "",
-      },
+      buildWorldCastQuickPayload({
+        worldName: world.name,
+        editingChar,
+        name,
+        tagline,
+        addressAliases,
+        corePersona,
+        voiceQuote,
+        temperamentArchetype,
+        defaultStartingLocationId: defaultStartLocId,
+        defaultRoutine,
+      }),
       pendingPortraitBlob
     );
   };

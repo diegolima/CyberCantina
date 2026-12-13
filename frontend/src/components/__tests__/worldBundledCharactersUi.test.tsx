@@ -11,7 +11,10 @@ import { NewCampaignModal } from "../NewCampaignModal";
 import { NewCampaignReviewStep } from "../newCampaign/NewCampaignReviewStep";
 import { buildCreateCampaignPayload } from "../newCampaign/newCampaignInitializers";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
-import { WorldCastQuickEditor } from "../world/WorldCastQuickEditor";
+import {
+  WorldCastQuickEditor,
+  buildWorldCastQuickPayload,
+} from "../world/WorldCastQuickEditor";
 import { WorldCastTab } from "../world/WorldCastTab";
 import {
   buildCampaignCharacterEntries,
@@ -350,5 +353,47 @@ describe("World-Bundled Secondary Characters UI", () => {
     );
     expect(reviewZeroMainHtml).toContain("Requires a main library character lead");
     expect(reviewZeroMainHtml).toContain("world cast active at defaults");
+  });
+
+  it("buildWorldCastQuickPayload omits partial baseline_psyche and falls back blank taglines", () => {
+    const world = makeWorld(1);
+    const local = makeChar("local_1", "Old Jin", "world_bundled");
+
+    const createPayload = buildWorldCastQuickPayload({
+      worldName: world.name,
+      editingChar: null,
+      name: "  Rival Elena ",
+      tagline: "   ",
+      addressAliases: ["elena"],
+      corePersona: "",
+      voiceQuote: "Watch your step.",
+      temperamentArchetype: "proud_rival",
+      defaultStartingLocationId: "",
+      defaultRoutine: null,
+    });
+    expect(createPayload.name).toBe("Rival Elena");
+    expect(createPayload.tagline).toBe("Local of Kowloon Pier");
+    expect(createPayload.core_persona).toBe("Rival Elena, local of Kowloon Pier.");
+    expect(createPayload.temperament_archetype).toBe("proud_rival");
+    expect("baseline_psyche" in createPayload).toBe(false);
+    expect(createPayload.voice_anchors).toEqual([
+      { context: "Signature Line", snippet: "Watch your step." },
+    ]);
+
+    const editPayload = buildWorldCastQuickPayload({
+      worldName: world.name,
+      editingChar: local,
+      name: "Old Jin",
+      tagline: "Soup Master",
+      addressAliases: ["jin"],
+      corePersona: "Still cooking.",
+      voiceQuote: "",
+      temperamentArchetype: "stoic",
+      defaultStartingLocationId: "loc_hub",
+      defaultRoutine: null,
+    });
+    expect(editPayload.temperament_archetype).toBe("stoic");
+    expect("baseline_psyche" in editPayload).toBe(false);
+    expect(editPayload.default_starting_location_id).toBe("loc_hub");
   });
 });

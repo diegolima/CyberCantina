@@ -11,7 +11,11 @@ from app.db.repos.character_routine_helpers import (
     sanitize_character_default_routine,
 )
 from app.errors import DomainBadRequestError
-from app.schemas.affective import TemperamentConfig, coerce_temperament_archetype
+from app.schemas.affective import (
+    coerce_temperament_archetype,
+    default_worldview_for_archetype,
+    temperament_config_for_archetype,
+)
 from app.schemas.character import (
     BaselinePsyche,
     CharacterRecord,
@@ -460,16 +464,18 @@ def build_character_draft_from_world_cast_payload(
         baseline_psyche = payload.baseline_psyche.model_copy(deep=True)
         if payload.temperament_archetype:
             arch = coerce_temperament_archetype(payload.temperament_archetype)
-            baseline_psyche.temperament = TemperamentConfig.model_validate(arch)
+            baseline_psyche.temperament = temperament_config_for_archetype(arch)
     else:
         arch = coerce_temperament_archetype(payload.temperament_archetype or "")
+        defaults = WorldCastCreatePayload.default_psyche_fields(payload.tagline)
         baseline_psyche = BaselinePsyche(
             mood_label="Composed",
-            core_drive=payload.tagline,
-            core_fear="Losing footing or failing in their role",
-            default_want=f"Handle what unfolds ({payload.tagline})",
-            default_plan="Respond naturally in keeping with their role and temperament.",
-            temperament=TemperamentConfig.model_validate(arch),
+            core_drive=defaults["core_drive"],
+            core_fear=defaults["core_fear"],
+            default_want=defaults["default_want"],
+            default_plan=defaults["default_plan"],
+            initial_worldview=default_worldview_for_archetype(arch),
+            temperament=temperament_config_for_archetype(arch),
         )
     return CharacterWizardDraft(
         default_starting_location_id=payload.default_starting_location_id,
@@ -522,12 +528,12 @@ def build_world_cast_update_payload(
         baseline_psyche = payload.baseline_psyche.model_copy(deep=True)
         if payload.temperament_archetype:
             arch = coerce_temperament_archetype(payload.temperament_archetype)
-            baseline_psyche.temperament = TemperamentConfig.model_validate(arch)
+            baseline_psyche.temperament = temperament_config_for_archetype(arch)
     else:
         baseline_psyche = orig.baseline_psyche.model_copy(deep=True)
         if payload.temperament_archetype:
             arch = coerce_temperament_archetype(payload.temperament_archetype)
-            baseline_psyche.temperament = TemperamentConfig.model_validate(arch)
+            baseline_psyche.temperament = temperament_config_for_archetype(arch)
     return CharacterUpdatePayload(
         world_id=world_id,
         default_starting_location_id=(

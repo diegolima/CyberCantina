@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -188,12 +189,62 @@ def test_world_cast_router_crud_ownership_and_cloning(tmp_path: Path, monkeypatc
             f"/api/characters/{cid}/copy-to-library", json={}
         ).status_code in (403, 404)
 
-        # GET /api/worlds/{id}/delete-impact reports bundled_cast_count
+        # Quick-create with temperament_archetype="proud_rival" and no baseline_psyche seeds archetype worldview
         app.dependency_overrides[get_current_user] = lambda: u1
+        arch_res = client.post(
+            f"/api/worlds/{world.id}/cast",
+            json={
+                "name": "Rival Vex",
+                "tagline": "Dock Syndicate Fixer",
+                "core_persona": "Knows every customs inspector by price.",
+                "temperament_archetype": "proud_rival",
+            },
+        )
+        assert arch_res.status_code == 200, arch_res.text
+        arch_json = arch_res.json()
+        assert arch_json["baseline_psyche"]["temperament"]["archetype"] == "proud_rival"
+        assert arch_json["baseline_psyche"]["initial_worldview"]["agency"] == pytest.approx(0.8)
+        assert arch_json["baseline_psyche"]["initial_worldview"]["benevolence"] == pytest.approx(-0.3)
+        for field in ("core_drive", "core_fear", "default_want", "default_plan"):
+            assert arch_json["baseline_psyche"][field]
+
+        # Partial baseline_psyche without motivational fields (stale cached client shape) hydrates defensively
+        partial_res = client.post(
+            f"/api/worlds/{world.id}/cast",
+            json={
+                "name": "Partial Rival",
+                "tagline": "Smuggler Baron",
+                "core_persona": "Never explains twice.",
+                "baseline_psyche": {
+                    "temperament": {
+                        "archetype": "proud_rival",
+                        "relational_inertia": 0.84,
+                        "negativity_ratio": 4,
+                        "theta_pos_base": 0.18,
+                        "theta_neg_base": -0.12,
+                        "composure_resilience": 1.4,
+                    },
+                    "initial_worldview": {
+                        "benevolence": -0.3,
+                        "belonging": -0.1,
+                        "agency": 0.8,
+                    },
+                },
+            },
+        )
+        assert partial_res.status_code == 200, partial_res.text
+        partial_json = partial_res.json()
+        assert partial_json["baseline_psyche"]["temperament"]["archetype"] == "proud_rival"
+        assert partial_json["baseline_psyche"]["core_drive"] == "Smuggler Baron"
+        assert partial_json["baseline_psyche"]["core_fear"]
+        assert partial_json["baseline_psyche"]["default_want"]
+        assert partial_json["baseline_psyche"]["default_plan"]
+
+        # GET /api/worlds/{id}/delete-impact reports bundled_cast_count
         monkeypatch.setattr("app.routers.worlds.get_repo", lambda: repo)
         impact_res = client.get(f"/api/worlds/{world.id}/delete-impact")
         assert impact_res.status_code == 200
-        assert impact_res.json()["bundled_cast_count"] == 2
+        assert impact_res.json()["bundled_cast_count"] == 4
 
         # DELETE /api/worlds/{world_id}/cast/{cid} + prune keeps copied lib portrait asset alive
         del_res = client.delete(f"/api/worlds/{world.id}/cast/{cid}")
@@ -203,7 +254,11 @@ def test_world_cast_router_crud_ownership_and_cloning(tmp_path: Path, monkeypatc
         asset_rec = repo.get_media_asset(asset_id)
         assert asset_rec is not None
         assert repo.resolve_asset_disk_path(asset_rec).is_file()
-        assert [c["id"] for c in client.get(f"/api/worlds/{world.id}/cast").json()] == [imported_cast["id"]]
+        assert {c["id"] for c in client.get(f"/api/worlds/{world.id}/cast").json()} == {
+            imported_cast["id"],
+            arch_json["id"],
+            partial_json["id"],
+        }
     finally:
         app.dependency_overrides.clear()
 

@@ -721,6 +721,32 @@ class WorldCastCreatePayload(BaseModel):
     def _coerce_items(cls, val: Any) -> list[ItemInstance]:
         return coerce_item_list(val, strict_artifact_link=True)
 
+    @staticmethod
+    def default_psyche_fields(tagline: str) -> dict[str, str]:
+        """Return default motivational text fields derived from a character's tagline."""
+        clean_tagline = tagline.strip() or "Supporting Local"
+        return {
+            "core_drive": clean_tagline,
+            "core_fear": "Losing footing or failing in their role",
+            "default_want": f"Handle what unfolds ({clean_tagline})",
+            "default_plan": "Respond naturally in keeping with their role and temperament.",
+        }
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_partial_baseline_psyche(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        raw_psyche = data.get("baseline_psyche")
+        if not isinstance(raw_psyche, dict):
+            return data
+        defaults = cls.default_psyche_fields(str(data.get("tagline") or ""))
+        psyche = dict(raw_psyche)
+        for field, fallback in defaults.items():
+            if not str(psyche.get(field) or "").strip():
+                psyche[field] = fallback
+        return {**data, "baseline_psyche": psyche}
+
 
 class WorldCastImportFromLibraryRequest(BaseModel):
     """Clone a library character into a world's bundled cast."""
