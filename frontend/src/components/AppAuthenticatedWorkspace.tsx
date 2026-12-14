@@ -229,6 +229,9 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
         } as React.CSSProperties
       }
     >
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       {bundle && layout.showBackdrop && (
         <div className="drawer-backdrop" onClick={layout.closeOverlays} aria-hidden="true" />
       )}

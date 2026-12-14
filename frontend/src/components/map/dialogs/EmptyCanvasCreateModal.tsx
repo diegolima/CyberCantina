@@ -113,7 +113,7 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
             item.breadcrumb.toLowerCase().includes(q)
         )
       : existingTargets;
-    return [...list].sort((a, b) => {
+    return list.toSorted((a, b) => {
       if (a.alreadyLinked !== b.alreadyLinked) {
         return a.alreadyLinked ? 1 : -1;
       }

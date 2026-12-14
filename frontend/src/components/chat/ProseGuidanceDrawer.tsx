@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { MechanicsTopicId, ProseGuidanceEntry } from "../../types";
 import { PROSE_GUIDANCE_MAX_CHARS } from "../../utils/mentions";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   canAddProseGuidanceEntry,
   getMaxLengthForProseGuidanceRow,
@@ -257,6 +258,7 @@ export const ProseGuidanceDrawer: React.FC<ProseGuidanceDrawerProps> = ({
                   maxLength={rowMaxLen}
                   onChange={(e) => onUpdateEntry(entry.id, e.target.value)}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       e.stopPropagation();

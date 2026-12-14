@@ -1645,6 +1645,7 @@ erDiagram
 | `frontend/src/utils/campaignLayout.ts` |
 | `frontend/src/utils/characterWorldFilter.ts` |
 | `frontend/src/utils/choiceCommand.ts` |
+| `frontend/src/utils/documentTitle.ts` |
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |
 | `frontend/src/utils/gmChapterDiff.ts` |
@@ -1652,6 +1653,7 @@ erDiagram
 | `frontend/src/utils/gmMarkdown.ts` |
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
+| `frontend/src/utils/keyboard.ts` |
 | `frontend/src/utils/mapPresence.ts` |
 | `frontend/src/utils/mapPresenceProjection.ts` |
 | `frontend/src/utils/markdownEditor.ts` |

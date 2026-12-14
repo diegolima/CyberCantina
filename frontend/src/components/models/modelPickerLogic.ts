@@ -123,7 +123,7 @@ export function describeIssue(issue: PickerIssue): string {
  * (workers * 1000) - queued.
  */
 export function rankHordeModels(models: ProviderModelInfo[]): ProviderModelInfo[] {
-  return [...models].sort((a, b) => {
+  return models.toSorted((a, b) => {
     const scoreA = (a.workers ?? 0) * 1000 - (a.queued ?? 0);
     const scoreB = (b.workers ?? 0) * 1000 - (b.queued ?? 0);
     return scoreB - scoreA;

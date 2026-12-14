@@ -150,12 +150,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         )}
         <div className="modal-panel" style={{ maxWidth: 440, width: "100%" }}>
         <div className="modal-header">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <h1 className="modal-header-title">
             <Lock size={18} color="var(--accent-amber)" />
             {mode === "login"
               ? "Sign In to CyberCantina"
               : "Create CyberCantina Account"}
-          </span>
+          </h1>
         </div>
 
         {showModeTabs && (

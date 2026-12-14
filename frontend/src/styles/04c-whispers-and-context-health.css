@@ -295,6 +295,7 @@
 .modal-panel.context-health-modal {
   width: min(800px, 94vw);
   max-height: 86vh;
+  max-height: 86dvh;
   display: flex;
   flex-direction: column;
   box-shadow: var(--shadow-modal);

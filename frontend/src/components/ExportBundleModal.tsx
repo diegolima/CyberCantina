@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useModalDialog } from "../hooks/useModalDialog";
+import { isImeComposing } from "../utils/keyboard";
 import {
   CharacterRecord,
   PersonaRecord,
@@ -507,9 +508,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                     value={charSearch}
                     onChange={(e) => setCharSearch(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                      }
+                      if (!isImeComposing(e) && e.key === "Enter") e.preventDefault();
                     }}
                   />
                   {charSearch && (

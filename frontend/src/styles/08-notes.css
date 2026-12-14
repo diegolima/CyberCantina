@@ -341,6 +341,7 @@
   border-radius: 12px;
   width: min(980px, 94vw);
   height: 84vh;
+  height: 84dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;

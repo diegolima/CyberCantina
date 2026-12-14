@@ -124,6 +124,8 @@ export const CampaignCharacterMediaTab: React.FC<CampaignCharacterMediaTabProps>
                       <img
                         src={portraitUrl}
                         alt={label}
+                        loading="lazy"
+                        decoding="async"
                         style={{
                           width: "100%",
                           height: "100%",
@@ -194,6 +196,8 @@ export const CampaignCharacterMediaTab: React.FC<CampaignCharacterMediaTabProps>
                   <img
                     src={img.url}
                     alt={img.caption || "Character Photo"}
+                    loading="lazy"
+                    decoding="async"
                     style={{
                       width: "100%",
                       height: "100%",

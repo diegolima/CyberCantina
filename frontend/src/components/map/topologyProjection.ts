@@ -1051,7 +1051,7 @@ export function areGraphSnapshotsEqual(a: GraphSnapshot, b: GraphSnapshot): bool
     return false;
   }
   const sortById = <T extends { id: string }>(arr: T[]): T[] =>
-    [...arr].sort((x, y) => x.id.localeCompare(y.id));
+    arr.toSorted((x, y) => x.id.localeCompare(y.id));
 
   const ac = sortById(a.containers);
   const bc = sortById(b.containers);

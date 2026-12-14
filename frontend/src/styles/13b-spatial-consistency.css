@@ -37,6 +37,7 @@
   right: 0;
   width: min(390px, calc(100vw - 24px));
   max-height: min(460px, 72vh);
+  max-height: min(460px, 72dvh);
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);

@@ -351,6 +351,8 @@ export const CharacterMediaTab: React.FC<CharacterMediaTabProps> = ({
                             <img
                               src={portraitUrl}
                               alt={label}
+                              loading="lazy"
+                              decoding="async"
                               style={{
                                 width: "100%",
                                 height: "100%",
@@ -574,6 +576,8 @@ export const CharacterMediaTab: React.FC<CharacterMediaTabProps> = ({
                           <img
                             src={img.url}
                             alt={img.caption || "Character Photo"}
+                            loading="lazy"
+                            decoding="async"
                             style={{
                               width: "100%",
                               height: "100%",

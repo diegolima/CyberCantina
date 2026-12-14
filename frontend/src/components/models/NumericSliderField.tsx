@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   SliderSpec,
   formatValue,
@@ -138,7 +139,7 @@ export const NumericSliderField: React.FC<NumericSliderFieldProps> = ({
           onBlur={handleBlur}
           onChange={(e) => handleText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (!isImeComposing(e) && e.key === "Enter") {
               e.preventDefault();
               (e.target as HTMLInputElement).blur();
             }

@@ -84,6 +84,7 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                     src={personaPortraitUrl!}
                     alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
                     title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
+                    decoding="async"
                     className="user-prompt-avatar"
                     onError={() => setBrokenPersonaPortraitUrl(personaPortraitUrl)}
                   />

@@ -457,7 +457,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                       >
                         <img
                           src={img.url}
-                          alt={img.caption || persona.name}
+                          alt={img.caption || persona.name} loading="lazy" decoding="async"
                           style={{
                             width: "100%",
                             height: "100%",

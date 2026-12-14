@@ -22,8 +22,15 @@
 }
 
 .inspector-card {
+  container-type: inline-size;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+@container (max-width: 280px) {
+  .inspector-map-header {
+    flex-wrap: wrap;
+  }
 }
 
 .inspector-map-header {
@@ -157,6 +164,7 @@
   letter-spacing: 0.08em;
   color: var(--text-secondary);
   font-weight: 700;
+  text-wrap: balance;
 }
 
 .inspector-section-meta {

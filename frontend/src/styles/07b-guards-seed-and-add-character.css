@@ -277,6 +277,7 @@
 .modal-panel.add-char-modal {
   width: min(720px, 95vw);
   max-height: 90vh;
+  max-height: 90dvh;
 }
 
 .add-char-form {

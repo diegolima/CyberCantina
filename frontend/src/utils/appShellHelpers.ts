@@ -94,7 +94,7 @@ export function computeCampaignActiveCharacterIds(
         (c) => c.name === cRec.name && !c.pending_deletion
       );
       if (matchingByName.length > 0) {
-        const latest = [...matchingByName].sort((a, b) => {
+        const latest = matchingByName.toSorted((a, b) => {
           const vDiff = (b.version ?? 1) - (a.version ?? 1);
           if (vDiff !== 0) return vDiff;
           return (

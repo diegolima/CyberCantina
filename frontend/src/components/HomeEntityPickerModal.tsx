@@ -399,7 +399,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                   >
                     <div className="home-picker-thumb">
                       {charImg ? (
-                        <img src={charImg} alt={charName} />
+                        <img src={charImg} alt={charName} loading="lazy" decoding="async" />
                       ) : (
                         <FolderKanban size={20} color="var(--accent-violet)" />
                       )}
@@ -475,7 +475,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                   >
                     <div className="home-picker-thumb">
                       {img ? (
-                        <img src={img} alt={char.name} />
+                        <img src={img} alt={char.name} loading="lazy" decoding="async" />
                       ) : (
                         <Users size={20} color="var(--accent-amber)" />
                       )}
@@ -569,6 +569,8 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                         <img
                           src={img}
                           alt={world.name}
+                          loading="lazy"
+                          decoding="async"
                           onError={() =>
                             setFailedThumbUrls((prev) => ({ ...prev, [img]: true }))
                           }
@@ -651,7 +653,7 @@ export const HomeEntityPickerModal: React.FC<HomeEntityPickerModalProps> = ({
                   >
                     <div className="home-picker-thumb">
                       {img ? (
-                        <img src={img} alt={persona.name} />
+                        <img src={img} alt={persona.name} loading="lazy" decoding="async" />
                       ) : (
                         <UserCheck size={20} color="var(--accent-emerald)" />
                       )}

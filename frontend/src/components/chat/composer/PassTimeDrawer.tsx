@@ -1,6 +1,7 @@
 import React from "react";
 import { Clock, X } from "lucide-react";
 import type { NarrativeMode } from "../../../types";
+import { isImeComposing } from "../../../utils/keyboard";
 import { isWorldClockParseable } from "../../../utils/movementHelpers";
 import { PASS_TIME_DURATION_PRESETS } from "./composerHelpers";
 import {
@@ -107,7 +108,7 @@ export const PassTimeDrawer: React.FC<PassTimeDrawerProps> = ({
     e: React.KeyboardEvent<HTMLInputElement>,
     onSubmit: () => void
   ) => {
-    if (e.key === "Enter") {
+    if (!isImeComposing(e) && e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
       onSubmit();

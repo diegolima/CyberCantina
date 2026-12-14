@@ -8,6 +8,7 @@ import {
   TurnNodeRecord,
 } from "../../../types";
 import { GM_MENTION_CATEGORIES } from "../../../utils/gmMentions";
+import { isImeComposing } from "../../../utils/keyboard";
 import type { MentionPickerItem, MentionPickerMode } from "../../../utils/mentions";
 import { extractInlineNarratorLineAtCursor } from "../../../utils/proseGuidance";
 import {
@@ -204,7 +205,7 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
   }, [syncTextareaHeight]);
 
   const handleGmKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!gmMode) return;
+    if (!gmMode || isImeComposing(e)) return;
     if (gmMode.mentionPopoverOpen && gmMode.mentionTrigger) {
       const isBrowse = gmMode.mentionTrigger.mode === "browse";
       const listLen = isBrowse
@@ -305,6 +306,7 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
   };
 
   const handleStoryKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (mentionPickerOpen && effectiveMentionItems.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();

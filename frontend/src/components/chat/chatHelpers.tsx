@@ -24,6 +24,7 @@ import type {
   WorldRecord,
 } from "../../types";
 import { decomposeClientUserMessage } from "../../utils/mentions";
+import { isImeComposing, type KeyboardComposingLikeEvent } from "../../utils/keyboard";
 
 export type { LiveStreamState };
 
@@ -179,9 +180,10 @@ export function isTurnFeedScrolledAwayFromBottom(
  * Shift+Enter, `Enter` inserts a newline and sending uses the Send / Ask GM button.
  */
 export function shouldEnterSubmitComposer(
-  e: { key: string; shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean },
+  e: { key: string; shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean } & KeyboardComposingLikeEvent,
   isCoarsePointer: boolean
 ): boolean {
+  if (isImeComposing(e)) return false;
   if (e.key !== "Enter") return false;
   if (isCoarsePointer) return Boolean(e.ctrlKey || e.metaKey);
   return !e.shiftKey;

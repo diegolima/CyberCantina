@@ -20,7 +20,7 @@ export function rankNotes(
 
   if (!trimmed) {
     // Default view: Starred notes first, then context-matching notes, then most recently updated
-    return [...notes].sort((a, b) => {
+    return notes.toSorted((a, b) => {
       if (a.is_starred !== b.is_starred) {
         return a.is_starred ? -1 : 1;
       }

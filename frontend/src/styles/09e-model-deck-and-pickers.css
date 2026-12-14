@@ -385,12 +385,24 @@
 }
 
 .model-card-flyout-body {
+  container-type: inline-size;
   padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 12px;
   max-height: 400px;
   overflow-y: auto;
+}
+
+@container (max-width: 280px) {
+  .model-card-flyout-stack {
+    gap: 10px;
+  }
+
+  .model-card-flyout-body .nsf-controls {
+    flex-direction: column;
+    gap: 10px;
+  }
 }
 
 .model-card-flyout-stack {

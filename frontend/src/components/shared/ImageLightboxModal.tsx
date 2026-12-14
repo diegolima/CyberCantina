@@ -230,6 +230,8 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
             <img
               src={url}
               alt={label || "World scene image"}
+              decoding="async"
+              fetchPriority="high"
               onError={onImageError}
               style={{
                 maxWidth: "90vw",

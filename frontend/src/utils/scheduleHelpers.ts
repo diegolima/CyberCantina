@@ -136,7 +136,7 @@ export function findRoutineScheduleOverlaps(entries: readonly RoutineEntry[]): S
 
 /** Sort routine entries deterministically by `(hour, minute, earliestDay)`. */
 export function sortRoutineEntriesWithDays(entries: readonly RoutineEntry[]): RoutineEntry[] {
-  return [...entries].sort((a, b) => {
+  return entries.toSorted((a, b) => {
     const ma = parseRoutineTimeMinutes(a.target_time) ?? 0;
     const mb = parseRoutineTimeMinutes(b.target_time) ?? 0;
     if (ma !== mb) return ma - mb;

@@ -11,6 +11,7 @@ import type {
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import { getViewportTier } from "../../utils/campaignLayout";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   buildRevealedEdgeSetAndPairs,
   computeNonSecretReachableLocationIds,
@@ -347,6 +348,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
+        !isImeComposing(e) &&
         e.key === "Enter" &&
         pickerMode === "single" &&
         canConfirmSingle(selectedLocId) &&
@@ -402,7 +404,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && searchResults.length > 0) {
+                  if (!isImeComposing(e) && e.key === "Enter" && searchResults.length > 0) {
                     e.preventDefault();
                     e.stopPropagation();
                     const topId = searchResults[0].id;

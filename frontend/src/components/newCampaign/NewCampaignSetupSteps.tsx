@@ -152,6 +152,10 @@ export const NewCampaignStep1Basics: React.FC<NewCampaignStep1BasicsProps> = ({
               <img
                 src={selectedPersona.portrait_url}
                 alt={selectedPersona.name}
+                loading="lazy"
+                decoding="async"
+                width={28}
+                height={28}
                 style={{
                   width: 28,
                   height: 28,

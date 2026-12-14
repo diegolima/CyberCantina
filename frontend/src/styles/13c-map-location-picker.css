@@ -6,7 +6,9 @@
 .modal-panel.map-picker-modal {
   width: min(1040px, 95vw);
   height: min(760px, 90vh);
+  height: min(760px, 90dvh);
   max-height: 90vh;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;

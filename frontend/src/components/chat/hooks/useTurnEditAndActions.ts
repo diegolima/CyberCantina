@@ -114,7 +114,7 @@ export function useTurnEditAndActions({
         activeSlash,
         diceMode,
         diceOverride,
-        stagedChoices: JSON.parse(JSON.stringify(stagedChoices)),
+        stagedChoices: structuredClone(stagedChoices),
         stagedProseGuidance: cloneProseGuidanceEntries(
           stagedProseGuidanceRef.current
         ),
@@ -147,9 +147,7 @@ export function useTurnEditAndActions({
       turn.pre_turn?.character_choices &&
       Object.keys(turn.pre_turn.character_choices).length > 0
     ) {
-      setStagedChoices(
-        JSON.parse(JSON.stringify(turn.pre_turn.character_choices))
-      );
+      setStagedChoices(structuredClone(turn.pre_turn.character_choices));
       const firstCharId = Object.keys(turn.pre_turn.character_choices)[0];
       if (firstCharId) {
         setActiveChoiceCharId(firstCharId);

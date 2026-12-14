@@ -10,6 +10,7 @@ import {
   isPhysicalStateEstablished,
 } from "../../types";
 import { MechanicsHelpButton } from "./MechanicsHelpButton";
+import { isImeComposing } from "../../utils/keyboard";
 
 export interface PhysicalStateControlProps {
   /** Display label for accessible form controls (e.g. "You" or character name). */
@@ -98,6 +99,8 @@ export const PhysicalStateControl: React.FC<PhysicalStateControlProps> = ({
           <img
             src={portraitUrl}
             alt={label}
+            loading="lazy"
+            decoding="async"
             className="char-row-portrait inspector-persona-portrait"
           />
         ) : (
@@ -204,6 +207,7 @@ export const PhysicalStateControl: React.FC<PhysicalStateControlProps> = ({
                   placeholder="Orientation, cover, hands (e.g. on stomach behind crate)"
                   onChange={(e) => setDraftContext(e.target.value)}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void handleCommit({
@@ -340,6 +344,7 @@ export const PhysicalStateControl: React.FC<PhysicalStateControlProps> = ({
               placeholder="Orientation, cover, hands/contact (<= 120 chars)"
               onChange={(e) => setDraftContext(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   void handleCommit({

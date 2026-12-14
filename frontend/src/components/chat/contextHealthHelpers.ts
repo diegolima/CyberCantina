@@ -262,7 +262,7 @@ export function getScopedEpisodicChunks(
   inspectedTurn: TurnNodeRecord | null | undefined,
   isHistoricalTurn: boolean,
 ): ScopedEpisodicChunksResult {
-  const sorted = [...(bundle?.episodic_chunks ?? [])].sort(
+  const sorted = (bundle?.episodic_chunks ?? []).toSorted(
     (a, b) =>
       a.start_turn_depth - b.start_turn_depth ||
       a.end_turn_depth - b.end_turn_depth,

@@ -30,6 +30,7 @@ import {
   type ReconciliationAdjustment,
 } from "./spatialConsistency";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   LINK_SPEED_PRESET_GROUPS,
   MAX_EDGE_OBSTACLES,
@@ -575,6 +576,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
             }
             onBlur={commitDistanceDraft}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 commitDistanceDraft();
@@ -794,7 +796,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
               onChange={(e) => setSpeedDraft(e.target.value)}
               onBlur={commitSpeedDraft}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (!isImeComposing(e) && e.key === "Enter") {
                   e.preventDefault();
                   commitSpeedDraft();
                 }
@@ -886,12 +888,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
             value={travelModeDraft}
             onChange={(e) => setTravelModeDraft(e.target.value)}
             onBlur={commitTravelModeDraft}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitTravelModeDraft();
-              }
-            }}
+            onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Enter") { e.preventDefault(); commitTravelModeDraft(); } }}
           />
           {travelModeDraft && !isMutatingLocked && (
             <button
@@ -1021,7 +1018,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
             onChange={(e) => setPrimaryLabelDraft(e.target.value)}
             onBlur={commitPrimaryLabel}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (!isImeComposing(e) && e.key === "Enter") {
                 e.preventDefault();
                 commitPrimaryLabel();
               }
@@ -1042,7 +1039,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
               onChange={(e) => setReciprocalLabelDraft(e.target.value)}
               onBlur={commitReciprocalLabel}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (!isImeComposing(e) && e.key === "Enter") {
                   e.preventDefault();
                   commitReciprocalLabel();
                 }

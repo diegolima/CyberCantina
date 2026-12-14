@@ -210,7 +210,7 @@ export function suggestDefaultAppointmentTimestamp(
 }
 
 export function sortAppointments(appointments: readonly AppointmentEntry[]): AppointmentEntry[] {
-  return [...appointments].sort((a, b) => {
+  return appointments.toSorted((a, b) => {
     const da = parseWorldTimestamp(a.scheduled_arrival_at)?.getTime() ?? Number.MAX_SAFE_INTEGER;
     const db = parseWorldTimestamp(b.scheduled_arrival_at)?.getTime() ?? Number.MAX_SAFE_INTEGER;
     if (da !== db) return da - db;

@@ -624,7 +624,7 @@ export function deriveCanvasLookupState(params: {
     if (bucket.length > 1) {
       outgoingEdgeByLocSlot.set(
         key,
-        [...bucket].sort((a, b) => {
+        bucket.toSorted((a, b) => {
           const na = effectiveLocationMap.get(a.to_location_id)?.name ?? a.to_location_id;
           const nb = effectiveLocationMap.get(b.to_location_id)?.name ?? b.to_location_id;
           return na.localeCompare(nb) || a.id.localeCompare(b.id);

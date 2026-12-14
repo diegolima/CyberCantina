@@ -88,6 +88,8 @@ export const ThemeSchematicPreview: React.FC<ThemeSchematicPreviewProps> = ({
         <img
           src={slotCfg.image_url}
           alt=""
+          loading="lazy"
+          decoding="async"
           className="theme-schematic-bg-img"
           onError={() =>
             setFailedUrlsBySlot((prev) => ({

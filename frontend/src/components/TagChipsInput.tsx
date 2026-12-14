@@ -1,5 +1,6 @@
 import React, { useRef, useState } from "react";
 import { X } from "lucide-react";
+import { isImeComposing } from "../utils/keyboard";
 
 export interface TagChipsInputProps {
   value: string[];
@@ -82,7 +83,7 @@ export const TagChipsInput: React.FC<TagChipsInputProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (isImeComposing(e)) return;
 
     if (e.key === "Enter" || e.key === ",") {
       e.preventDefault();

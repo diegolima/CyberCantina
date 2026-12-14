@@ -237,6 +237,11 @@
   z-index: var(--z-card-popover-host);
 }
 
+.turn-card--cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 220px;
+}
+
 .turn-card-footer {
   display: flex;
   flex-direction: column;

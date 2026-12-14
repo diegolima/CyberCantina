@@ -29,6 +29,7 @@ import type {
   WorkspaceGmStatusResponse,
 } from "../../types";
 import { GM_NAME } from "../../utils/gmMentions";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   WORKSPACE_GM_DEFAULT_WIDTH,
   WORKSPACE_GM_MAX_WIDTH,
@@ -224,6 +225,7 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
   };
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (mentionPopoverOpen && mentionTrigger) {
       const listLen =
         mentionTrigger.mode === "browse"

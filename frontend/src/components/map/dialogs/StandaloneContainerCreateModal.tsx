@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Layers, X } from "lucide-react";
 import { CONTAINER_DEPTH_LABELS } from "../topologyProjection";
+import { isImeComposing } from "../../../utils/keyboard";
 
 export interface StandaloneContainerCreateState {
   x: number;
@@ -231,7 +232,7 @@ export const StandaloneContainerCreateModal: React.FC<StandaloneContainerCreateM
             value={name}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (!isImeComposing(e) && e.key === "Enter") {
                 e.preventDefault();
                 handleSubmit();
               }

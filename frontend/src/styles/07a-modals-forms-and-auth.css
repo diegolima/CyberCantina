@@ -30,6 +30,16 @@
   align-items: center;
   justify-content: space-between;
   font-weight: 700;
+  text-wrap: balance;
+}
+
+.modal-header-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .modal-tabs {
@@ -432,18 +442,21 @@
   width: min(880px, 95vw);
   max-width: 880px;
   height: min(740px, 88vh);
+  height: min(740px, 88dvh);
 }
 
 .modal-panel--sheet {
   width: min(880px, 95vw);
   max-width: 880px;
   height: min(760px, 88vh);
+  height: min(760px, 88dvh);
 }
 
 .modal-panel--sheet-wide {
   width: min(1120px, 96vw);
   max-width: 1120px;
   height: min(820px, 88vh);
+  height: min(820px, 88dvh);
 }
 
 .profile-modal-panel > .modal-header,
@@ -494,6 +507,7 @@
   .modal-panel--sheet {
     width: 96vw;
     height: 92vh;
+    height: 92dvh;
   }
 }
 

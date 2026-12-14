@@ -251,7 +251,7 @@ export function computeScopedAutoLayout({
   // Partition into connected components deterministically
   const visited = new Set<string>();
   const components: string[][] = [];
-  const sortedNodeIds = [...visibleNodeIds].sort((a, b) => a.localeCompare(b));
+  const sortedNodeIds = visibleNodeIds.toSorted((a, b) => a.localeCompare(b));
 
   for (const startId of sortedNodeIds) {
     if (visited.has(startId)) continue;

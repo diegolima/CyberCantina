@@ -35,7 +35,7 @@ function matchAtTargetPrefix(
   bodyAfterAt: string,
   characters: CharacterRecord[]
 ): { matched: CharacterRecord | null; rest: string; error: string | null } {
-  const sorted = [...characters].sort(
+  const sorted = characters.toSorted(
     (a, b) => b.name.trim().length - a.name.trim().length
   );
   const bodyLow = bodyAfterAt.toLowerCase();
@@ -359,7 +359,7 @@ export function detectPartyMentionContext(
   let remaining = bodyAfterSub;
   while (remaining.startsWith("@")) {
     const bodyLow = remaining.slice(1).toLowerCase();
-    const sorted = [...ctx.allCharacters].sort(
+    const sorted = ctx.allCharacters.toSorted(
       (a, b) => b.name.trim().length - a.name.trim().length
     );
     let consumed = false;

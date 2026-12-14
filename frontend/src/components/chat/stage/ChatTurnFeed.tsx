@@ -185,6 +185,11 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   );
   const hiddenEarlierCount = bundle.turn_window?.hidden_unchaptered_count ?? 0;
   const firstTurnSegmentIdx = feedSegments.findIndex((s) => s.kind === "turn");
+  const unchapteredCount = feedSegments.reduce(
+    (acc, s) => acc + (s.kind === "turn" ? 1 : 0),
+    0
+  );
+  let unchapteredCursor = 0;
 
   const prePrependScrollRef = useRef<{
     oldestId: string | null;
@@ -313,7 +318,9 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   const renderTurnItem = (
     turn: TurnNodeRecord,
     turnIdx: number,
-    insideChapter: boolean
+    insideChapter: boolean,
+    segmentTurnIndex: number,
+    segmentTurnCount: number
   ) => {
     const isRoot = turn.depth_index === 0;
     const isLastTurn = !isRoot && turn.id === lastTurnId;
@@ -377,6 +384,8 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         onCloseSwipePopover={handleCloseSwipePopover}
         onOpenContextHealthForTurn={handleOpenContextHealthForTurn}
         isInsideClosedChapter={insideChapter}
+        segmentTurnIndex={segmentTurnIndex}
+        segmentTurnCount={segmentTurnCount}
         isChapterBoundaryLocked={isChapterBoundaryLocked}
         onRequestCloseChapter={onRequestCloseChapter}
         recalledItemsOverride={
@@ -414,10 +423,17 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
       >
         {feedSegments.map((seg, segIdx) => {
           if (seg.kind === "turn") {
+            const segIdxInUnchaptered = unchapteredCursor++;
             return (
               <React.Fragment key={seg.turn.id}>
                 {segIdx === firstTurnSegmentIdx && renderLoadEarlierBar()}
-                {renderTurnItem(seg.turn, seg.turnIdx, false)}
+                {renderTurnItem(
+                  seg.turn,
+                  seg.turnIdx,
+                  false,
+                  segIdxInUnchaptered,
+                  unchapteredCount
+                )}
               </React.Fragment>
             );
           }
@@ -441,8 +457,14 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
               onAskNeuromancer={(ch) => gmTalk.openWithChapter(ch)}
             >
               {isExpanded
-                ? seg.turns.map((item) =>
-                    renderTurnItem(item.turn, item.turnIdx, true)
+                ? seg.turns.map((item, chapterTurnIdx) =>
+                    renderTurnItem(
+                      item.turn,
+                      item.turnIdx,
+                      true,
+                      chapterTurnIdx,
+                      seg.turns.length
+                    )
                   )
                 : null}
             </ChapterCard>

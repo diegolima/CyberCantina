@@ -577,8 +577,7 @@ export function analyzeWorldConsistencySummary(params: {
   const scopeIds: Array<{ id: string | null; label: string }> = [
     { id: null, label: "World Root" },
     ...containers
-      .slice()
-      .sort((a, b) => b.depth - a.depth || a.name.localeCompare(b.name))
+      .toSorted((a, b) => b.depth - a.depth || a.name.localeCompare(b.name))
       .map((c) => ({ id: c.id, label: `${c.name} (L${c.depth})` })),
   ];
 

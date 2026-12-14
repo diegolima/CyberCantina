@@ -290,6 +290,8 @@ export const PersonaMediaTab: React.FC<PersonaMediaTabProps> = ({
               <img
                 src={portraitUrl}
                 alt="Persona Portrait"
+                loading="lazy"
+                decoding="async"
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
             ) : (
@@ -477,6 +479,8 @@ export const PersonaMediaTab: React.FC<PersonaMediaTabProps> = ({
                     <img
                       src={img.url}
                       alt={img.caption || "Persona Photo"}
+                      loading="lazy"
+                      decoding="async"
                       style={{ width: "100%", height: "100%", objectFit: "cover" }}
                     />
                     {img.video_url && (

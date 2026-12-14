@@ -248,3 +248,25 @@ export function getTurnErrorHeading(kind: CampaignStreamError["kind"]): string {
   if (kind === "turn_post_save") return "Turn Finalization Error:";
   return "Turn Error:";
 }
+
+/**
+ * Decide whether a TurnCard can safely use `content-visibility: auto`.
+ * Always returns false for active/editing/highlighted/popover-open turns,
+ * the top 3 turns of an expanded chapter, and the latest 3 unchaptered turns.
+ */
+export function shouldDeferTurnCardRendering(params: {
+  isInsideChapter: boolean;
+  turnIndex: number;
+  segmentLength: number;
+  isEditing: boolean;
+  isHighlighted: boolean;
+  hasOpenPopover: boolean;
+}): boolean {
+  if (params.isEditing || params.isHighlighted || params.hasOpenPopover) {
+    return false;
+  }
+  if (params.isInsideChapter) {
+    return params.turnIndex >= 3;
+  }
+  return params.segmentLength - params.turnIndex > 3;
+}

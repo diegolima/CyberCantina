@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppAuthenticatedWorkspace } from "./components/AppAuthenticatedWorkspace";
 import { AuthScreen, InitialSetupScreen } from "./components/AuthModals";
 import { PwaUpdateBanner } from "./components/shared/PwaUpdateBanner";
@@ -24,6 +24,7 @@ import type {
   WorldRecord,
 } from "./types";
 import { computeCampaignActiveCharacterIds } from "./utils/appShellHelpers";
+import { formatDocumentTitle } from "./utils/documentTitle";
 import { getActiveBranchTreeNodes, getTurnTreeNodes } from "./utils/turnTree";
 
 const AppShell: React.FC = () => {
@@ -156,6 +157,23 @@ const AppShell: React.FC = () => {
       catalog.characters.filter((ch) => campaignActiveCharacterIds.has(ch.id)),
     [catalog.characters, campaignActiveCharacterIds]
   );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = formatDocumentTitle({
+      authChecking: auth.authChecking,
+      serverUnreachable: auth.serverUnreachable !== null,
+      setupRequired: auth.setupRequired,
+      hasUser: Boolean(auth.currentUser),
+      campaignTitle: bundle?.campaign.name ?? null,
+    });
+  }, [
+    auth.authChecking,
+    auth.serverUnreachable,
+    auth.setupRequired,
+    auth.currentUser,
+    bundle?.campaign.name,
+  ]);
 
   if (auth.authChecking) {
     return (

@@ -95,10 +95,10 @@ export const InitialSetupScreen: React.FC<InitialSetupScreenProps> = ({
     <div className="auth-stage-backdrop">
       <div className="modal-panel" style={{ maxWidth: 480, width: "100%" }}>
         <div className="modal-header">
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <h1 className="modal-header-title">
             <Shield size={18} color="var(--accent-amber)" />
             Welcome to CyberCantina — Initial Admin Setup
-          </span>
+          </h1>
         </div>
 
         <form

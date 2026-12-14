@@ -58,6 +58,7 @@
 }
 
 .codex-hub-card {
+  container-type: inline-size;
   text-align: left;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -89,6 +90,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+@container (max-width: 240px) {
+  .codex-hub-card-head {
+    flex-wrap: wrap;
+  }
 }
 
 .codex-hub-card-title-wrap {
@@ -186,6 +193,7 @@
   gap: 8px;
   min-height: 430px;
   max-height: 62vh;
+  max-height: 62dvh;
 }
 
 .codex-right-pane {
@@ -195,6 +203,7 @@
   padding: 14px;
   overflow-y: auto;
   max-height: 62vh;
+  max-height: 62dvh;
 }
 
 .codex-mobile-detail-bar {
@@ -485,6 +494,7 @@
 }
 
 .codex-section-card {
+  container-type: inline-size;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 7px;
@@ -516,6 +526,7 @@
   font-size: 0.78rem;
   line-height: 1.5;
   color: var(--text-secondary);
+  text-wrap: pretty;
 }
 
 .codex-kv-line {

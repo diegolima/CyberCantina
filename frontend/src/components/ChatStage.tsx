@@ -502,7 +502,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   );
 
   return (
-    <main className="chat-stage">
+    <main id="main-content" tabIndex={-1} className="chat-stage">
       <ThemePaneBackdrop slot="campaign_chat_bg" />
       <ChatStageHeader
         campaignName={bundle.campaign.name}

@@ -278,7 +278,7 @@ export function solvePriorityBasisPositions(params: {
     if (isChanged) return 1;
     return 2;
   };
-  const orderedPairs = [...horizPairs].sort((a, b) => {
+  const orderedPairs = horizPairs.toSorted((a, b) => {
     const ta = getTier(a);
     const tb = getTier(b);
     if (ta !== tb) return ta - tb;
@@ -324,7 +324,7 @@ export function solvePriorityBasisPositions(params: {
         if (firstPair) {
           originDof = dofByNode.get(firstPair.u)!;
         } else {
-          originDof = [...comp].sort((a, b) => a.localeCompare(b))[0];
+          originDof = comp.toSorted((a, b) => a.localeCompare(b))[0];
         }
       }
       placed.set(originDof, { x: 0, y: 0 });

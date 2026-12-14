@@ -142,6 +142,7 @@
   width: min(680px, 92vw);
   max-width: 680px;
   max-height: 88vh;
+  max-height: 88dvh;
   display: flex;
   flex-direction: column;
 }
@@ -390,7 +391,9 @@
 .map-fullscreen-modal-panel {
   width: min(1100px, 95vw);
   height: min(900px, 92vh);
+  height: min(900px, 92dvh);
   max-height: 92vh;
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
   padding: 16px;

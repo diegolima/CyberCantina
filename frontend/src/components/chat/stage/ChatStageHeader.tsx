@@ -78,9 +78,9 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
         )}
         <div className="stage-header-main">
           <div className="stage-title-row">
-            <div className="stage-campaign-title" title={campaignName}>
+            <h1 className="stage-campaign-title" title={campaignName}>
               {campaignName}
-            </div>
+            </h1>
             <ContextHealthPill
               telemetry={activeTurnTelemetry ?? null}
               onClick={onOpenTelemetry}

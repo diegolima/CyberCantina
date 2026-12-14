@@ -12,6 +12,7 @@ import {
   isAppointmentOngoing,
 } from "../../utils/appointmentAttendeeHelpers";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   DEFAULT_APPOINTMENT_GRACE_MINUTES,
   DEFAULT_APPOINTMENT_LINGER_MINUTES,
@@ -533,7 +534,7 @@ export const AppointmentsSection: React.FC<AppointmentsSectionProps> = ({
                               }
                             }}
                             onKeyDown={(e) => {
-                              if (e.key === "Enter") {
+                              if (!isImeComposing(e) && e.key === "Enter") {
                                 (e.currentTarget as HTMLInputElement).blur();
                               }
                             }}

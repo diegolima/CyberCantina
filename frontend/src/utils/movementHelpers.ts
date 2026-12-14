@@ -79,7 +79,7 @@ export function normalizeRoutineHhmm(raw?: string | null): string | null {
 }
 
 export function sortRoutineEntries(entries: RoutineEntry[]): RoutineEntry[] {
-  return [...entries].sort((a, b) => {
+  return entries.toSorted((a, b) => {
     const am = parseRoutineTimeMinutes(a.target_time) ?? 0;
     const bm = parseRoutineTimeMinutes(b.target_time) ?? 0;
     return am - bm;

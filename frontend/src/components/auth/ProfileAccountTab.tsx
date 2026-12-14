@@ -936,16 +936,14 @@ export const ProfileAccountTab: React.FC<ProfileAccountTabProps> = ({
                       />
                     </div>
                     <div className="form-group">
-                      <label className="form-label">
-                        Confirm Password (Required)
-                      </label>
+                      <label htmlFor="passkey-current-password" className="form-label">Confirm Password (Required)</label>
                       <input
+                        id="passkey-current-password"
                         type="password"
+                        autoComplete="current-password"
                         className="form-input"
                         value={currentPasswordForPasskey}
-                        onChange={(e) =>
-                          setCurrentPasswordForPasskey(e.target.value)
-                        }
+                        onChange={(e) => setCurrentPasswordForPasskey(e.target.value)}
                         placeholder="Current password..."
                       />
                     </div>

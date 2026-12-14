@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Edit3 } from "lucide-react";
+import { isImeComposing } from "../../utils/keyboard";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -106,6 +107,7 @@ export const ClickToEditField: React.FC<ClickToEditFieldProps> = ({
               }}
               onBlur={() => handleCommit()}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
                 if (e.key === "Enter") handleCommit();
                 if (e.key === "Escape") {
                   e.stopPropagation();

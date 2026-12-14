@@ -384,6 +384,10 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
                     <img
                       src={portraitUrl}
                       alt={char.name}
+                      loading="lazy"
+                      decoding="async"
+                      width={40}
+                      height={40}
                       style={{
                         width: 40,
                         height: 40,

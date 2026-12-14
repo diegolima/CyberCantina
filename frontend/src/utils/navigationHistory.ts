@@ -119,7 +119,7 @@ export function parseHistoryNavState(raw: unknown): HistoryNavState | null {
 export function sortOverlayStack<T extends { priority?: number; seq: number }>(
   items: readonly T[]
 ): T[] {
-  return [...items].sort((a, b) => {
+  return items.toSorted((a, b) => {
     const pDiff = (a.priority ?? 0) - (b.priority ?? 0);
     if (pDiff !== 0) return pDiff;
     return a.seq - b.seq;

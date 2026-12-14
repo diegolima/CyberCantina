@@ -866,23 +866,19 @@ export function normalizeRemoteBaseUrl(
   return `${protocol}//${host}${portSuffix}${path}`;
 }
 
-function classifyFetchError(
-  err: unknown,
-  rootUrl: string
-): { code: ProbeErrorCode; message: string } {
-  if (err && typeof err === "object" && (err as { name?: string }).name === "AbortError") {
+export function classifyFetchError(err: unknown, rootUrl: string, externalSignalAborted = false): { code: ProbeErrorCode; message: string } {
+  const name = err && typeof err === "object" ? (err as { name?: string }).name : undefined;
+  if (name === "TimeoutError" || (name === "AbortError" && !externalSignalAborted)) {
     return { code: "timeout", message: `Timed out reaching ${rootUrl}.` };
   }
+  if (name === "AbortError") return { code: "unknown", message: "Probe cancelled." };
   if (err instanceof TypeError) {
     return {
       code: "cors_or_network_error",
       message: `Browser blocked or could not reach ${rootUrl}. Check network connectivity, HTTPS/Mixed Content, and CORS configuration.`,
     };
   }
-  return {
-    code: "unknown",
-    message: err instanceof Error ? err.message : `Could not reach ${rootUrl}.`,
-  };
+  return { code: "unknown", message: err instanceof Error ? err.message : `Could not reach ${rootUrl}.` };
 }
 
 export async function probeRemoteProvider(opts: {
@@ -913,12 +909,14 @@ export async function probeRemoteProvider(opts: {
   invalidateRemoteCapabilityCache({ providerScope: opts.providerId, rootUrl: root });
   const cleanToken = (opts.token ?? "").trim();
 
-  const timeoutCtrl = new AbortController();
-  const timer = setTimeout(() => timeoutCtrl.abort(), 5000);
+  const hasNativeTimeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function";
+  const timeoutCtrl = hasNativeTimeout ? null : new AbortController();
+  const timer = timeoutCtrl ? setTimeout(() => timeoutCtrl.abort(), 5000) : null;
+  const timeoutSignal = hasNativeTimeout ? AbortSignal.timeout(5000) : timeoutCtrl!.signal;
   const combinedSignal =
     opts.signal && typeof (AbortSignal as any).any === "function"
-      ? (AbortSignal as any).any([opts.signal, timeoutCtrl.signal])
-      : timeoutCtrl.signal;
+      ? (AbortSignal as any).any([opts.signal, timeoutSignal])
+      : timeoutSignal;
 
   try {
     const adapter = getOpenAiCompatAdapter(opts.type);
@@ -1010,7 +1008,7 @@ export async function probeRemoteProvider(opts: {
       configVersion: opts.configVersion,
     });
   } catch (err) {
-    const classified = classifyFetchError(err, root);
+    const classified = classifyFetchError(err, root, Boolean(opts.signal?.aborted));
     return buildProbeResponse({
       providerId: opts.providerId,
       reachable: false,
@@ -1021,7 +1019,7 @@ export async function probeRemoteProvider(opts: {
       configVersion: opts.configVersion,
     });
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) clearTimeout(timer);
   }
 }
 

@@ -30,6 +30,7 @@ export const ThemePaneBackdrop: React.FC<ThemePaneBackdropProps> = ({ slot }) =>
           <img
             src={slotCfg.image_url!}
             alt=""
+            decoding="async"
             className="theme-pane-backdrop-image"
             onError={() => setImageFailed(true)}
             style={{

@@ -14,6 +14,7 @@ import {
   TurnRoutingDecision,
 } from "../../../types";
 import type { SlashCommandAvailabilityContext } from "../../../utils/slashCommands";
+import { isImeComposing } from "../../../utils/keyboard";
 import { DirectorChoicesDrawer } from "../DirectorChoicesDrawer";
 import {
   ProseGuidanceCollapsedBar,
@@ -156,7 +157,7 @@ export const ComposerDrawers: React.FC<ComposerDrawersProps> = ({
               value={customDirectiveText}
               onChange={(e) => setCustomDirectiveText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && customDirectiveText.trim() && !isBusy) {
+                if (!isImeComposing(e) && e.key === "Enter" && customDirectiveText.trim() && !isBusy) {
                   e.preventDefault();
                   handleSendCustomDirective();
                 } else if (e.key === "Escape") {

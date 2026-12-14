@@ -82,6 +82,8 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
             <img
               src={portraitUrl}
               alt={persona.name}
+              loading="lazy"
+              decoding="async"
               className="codex-character-portrait"
               onError={() => setPortraitBroken(true)}
             />
@@ -165,6 +167,8 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
             <img
               src={portraitUrl}
               alt={character.name}
+              loading="lazy"
+              decoding="async"
               className="codex-character-portrait"
               onError={() => setPortraitBroken(true)}
             />

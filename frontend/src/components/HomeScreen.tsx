@@ -165,6 +165,7 @@ const HomeCard: React.FC<HomeCardProps> = ({
             src={imgUrl}
             alt=""
             loading="lazy"
+            decoding="async"
             onError={() =>
               setFailedUrls((prev) => ({ ...prev, [imgUrl]: true }))
             }
@@ -448,15 +449,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <main
+      id="main-content"
+      tabIndex={-1}
       className="home-screen"
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDraggingOver(true);
-      }}
-      onDragLeave={(e) => {
-        e.preventDefault();
-        setIsDraggingOver(false);
-      }}
+      onDragOver={(e) => { e.preventDefault(); setIsDraggingOver(true); }}
+      onDragLeave={(e) => { e.preventDefault(); setIsDraggingOver(false); }}
       onDrop={(e) => {
         e.preventDefault();
         setIsDraggingOver(false);
@@ -558,10 +555,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="home-container">
           {/* Hero Header */}
           <div className="home-header">
-            <div className="home-title">
+            <h1 className="home-title">
               <ThemeHeroIconGlyph icon={heroLabels.home_icon} size={32} />
               <span>{heroLabels.home_title}</span>
-            </div>
+            </h1>
             <div className="home-subtitle">
               {heroLabels.home_subtitle}
             </div>

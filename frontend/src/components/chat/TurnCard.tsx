@@ -24,6 +24,7 @@ import type { ContextHealthTab } from "./ContextHealthModal";
 import { StandaloneArrivalCard } from "./StandaloneArrivalCard";
 import { ProseGuidancePill } from "./ProseGuidancePill";
 import { renderFormattedProse, renderUserMessageBubble } from "./chatHelpers";
+import { shouldDeferTurnCardRendering } from "./stage/chatStageHelpers";
 import { TurnPreTurnBadges } from "./turnCard/TurnPreTurnBadges";
 import { TurnCognitionDrawer } from "./turnCard/TurnCognitionDrawer";
 import { TurnFooterBar } from "./turnCard/TurnFooterBar";
@@ -81,6 +82,8 @@ export interface TurnCardProps {
     tab?: ContextHealthTab
   ) => void;
   isInsideClosedChapter?: boolean;
+  segmentTurnIndex?: number;
+  segmentTurnCount?: number;
   isChapterBoundaryLocked?: boolean;
   onRequestCloseChapter?: (turn: TurnNodeRecord) => void;
   recalledItemsOverride?: RecalledMemoryItem[] | null;
@@ -133,6 +136,8 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   initialDeleteConfirm = false,
   onOpenContextHealthForTurn,
   isInsideClosedChapter = false,
+  segmentTurnIndex = 0,
+  segmentTurnCount = 1,
   isChapterBoundaryLocked = false,
   onRequestCloseChapter,
   recalledItemsOverride,
@@ -356,6 +361,15 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
     );
   };
 
+  const deferRendering = shouldDeferTurnCardRendering({
+    isInsideChapter: isInsideClosedChapter,
+    turnIndex: segmentTurnIndex,
+    segmentLength: segmentTurnCount,
+    isEditing: isEditingThisTurn,
+    isHighlighted,
+    hasOpenPopover: hasAnyOpenPopover,
+  });
+
   return (
     <>
       {isRoot && arrivalNode}
@@ -366,7 +380,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
           isEditingThisTurn ? "turn-card--editing" : ""
         } ${isHighlighted ? "turn-card--highlighted" : ""} ${
           hasAnyOpenPopover ? "turn-card--popover-open" : ""
-        }`}
+        } ${deferRendering ? "turn-card--cv-auto" : ""}`}
       >
         {!isRoot && (
           <div className="turn-card-top-row">

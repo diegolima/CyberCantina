@@ -532,7 +532,7 @@ function sortExistingByHealth(
   matches: LLMProvider[],
   status: Record<string, ProviderStatus>
 ): LLMProvider[] {
-  return [...matches].sort((a, b) => {
+  return matches.toSorted((a, b) => {
     const rankA = HEALTH_SORT_RANK[evaluateExistingProviderHealth(a, status).state];
     const rankB = HEALTH_SORT_RANK[evaluateExistingProviderHealth(b, status).state];
     if (rankA !== rankB) return rankA - rankB;

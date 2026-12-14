@@ -83,8 +83,8 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   const [tags, setTags] = useState<string[]>(persona?.tags ?? []);
   const [buildAndHeight, setBuildAndHeight] = useState(persona?.build_and_height ?? "");
   const [portraitUrl, setPortraitUrl] = useState<string | null>(persona?.portrait_url ?? null);
-  const [gallery, setGallery] = useState<GalleryImage[]>(
-    persona?.gallery ? JSON.parse(JSON.stringify(persona.gallery)) : []
+  const [gallery, setGallery] = useState<GalleryImage[]>(() =>
+    persona?.gallery ? structuredClone(persona.gallery) : []
   );
   const unsupportedFields = useMemo(
     () => (persona ? buildPersonaUnsupportedFieldsState(persona) : {}),
@@ -99,16 +99,16 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   );
 
   // Lore / Secrets Tab Fields
-  const [loreEntries, setLoreEntries] = useState<PersonaLoreEntry[]>(
-    persona?.lore_entries ? JSON.parse(JSON.stringify(persona.lore_entries)) : []
+  const [loreEntries, setLoreEntries] = useState<PersonaLoreEntry[]>(() =>
+    persona?.lore_entries ? structuredClone(persona.lore_entries) : []
   );
 
   // Inventory Tab Fields
-  const [equipped, setEquipped] = useState<PersonaItemInstance[]>(
-    persona?.equipped ? JSON.parse(JSON.stringify(persona.equipped)) : []
+  const [equipped, setEquipped] = useState<PersonaItemInstance[]>(() =>
+    persona?.equipped ? structuredClone(persona.equipped) : []
   );
-  const [inventory, setInventory] = useState<PersonaItemInstance[]>(
-    persona?.inventory ? JSON.parse(JSON.stringify(persona.inventory)) : []
+  const [inventory, setInventory] = useState<PersonaItemInstance[]>(() =>
+    persona?.inventory ? structuredClone(persona.inventory) : []
   );
   const [expandedItemKey, setExpandedItemKey] = useState<string | null>(null);
 

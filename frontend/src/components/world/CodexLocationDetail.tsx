@@ -199,6 +199,8 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
             <img
               src={location.image_url}
               alt={(location.image_label || "").trim() || location.name}
+              loading="lazy"
+              decoding="async"
               onError={() =>
                 setBrokenUrls((prev) => ({ ...prev, [location.image_url!]: true }))
               }
@@ -440,6 +442,8 @@ export const CodexLocationDetail: React.FC<CodexLocationDetailProps> = ({
             <img
               src={container.image_url}
               alt={(container.image_label || "").trim() || container.name}
+              loading="lazy"
+              decoding="async"
               onError={() =>
                 setBrokenUrls((prev) => ({ ...prev, [container.image_url!]: true }))
               }

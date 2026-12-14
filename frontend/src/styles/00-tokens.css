@@ -142,9 +142,21 @@
   --z-card-popover-host: 100;
   --z-modal: 1000;
   --workspace-gm-width: 420px;
+  --scrollbar-thumb: #64748b;
+  --scrollbar-thumb-hover: #94a3b8;
+  --scrollbar-thumb-active: rgba(245, 158, 11, 0.8);
+  --scrollbar-track: transparent;
 
   font-family: var(--font-body);
   color-scheme: dark;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: #f1f5f9;
+    --scrollbar-thumb-hover: #ffffff;
+    --scrollbar-track: #0b0e14;
+  }
 }
 
 @keyframes spin {

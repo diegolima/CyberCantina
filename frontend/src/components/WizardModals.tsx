@@ -411,7 +411,7 @@ export const CharacterWizardModal: React.FC<CharacterWizardModalProps> = ({
                 >
                   <img
                     src={draft.portraits.default}
-                    alt={draft.name}
+                    alt={draft.name} loading="lazy" decoding="async" width={60} height={60}
                     style={{
                       width: 60,
                       height: 60,

@@ -594,3 +594,29 @@ html[data-keyboard-open="true"] .composer-bar {
     transition: none;
   }
 }
+
+@media (forced-colors: active) {
+  :is(
+    button,
+    a,
+    select,
+    input,
+    textarea,
+    [tabindex],
+    .field-input,
+    .field-textarea,
+    .field-select,
+    .form-input,
+    .form-select,
+    .ui-search-input,
+    .ui-search-bar-input,
+    .world-filter-select,
+    .codex-list-row,
+    .nsf-range,
+    .nsf-number,
+    .wgm-resize-handle
+  ):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

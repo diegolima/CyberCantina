@@ -17,6 +17,7 @@ import type {
   WorldRecord,
 } from "../../types";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   CardMediaActionStrip,
   MediaUploadFormatHint,
@@ -397,6 +398,7 @@ export const WorldMediaTab: React.FC<WorldMediaTabProps> = ({
                       src={item.url}
                       alt={item.label || "World scene"}
                       loading="lazy"
+                      decoding="async"
                       onError={() =>
                         setBrokenIds((prev) => ({ ...prev, [item.id]: true }))
                       }
@@ -477,6 +479,7 @@ export const WorldMediaTab: React.FC<WorldMediaTabProps> = ({
                           value={editingLabel}
                           onChange={(e) => setEditingLabel(e.target.value)}
                           onKeyDown={(e) => {
+                            if (isImeComposing(e)) return;
                             if (e.key === "Enter") void handleSaveLabel(item.id);
                             if (e.key === "Escape") setEditingId(null);
                           }}

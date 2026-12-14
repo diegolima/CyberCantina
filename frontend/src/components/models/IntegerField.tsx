@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { SliderSpec, formatValue, parseDraft, clamp } from "./sliderMath";
+import { isImeComposing } from "../../utils/keyboard";
 
 export interface IntegerFieldProps {
   label: string;
@@ -90,7 +91,7 @@ export const IntegerField: React.FC<IntegerFieldProps> = ({
           if (next !== null && next !== value) onCommit(next);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (!isImeComposing(e) && e.key === "Enter") {
             e.preventDefault();
             (e.target as HTMLInputElement).blur();
           }

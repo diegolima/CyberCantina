@@ -119,7 +119,7 @@ const BACKGROUND_SLOTS_META: ReadonlyArray<{
 ];
 
 function cloneThemeRecord(theme: ThemeRecord): ThemeRecord {
-  return JSON.parse(JSON.stringify(theme)) as ThemeRecord;
+  return structuredClone(theme);
 }
 
 export const ProfileAppearanceTab: React.FC<ProfileAppearanceTabProps> = ({

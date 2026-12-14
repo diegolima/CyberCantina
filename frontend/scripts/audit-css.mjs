@@ -442,6 +442,8 @@ function main() {
     "(max-width: 1100px)",
     "(min-width: 821px) and (max-width: 1100px)",
     "(prefers-reduced-motion: reduce)",
+    "(prefers-contrast: more)",
+    "(forced-colors: active)",
   ]);
   const nonCanonicalMedia = [...mediaQueries].filter((q) => !CANONICAL_MEDIA.has(q));
 

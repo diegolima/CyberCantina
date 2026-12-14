@@ -126,6 +126,7 @@
 .chapter-create-modal {
   width: min(560px, 94vw);
   max-height: 90vh;
+  max-height: 90dvh;
   display: flex;
   flex-direction: column;
 }

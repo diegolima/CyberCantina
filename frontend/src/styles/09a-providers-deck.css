@@ -66,6 +66,7 @@
   padding-top: 2px;
 }
 .provider-card {
+  container-type: inline-size;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
@@ -365,7 +366,7 @@
 .disclosure-title { font-weight: 600; }
 .disclosure-summary { margin-left: auto; font-size: 0.72rem; color: var(--text-muted); }
 .disclosure-invalid { margin-left: auto; font-size: 0.68rem; padding: 1px 6px; border-radius: 999px; background: var(--rose-bg); color: var(--rose-fg); border: 1px solid var(--rose-border); }
-.disclosure-body { padding: 4px 12px 12px; }
+.disclosure-body { padding: 4px 12px 12px; container-type: inline-size; }
 .disclosure-body[hidden] { display: none; }
 
 .nsf { display: flex; flex-direction: column; gap: 6px; }
@@ -387,6 +388,18 @@
 
 .nsf-range:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.16);
+}
+
+.nsf-range:focus-visible {
+  outline: 2px solid var(--card-accent-color, var(--accent-amber));
+  outline-offset: 3px;
+}
+
+@container (max-width: 320px) {
+  .nsf-controls {
+    flex-direction: column;
+    gap: 10px;
+  }
 }
 
 .nsf-range::-webkit-slider-thumb {

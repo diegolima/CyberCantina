@@ -73,7 +73,9 @@
 .story-modal-panel {
   width: min(1120px, 95vw);
   height: min(840px, 91vh);
+  height: min(840px, 91dvh);
   max-height: 91vh;
+  max-height: 91dvh;
   display: flex;
   flex-direction: column;
   padding: 0;

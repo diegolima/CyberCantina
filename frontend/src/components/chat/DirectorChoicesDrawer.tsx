@@ -10,6 +10,7 @@ import type {
   MechanicsTopicId,
 } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   DEFAULT_GATE_DC,
   MAX_CHOICE_LABEL_LENGTH,
@@ -293,7 +294,7 @@ export const DirectorChoicesDrawer: React.FC<DirectorChoicesDrawerProps> = ({
                             })
                           }
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") {
+                            if (!isImeComposing(e) && e.key === "Enter") {
                               e.preventDefault();
                               handleAddOption(activeChoiceCharId);
                             }

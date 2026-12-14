@@ -20,6 +20,7 @@ import {
   filterAndRankMapSearchResults,
 } from "./mapSearch";
 import { SplitSaveButton } from "../shared/SplitSaveButton";
+import { isImeComposing } from "../../utils/keyboard";
 
 export interface TopologyHeaderToolbarProps {
   title?: string;
@@ -197,6 +198,7 @@ export const TopologyHeaderToolbar: React.FC<TopologyHeaderToolbarProps> = ({
     }
 
     if (e.key === "Enter") {
+      if (isImeComposing(e)) return;
       if (!hasQuery || searchMatches.length === 0) return;
       e.preventDefault();
       const chosen =

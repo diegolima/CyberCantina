@@ -25,6 +25,7 @@ import {
 } from "../../utils/reasoningEffort";
 import { IntegerField } from "../models/IntegerField";
 import { ReasoningEffortControl } from "../models/ReasoningEffortControl";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   type ChapterBehaviorValues,
   ProfileChapterBehaviorCard,
@@ -623,7 +624,7 @@ export const ProfileBehaviorCards: React.FC<ProfileBehaviorCardsProps> = ({
                 }
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (!isImeComposing(e) && e.key === "Enter") {
                   e.preventDefault();
                   (e.target as HTMLInputElement).blur();
                 }

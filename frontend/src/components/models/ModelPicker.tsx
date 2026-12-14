@@ -6,6 +6,7 @@ import { useOptionalLocalRelay } from "../../providers/LocalRelayContext";
 import { LLMProvider } from "../../types";
 import { ProviderColorPill, ScopeBadge, StatusDot } from "../providers/ProviderBadges";
 import { useProviders } from "../providers/ProvidersContext";
+import { isImeComposing } from "../../utils/keyboard";
 import {
   ModelKind,
   RoleSelection,
@@ -213,6 +214,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
                       prev > 0 ? prev - 1 : suggestions.length - 1
                     );
                   } else if (
+                    !isImeComposing(e) &&
                     e.key === "Enter" &&
                     highlightIndex >= 0 &&
                     highlightIndex < suggestions.length

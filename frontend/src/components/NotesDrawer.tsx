@@ -7,6 +7,7 @@ import { UserNote } from "../types";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import { rankNotes, slugifyTag } from "../utils/noteSearch";
+import { isImeComposing } from "../utils/keyboard";
 
 interface NotesFlyoutProps {
   isOpen: boolean;
@@ -909,10 +910,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                   value={newTagInput}
                   onChange={(e) => setNewTagInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === ",") {
-                      e.preventDefault();
-                      handleAddTag(newTagInput);
-                    }
+                    if (!isImeComposing(e) && (e.key === "Enter" || e.key === ",")) { e.preventDefault(); handleAddTag(newTagInput); }
                   }}
                 />
               </div>

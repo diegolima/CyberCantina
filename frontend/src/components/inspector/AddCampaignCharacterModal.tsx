@@ -467,7 +467,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                         >
                           <span className="add-char-picker-avatar" aria-hidden="true">
                             {thumbUrl ? (
-                              <img src={thumbUrl} alt="" />
+                              <img src={thumbUrl} alt="" loading="lazy" decoding="async" />
                             ) : (
                               char.name.slice(0, 1).toUpperCase()
                             )}

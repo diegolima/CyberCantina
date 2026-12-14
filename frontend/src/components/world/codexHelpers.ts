@@ -371,11 +371,11 @@ function applyFrozenOrder<T extends { id: string }>(
   defaultSort: (a: T, b: T) => number
 ): T[] {
   if (!frozenOrderIds || frozenOrderIds.length === 0) {
-    return [...items].sort(defaultSort);
+    return items.toSorted(defaultSort);
   }
   const rankById = new Map<string, number>();
   frozenOrderIds.forEach((id, idx) => rankById.set(id, idx));
-  return [...items].sort((a, b) => {
+  return items.toSorted((a, b) => {
     const ra = rankById.get(a.id);
     const rb = rankById.get(b.id);
     if (ra !== undefined && rb !== undefined) return ra - rb;
@@ -707,11 +707,9 @@ export function buildCodexLocationTree(
     builtContainerIds.add(cont.id);
 
     const childConts = (childrenContainersByParent.get(cont.id) ?? [])
-      .slice()
-      .sort((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
+      .toSorted((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
     const childLocs = (locationsByContainer.get(cont.id) ?? [])
-      .slice()
-      .sort((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
+      .toSorted((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
 
     const children: CodexLocationTreeNode[] = [];
     for (const cc of childConts) {
@@ -773,11 +771,9 @@ export function buildCodexLocationTree(
   };
 
   const rootContainers = (childrenContainersByParent.get(null) ?? [])
-    .slice()
-    .sort((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
+    .toSorted((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
   const rootLocations = (locationsByContainer.get(null) ?? [])
-    .slice()
-    .sort((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
+    .toSorted((a, b) => compareCodexTitles(a.name, b.name, a.id, b.id));
 
   const roots: CodexLocationTreeNode[] = [];
   for (const rc of rootContainers) {

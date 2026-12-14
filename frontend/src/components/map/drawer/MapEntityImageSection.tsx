@@ -83,6 +83,8 @@ export const MapEntityImageSection: React.FC<{
           <img
             src={resolvedUrl}
             alt={resolvedLabel}
+            loading="lazy"
+            decoding="async"
             onError={() =>
               setBrokenUrls((prev) => ({ ...prev, [resolvedUrl]: true }))
             }
@@ -180,6 +182,8 @@ export const MapEntityImageSection: React.FC<{
           <img
             src={visiblePreviewUrl}
             alt={resolvedLabel}
+            loading="lazy"
+            decoding="async"
             onError={() =>
               setBrokenUrls((prev) => ({ ...prev, [visiblePreviewUrl]: true }))
             }
@@ -318,6 +322,8 @@ export const MapEntityImageSection: React.FC<{
                 <img
                   src={item.url}
                   alt={item.label || "World Image"}
+                  loading="lazy"
+                  decoding="async"
                   style={{
                     width: "100%",
                     height: 52,

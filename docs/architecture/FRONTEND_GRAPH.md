@@ -216,5 +216,5 @@ flowchart TD
 | `main` | 1 | `App`, `styles.css` |
 | `providers` | 3 | `api`, `local`, `types`, `utils` |
 | `types` | 29 | *(leaf)* |
-| `utils` | 48 | `local`, `types` |
+| `utils` | 50 | `local`, `types` |
 | `vite-env.d` | 1 | *(leaf)* |

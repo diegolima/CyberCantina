@@ -309,6 +309,10 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
             <img
               src={portraitPreviewUrl}
               alt="Portrait preview"
+              loading="lazy"
+              decoding="async"
+              width={38}
+              height={38}
               style={{
                 width: 38,
                 height: 38,

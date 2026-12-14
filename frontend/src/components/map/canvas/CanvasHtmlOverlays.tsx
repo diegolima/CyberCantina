@@ -16,6 +16,7 @@ import {
 import type { CompassDirection } from "../../../types";
 import type { PaletteItemKind } from "../MapPaletteBar";
 import type { ReconciliationAdjustment } from "../spatialConsistency";
+import { isImeComposing } from "../../../utils/keyboard";
 import {
   MAX_MAP_ZOOM,
   MIN_MAP_ZOOM,
@@ -189,6 +190,7 @@ export const CanvasHtmlOverlays: React.FC<CanvasHtmlOverlaysProps> = ({
                   );
                 }}
                 onKeyDown={(ev) => {
+                  if (isImeComposing(ev)) return;
                   if (ev.key === "Enter") {
                     ev.preventDefault();
                     ev.stopPropagation();

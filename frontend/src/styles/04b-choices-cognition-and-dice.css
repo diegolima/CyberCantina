@@ -522,6 +522,7 @@
   line-height: 1.68;
   color: var(--text-primary);
   white-space: pre-wrap;
+  text-wrap: pretty;
 }
 
 .prose-body em {

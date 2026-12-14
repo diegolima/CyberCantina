@@ -6,6 +6,7 @@ import type {
   UseMagicWandReturn,
 } from "../../types";
 import { MagicWandButton } from "../MagicWandButton";
+import { isImeComposing } from "../../utils/keyboard";
 
 export interface TurnBookmarkNoteRowProps {
   turn: TurnNodeRecord;
@@ -209,6 +210,7 @@ export const TurnBookmarkNoteRow: React.FC<TurnBookmarkNoteRowProps> = ({
             aria-label="Bookmark note"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 void handleCommit(draft);

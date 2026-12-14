@@ -88,6 +88,8 @@ export const CharacterRow: React.FC<CharacterRowProps> = ({
               src={portraitUrl}
               alt={`${character.name} (${activeEmotion})`}
               title={`Expression: ${activeEmotion}`}
+              loading="lazy"
+              decoding="async"
               className="char-row-portrait"
             />
           ) : (
