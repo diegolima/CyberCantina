@@ -109,6 +109,16 @@ export const GmChapterProposalCard: React.FC<GmChapterProposalCardProps> = ({
           </span>
         </div>
         <div className="gm-chapter-proposal-header-right">
+          {!isPending && onOpenChapter && (
+            <button
+              type="button"
+              className="btn gm-chapter-open-link"
+              onClick={() => onOpenChapter(proposal.chapter_id)}
+            >
+              <BookOpen size={12} />
+              <span>Open Chapter</span>
+            </button>
+          )}
           <span
             className={`gm-chapter-proposal-status gm-chapter-proposal-status--${proposal.status}`}
           >
@@ -348,19 +358,19 @@ export const GmChapterProposalCard: React.FC<GmChapterProposalCardProps> = ({
             </div>
           )}
 
-          <div className="gm-chapter-proposal-footer">
-            {onOpenChapter && (
-              <button
-                type="button"
-                className="btn gm-chapter-open-link"
-                onClick={() => onOpenChapter(proposal.chapter_id)}
-              >
-                <BookOpen size={12} />
-                <span>Open Chapter</span>
-              </button>
-            )}
+          {isPending && (
+            <div className="gm-chapter-proposal-footer">
+              {onOpenChapter && (
+                <button
+                  type="button"
+                  className="btn gm-chapter-open-link"
+                  onClick={() => onOpenChapter(proposal.chapter_id)}
+                >
+                  <BookOpen size={12} />
+                  <span>Open Chapter</span>
+                </button>
+              )}
 
-            {isPending && (
               <div className="gm-chapter-proposal-actions">
                 <button
                   type="button"
@@ -391,8 +401,8 @@ export const GmChapterProposalCard: React.FC<GmChapterProposalCardProps> = ({
                   </span>
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

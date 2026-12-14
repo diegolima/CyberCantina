@@ -17,6 +17,7 @@ import {
   sortRoutineEntriesWithDays,
   toggleMovementLinkOverride,
 } from "../../utils/scheduleHelpers";
+import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { TravelSettingsPanel } from "../party/TravelSettingsPanel";
 
@@ -65,6 +66,10 @@ export const CharacterDefaultRoutineSection: React.FC<
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [suggestRationale, setSuggestRationale] = useState<string | null>(null);
+  const [pickerState, setPickerState] = useState<{
+    initialLocId: string;
+    onSelect: (locId: string) => void;
+  } | null>(null);
 
   const worldLocations = useMemo(() => linkedWorld?.locations ?? [], [linkedWorld]);
   const worldEdges = useMemo(() => linkedWorld?.edges ?? [], [linkedWorld]);
@@ -329,7 +334,8 @@ export const CharacterDefaultRoutineSection: React.FC<
                       setSuggestRationale(null);
                       commitRoutine(null);
                     }}
-                    aria-label="Clear default daily routine"
+                    title="Clear all routine stops"
+                    aria-label="Clear all default daily routine stops"
                   >
                     <Trash2 size={11} />
                     <span>Clear Routine</span>
@@ -338,6 +344,7 @@ export const CharacterDefaultRoutineSection: React.FC<
               )}
 
               <RoutineStopsEditor
+                unitKey={characterId ?? characterName}
                 unitLabel={characterName || "Character"}
                 entries={defaultRoutine.routine_entries}
                 speedInput={activeSpeedDisplay}
@@ -345,10 +352,17 @@ export const CharacterDefaultRoutineSection: React.FC<
                 allowEmpty={true}
                 disabled={readOnly}
                 locations={worldLocations}
+                containers={linkedWorld?.containers}
                 edges={worldEdges}
                 startLocationId={effectiveStartLocationId}
                 knownSecretLinks={defaultRoutine.known_secret_links}
                 bypassBlockedLinks={defaultRoutine.bypass_blocked_links}
+                onPickLocation={
+                  readOnly
+                    ? undefined
+                    : (initialLocId, onSelect) =>
+                        setPickerState({ initialLocId, onSelect })
+                }
                 onChangeEntries={(nextEntries) =>
                   commitRoutine(
                     nextEntries.length > 0
@@ -407,6 +421,30 @@ export const CharacterDefaultRoutineSection: React.FC<
             </>
           )}
         </div>
+      )}
+      {expanded && !readOnly && linkedWorld && (
+        <MapLocationPickerModal
+          isOpen={Boolean(pickerState)}
+          pickerMode="single"
+          title="Pick Routine Stop Location"
+          confirmLabel="Use Location"
+          originLocationId={effectiveStartLocationId ?? null}
+          initialSelectedLocationIds={
+            pickerState?.initialLocId ? [pickerState.initialLocId] : []
+          }
+          unitSpeedModifier={defaultRoutine?.unit_speed_modifier ?? 1.0}
+          locations={worldLocations}
+          containers={linkedWorld.containers ?? []}
+          edges={worldEdges}
+          unlockLore={true}
+          knownSecretLinks={defaultRoutine?.known_secret_links ?? []}
+          bypassBlockedLinks={defaultRoutine?.bypass_blocked_links ?? []}
+          onConfirmSingle={(locId) => {
+            pickerState?.onSelect(locId);
+            setPickerState(null);
+          }}
+          onCancel={() => setPickerState(null)}
+        />
       )}
     </div>
   );

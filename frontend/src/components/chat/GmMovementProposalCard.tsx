@@ -12,18 +12,9 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
-  AppointmentEntry,
-  CharacterRecord,
-  CharacterStateSnapshot,
-  GmMovementPlanAction,
-  GmMovementPlanProposalDraft,
-  GmMovementProposal,
-  LocationEdge,
-  LocationNode,
-  MovementPlanMode,
-  PartyRecord,
-  RouteStop,
-  RoutineEntry,
+  AppointmentEntry, CharacterRecord, CharacterStateSnapshot, GmMovementPlanAction,
+  GmMovementPlanProposalDraft, GmMovementProposal, LocationContainer, LocationEdge, LocationNode,
+  MovementPlanMode, PartyRecord, RouteStop, RoutineEntry,
 } from "../../types";
 import {
   getAppointmentValidationError,
@@ -57,6 +48,7 @@ export interface GmMovementProposalCardProps {
   proposal: GmMovementProposal;
   unlockLore: boolean;
   visibleLocations?: LocationNode[];
+  visibleContainers?: LocationContainer[];
   visibleEdges?: LocationEdge[];
   revealedEdgeIds?: string[];
   visitedLocationIds?: string[];
@@ -78,6 +70,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
   proposal,
   unlockLore,
   visibleLocations = EMPTY_LOCATIONS,
+  visibleContainers,
   visibleEdges = EMPTY_EDGES,
   revealedEdgeIds = EMPTY_IDS,
   visitedLocationIds = EMPTY_IDS,
@@ -560,6 +553,7 @@ export const GmMovementProposalCard: React.FC<GmMovementProposalCardProps> = ({
             }}
             onBlurSpeed={() => setSpeedInput(String(clampedSpeed))}
             locations={allowedLocations}
+            containers={visibleContainers}
             edges={visibleEdges}
             startLocationId={unitStartLocationId}
             disabled={isBusy}

@@ -17,19 +17,9 @@ import {
   X,
 } from "lucide-react";
 import type {
-  CharacterRecord,
-  CharacterStateSnapshot,
-  GmChapterProposal,
-  GmChatMessage,
-  GmModelOverride,
-  GmMovementPlanProposalDraft,
-  GmSourceRef,
-  GmStreamChapterModelHintEvent,
-  LocationEdge,
-  LocationNode,
-  MechanicsTopicId,
-  PartyRecord,
-  WorldLoreNodeDraft,
+  CharacterRecord, CharacterStateSnapshot, GmChapterProposal, GmChatMessage,
+  GmModelOverride, GmMovementPlanProposalDraft, GmSourceRef, GmStreamChapterModelHintEvent,
+  LocationContainer, LocationEdge, LocationNode, MechanicsTopicId, PartyRecord, WorldLoreNodeDraft,
 } from "../../types";
 import type {
   GmModelMeta,
@@ -80,6 +70,7 @@ export interface GmTalkDrawerProps {
   ) => void;
   onCancelCodexProposal?: (messageId: string, proposalId: string) => void;
   visibleLocations?: LocationNode[];
+  visibleContainers?: LocationContainer[];
   visibleEdges?: LocationEdge[];
   revealedEdgeIds?: string[];
   visitedLocationIds?: string[];
@@ -157,6 +148,7 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   onConfirmCodexProposal,
   onCancelCodexProposal,
   visibleLocations = [],
+  visibleContainers = [],
   visibleEdges = [],
   revealedEdgeIds = [],
   visitedLocationIds = [],
@@ -536,6 +528,7 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                             proposal={prop}
                             unlockLore={unlockLore}
                             visibleLocations={visibleLocations}
+                            visibleContainers={visibleContainers}
                             visibleEdges={visibleEdges}
                             revealedEdgeIds={revealedEdgeIds}
                             visitedLocationIds={visitedLocationIds}

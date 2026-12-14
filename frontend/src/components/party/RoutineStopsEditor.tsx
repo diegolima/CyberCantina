@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from "react";
-import { AlertTriangle, Clock, MapPin, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Clock, MapPin, Plus, Trash2, X } from "lucide-react";
 import type {
+  LocationContainer,
   LocationEdge,
   LocationNode,
   MovementLinkOverride,
   RoutineEntry,
 } from "../../types";
+import { GroupedLocationOptions } from "../shared/GroupedLocationOptions";
 import {
   detectRoutineOverlapWarnings,
   normalizeRoutineHhmm,
@@ -13,16 +15,23 @@ import {
 import {
   ROUTINE_DAY_INITIALS,
   ROUTINE_DAY_SHORT_LABELS,
+  type RoutineDayFilter,
   type RoutineDaysPreset,
+  countRoutineDayFilterMatches,
+  customPresetSeedDaysForFilter,
   daysForRoutinePreset,
+  defaultDaysForRoutineFilter,
   detectRoutineDaysPreset,
+  findHiddenRoutineOverlapIndices,
   findRoutineScheduleOverlaps,
+  matchesRoutineDayFilter,
   normalizeRoutineDays,
   routineEntriesOverlap,
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
 
 export interface RoutineStopsEditorProps {
+  unitKey?: string;
   unitLabel: string;
   entries: RoutineEntry[];
   speedInput: string;
@@ -30,6 +39,7 @@ export interface RoutineStopsEditorProps {
   onChangeSpeed: (raw: string) => void;
   onBlurSpeed?: () => void;
   locations: LocationNode[];
+  containers?: LocationContainer[];
   edges?: LocationEdge[];
   startLocationId?: string;
   bypassBlockedLinks?: MovementLinkOverride[];
@@ -41,6 +51,7 @@ export interface RoutineStopsEditorProps {
   secretRedactedNotice?: string;
   lockSecretRowTiming?: boolean;
   hideSpeedControl?: boolean;
+  initialDayFilter?: RoutineDayFilter;
   onPickLocation?: (currentLocationId: string, onSelect: (locId: string) => void) => void;
 }
 
@@ -66,6 +77,7 @@ function suggestNextStopLoc(entries: RoutineEntry[], locations: LocationNode[], 
 }
 
 export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
+  unitKey,
   unitLabel,
   entries,
   speedInput,
@@ -73,6 +85,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
   onChangeSpeed,
   onBlurSpeed,
   locations,
+  containers,
   edges = [],
   startLocationId,
   bypassBlockedLinks = [],
@@ -84,14 +97,39 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
   secretRedactedNotice,
   lockSecretRowTiming = false,
   hideSpeedControl = false,
+  initialDayFilter = "all",
   onPickLocation,
 }) => {
+  const effectiveUnitKey = unitKey ?? unitLabel;
+  const [prevUnitKey, setPrevUnitKey] = useState<string>(effectiveUnitKey);
+  const [dayFilter, setDayFilter] = useState<RoutineDayFilter>(initialDayFilter);
+  const [movedOutNotice, setMovedOutNotice] = useState<string | null>(null);
   const [pendingTime, setPendingTime] = useState<string>(() => suggestUnusedTime(entries));
   const [pendingLocId, setPendingLocId] = useState<string>(() =>
     suggestNextStopLoc(entries, locations, startLocationId)
   );
   const [pendingLabel, setPendingLabel] = useState<string>("");
-  const [pendingDays, setPendingDays] = useState<number[] | null>(null);
+  const [pendingDays, setPendingDays] = useState<number[] | null>(() =>
+    defaultDaysForRoutineFilter(initialDayFilter)
+  );
+  const [pendingDaysTouched, setPendingDaysTouched] = useState<boolean>(false);
+
+  if (effectiveUnitKey !== prevUnitKey) {
+    setPrevUnitKey(effectiveUnitKey);
+    setDayFilter(initialDayFilter);
+    setMovedOutNotice(null);
+    setPendingDays(defaultDaysForRoutineFilter(initialDayFilter));
+    setPendingDaysTouched(false);
+  }
+
+  const filterCounts = useMemo(() => countRoutineDayFilterMatches(entries), [entries]);
+  const activeFilter: RoutineDayFilter = filterCounts.hasDayRestrictedStops
+    ? dayFilter
+    : "all";
+  if (!filterCounts.hasDayRestrictedStops && dayFilter !== "all") {
+    setDayFilter("all");
+    if (movedOutNotice) setMovedOutNotice(null);
+  }
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -106,6 +144,17 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
 
   const overlappingRows = useMemo(() => findRoutineScheduleOverlaps(entries), [entries]);
   const hasOverlaps = overlappingRows.size > 0;
+  const hiddenOverlapIndices = useMemo(
+    () => findHiddenRoutineOverlapIndices(entries, overlappingRows, activeFilter),
+    [entries, overlappingRows, activeFilter]
+  );
+  const visibleEntries = useMemo(
+    () =>
+      entries
+        .map((entry, originalIdx) => ({ entry, originalIdx }))
+        .filter(({ entry }) => matchesRoutineDayFilter(entry.days_of_week, activeFilter)),
+    [entries, activeFilter]
+  );
 
   const parsedSpeed = useMemo(() => {
     const num = Number(speedInput);
@@ -151,22 +200,41 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
     onChangeEntries(hasOverlap ? next : sortRoutineEntriesWithDays(next));
   };
 
+  const handleSelectFilter = (nextFilter: RoutineDayFilter) => {
+    setDayFilter(nextFilter);
+    setMovedOutNotice(null);
+    if (!pendingDaysTouched) {
+      setPendingDays(defaultDaysForRoutineFilter(nextFilter));
+    }
+  };
+
   const handleAdd = () => {
     if (!canAdd || !normalizedPendingTime) return;
+    const normalizedAddedDays = normalizeRoutineDays(pendingDays);
     const next: RoutineEntry[] = [
       ...entries,
       {
         target_time: normalizedPendingTime,
         location_id: effectivePendingLocId,
         label: pendingLabel.trim() || null,
-        days_of_week: normalizeRoutineDays(pendingDays),
+        days_of_week: normalizedAddedDays,
       },
     ];
     commitEntries(next);
+    if (
+      activeFilter !== "all" &&
+      !matchesRoutineDayFilter(normalizedAddedDays, activeFilter)
+    ) {
+      const viewName = activeFilter === "weekdays" ? "Weekdays" : "Weekends";
+      setMovedOutNotice(`Added stop is outside ${viewName} view.`);
+    } else {
+      setMovedOutNotice(null);
+    }
     setPendingTime(suggestUnusedTime(next));
     setPendingLocId(suggestNextStopLoc(next, locations, startLocationId));
     setPendingLabel("");
-    setPendingDays(null);
+    setPendingDays(defaultDaysForRoutineFilter(activeFilter));
+    setPendingDaysTouched(false);
   };
 
   const toggleDayInList = (current: number[] | null | undefined, dayIdx: number): number[] => {
@@ -191,30 +259,110 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
       )}
 
       {hasOverlaps && (
-        <div role="alert" style={{ color: "var(--accent-rose)", fontSize: "0.73rem" }}>
-          Scheduled stops cannot overlap on the same HH:MM time and day of week.
+        <div role="alert" className="routine-overlap-error-banner">
+          <span>
+            Scheduled stops cannot overlap on the same HH:MM time and day of week.
+            {hiddenOverlapIndices.length > 0 &&
+              " Some overlapping stops are hidden by the current filter."}
+          </span>
+          {hiddenOverlapIndices.length > 0 && (
+            <button
+              type="button"
+              className="routine-filter-show-all-btn"
+              onClick={() => handleSelectFilter("all")}
+            >
+              Show All
+            </button>
+          )}
+        </div>
+      )}
+
+      {filterCounts.hasDayRestrictedStops && (
+        <div
+          className="routine-day-filter-bar"
+          role="group"
+          aria-label={`Filter routine stops for ${unitLabel}`}
+        >
+          {(
+            [
+              { key: "all", label: `All (${filterCounts.all})` },
+              { key: "weekdays", label: `Weekdays (${filterCounts.weekdays})` },
+              { key: "weekends", label: `Weekends (${filterCounts.weekends})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`routine-filter-pill${activeFilter === tab.key ? " is-active" : ""}`}
+              aria-pressed={activeFilter === tab.key}
+              onClick={() => handleSelectFilter(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {movedOutNotice && activeFilter !== "all" && (
+        <div className="routine-filter-notice" role="status">
+          <span>{movedOutNotice}</span>
+          <div className="routine-filter-notice-actions">
+            <button
+              type="button"
+              className="routine-filter-show-all-btn"
+              onClick={() => handleSelectFilter("all")}
+            >
+              Show All
+            </button>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              aria-label="Dismiss filter notice"
+              onClick={() => setMovedOutNotice(null)}
+            >
+              <X size={11} />
+            </button>
+          </div>
         </div>
       )}
 
       <div className="movement-stops-list">
-        {entries.map((entry, idx) => {
-          const isOverlap = overlappingRows.has(idx);
+        {visibleEntries.length === 0 && activeFilter !== "all" && (
+          <div className="routine-filter-empty">
+            <span>
+              No stops match {activeFilter === "weekdays" ? "Weekdays" : "Weekends"}.
+            </span>
+            <button
+              type="button"
+              className="routine-filter-show-all-btn"
+              onClick={() => handleSelectFilter("all")}
+            >
+              Show All
+            </button>
+          </div>
+        )}
+        {visibleEntries.map(({ entry, originalIdx }) => {
+          const isOverlap = overlappingRows.has(originalIdx);
           const isSecret = entry.location_id === "__secret__";
           const preset = detectRoutineDaysPreset(entry.days_of_week);
           const activeDays = new Set(normalizeRoutineDays(entry.days_of_week) ?? []);
 
           return (
-            <div key={idx} className="routine-stop-block">
+            <div key={originalIdx} className="routine-stop-block">
               <div className="routine-stop-row">
                 <input
                   type="time"
-                  aria-label={`Stop ${idx + 1} time for ${unitLabel}`}
+                  aria-label={`Stop ${originalIdx + 1} time for ${unitLabel}`}
                   className="field-input routine-time-input"
                   value={entry.target_time}
                   disabled={disabled || (lockSecretRowTiming && isSecret)}
                   onChange={(e) => {
                     const val = e.target.value;
-                    onChangeEntries(entries.map((item, i) => (i === idx ? { ...item, target_time: val } : item)));
+                    onChangeEntries(
+                      entries.map((item, i) =>
+                        i === originalIdx ? { ...item, target_time: val } : item
+                      )
+                    );
                   }}
                   onBlur={() => {
                     const normalized = entries.map((item) => {
@@ -239,25 +387,29 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                     onClick={() =>
                       onPickLocation(entry.location_id, (locId) => {
                         commitEntries(
-                          entries.map((item, i) => (i === idx ? { ...item, location_id: locId } : item))
+                          entries.map((item, i) =>
+                            i === originalIdx ? { ...item, location_id: locId } : item
+                          )
                         );
                       })
                     }
                     title="Pick destination on map"
                   >
                     <MapPin size={11} />
-                    <span>{locNameById[entry.location_id] || entry.location_id}</span>
+                    <span>{locNameById[entry.location_id] || "Unknown / Removed Location"}</span>
                   </button>
                 ) : (
                   <select
-                    aria-label={`Stop ${idx + 1} location for ${unitLabel}`}
+                    aria-label={`Stop ${originalIdx + 1} location for ${unitLabel}`}
                     className="field-select routine-loc-select"
                     value={entry.location_id}
                     disabled={disabled || isSecret}
                     onChange={(e) => {
                       const locId = e.target.value;
                       commitEntries(
-                        entries.map((item, i) => (i === idx ? { ...item, location_id: locId } : item))
+                        entries.map((item, i) =>
+                          i === originalIdx ? { ...item, location_id: locId } : item
+                        )
                       );
                     }}
                   >
@@ -268,18 +420,14 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                           : "Unknown / Hidden Location"}
                       </option>
                     )}
-                    {locations.map((loc) => (
-                      <option key={loc.id} value={loc.id}>
-                        {loc.name}
-                      </option>
-                    ))}
+                    <GroupedLocationOptions locations={locations} containers={containers} />
                   </select>
                 )}
 
                 <input
                   type="text"
                   maxLength={120}
-                  aria-label={`Stop ${idx + 1} label for ${unitLabel}`}
+                  aria-label={`Stop ${originalIdx + 1} label for ${unitLabel}`}
                   className="field-input routine-label-input"
                   placeholder={isSecret ? "Hidden in Player Mode" : "Activity (optional)"}
                   value={entry.label ?? ""}
@@ -287,22 +435,34 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   onChange={(e) => {
                     const nextLabel = e.target.value;
                     onChangeEntries(
-                      entries.map((item, i) => (i === idx ? { ...item, label: nextLabel || null } : item))
+                      entries.map((item, i) =>
+                        i === originalIdx ? { ...item, label: nextLabel || null } : item
+                      )
                     );
                   }}
                 />
 
                 <select
-                  aria-label={`Stop ${idx + 1} repeat days for ${unitLabel}`}
+                  aria-label={`Stop ${originalIdx + 1} repeat days for ${unitLabel}`}
                   className="field-select routine-days-select"
                   value={preset}
                   disabled={disabled || (lockSecretRowTiming && isSecret)}
                   onChange={(e) => {
                     const nextPreset = e.target.value as RoutineDaysPreset;
-                    const nextDays = daysForRoutinePreset(nextPreset);
+                    const nextDays =
+                      nextPreset === "custom"
+                        ? customPresetSeedDaysForFilter(activeFilter, preset)
+                        : daysForRoutinePreset(nextPreset);
+                    if (
+                      activeFilter !== "all" &&
+                      !matchesRoutineDayFilter(nextDays, activeFilter)
+                    ) {
+                      const viewName = activeFilter === "weekdays" ? "Weekdays" : "Weekends";
+                      setMovedOutNotice(`Stop moved out of ${viewName} view.`);
+                    }
                     commitEntries(
                       entries.map((item, i) =>
-                        i === idx ? { ...item, days_of_week: nextDays } : item
+                        i === originalIdx ? { ...item, days_of_week: nextDays } : item
                       )
                     );
                   }}
@@ -318,8 +478,8 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                     type="button"
                     className="icon-btn-sm routine-row-remove-btn schedule-row-delete-btn"
                     disabled={disabled}
-                    onClick={() => onChangeEntries(entries.filter((_, i) => i !== idx))}
-                    aria-label={`Remove stop ${idx + 1}`}
+                    onClick={() => onChangeEntries(entries.filter((_, i) => i !== originalIdx))}
+                    aria-label={`Remove stop ${originalIdx + 1}`}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -327,7 +487,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
               </div>
 
               {preset === "custom" && (
-                <div className="routine-weekday-chips" role="group" aria-label={`Custom days for stop ${idx + 1}`}>
+                <div className="routine-weekday-chips" role="group" aria-label={`Custom days for stop ${originalIdx + 1}`}>
                   {ROUTINE_DAY_INITIALS.map((initial, dayIdx) => {
                     const checked = activeDays.has(dayIdx);
                     return (
@@ -336,13 +496,20 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                         type="button"
                         className={`routine-day-chip${checked ? " is-active" : ""}`}
                         aria-pressed={checked}
-                        aria-label={`${ROUTINE_DAY_SHORT_LABELS[dayIdx]} for stop ${idx + 1}`}
+                        aria-label={`${ROUTINE_DAY_SHORT_LABELS[dayIdx]} for stop ${originalIdx + 1}`}
                         disabled={disabled || (lockSecretRowTiming && isSecret)}
                         onClick={() => {
                           const nextDays = normalizeRoutineDays(toggleDayInList(entry.days_of_week, dayIdx));
+                          if (
+                            activeFilter !== "all" &&
+                            !matchesRoutineDayFilter(nextDays, activeFilter)
+                          ) {
+                            const viewName = activeFilter === "weekdays" ? "Weekdays" : "Weekends";
+                            setMovedOutNotice(`Stop moved out of ${viewName} view.`);
+                          }
                           commitEntries(
                             entries.map((item, i) =>
-                              i === idx ? { ...item, days_of_week: nextDays } : item
+                              i === originalIdx ? { ...item, days_of_week: nextDays } : item
                             )
                           );
                         }}
@@ -389,11 +556,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
               disabled={disabled || locations.length === 0}
               onChange={(e) => setPendingLocId(e.target.value)}
             >
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
+              <GroupedLocationOptions locations={locations} containers={containers} />
             </select>
           )}
           <input
@@ -411,7 +574,15 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
             className="field-select routine-days-select"
             value={pendingPreset}
             disabled={disabled}
-            onChange={(e) => setPendingDays(daysForRoutinePreset(e.target.value as RoutineDaysPreset))}
+            onChange={(e) => {
+              const nextPreset = e.target.value as RoutineDaysPreset;
+              setPendingDaysTouched(true);
+              setPendingDays(
+                nextPreset === "custom"
+                  ? customPresetSeedDaysForFilter(activeFilter, pendingPreset)
+                  : daysForRoutinePreset(nextPreset)
+              );
+            }}
           >
             <option value="every_day">Every Day</option>
             <option value="weekdays">Weekdays</option>
@@ -440,7 +611,10 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
                   aria-pressed={checked}
                   aria-label={`${ROUTINE_DAY_SHORT_LABELS[dayIdx]} for new stop`}
                   disabled={disabled}
-                  onClick={() => setPendingDays((prev) => toggleDayInList(prev, dayIdx))}
+                  onClick={() => {
+                    setPendingDaysTouched(true);
+                    setPendingDays((prev) => toggleDayInList(prev, dayIdx));
+                  }}
                 >
                   {initial}
                 </button>

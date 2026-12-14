@@ -776,5 +776,53 @@ describe("Feature #4: Narrative Routine Intent & Excused Departures UI", () => {
     expect(cardHtml).toContain("Manual Waypoints");
     expect(cardHtml).toContain("Clear Plan");
     expect(cardHtml).toContain("hidden/unrevealed locations");
+
+    // Player Mode GmMovementProposalCard omits secret-only containers from routine location <optgroup>s
+    const playerGroupedHtml = renderToStaticMarkup(
+      <GmMovementProposalCard
+        proposal={{
+          ...mode1SecretProposal,
+          draft: {
+            ...mode1SecretProposal.draft,
+            mode: "routine",
+            target_location_ids: [],
+            routine_entries: [{ target_time: "09:00", location_id: ALLEY.id, label: null }],
+          },
+        }}
+        unlockLore={false}
+        visibleLocations={[
+          { ...HUB, container_id: "c_public" },
+          { ...ALLEY, container_id: "c_public" },
+          { ...VAULT, container_id: "c_secret_bunker" },
+        ]}
+        visibleContainers={[
+          {
+            id: "c_public",
+            world_id: "w1",
+            name: "Market Block",
+            description: "",
+            environmental_tags: [],
+            depth: 1,
+            parent_container_id: null,
+          },
+          {
+            id: "c_secret_bunker",
+            world_id: "w1",
+            name: "Syndicate Vault Wing",
+            description: "",
+            environmental_tags: [],
+            depth: 1,
+            parent_container_id: null,
+          },
+        ]}
+        visibleEdges={EDGES.filter((e) => !e.is_secret)}
+        revealedEdgeIds={["e_hub_alley"]}
+        visitedLocationIds={[HUB.id, ALLEY.id]}
+        activeLocationId={ALLEY.id}
+        worldTimestamp="2084-06-15 08:00"
+      />
+    );
+    expect(playerGroupedHtml).toContain('<optgroup label="Market Block">');
+    expect(playerGroupedHtml).not.toContain("Syndicate Vault Wing");
   });
 });

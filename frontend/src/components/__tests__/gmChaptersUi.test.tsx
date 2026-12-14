@@ -183,18 +183,25 @@ describe("gmChaptersUi & helpers", () => {
         proposal={partialConfirmed}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
+        onOpenChapter={vi.fn()}
       />
     );
     expect(confirmedHtml).toContain("Applied (1/2)");
+    expect(confirmedHtml).toContain("Open Chapter");
+    expect(confirmedHtml).not.toContain("gm-chapter-proposal-footer");
 
     const cancelledHtml = renderToStaticMarkup(
       <GmChapterProposalCard
         proposal={{ ...SAMPLE_PROPOSAL, status: "cancelled" }}
         onConfirm={vi.fn()}
         onCancel={vi.fn()}
+        onOpenChapter={vi.fn()}
       />
     );
     expect(cancelledHtml).toContain("Dismissed");
+    expect(cancelledHtml).toContain("Open Chapter");
+    expect(cancelledHtml).not.toContain("gm-chapter-proposal-footer");
+    expect(html.match(/Open Chapter/g)?.length).toBe(1);
   });
 
   it("renders GmTalkDrawer Chapter Model header Switch Back pill, pre-send prompt, hint, and warnings", () => {

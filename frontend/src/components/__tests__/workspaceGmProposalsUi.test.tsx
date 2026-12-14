@@ -2,7 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { WorkspaceGmProposal } from "../../types";
 import { WorkspaceGmChangeRow } from "../workspaceGm/WorkspaceGmChangeRow";
-import { WorkspaceGmProposalCard } from "../workspaceGm/WorkspaceGmProposalCard";
+import {
+  WorkspaceGmProposalCard,
+  shouldWorkspaceProposalBeExpanded,
+} from "../workspaceGm/WorkspaceGmProposalCard";
+import proposalCardRaw from "../workspaceGm/WorkspaceGmProposalCard.tsx?raw";
 import changeRowRaw from "../workspaceGm/WorkspaceGmChangeRow.tsx?raw";
 
 function makeProposal(
@@ -200,5 +204,34 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     );
     expect(uncheckedRowHtml).toContain("wgm-prop-row--unchecked");
     expect(uncheckedRowHtml).toContain("Skipping");
+  });
+
+  it("auto-collapses WorkspaceGmProposalCard across all terminal statuses while honoring defaultExpanded", () => {
+    expect(shouldWorkspaceProposalBeExpanded("pending")).toBe(true);
+    expect(shouldWorkspaceProposalBeExpanded("applied")).toBe(false);
+    expect(shouldWorkspaceProposalBeExpanded("partially_applied")).toBe(false);
+    expect(shouldWorkspaceProposalBeExpanded("dismissed")).toBe(false);
+    expect(shouldWorkspaceProposalBeExpanded("applied", true)).toBe(true);
+    expect(shouldWorkspaceProposalBeExpanded("pending", false)).toBe(false);
+    expect(proposalCardRaw).toContain("[proposal.proposal_id, proposal.status]");
+
+    const appliedCollapsedHtml = renderToStaticMarkup(
+      <WorkspaceGmProposalCard
+        messageId="msg_applied"
+        proposal={makeProposal({
+          status: "applied",
+          applied_target_id: "char_cow_3",
+          applied_change_ids: ["chg_01", "chg_02"],
+          changes: makeProposal().changes.map((c) => ({
+            ...c,
+            item_status: "applied",
+          })),
+        })}
+      />
+    );
+    expect(appliedCollapsedHtml).toContain("wgm-proposal-card--collapsed");
+    expect(appliedCollapsedHtml).toContain('aria-expanded="false"');
+    expect(appliedCollapsedHtml).toContain("Applied (2/2)");
+    expect(appliedCollapsedHtml).toContain("CoW copy");
   });
 });

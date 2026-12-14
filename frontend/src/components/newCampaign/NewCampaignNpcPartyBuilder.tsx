@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Clock, Loader2, Sparkles } from "lucide-react";
 import type {
   CharacterRecord,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   MovementPlanSuggestPayload,
@@ -35,6 +36,7 @@ export interface NewCampaignNpcPartyBuilderProps {
   charStartingLocs: LocationNode[];
   availableSpawnLocations: LocationNode[];
   nonSecretReachableLocations?: LocationNode[];
+  containers?: LocationContainer[];
   edges: LocationEdge[];
   canConfigureStartingRoutines: boolean;
   isSubmitting: boolean;
@@ -76,6 +78,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
   charStartingLocs,
   availableSpawnLocations,
   nonSecretReachableLocations,
+  containers,
   edges,
   canConfigureStartingRoutines,
   isSubmitting,
@@ -407,6 +410,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
               });
             }}
             locations={nonSecretReachableLocations ?? availableSpawnLocations}
+            containers={containers}
             edges={edges}
             startLocationId={npcBuilderLocationId || startLocId}
             allowEmpty={true}

@@ -863,5 +863,25 @@ describe("Clock-Driven Routines Frontend Helpers & UI", () => {
       created_at: "2026-01-01T00:00:00Z",
     };
     expect(getCharacterStartingLocations(singleFallbackWorld)).toEqual([]);
+
+    const filteredInCampaignAndOutHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitKey="solis-1"
+        unitLabel="Solis"
+        entries={[
+          { target_time: "09:00", location_id: HUB.id, label: "Weekday Lab", days_of_week: [0, 1, 2, 3, 4] },
+          { target_time: "11:00", location_id: ALLEY.id, label: "Weekend Walk", days_of_week: [5, 6] },
+        ]}
+        speedInput="1"
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        locations={[HUB, ALLEY]}
+        initialDayFilter="weekdays"
+      />
+    );
+    expect(filteredInCampaignAndOutHtml).toContain("Weekday Lab");
+    expect(filteredInCampaignAndOutHtml).not.toContain("Weekend Walk");
+    expect(filteredInCampaignAndOutHtml).toContain("Weekdays (1)");
+    expect(filteredInCampaignAndOutHtml).toContain("Weekends (1)");
   });
 });

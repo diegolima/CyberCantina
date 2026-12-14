@@ -10,6 +10,7 @@ import {
   type WorldRecord,
 } from "../../types";
 import { CharacterBaseTab } from "../character/CharacterBaseTab";
+import { CharacterDefaultRoutineSection } from "../character/CharacterDefaultRoutineSection";
 import { sanitizeDefaultRoutineForSave } from "../character/characterInspectorHelpers";
 import { AddCampaignCharacterModal } from "../inspector/AddCampaignCharacterModal";
 import { NewCampaignSoloRow } from "../newCampaign/NewCampaignSoloRow";
@@ -641,5 +642,97 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
     expect(offScreenHtml).not.toContain("Secret Vault");
     expect(offScreenHtml).not.toContain("Secret Ledger");
     expect(offScreenHtml).not.toContain("Sanctum Meet");
+  });
+
+  it("renders MapLocationPickerModal trigger in CharacterDefaultRoutineSection when editable and grouped <optgroup>s in Base/Step 3 selects", () => {
+    const contDistrict = {
+      id: "cont_dist",
+      world_id: "w1",
+      name: "Lower Ward",
+      description: "",
+      environmental_tags: [],
+      depth: 2 as const,
+      parent_container_id: null,
+    };
+    const contInn = {
+      id: "cont_inn",
+      world_id: "w1",
+      name: "Rusty Anchor",
+      description: "",
+      environmental_tags: [],
+      depth: 1 as const,
+      parent_container_id: "cont_dist",
+    };
+    const groupedWorld: WorldRecord = {
+      ...makeWorld(),
+      containers: [contDistrict, contInn],
+      locations: [
+        { ...HUB, container_id: "cont_dist" },
+        { ...CAFE, container_id: "cont_inn" },
+        { ...OFFICE, container_id: null },
+      ],
+    };
+
+    // Editable CharacterDefaultRoutineSection wires onPickLocation (schedule-dest-btn) & safe removed fallback
+    const editableRoutineHtml = renderToStaticMarkup(
+      <CharacterDefaultRoutineSection
+        characterId="char_1"
+        characterName="Elena"
+        linkedWorld={groupedWorld}
+        defaultRoutine={{
+          routine_entries: [
+            { target_time: "08:00", location_id: CAFE.id, label: null, days_of_week: null },
+            { target_time: "12:00", location_id: "removed_loc_uuid", label: null, days_of_week: null },
+          ],
+          unit_speed_modifier: 1,
+          known_secret_links: [],
+          bypass_blocked_links: [],
+        }}
+        onChange={() => {}}
+      />
+    );
+    expect(editableRoutineHtml).toContain("schedule-dest-btn");
+    expect(editableRoutineHtml).toContain("Unknown / Removed Location");
+    expect(editableRoutineHtml).not.toContain("removed_loc_uuid");
+
+    // readOnly CharacterDefaultRoutineSection keeps fallback <select> disabled without map picker button
+    const readOnlyRoutineHtml = renderToStaticMarkup(
+      <CharacterDefaultRoutineSection
+        characterId="char_1"
+        characterName="Elena"
+        linkedWorld={groupedWorld}
+        readOnly
+        defaultRoutine={{
+          routine_entries: [
+            { target_time: "08:00", location_id: CAFE.id, label: null, days_of_week: null },
+          ],
+          unit_speed_modifier: 1,
+          known_secret_links: [],
+          bypass_blocked_links: [],
+        }}
+        onChange={() => {}}
+      />
+    );
+    expect(readOnlyRoutineHtml).not.toContain("schedule-dest-btn");
+    expect(readOnlyRoutineHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
+
+    // CharacterBaseTab Default Starting Location uses container <optgroup>s + preserves " (Start)"
+    const baseTabHtml = renderToStaticMarkup(
+      <CharacterBaseTab
+        characterId="char_1"
+        worlds={[groupedWorld]}
+        data={{
+          name: "Elena",
+          character_scope: "world_bundled",
+          world_id: groupedWorld.id,
+          default_starting_location_id: CAFE.id,
+          tagline: "Scout",
+        }}
+      />
+    );
+    expect(baseTabHtml).toContain('<optgroup label="Lower Ward">');
+    expect(baseTabHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
+    expect(baseTabHtml).toContain('<optgroup label="Top-Level / Standalone">');
+    expect(baseTabHtml).toContain("Station Hub (Start)");
   });
 });

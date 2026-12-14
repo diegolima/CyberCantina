@@ -376,7 +376,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   );
 
   const modalMarkup = (
-    <div className="modal-backdrop map-picker-backdrop" onClick={requestClose}>
+    <div
+      className="modal-backdrop map-picker-backdrop"
+      onClick={(e) => {
+        e.stopPropagation();
+        requestClose();
+      }}
+    >
       <div
         ref={pickerDialogRef}
         tabIndex={-1}
@@ -404,18 +410,20 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (!isImeComposing(e) && e.key === "Enter" && searchResults.length > 0) {
+                  if (!isImeComposing(e) && e.key === "Enter") {
                     e.preventDefault();
                     e.stopPropagation();
-                    const topId = searchResults[0].id;
-                    if (pickerMode === "single") {
-                      if (canConfirmSingle(topId)) {
-                        onConfirmSingle?.(topId);
+                    if (searchResults.length > 0) {
+                      const topId = searchResults[0].id;
+                      if (pickerMode === "single") {
+                        if (canConfirmSingle(topId)) {
+                          onConfirmSingle?.(topId);
+                        } else {
+                          handlePickSearchResult(topId);
+                        }
                       } else {
                         handlePickSearchResult(topId);
                       }
-                    } else {
-                      handlePickSearchResult(topId);
                     }
                   }
                 }}

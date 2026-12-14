@@ -625,6 +625,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
 
       {/* Section 1: Daily / Recurring Routine */}
       <ScheduleRoutineSection
+        unitKey={unitId}
         unitLabel={unitLabel}
         entries={routineEntries}
         speedInput={speedInput}

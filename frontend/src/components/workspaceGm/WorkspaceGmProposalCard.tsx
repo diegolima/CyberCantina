@@ -35,6 +35,13 @@ export interface WorkspaceGmProposalCardProps {
   onClearError?: (proposalId: string) => void;
 }
 
+export function shouldWorkspaceProposalBeExpanded(
+  status: WorkspaceGmProposal["status"],
+  defaultExpanded?: boolean
+): boolean {
+  return defaultExpanded ?? status === "pending";
+}
+
 function getProposalStatusLabel(proposal: WorkspaceGmProposal): string {
   const appliedCount = proposal.changes.filter(
     (c) => c.item_status === "applied"
@@ -68,8 +75,8 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
     getDefaultSelectedChangeIds(proposal)
   );
   const [editedMap, setEditedMap] = useState<Record<string, unknown>>({});
-  const [isExpanded, setIsExpanded] = useState<boolean>(
-    () => defaultExpanded ?? isPending
+  const [isExpanded, setIsExpanded] = useState<boolean>(() =>
+    shouldWorkspaceProposalBeExpanded(proposal.status, defaultExpanded)
   );
   const proposalRef = useRef(proposal);
   proposalRef.current = proposal;
@@ -83,9 +90,12 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
 
   useEffect(() => {
     setIsExpanded(
-      defaultExpandedRef.current ?? proposalRef.current.status === "pending"
+      shouldWorkspaceProposalBeExpanded(
+        proposalRef.current.status,
+        defaultExpandedRef.current
+      )
     );
-  }, [proposal.proposal_id]);
+  }, [proposal.proposal_id, proposal.status]);
 
   const showBody = isPending || isExpanded;
   const isBusy = Boolean(busyAction) || isStreamingPreview;

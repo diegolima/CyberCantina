@@ -645,6 +645,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
             void gmTalk.cancelCodexProposal(msgId, propId);
           }}
           visibleLocations={bundle.visible_locations}
+          visibleContainers={bundle.containers ?? []}
           visibleEdges={bundle.visible_edges}
           revealedEdgeIds={bundle.current_world_snapshot?.revealed_edge_ids ?? []}
           visitedLocationIds={bundle.current_world_snapshot?.visited_location_ids ?? []}

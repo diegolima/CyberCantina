@@ -12,11 +12,17 @@ import type {
 } from "../../types";
 import {
   computeRouteLegEstimate,
+  countRoutineDayFilterMatches,
+  customPresetSeedDaysForFilter,
+  defaultDaysForRoutineFilter,
   detectRoutineDaysPreset,
+  findHiddenRoutineOverlapIndices,
   findRoutineScheduleOverlaps,
   formatLingerMinutes,
+  formatRoutineCompactDayBadge,
   formatRoutineDaysLabel,
   getRouteStopsFromPlan,
+  matchesRoutineDayFilter,
   normalizeRoutineDays,
   parseLingerInput,
 } from "../../utils/scheduleHelpers";
@@ -655,5 +661,136 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
       <GmMovementProposalCard proposal={propCustomLinger} unlockLore={true} visibleLocations={[HUB, DOCK]} />
     );
     expect(customLingerCardHtml).toContain('value="15" selected="">15m</option>');
+  });
+
+  it("filters RoutineStopsEditor by weekdays/weekends with Every Day inclusion, hidden-overlap notice, and PartyPlanSummary day tags", () => {
+    // Custom events spanning Saturday/Sunday appear in Weekends; Mon-Fri appear in Weekdays; Every Day appears in both
+    expect(matchesRoutineDayFilter(null, "all")).toBe(true);
+    expect(matchesRoutineDayFilter(null, "weekdays")).toBe(true);
+    expect(matchesRoutineDayFilter(null, "weekends")).toBe(true);
+    expect(matchesRoutineDayFilter([4, 5], "weekdays")).toBe(true);
+    expect(matchesRoutineDayFilter([4, 5], "weekends")).toBe(true);
+    expect(matchesRoutineDayFilter([0, 2], "weekends")).toBe(false);
+    expect(matchesRoutineDayFilter([5, 6], "weekdays")).toBe(false);
+
+    expect(defaultDaysForRoutineFilter("all")).toBeNull();
+    expect(defaultDaysForRoutineFilter("weekdays")).toEqual([0, 1, 2, 3, 4]);
+    expect(defaultDaysForRoutineFilter("weekends")).toEqual([5, 6]);
+    expect(customPresetSeedDaysForFilter("weekends", "weekdays")).toEqual([5]);
+    expect(customPresetSeedDaysForFilter("all", "weekends")).toEqual([5]);
+    expect(customPresetSeedDaysForFilter("weekdays", "every_day")).toEqual([0]);
+
+    const mixedEntries = [
+      { target_time: "07:00", location_id: HUB.id, label: "Wake", days_of_week: null },
+      { target_time: "09:00", location_id: DOCK.id, label: "Weekday Shift", days_of_week: [0, 1, 2, 3, 4] },
+      { target_time: "09:00", location_id: HUB.id, label: "Fri/Sat Overlap", days_of_week: [4, 5] },
+      { target_time: "18:00", location_id: DOCK.id, label: "Sunday Market", days_of_week: [6] },
+    ];
+    expect(countRoutineDayFilterMatches(mixedEntries)).toEqual({
+      all: 4,
+      weekdays: 3, // Wake + Weekday Shift + Fri/Sat
+      weekends: 3, // Wake + Fri/Sat + Sunday Market
+      hasDayRestrictedStops: true,
+    });
+    expect(
+      countRoutineDayFilterMatches([
+        { target_time: "07:00", location_id: HUB.id, days_of_week: null },
+      ]).hasDayRestrictedStops
+    ).toBe(false);
+
+    const overlaps = findRoutineScheduleOverlaps(mixedEntries);
+    expect(findHiddenRoutineOverlapIndices(mixedEntries, overlaps, "weekends")).toEqual([1]);
+
+    // Filter bar hidden when all stops are Every Day
+    const everyDayHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitLabel="Vex"
+        entries={[{ target_time: "08:00", location_id: HUB.id, days_of_week: null }]}
+        speedInput="1"
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        locations={[HUB, DOCK]}
+      />
+    );
+    expect(everyDayHtml).not.toContain("routine-day-filter-bar");
+
+    // Weekends view shows Every Day + Fri/Sat + Sun, hides Weekday Shift, preserves original indices, and warns on hidden overlap
+    const weekendsHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitKey="vex-1"
+        unitLabel="Vex"
+        entries={mixedEntries}
+        speedInput="1"
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        locations={[HUB, DOCK]}
+        initialDayFilter="weekends"
+      />
+    );
+    expect(weekendsHtml).toContain("All (4)");
+    expect(weekendsHtml).toContain("Weekdays (3)");
+    expect(weekendsHtml).toContain("Weekends (3)");
+    expect(weekendsHtml).toContain("Wake");
+    expect(weekendsHtml).toContain("Fri/Sat Overlap");
+    expect(weekendsHtml).toContain("Sunday Market");
+    expect(weekendsHtml).not.toContain("Weekday Shift");
+    expect(weekendsHtml).toContain("Some overlapping stops are hidden by the current filter.");
+    expect(weekendsHtml).toContain("Show All");
+    expect(weekendsHtml).toContain('aria-label="Stop 4 time for Vex"');
+
+    // Empty filtered view renders fallback with Show All
+    const emptyWeekendsHtml = renderToStaticMarkup(
+      <RoutineStopsEditor
+        unitLabel="Vex"
+        entries={[
+          { target_time: "09:00", location_id: DOCK.id, label: "Office", days_of_week: [0, 1, 2, 3, 4] },
+        ]}
+        speedInput="1"
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        locations={[HUB, DOCK]}
+        initialDayFilter="weekends"
+      />
+    );
+    expect(emptyWeekendsHtml).toContain("No stops match Weekends.");
+    expect(emptyWeekendsHtml).toContain("Show All");
+
+    // PartyPlanSummary renders compact day badges only for non-secret day-restricted stops
+    expect(formatRoutineCompactDayBadge(null)).toBeNull();
+    expect(formatRoutineCompactDayBadge([0, 1, 2, 3, 4])).toBe("Wkdy");
+    expect(formatRoutineCompactDayBadge([5, 6])).toBe("Wknd");
+    expect(formatRoutineCompactDayBadge([0, 2])).toBe("Mon/Wed");
+
+    const partySummaryHtml = renderToStaticMarkup(
+      <PartyPlanSummary
+        plan={{
+          mode: "routine",
+          target_location_ids: [],
+          loop: false,
+          dwell_minutes: 0,
+          unit_speed_modifier: 1,
+          known_secret_links: [],
+          bypass_blocked_links: [],
+          routine_entries: [
+            { target_time: "08:00", location_id: HUB.id, label: "Daily", days_of_week: null },
+            { target_time: "10:00", location_id: DOCK.id, label: "Dock Shift", days_of_week: [0, 1, 2, 3, 4] },
+            { target_time: "22:00", location_id: "__secret__", label: "Secret", days_of_week: [5, 6] },
+          ],
+          status: "moving",
+          target_index: 0,
+          waypoints: [],
+          leg_elapsed_minutes: 0,
+          dwell_remaining_minutes: 0,
+          in_transit: false,
+        }}
+        currentLocationId={HUB.id}
+        worldTimestamp="2026-12-07 08:30"
+        edges={EDGES}
+        locNameById={{ [HUB.id]: HUB.name, [DOCK.id]: DOCK.name }}
+        playerReachableIds={new Set([HUB.id, DOCK.id])}
+      />
+    );
+    expect(partySummaryHtml).toContain('<span class="routine-chip-day-tag">Wkdy</span>');
+    expect(partySummaryHtml).not.toContain("Wknd");
   });
 });

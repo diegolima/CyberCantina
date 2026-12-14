@@ -11,7 +11,10 @@ import {
   sortAppointments,
 } from "../../utils/appointmentHelpers";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
-import { getRouteStopsFromPlan } from "../../utils/scheduleHelpers";
+import {
+  formatRoutineCompactDayBadge,
+  getRouteStopsFromPlan,
+} from "../../utils/scheduleHelpers";
 
 export interface PartyPlanSummaryProps {
   plan: NonNullable<PartyRecord["movement_plan"]>;
@@ -125,6 +128,9 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
             const hiddenStop =
               isSecretRoutineLocationId(entry.location_id) ||
               (playerReachableIds !== undefined && !playerReachableIds.has(entry.location_id));
+            const dayBadge = !hiddenStop
+              ? formatRoutineCompactDayBadge(entry.days_of_week)
+              : null;
             return (
               <span
                 key={`${entry.target_time}-${entry.location_id}-${idx}`}
@@ -133,6 +139,7 @@ export const PartyPlanSummary: React.FC<PartyPlanSummaryProps> = ({
                 {entry.target_time}{" "}
                 {hiddenStop ? "Secret" : locNameById[entry.location_id] || entry.location_id}
                 {!hiddenStop && entry.label ? ` · ${entry.label}` : ""}
+                {dayBadge && <span className="routine-chip-day-tag">{dayBadge}</span>}
               </span>
             );
           })}

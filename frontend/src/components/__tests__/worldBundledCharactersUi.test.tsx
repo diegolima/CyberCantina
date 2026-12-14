@@ -395,5 +395,35 @@ describe("World-Bundled Secondary Characters UI", () => {
     expect(editPayload.temperament_archetype).toBe("stoic");
     expect("baseline_psyche" in editPayload).toBe(false);
     expect(editPayload.default_starting_location_id).toBe("loc_hub");
+
+    const groupedWorld: WorldRecord = {
+      ...world,
+      containers: [
+        {
+          id: "c_pier",
+          world_id: world.id,
+          name: "Neon Pier",
+          description: "",
+          environmental_tags: [],
+          depth: 1,
+          parent_container_id: null,
+        },
+      ],
+      locations: world.locations.map((l) =>
+        l.id === "loc_hub" ? { ...l, container_id: "c_pier" } : l
+      ),
+    };
+    const quickHtml = ReactDOMServer.renderToStaticMarkup(
+      <WorldCastQuickEditor
+        world={groupedWorld}
+        editingChar={null}
+        saving={false}
+        error={null}
+        onCancel={() => {}}
+        onSubmit={async () => {}}
+      />
+    );
+    expect(quickHtml).toContain('<optgroup label="Neon Pier">');
+    expect(quickHtml).toContain("Pier Hub (Start)");
   });
 });

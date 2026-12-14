@@ -1324,6 +1324,7 @@ erDiagram
 | `frontend/src/components/map/view/TopologyDialogsHost.tsx` |
 | `frontend/src/components/map/view/index.ts` |
 | `frontend/src/components/map/view/useTopologyPreviewsAndPersistence.ts` |
+| `frontend/src/components/map/view/useTopologyStatusNotice.ts` |
 | `frontend/src/components/map/view/useTopologyViewProjections.ts` |
 | `frontend/src/components/map/view/useTopologyViewportAndFocus.ts` |
 
@@ -1427,6 +1428,7 @@ erDiagram
 | `frontend/src/components/shared/CharacterWorldBadge.tsx` |
 | `frontend/src/components/shared/ClickToEditField.tsx` |
 | `frontend/src/components/shared/CyberCantinaLogo.tsx` |
+| `frontend/src/components/shared/GroupedLocationOptions.tsx` |
 | `frontend/src/components/shared/ImageLightboxModal.tsx` |
 | `frontend/src/components/shared/InfoTooltip.tsx` |
 | `frontend/src/components/shared/MarkdownEditor.tsx` |
@@ -1656,6 +1658,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/keyboard.ts` |
+| `frontend/src/utils/locationGrouping.ts` |
 | `frontend/src/utils/mapPresence.ts` |
 | `frontend/src/utils/mapPresenceProjection.ts` |
 | `frontend/src/utils/markdownEditor.ts` |

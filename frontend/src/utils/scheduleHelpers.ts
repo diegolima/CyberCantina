@@ -36,6 +36,8 @@ export const ROUTINE_DAY_INITIALS = ["M", "T", "W", "T", "F", "S", "S"] as const
 
 export type RoutineDaysPreset = "every_day" | "weekdays" | "weekends" | "custom";
 
+export type RoutineDayFilter = "all" | "weekdays" | "weekends";
+
 export const LINGER_PRESETS: ReadonlyArray<{ label: string; minutes: number }> = [
   { label: "Pass through (0m)", minutes: 0 },
   { label: "10m", minutes: 10 },
@@ -108,6 +110,92 @@ export function formatRoutineDaysLabel(days?: readonly number[] | null): string 
     return singleNames[norm[0]] ?? "Custom";
   }
   return norm.map((d) => ROUTINE_DAY_SHORT_LABELS[d]).join(", ");
+}
+
+/** Check whether a RoutineEntry's days_of_week matches a quick All / Weekdays / Weekends filter. */
+export function matchesRoutineDayFilter(
+  days: readonly number[] | null | undefined,
+  filter: RoutineDayFilter
+): boolean {
+  if (filter === "all") return true;
+  const norm = normalizeRoutineDays(days);
+  if (!norm) return true; // Every Day stops appear in both Weekdays and Weekends timelines
+  if (filter === "weekdays") {
+    return norm.some((d) => d >= 0 && d <= 4);
+  }
+  return norm.some((d) => d === 5 || d === 6);
+}
+
+/** Count visible stops per quick day filter and whether any stop has day-specific restrictions. */
+export function countRoutineDayFilterMatches(entries: readonly RoutineEntry[]): {
+  all: number;
+  weekdays: number;
+  weekends: number;
+  hasDayRestrictedStops: boolean;
+} {
+  let weekdays = 0;
+  let weekends = 0;
+  let hasDayRestrictedStops = false;
+  for (const entry of entries) {
+    if (normalizeRoutineDays(entry.days_of_week) !== null) {
+      hasDayRestrictedStops = true;
+    }
+    if (matchesRoutineDayFilter(entry.days_of_week, "weekdays")) weekdays += 1;
+    if (matchesRoutineDayFilter(entry.days_of_week, "weekends")) weekends += 1;
+  }
+  return {
+    all: entries.length,
+    weekdays,
+    weekends,
+    hasDayRestrictedStops,
+  };
+}
+
+/** Return the default days_of_week array when creating a new stop under a given filter. */
+export function defaultDaysForRoutineFilter(filter: RoutineDayFilter): number[] | null {
+  if (filter === "weekdays") return [...WEEKDAY_LIST];
+  if (filter === "weekends") return [...WEEKEND_LIST];
+  return null;
+}
+
+/** Seed a "custom" preset safely so switching to Custom while viewing Weekends stays visible. */
+export function customPresetSeedDaysForFilter(
+  filter: RoutineDayFilter,
+  currentPreset?: RoutineDaysPreset
+): number[] {
+  if (filter === "weekends" || currentPreset === "weekends") {
+    return [5];
+  }
+  return [0];
+}
+
+/** Return original entry indices that overlap yet are hidden by the active day filter. */
+export function findHiddenRoutineOverlapIndices(
+  entries: readonly RoutineEntry[],
+  overlappingIndices: ReadonlySet<number>,
+  filter: RoutineDayFilter
+): number[] {
+  if (filter === "all" || overlappingIndices.size === 0) return [];
+  const hidden: number[] = [];
+  for (const idx of overlappingIndices) {
+    const entry = entries[idx];
+    if (entry && !matchesRoutineDayFilter(entry.days_of_week, filter)) {
+      hidden.push(idx);
+    }
+  }
+  return hidden.sort((a, b) => a - b);
+}
+
+/** Return a compact day badge (`Wkdy`, `Wknd`, `Mon`, `Mon/Wed`) or null for Every Day. */
+export function formatRoutineCompactDayBadge(
+  days?: readonly number[] | null
+): string | null {
+  const preset = detectRoutineDaysPreset(days);
+  if (preset === "every_day") return null;
+  if (preset === "weekdays") return "Wkdy";
+  if (preset === "weekends") return "Wknd";
+  const norm = normalizeRoutineDays(days) ?? [];
+  return norm.map((d) => ROUTINE_DAY_SHORT_LABELS[d]).join("/");
 }
 
 /** Check whether two routine entries collide on the same HH:MM and at least one shared day of week. */

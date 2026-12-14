@@ -11,6 +11,7 @@ import { RoutineStopsEditor } from "./RoutineStopsEditor";
 import { ScheduleImportPopover } from "./ScheduleImportPopover";
 
 export interface ScheduleRoutineSectionProps {
+  unitKey?: string;
   unitLabel: string;
   entries: RoutineEntry[];
   speedInput: string;
@@ -33,6 +34,7 @@ export interface ScheduleRoutineSectionProps {
 }
 
 export const ScheduleRoutineSection: React.FC<ScheduleRoutineSectionProps> = ({
+  unitKey,
   unitLabel,
   entries,
   speedInput,
@@ -104,6 +106,8 @@ export const ScheduleRoutineSection: React.FC<ScheduleRoutineSectionProps> = ({
               className="btn btn-secondary btn-sm btn-danger-subtle"
               disabled={isLocked}
               onClick={() => onChangeEntries([])}
+              title="Clear all routine stops"
+              aria-label={`Clear all routine stops for ${unitLabel}`}
             >
               <Trash2 size={11} />
               <span>Clear Routine</span>
@@ -114,6 +118,7 @@ export const ScheduleRoutineSection: React.FC<ScheduleRoutineSectionProps> = ({
 
       {clockParseable ? (
         <RoutineStopsEditor
+          unitKey={unitKey}
           unitLabel={unitLabel}
           entries={entries}
           speedInput={speedInput}

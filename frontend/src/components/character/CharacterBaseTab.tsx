@@ -7,6 +7,7 @@ import type {
   WorldRecord,
 } from "../../types";
 import { ClickToEditField } from "../shared/ClickToEditField";
+import { GroupedLocationOptions } from "../shared/GroupedLocationOptions";
 import { TagChipsInput } from "../TagChipsInput";
 import { CharacterDefaultRoutineSection } from "./CharacterDefaultRoutineSection";
 
@@ -177,12 +178,13 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
                   ? "World Starting Location (Default)"
                   : "Player Starting Location (Default)"}
               </option>
-              {charStartLocations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                  {isWorldBundled && loc.is_starting_location ? " (Start)" : ""}
-                </option>
-              ))}
+              <GroupedLocationOptions
+                locations={charStartLocations}
+                containers={linkedWorld?.containers}
+                formatOptionLabel={(loc) =>
+                  `${loc.name}${isWorldBundled && loc.is_starting_location ? " (Start)" : ""}`
+                }
+              />
             </select>
             {!linkedWorld ? (
               <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>

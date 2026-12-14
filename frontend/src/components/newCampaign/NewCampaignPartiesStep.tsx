@@ -236,6 +236,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
             charStartingLocs={charStartingLocs}
             availableSpawnLocations={availableSpawnLocations}
             nonSecretReachableLocations={routineLocations}
+            containers={selectedWorld?.containers}
             edges={edges}
             canConfigureStartingRoutines={canConfigureStartingRoutines}
             isSubmitting={isSubmitting}
@@ -528,6 +529,7 @@ export const NewCampaignPartiesStep: React.FC<NewCampaignPartiesStepProps> = ({
                           );
                         }}
                         locations={routineLocations}
+                        containers={selectedWorld?.containers}
                         edges={edges}
                         startLocationId={party.location_id || startLocId}
                         allowEmpty={true}

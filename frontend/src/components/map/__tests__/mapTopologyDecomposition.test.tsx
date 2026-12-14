@@ -19,6 +19,11 @@ import {
   projectTopologyForDepth,
   resolveInitialMapFocus,
 } from "../../SpatialTopologyView";
+import {
+  MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS,
+  classifyMapStatusNotice,
+  resolveNoticeOnDirtyTransition,
+} from "../view";
 import { MapDetailsDrawer } from "../MapDetailsDrawer";
 import {
   EmptyCanvasCreateModal,
@@ -681,5 +686,53 @@ describe("Map Topology Editor decomposition parity & invariants", () => {
     );
     expect(viewHtml).toContain("Plaza");
     expect(viewHtml).toContain("map-topology-split");
+  });
+
+  it("classifies map status notices and clears pre-save reminders on dirty-to-clean transitions", () => {
+    expect(MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS).toBe(3500);
+
+    // Confirmations & ephemeral selections auto-dismiss and survive dirty->clean save ticks
+    expect(classifyMapStatusNotice("Map saved.")).toBe("confirm");
+    expect(classifyMapStatusNotice("Reverted last map action.")).toBe("confirm");
+    expect(
+      classifyMapStatusNotice("Selected link 1/2 on E (Alley).")
+    ).toBe("confirm");
+
+    // Pre-save reminders clear automatically when dirty transitions true -> false
+    const reminderMessages = [
+      "Applied auto-layout to current view. Save Map to persist.",
+      'Moved into "Lower Ward" (click Undo to revert).',
+      "Auto-synced 2 unlocked links — Undo to revert.",
+      "Reconciled 1 link distance — Undo to revert.",
+      'Added unlinked L1 container "Inn" — connect a passage to save.',
+      'Added unlinked "Alley" — drag a link port to connect it before saving.',
+      'Grouped "Lobby" & "Bar" inside "Inn".',
+      "Linked Lobby ↔ Bar (12m).",
+    ];
+    for (const msg of reminderMessages) {
+      expect(classifyMapStatusNotice(msg)).toBe("reminder");
+      expect(resolveNoticeOnDirtyTransition(msg, true, false)).toBeNull();
+      expect(resolveNoticeOnDirtyTransition(msg, false, true)).toBe(msg);
+      expect(resolveNoticeOnDirtyTransition(msg, true, true)).toBe(msg);
+      expect(resolveNoticeOnDirtyTransition(msg, false, false)).toBe(msg);
+    }
+
+    // Confirmations and sticky blocked/error notices survive dirty -> clean transitions
+    expect(resolveNoticeOnDirtyTransition("Map saved.", true, false)).toBe(
+      "Map saved."
+    );
+    const errorMessages = [
+      "Cannot delete this location.",
+      "Cannot connect to an empty container — add a location or sub-container inside it first.",
+      "Those locations are already linked.",
+      "Level 1 containers cannot hold nested containers.",
+      "External ghost nodes are read-only here — delete the dashed boundary link line instead, or jump to its home container.",
+      "Slot conflict on North.",
+    ];
+    for (const errMsg of errorMessages) {
+      expect(classifyMapStatusNotice(errMsg)).toBe("error");
+      expect(resolveNoticeOnDirtyTransition(errMsg, true, false)).toBe(errMsg);
+    }
+    expect(resolveNoticeOnDirtyTransition(null, true, false)).toBeNull();
   });
 });

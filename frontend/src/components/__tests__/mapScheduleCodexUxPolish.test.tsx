@@ -411,6 +411,7 @@ describe("Map, Schedule & Codex UX Polish Regressions", () => {
     const canConfirmCalls = mapLocationPickerSource.match(/canConfirmSingle\(/g)?.length ?? 0;
     expect(canConfirmCalls).toBeGreaterThanOrEqual(4);
     expect(mapLocationPickerSource).toContain("createPortal(modalMarkup, document.body)");
+    expect(mapLocationPickerSource).toContain("e.stopPropagation();");
 
     const scheduleCtxPasses =
       codexDetailPaneSource.match(/scheduleContext=\{scheduleContext\}/g)?.length ?? 0;

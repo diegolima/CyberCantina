@@ -10,6 +10,7 @@ import type {
 import { TEMPERAMENT_ARCHETYPE_OPTIONS } from "../../types/affective";
 import { cropToSquareBlob } from "../character/characterMediaUtils";
 import { CharacterDefaultRoutineSection } from "../character/CharacterDefaultRoutineSection";
+import { GroupedLocationOptions } from "../shared/GroupedLocationOptions";
 import { TagChipsInput } from "../TagChipsInput";
 
 export interface BuildWorldCastQuickPayloadArgs {
@@ -313,12 +314,13 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
             onChange={(e) => setDefaultStartLocId(e.target.value)}
           >
             <option value="">World Starting Location (Default)</option>
-            {world.locations.map((loc) => (
-              <option key={loc.id} value={loc.id}>
-                {loc.name}
-                {loc.is_starting_location ? " (Start)" : ""}
-              </option>
-            ))}
+            <GroupedLocationOptions
+              locations={world.locations}
+              containers={world.containers}
+              formatOptionLabel={(loc) =>
+                `${loc.name}${loc.is_starting_location ? " (Start)" : ""}`
+              }
+            />
           </select>
         </div>
         <div className="field-group">

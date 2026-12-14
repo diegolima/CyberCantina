@@ -71,6 +71,7 @@ import {
   TopologyDialogsHost,
   resolveExternalFocusAction,
   useTopologyPreviewsAndPersistence,
+  useTopologyStatusNotice,
   useTopologyViewProjections,
   useTopologyViewportAndFocus,
   type AutoLayoutPreviewState,
@@ -195,7 +196,6 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   const [internalDirty, setInternalDirty] = useState(false);
   const [internalSaving, setInternalSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<GraphSnapshot[]>([]);
 
   const baselineContainerIds = useMemo(() => new Set(propContainers.map((c) => c.id)), [propContainers]);
@@ -219,6 +219,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
   const worldId =
     worldContext?.worldId || workingLocations[0]?.world_id || workingContainers[0]?.world_id || "world_draft";
   const effectiveDirty = isControlledExternally ? Boolean(props.hasUnsavedChanges) : internalDirty;
+  const { statusNotice, setStatusNotice } = useTopologyStatusNotice(effectiveDirty);
   const effectiveSaving = Boolean(props.isSavingMap) || internalSaving;
   const onDirtyChangeRef = props.onDirtyChange;
 
@@ -287,7 +288,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
       setInternalDirty(!areGraphSnapshotsEqual(prev, propBaseline));
     }
     setStatusNotice("Reverted last map action.");
-  }, [undoStack, effectiveMutatingLocked, isControlledExternally, onChangeGraph, propBaseline]);
+  }, [undoStack, effectiveMutatingLocked, isControlledExternally, onChangeGraph, propBaseline, setStatusNotice]);
 
   // Resolve initial container scope and viewport center once on mount
   const [initialFocus] = useState<InitialMapFocus>(() =>

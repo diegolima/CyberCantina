@@ -422,6 +422,7 @@ export const NewCampaignSoloRow: React.FC<NewCampaignSoloRowProps> = ({
             }
           }}
           locations={routineLocations}
+          containers={selectedWorld?.containers}
           edges={edges}
           startLocationId={assignedLocId}
           allowEmpty={true}
