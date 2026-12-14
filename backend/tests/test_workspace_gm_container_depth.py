@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 import pytest
 
+from app import main as main_module
 from app.db.repository import CantinaRepository
 from app.engine.workspace_gm.asset_proposals import apply_asset_proposal, build_asset_proposal
 from app.engine.workspace_gm.proposals_common import (
@@ -13,7 +15,9 @@ from app.engine.workspace_gm.proposals_common import (
     ProposalValidationError,
     compute_world_snapshot_hash,
 )
+from app.routers import worlds as worlds_router
 from app.schemas.persona import PersonaCreatePayload
+from app.schemas.turn.records_and_requests import CampaignMapUpdatePayload
 from app.schemas.world import (
     LocationContainerDraft,
     LocationEdgeDraft,
@@ -175,6 +179,17 @@ async def test_container_depth_validation_bounds_and_icon_sync(tmp_path: Path) -
                 patches=bad_patches,
             )
 
+    # No-op depth patch (value == current depth) raises ProposalValidationError for no changes
+    with pytest.raises(ProposalValidationError, match="no changes"):
+        build_asset_proposal(
+            repo,
+            user,
+            kind="world",
+            id_or_name=world_id,
+            summary="No-op depth",
+            patches=[{"field": "container.depth", "op": "set", "target_id": ids["Signal Tower"], "value": 1}],
+        )
+
     # Custom icon ("castle") is preserved when promoting Signal Tower L1 -> L3
     prop_custom, _ = build_asset_proposal(
         repo,
@@ -196,15 +211,16 @@ async def test_container_depth_validation_bounds_and_icon_sync(tmp_path: Path) -
     assert prop_custom.changes[0].min_value == 1
     assert prop_custom.changes[0].max_value == 4
 
-    # Inline float or out-of-range edits must fail cleanly on apply
-    with pytest.raises(ProposalValidationError):
-        await apply_asset_proposal(
-            repo,
-            user,
-            prop_custom,
-            selected_items=prop_custom.changes,
-            edited_values={prop_custom.changes[0].change_id: 2.5},
-        )
+    # Inline float or out-of-range edits (0, 5, 2.5) must fail cleanly on apply
+    for bad_inline in (0, 5, 2.5):
+        with pytest.raises(ProposalValidationError):
+            await apply_asset_proposal(
+                repo,
+                user,
+                prop_custom,
+                selected_items=prop_custom.changes,
+                edited_values={prop_custom.changes[0].change_id: bad_inline},
+            )
 
     # Inline edit to current depth (1 -> 1) is an accepted no-op
     _, _, no_op_world = await apply_asset_proposal(
@@ -273,6 +289,42 @@ async def test_container_depth_validation_bounds_and_icon_sync(tmp_path: Path) -
     tower_synced = next(c for c in synced_dict["containers"] if c["id"] == ids["Signal Tower"])
     assert tower_synced["depth"] == 1
     assert tower_synced["icon"] == "building-2"
+
+    # icon=None also syncs to new tier's default icon
+    world_none_icon = repo.get_world(world_id, base_only=True, owner_id=user.id)
+    repo.update_world(
+        world_id,
+        WorldUpdatePayload(
+            name=world_none_icon.name,
+            global_rules=world_none_icon.global_rules,
+            containers=[
+                c.model_copy(update={"icon": None}) if c.id == ids["Signal Tower"] else c
+                for c in world_none_icon.containers
+            ],
+            locations=world_none_icon.locations,
+            edges=world_none_icon.edges,
+            lore_nodes=world_none_icon.lore_nodes,
+        ),
+        owner_id=user.id,
+    )
+    prop_none_sync, _ = build_asset_proposal(
+        repo,
+        user,
+        kind="world",
+        id_or_name=world_id,
+        summary="Promote iconless tower to L2",
+        patches=[{"field": "container.depth", "op": "set", "target_id": ids["Signal Tower"], "value": 2}],
+    )
+    _, _, none_synced_dict = await apply_asset_proposal(
+        repo,
+        user,
+        prop_none_sync,
+        selected_items=prop_none_sync.changes,
+        edited_values={},
+    )
+    tower_none = next(c for c in none_synced_dict["containers"] if c["id"] == ids["Signal Tower"])
+    assert tower_none["depth"] == 2
+    assert tower_none["icon"] == "map"
 
 
 @pytest.mark.asyncio
@@ -489,4 +541,84 @@ async def test_snapshot_hash_detects_container_reparent_and_icon_changes(tmp_pat
     with pytest.raises(ProposalConflictError):
         await apply_asset_proposal(
             repo, user, prop, selected_items=prop.changes, edited_values={}
+        )
+
+
+@pytest.mark.asyncio
+async def test_put_world_route_and_campaign_isolation(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, "wgm_http_depth.db")
+    user = seed_user(repo, username="http_owner", role="user")
+    world_id, ids = _create_hierarchy_world(repo, user.id)
+    world = repo.get_world(world_id, base_only=True, owner_id=user.id)
+
+    old_override = main_module.app.dependency_overrides.get(main_module.get_current_user)
+    old_get_repo = worlds_router.get_repo
+    worlds_router.get_repo = lambda: repo  # type: ignore[assignment]
+    main_module.app.dependency_overrides[main_module.get_current_user] = lambda: user
+    try:
+        client = TestClient(main_module.app)
+        # Valid PUT /api/worlds/{world_id} updating Signal Tower L1 -> L4
+        valid_payload = WorldUpdatePayload(
+            name=world.name,
+            global_rules=world.global_rules,
+            containers=[
+                c.model_copy(update={"depth": 4, "icon": "globe-2"})
+                if c.id == ids["Signal Tower"]
+                else c
+                for c in world.containers
+            ],
+            locations=world.locations,
+            edges=world.edges,
+            lore_nodes=world.lore_nodes,
+        )
+        res_ok = client.put(f"/api/worlds/{world_id}", json=valid_payload.model_dump())
+        assert res_ok.status_code == 200
+        updated_tower = next(c for c in res_ok.json()["containers"] if c["id"] == ids["Signal Tower"])
+        assert updated_tower["depth"] == 4
+
+        # Invalid PUT /api/worlds/{world_id}: Dock Ward (L2) raised to L3 inside Outer Reach (L3)
+        bad_hier_raw = valid_payload.model_dump()
+        for c in bad_hier_raw["containers"]:
+            if c["id"] == ids["Dock Ward"]:
+                c["depth"] = 3
+        res_bad_hier = client.put(f"/api/worlds/{world_id}", json=bad_hier_raw)
+        assert res_bad_hier.status_code == 422
+
+        # Invalid PUT /api/worlds/{world_id}: Salt Tavern (has lore) raised to L2
+        bad_lore_raw = valid_payload.model_dump()
+        for c in bad_lore_raw["containers"]:
+            if c["id"] == ids["Salt Tavern"]:
+                c["depth"] = 2
+        res_bad_lore = client.put(f"/api/worlds/{world_id}", json=bad_lore_raw)
+        assert res_bad_lore.status_code == 422
+    finally:
+        worlds_router.get_repo = old_get_repo
+        if old_override is not None:
+            main_module.app.dependency_overrides[main_module.get_current_user] = old_override
+        else:
+            main_module.app.dependency_overrides.pop(main_module.get_current_user, None)
+
+    # Active campaign update_campaign_map still rejects depth changes on existing containers
+    char = seed_character(repo, owner_id=user.id)
+    persona = repo.create_persona(PersonaCreatePayload(name="Captain"), owner_id=user.id)
+    campaign = repo.create_campaign(
+        name="Campaign Lock",
+        world_id=world_id,
+        character_id=char.id,
+        persona_id=persona.id,
+        owner_id=user.id,
+    )
+    camp_world = repo.get_world(campaign.world_id, base_only=True, owner_id=user.id)
+    with pytest.raises(ValueError, match="Cannot change depth level"):
+        repo.update_campaign_map(
+            campaign.id,
+            CampaignMapUpdatePayload(
+                containers=[
+                    c.model_copy(update={"depth": 2}) if c.name == "Signal Tower" else c
+                    for c in camp_world.containers
+                ],
+                locations=camp_world.locations,
+                edges=camp_world.edges,
+            ),
+            owner_id=user.id,
         )

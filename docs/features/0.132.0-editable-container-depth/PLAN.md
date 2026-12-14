@@ -1,8 +1,8 @@
 ---
 feature: editable-container-depth
-target_version: TBD
+target_version: 0.132.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
@@ -96,6 +96,6 @@ last_updated: 2026-12-14
 - [x] Run code-size budgets and architecture doc check:
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned `../cybercantina-wiki` updates (apply at merge time, not inside worktree):**
+- [x] **Planned `../cybercantina-wiki` updates (apply at merge time, not inside worktree):**
   - `Authoring-Worlds-Characters-and-Personas.md`: document changing container layer levels (`L1–L4`) in the World Map Editor and via Workspace Neuromancer, covering parent/child bounds, Level 1 lore restrictions, and default icon behavior.
   - `Live-Inspector-Map-and-Timeline.md`: note that container layer levels remain locked during active campaigns and are editable in the World Inspector outside campaigns.

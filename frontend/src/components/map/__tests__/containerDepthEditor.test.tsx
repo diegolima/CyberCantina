@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { LocationContainer, LocationEdge, LocationNode } from "../../../types";
+import type {
+  LocationContainer,
+  LocationEdge,
+  LocationNode,
+  WorkspaceGmChangeItem,
+} from "../../../types";
 import { CONTAINER_DEPTH_LABELS, SpatialTopologyView } from "../../SpatialTopologyView";
+import { WorkspaceGmChangeRow } from "../../workspaceGm/WorkspaceGmChangeRow";
+import changeRowRaw from "../../workspaceGm/WorkspaceGmChangeRow.tsx?raw";
 import { areGraphSnapshotsEqual } from "../topologyProjection";
 import { MapDetailsDrawer } from "../MapDetailsDrawer";
 import {
@@ -73,6 +80,34 @@ describe("Editable container layer level (outside campaigns)", () => {
     expect(leafOpts.minLevel).toBe(1);
     expect(leafOpts.maxLevel).toBe(4);
     expect(leafOpts.options.every((o) => o.allowed)).toBe(true);
+
+    // Container holding Level 0 locations (N=0 child containers) allows lowering to L1 and preserves locations/edges
+    const l0InsideLeaf = mkLoc("loc_in_leaf", "Watch Room", "c_leaf", {
+      is_starting_location: true,
+    });
+    const edgeInLeaf = mkEdge("e_leaf", "loc_in_leaf", "loc_in_leaf");
+    const leafLowerRes = computeChangeContainerDepthSnapshot({
+      contId: "c_leaf",
+      nextDepth: 1,
+      workingContainers: [rootLeaf],
+      workingLocations: [l0InsideLeaf],
+      workingEdges: [edgeInLeaf],
+    });
+    expect(leafLowerRes.allowed).toBe(true);
+    if (leafLowerRes.allowed) {
+      expect(leafLowerRes.snapshot.containers[0].depth).toBe(1);
+      expect(leafLowerRes.snapshot.locations).toEqual([l0InsideLeaf]);
+      expect(leafLowerRes.snapshot.edges).toEqual([edgeInLeaf]);
+    }
+
+    // Root L1 without lore allows raising all the way to L4; with lore blocks L4
+    const rootL1NoLore = mkCont("c_r1", "Depot", 1, null);
+    expect(
+      computeContainerDepthOptionsPure({
+        container: rootL1NoLore,
+        containers: [rootL1NoLore],
+      }).options.find((o) => o.depth === 4)?.allowed
+    ).toBe(true);
 
     const cParent = mkCont("c_p", "Citadel", 3, null);
     const cMid = mkCont("c_m", "Inner Ward", 2, "c_p");
@@ -252,6 +287,26 @@ describe("Editable container layer level (outside campaigns)", () => {
     expect(editorHtml).toContain("Container Layer Level");
     expect(editorHtml).toContain("Locked at L2 by child L1 and parent L3 &quot;Citadel&quot;.");
     expect(editorHtml).toContain('aria-pressed="true"');
+    // Blocked L1/L3/L4 buttons must carry disabled and descriptive title tooltips, while active L2 is enabled
+    expect(editorHtml).toContain(
+      'disabled="" title="Contains L1 &quot;Armory&quot; — lower or move it out first.">L1</button>'
+    );
+    expect(editorHtml).toContain(
+      'aria-pressed="true" title="L2 · District / Zone">L2</button>'
+    );
+    expect(editorHtml).toContain(
+      'disabled="" title="Inside L3 &quot;Citadel&quot; — move out or raise &quot;Citadel&quot; first.">L3</button>'
+    );
+    expect(editorHtml).toContain(
+      'disabled="" title="Inside L3 &quot;Citadel&quot; — move out or raise &quot;Citadel&quot; first.">L4</button>'
+    );
+
+    // Mutation lock disables all four buttons including the active tier
+    const lockedEditorHtml = renderToStaticMarkup(
+      <MapDetailsDrawer {...baseDrawerProps} mode="editor" isMutatingLocked />
+    );
+    const disabledCount = (lockedEditorHtml.match(/class="btn map-depth-btn[^"]*"[^>]*disabled=""/g) ?? []).length;
+    expect(disabledCount).toBe(4);
 
     const campaignHtml = renderToStaticMarkup(
       <MapDetailsDrawer {...baseDrawerProps} mode="campaign" />
@@ -270,5 +325,39 @@ describe("Editable container layer level (outside campaigns)", () => {
       />
     );
     expect(topologyHtml).toContain("map-topology-split");
+  });
+
+  it("uses integer step={1} for container.depth in WorkspaceGmChangeRow", () => {
+    expect(changeRowRaw).toContain(
+      'step={change.field_path === "container.depth" ? 1 : "any"}'
+    );
+    const depthChange: WorkspaceGmChangeItem = {
+      change_id: "chg_01",
+      field_path: "container.depth",
+      op: "set",
+      label: "Signal Tower — Layer Level (L1–L4)",
+      target_id: "cont_leaf",
+      value_kind: "number",
+      before: 1,
+      after: 3,
+      editable_inline: true,
+      min_value: 1,
+      max_value: 4,
+      rationale: "Promote coastal beacon",
+      item_status: "pending",
+    };
+    const rowHtml = renderToStaticMarkup(
+      <WorkspaceGmChangeRow
+        change={depthChange}
+        isPendingCard
+        isSelected
+        isBusy={false}
+        editedMap={{}}
+        onToggleSelected={vi.fn()}
+        onUpdateEditedValue={vi.fn()}
+      />
+    );
+    expect(rowHtml).toContain("Signal Tower — Layer Level (L1–L4)");
+    expect(rowHtml).toContain("Edit Signal Tower — Layer Level (L1–L4)");
   });
 });

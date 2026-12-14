@@ -233,6 +233,8 @@ def apply_ordered_container_changes(
                 "Container edits and lore are only permitted on Level 1 (depth=1) containers."
             )
         subkey = chg.field_path.split(".", 1)[1]
+        if subkey not in ("name", "description", "environmental_tags"):
+            raise ProposalValidationError("Unsupported container field.")
         if subkey == "environmental_tags":
             cont_obj.environmental_tags = [
                 clean_t
