@@ -230,7 +230,7 @@ def _remap_post_turn_json(raw_json: Any, id_remap: dict[str, str]) -> Any:
             if (
                 isinstance(ch_copy.get("actor_id"), str)
                 and ch_copy["actor_id"]
-                and ch_copy["actor_id"] != "player"
+                and ch_copy["actor_id"] not in ("player", "user")
             ):
                 ch_copy["actor_id"] = _remap_id(ch_copy["actor_id"], id_remap)
             if isinstance(ch_copy.get("item_id"), str) and ch_copy["item_id"]:
@@ -515,7 +515,7 @@ def _remap_gm_spatial_access_proposals_json(
                     continue
                 raw_aid = ch.get("actor_id")
                 mapped_aid = raw_aid
-                if isinstance(raw_aid, str) and raw_aid and raw_aid != "player":
+                if isinstance(raw_aid, str) and raw_aid and raw_aid not in ("player", "user"):
                     if raw_aid not in id_remap:
                         continue
                     mapped_aid = id_remap[raw_aid]

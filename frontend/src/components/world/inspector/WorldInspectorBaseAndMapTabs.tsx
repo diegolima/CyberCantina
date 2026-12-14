@@ -384,6 +384,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
                   characterStates,
                   personaTurnState: activePersonaTurnState,
                   personaSnapshot: activePersona,
+                  activeLocationId: activeLocationId ?? null,
                   onUpdateEdgeBranchLock,
                 })
               : null

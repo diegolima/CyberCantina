@@ -665,6 +665,21 @@
   color: var(--text-secondary);
 }
 
+.item-unlock-links-toggle-btn {
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  font-size: 0.67rem;
+  cursor: pointer;
+}
+
+.item-unlock-links-toggle-btn:hover {
+  border-color: var(--amber-border);
+  color: var(--amber-fg-soft);
+}
+
 .item-unlock-links-chips {
   display: flex;
   flex-wrap: wrap;

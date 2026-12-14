@@ -219,21 +219,24 @@ def _apply_world_lock_change(
 ) -> None:
     fwd = (change.from_location_id, change.to_location_id)
     rev = (change.to_location_id, change.from_location_id)
-    if fwd not in edges_by_pair:
+    has_fwd = fwd in edges_by_pair
+    has_rev = bool(change.bidirectional) and rev in edges_by_pair
+    if not has_fwd and not has_rev:
         raise ValueError("Target map link no longer exists on the active timeline branch.")
     override_val: bool | None = (
         False
         if change.kind == "world_unblocked"
         else (True if change.kind == "world_relocked" else None)
     )
-    update_edge_block_overrides_dict(
-        overrides,
-        from_location_id=change.from_location_id,
-        to_location_id=change.to_location_id,
-        base_is_blocked=edges_by_pair[fwd],
-        override_value=override_val,
-    )
-    if change.bidirectional and rev in edges_by_pair:
+    if has_fwd:
+        update_edge_block_overrides_dict(
+            overrides,
+            from_location_id=change.from_location_id,
+            to_location_id=change.to_location_id,
+            base_is_blocked=edges_by_pair[fwd],
+            override_value=override_val,
+        )
+    if has_rev:
         update_edge_block_overrides_dict(
             overrides,
             from_location_id=change.to_location_id,
@@ -294,7 +297,7 @@ def _apply_changes_atomically_conn(
         actor_id = ch.actor_id or ""
         if ch.kind in ("actor_access_granted", "actor_access_revoked"):
             grant = ch.kind == "actor_access_granted"
-            if actor_id == USER_PARTY_MEMBER_ID:
+            if actor_id in (USER_PARTY_MEMBER_ID, "player"):
                 mutate_player_bypass_links_conn(
                     conn,
                     leaf_turn_id=leaf_turn_id,

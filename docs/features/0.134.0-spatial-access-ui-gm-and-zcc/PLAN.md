@@ -2,9 +2,9 @@
 feature: spatial-access-ui-gm-and-zcc
 epic: spatial-access-and-locks
 github_issue: 28
-target_version: TBD
+target_version: 0.134.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
@@ -136,7 +136,7 @@ last_updated: 2026-12-14
   - Backend: `cd backend && .venv/bin/ruff check app tests && .venv/bin/pyright --pythonpath .venv/bin/python && .venv/bin/tach check && .venv/bin/pytest tests`
   - Frontend: `npm --prefix frontend run lint && (cd frontend && npx tsc --typeRoots ./node_modules/@types --noEmit) && npm --prefix frontend run mechanics:check && npm --prefix frontend run arch:check && npm --prefix frontend run css:audit && npm --prefix frontend run build && npm --prefix frontend test`
   - Code budgets & architecture docs: `backend/.venv/bin/python scripts/check_code_budgets.py --check` and `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned `../cybercantina-wiki` Updates (applied and committed at merge time):**
+- [x] **Planned `../cybercantina-wiki` Updates (applied and committed at merge time):**
   - [Authoring-Worlds-Characters-and-Personas.md](file:///home/diegolima/Git/cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md): document binding passages (`unlocks_links` / `↔` vs. `→`) on World Props and world-linked Character items, and world-switch pruning semantics.
   - [Live-Inspector-Map-and-Timeline.md](file:///home/diegolima/Git/cybercantina-wiki/Live-Inspector-Map-and-Timeline.md): document Campaign Map lock/key/branch-unlocked edge colors & badges, Link Inspector Branch Access controls (under GM Mode), Standing Clearances panel, and `Bake current branch door locks/unlocks` Save World option.
   - [Playing-Directing-and-Mechanics.md](file:///home/diegolima/Git/cybercantina-wiki/Playing-Directing-and-Mechanics.md): document key ownership = access, standing clearances, one-time crossings/escorts, and Neuromancer GM Talk spatial access lookup & proposal confirmation cards.

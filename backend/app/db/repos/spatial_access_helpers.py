@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections import deque
 import json
 import sqlite3
 from typing import Any
 
 from app.errors import DomainForbiddenError
 from app.schemas.character import ItemInstance, coerce_item_list, dump_items_json
-from app.schemas.party import MovementLinkOverride, MovementPlan
+from app.schemas.party import MovementLinkOverride, MovementPlan, USER_PARTY_MEMBER_ID
 from app.schemas.persona import PersonaItemInstance, PersonaRecord
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.spatial_links import (
@@ -66,10 +67,14 @@ def validate_campaign_spatial_link_overrides_conn(
 
     clause, scope_params = _branch_scope_clause(valid_turn_ids)
     loc_rows = conn.execute(
-        f"SELECT id FROM location_nodes WHERE world_id = ? AND {clause}",
+        f"SELECT id, is_starting_location FROM location_nodes WHERE world_id = ? AND {clause}",
         [world_id, *scope_params],
     ).fetchall()
     active_loc_ids = {str(r["id"]) for r in loc_rows}
+    start_loc_id: str | None = next(
+        (str(r["id"]) for r in loc_rows if r["is_starting_location"]),
+        str(loc_rows[0]["id"]) if loc_rows else None,
+    )
 
     edge_rows = conn.execute(
         f"""
@@ -81,34 +86,69 @@ def validate_campaign_spatial_link_overrides_conn(
     ).fetchall()
 
     edges_by_dir: dict[tuple[str, str], list[tuple[str, bool]]] = {}
-    all_edges_for_pairs: list[tuple[str, str, str]] = []
+    all_edges_for_pairs: list[tuple[str, str, str, bool]] = []
     for er in edge_rows:
         eid = str(er["id"])
         src = str(er["from_location_id"])
         dst = str(er["to_location_id"])
-        edges_by_dir.setdefault((src, dst), []).append((eid, bool(er["is_secret"])))
-        all_edges_for_pairs.append((eid, src, dst))
+        is_sec = bool(er["is_secret"])
+        edges_by_dir.setdefault((src, dst), []).append((eid, is_sec))
+        all_edges_for_pairs.append((eid, src, dst, is_sec))
 
     revealed_ids: set[str] = set()
     revealed_pairs: set[tuple[str, str]] = set()
+    reachable_loc_ids: set[str] = set(active_loc_ids)
     if not unlock_lore:
         ws_row = conn.execute(
-            "SELECT revealed_edge_ids_json FROM world_state_snapshots WHERE turn_id = ?",
+            """
+            SELECT revealed_edge_ids_json, visited_location_ids_json, active_location_id
+            FROM world_state_snapshots
+            WHERE turn_id = ?
+            """,
             (leaf_turn_id,),
         ).fetchone()
-        if ws_row and ws_row["revealed_edge_ids_json"]:
-            try:
-                raw_rev = json.loads(ws_row["revealed_edge_ids_json"] or "[]")
-                if isinstance(raw_rev, list):
-                    revealed_ids = {str(x) for x in raw_rev if x}
-            except Exception:
-                revealed_ids = set()
+        visited_ids: set[str] = set()
+        current_loc_id: str | None = None
+        if ws_row:
+            if ws_row["active_location_id"]:
+                current_loc_id = str(ws_row["active_location_id"])
+            for col_name, target_set in (
+                ("revealed_edge_ids_json", revealed_ids),
+                ("visited_location_ids_json", visited_ids),
+            ):
+                if ws_row[col_name]:
+                    try:
+                        parsed_ids = json.loads(ws_row[col_name] or "[]")
+                        if isinstance(parsed_ids, list):
+                            target_set.update(str(x) for x in parsed_ids if x)
+                    except Exception:
+                        pass
         if revealed_ids:
             revealed_pairs = {
                 canonical_edge_pair_key(src, dst)
-                for eid, src, dst in all_edges_for_pairs
+                for eid, src, dst, _ in all_edges_for_pairs
                 if eid in revealed_ids
             }
+        adj: dict[str, list[str]] = {}
+        for eid, src, dst, is_sec in all_edges_for_pairs:
+            if src in active_loc_ids and dst in active_loc_ids:
+                if (not is_sec) or is_edge_revealed(eid, src, dst, revealed_ids, revealed_pairs):
+                    adj.setdefault(src, []).append(dst)
+        reachable_loc_ids = set()
+        if start_loc_id and start_loc_id in active_loc_ids:
+            q: deque[str] = deque([start_loc_id])
+            reachable_loc_ids.add(start_loc_id)
+            while q:
+                cur = q.popleft()
+                for nxt in adj.get(cur, ()):
+                    if nxt not in reachable_loc_ids:
+                        reachable_loc_ids.add(nxt)
+                        q.append(nxt)
+        for v_loc in visited_ids:
+            if v_loc in active_loc_ids:
+                reachable_loc_ids.add(v_loc)
+        if current_loc_id and current_loc_id in active_loc_ids:
+            reachable_loc_ids.add(current_loc_id)
 
     for ov in deduped:
         if ov.from_location_id not in active_loc_ids or ov.to_location_id not in active_loc_ids:
@@ -127,6 +167,13 @@ def validate_campaign_spatial_link_overrides_conn(
                 f"Passage '{ov.from_location_id} -> {ov.to_location_id}' does not match an active map link."
             )
         if not unlock_lore:
+            if (
+                ov.from_location_id not in reachable_loc_ids
+                or ov.to_location_id not in reachable_loc_ids
+            ):
+                raise DomainForbiddenError(
+                    "Secret passages require GM Mode or in-play discovery first."
+                )
             visible_found = False
             for idx_dir, dir_list in ((ov.from_location_id, fwd_matches), (ov.to_location_id, rev_matches)):
                 other_dir = ov.to_location_id if idx_dir == ov.from_location_id else ov.from_location_id
@@ -350,7 +397,7 @@ def mutate_actor_item_unlock_links_conn(
         to_location_id=to_location_id,
         bidirectional=bidirectional,
     )
-    if actor_id == "player":
+    if actor_id in (USER_PARTY_MEMBER_ID, "player"):
         pts_row = conn.execute(
             """
             SELECT equipped_json, inventory_json, physical_stance, physical_context,

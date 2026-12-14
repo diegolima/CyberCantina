@@ -1,6 +1,6 @@
 ---
 epic: spatial-access-and-locks
-status: active
+status: completed
 last_updated: 2026-12-14
 github_project: https://github.com/users/diegolima/projects/2
 github_milestone: https://github.com/diegolima/CyberCantina/milestone/6
@@ -96,7 +96,7 @@ Every child feature under this epic must preserve these cross-feature contracts:
 | # | Feature | Depends On | Status | GitHub Issue | Feature Package | Summary |
 |---|---|---|---|---|---|---|
 | 1 | `spatial-access-core` | — | `completed` | [#27](https://github.com/diegolima/CyberCantina/issues/27) | [`0.133.0-spatial-access-core`](../features/0.133.0-spatial-access-core/FRD.md) | Directional `is_blocked` (backend + Link Inspector), `world_state_snapshots.edge_block_overrides_json`, `unlocks_links` on item schemas & `player_bypass_blocked_links` on `persona_turn_states` (DB migration + hydration), unified effective-access resolver shared by off-screen Dijkstra routing, Phase 1 pre-turn, Zone 4 prompt blocks, and Phase 5 Clerk any-turn lock/unlock/clearance/lazy-key mutations (resolves *St. Jude’s College* Turn 5→6 end-to-end). |
-| 2 | `spatial-access-ui-gm-and-zcc` | #1 | `planned` | [#28](https://github.com/diegolima/CyberCantina/issues/28) | `TBD` | Item-to-edge link picker UI (World Props, world-linked Characters, Campaign Persona), Campaign Map & Link Inspector visual cues (Blocked / Accessible / Unlocked), GM Mode branch lock/unlock & actor access editors, GM Talk tools & proposal cards, `.zcc` export/import ID remapping, Save World from Campaign preview/bake option, `mechanicsCatalog.ts` & `../cybercantina-wiki` sync. |
+| 2 | [0.134.0-spatial-access-ui-gm-and-zcc](../features/0.134.0-spatial-access-ui-gm-and-zcc/FRD.md) | #1 | `completed` | [#28](https://github.com/diegolima/CyberCantina/issues/28) | `0.134.0` | Item-to-edge link picker UI (World Props, world-linked Characters, Campaign Persona), Campaign Map & Link Inspector visual cues (Blocked / Accessible / Unlocked), GM Mode branch lock/unlock & actor access editors, GM Talk tools & proposal cards, `.zcc` export/import ID remapping, Save World from Campaign preview/bake option, `mechanicsCatalog.ts` & `../cybercantina-wiki` sync. |
 
 ---
 

@@ -837,3 +837,243 @@ def test_save_world_preview_and_bake_branch_lock_overrides(
         if e["direction_label"] == env["e_gate_vault"].direction_label
     )
     assert baked_gv["is_blocked"] is False
+
+    # 3. Player Mode (!unlock_lore) with bake_branch_lock_overrides=True bakes visible edge only, leaving unrevealed secret locked
+    repo.update_campaign_world_settings(cid, CampaignWorldSettings(unlock_lore=False), owner_id=user_id)
+    save_player_baked = client.post(
+        f"/api/campaigns/{cid}/save-world",
+        headers=headers,
+        json={
+            "mode": "save_as",
+            "name": "Player Baked Safe Copy",
+            "include_major_events": False,
+            "use_current_clock": False,
+            "bake_branch_lock_overrides": True,
+        },
+    )
+    assert save_player_baked.status_code == 200
+    pb_edges = save_player_baked.json()["world"]["edges"]
+    pb_gv = next(e for e in pb_edges if e["direction_label"] == env["e_gate_vault"].direction_label)
+    pb_vc = next(e for e in pb_edges if e["direction_label"] == secret_edge.direction_label)
+    assert pb_gv["is_blocked"] is False
+    assert pb_vc["is_blocked"] is True
+
+    # 4. Prop unlocks_links edit increments delta.props_added_or_edited in save-world-preview
+    repo.update_campaign_world_settings(cid, CampaignWorldSettings(unlock_lore=True), owner_id=user_id)
+    res_prop = client.put(
+        f"/api/campaigns/{cid}/locations/{gate.id}/props",
+        headers=headers,
+        json={
+            "props": [
+                {
+                    "id": "prop_keyring",
+                    "name": "Vault Ring",
+                    "note": "Heavy brass ring",
+                    "flags": [],
+                    "unlocks_links": [
+                        {"from_location_id": gate.id, "to_location_id": vault.id, "bidirectional": False}
+                    ],
+                }
+            ]
+        },
+    )
+    assert res_prop.status_code == 200
+    prev_prop = client.get(f"/api/campaigns/{cid}/save-world-preview", headers=headers)
+    assert prev_prop.status_code == 200
+    assert prev_prop.json()["delta"]["props_added_or_edited"] >= 1
+
+
+def test_audit_regressions_unreachable_secret_player_item_bind_unset_and_zcc_stripping(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Any,
+) -> None:
+    """Covers unreachable-secret non-secret edge guard, player-item GM confirm, UNSET preservation, and ZCC actor='user'/standalone strip."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("audit_reg_user")
+    world, locs = seed_linear_world(
+        repo,
+        owner_id=user_id,
+        names=("Foyer", "SecretHall", "InnerStudy"),
+        locked_edges=(0,),
+    )
+    foyer, secret_hall, inner_study = locs
+    # Make edge Foyer <-> SecretHall secret & unrevealed, while SecretHall <-> InnerStudy is non-secret open
+    marked = [
+        e.model_copy(
+            update={
+                "is_secret": {e.from_location_id, e.to_location_id} == {foyer.id, secret_hall.id}
+            }
+        )
+        for e in world.edges
+    ]
+    world = repo.update_world(
+        world.id,
+        WorldUpdatePayload(
+            name=world.name,
+            global_rules=world.global_rules,
+            containers=world.containers,
+            locations=world.locations,
+            edges=marked,
+            lore_nodes=world.lore_nodes,
+        ),
+        owner_id=user_id,
+    )
+    npc = seed_character(
+        repo,
+        owner_id=user_id,
+        world_id=world.id,
+        name="Archivist",
+        equipped=[
+            ItemInstance(
+                id="it_foyer_key",
+                name="Foyer Key",
+                unlocks_links=[MovementLinkOverride(from_location_id=foyer.id, to_location_id=secret_hall.id)],
+            )
+        ],
+    )
+    persona = repo.create_persona(PersonaCreatePayload(name="Courier"), owner_id=user_id)
+    camp = repo.create_campaign(
+        name="Audit Trials",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        owner_id=user_id,
+    )
+    cid = camp.id
+
+    # 1. Defect #1: SecretHall -> InnerStudy is behind unrevealed secret Foyer -> SecretHall, so Player Mode must forbid (403)
+    res_unreach = client.post(
+        f"/api/campaigns/{cid}/persona-items",
+        headers=headers,
+        json={
+            "item": "Study Pass",
+            "action": "add",
+            "target": "equipped",
+            "unlocks_links": [
+                {"from_location_id": secret_hall.id, "to_location_id": inner_study.id, "bidirectional": True}
+            ],
+        },
+    )
+    assert res_unreach.status_code == 403
+
+    # Also verify standalone character .zcc export/import strips unlocks_links=[]
+    exp_char = client.post(f"/api/export/character/{npc.id}", headers=headers, json={})
+    assert exp_char.status_code == 200
+    ins_c = client.post(
+        "/api/import/inspect",
+        headers=headers,
+        files={"file": ("archivist.zcc", exp_char.content, "application/octet-stream")},
+    )
+    assert ins_c.status_code == 200
+    com_c = client.post(
+        "/api/import/commit",
+        headers=headers,
+        json={"staged_token": ins_c.json()["staged_token"], "conflict_strategy": "copy"},
+    )
+    assert com_c.status_code == 200
+    copied_char = next(c for c in repo.list_characters(owner_id=user_id) if c.id != npc.id)
+    assert copied_char.equipped[0].unlocks_links == []
+
+    # 2. Switch to GM Mode: UNSET on note-only update preserves NPC unlocks_links
+    repo.update_campaign_world_settings(cid, CampaignWorldSettings(unlock_lore=True), owner_id=user_id)
+    res_note = client.post(
+        f"/api/campaigns/{cid}/item-equip",
+        headers=headers,
+        json={
+            "item_id": "it_foyer_key",
+            "item": "Foyer Key",
+            "action": "update",
+            "target": "equipped",
+            "character_id": npc.id,
+            "note": "Updated engraving",
+        },
+    )
+    assert res_note.status_code == 200
+    npc_eq = res_note.json()["character_states"][npc.id]["equipped"]
+    assert len(npc_eq[0]["unlocks_links"]) == 1
+
+    # 3. Defect #2: Player persona item bind_item_key via actor_id="player" resolves & confirms cleanly
+    res_add_p = client.post(
+        f"/api/campaigns/{cid}/persona-items",
+        headers=headers,
+        json={"item": "Skeleton Pass", "action": "add", "target": "equipped"},
+    )
+    assert res_add_p.status_code == 200
+    p_item_id = res_add_p.json()["current_persona_turn_state"]["equipped"][0]["id"]
+
+    bundle_gm = repo.get_campaign_state_bundle(cid, owner_id=user_id)
+    vis_gm = _compute_branch_visibility(bundle_gm)
+    prop_res, _, prop_obj = _tool_propose_spatial_access_change(
+        repo,
+        bundle=bundle_gm,
+        vis=vis_gm,
+        args={
+            "summary": "Player grants & binds Skeleton Pass",
+            "changes": [
+                {
+                    "kind": "actor_access_granted",
+                    "from_location_id": foyer.id,
+                    "to_location_id": secret_hall.id,
+                    "actor_id": "player",
+                    "bidirectional": False,
+                },
+                {
+                    "kind": "bind_item_key",
+                    "from_location_id": foyer.id,
+                    "to_location_id": secret_hall.id,
+                    "actor_id": "player",
+                    "item_id": p_item_id,
+                    "bidirectional": True,
+                },
+            ],
+        },
+        emitted_proposals=[],
+    )
+    assert prop_res["status"] == "proposal_ready"
+    assert prop_obj is not None
+    assert prop_obj.draft.changes[0].actor_id == "user"
+    _u, asst = repo.append_gm_message_pair(
+        cid,
+        bundle_gm.active_branch_turns[-1].id,
+        "Bind player pass",
+        [],
+        "Ready.",
+        [],
+        assistant_spatial_access_proposals=[prop_obj],
+    )
+    res_confirm = client.post(
+        f"/api/campaigns/{cid}/gm/spatial-access-proposals/{prop_obj.id}/confirm",
+        headers=headers,
+        json={"proposal_message_id": asst.id},
+    )
+    assert res_confirm.status_code == 200
+    p_state = res_confirm.json()["bundle"]["current_persona_turn_state"]
+    assert len(p_state["player_bypass_blocked_links"]) == 1
+    assert len(p_state["equipped"][0]["unlocks_links"]) == 1
+
+    # 4. Defect #4: Exporting campaign preserves actor_id="user" GM proposals on re-import
+    exp_camp = client.post(
+        f"/api/export/campaign/{cid}",
+        headers=headers,
+        json={"timeline_scope": "full", "include_gm_chat": True},
+    )
+    assert exp_camp.status_code == 200
+    headers_u2, u2_id, _ = api_user_factory("audit_imp_user2")
+    ins_camp = client.post(
+        "/api/import/inspect",
+        headers=headers_u2,
+        files={"file": ("audit_camp.zcc", exp_camp.content, "application/octet-stream")},
+    )
+    assert ins_camp.status_code == 200
+    com_camp = client.post(
+        "/api/import/commit",
+        headers=headers_u2,
+        json={"staged_token": ins_camp.json()["staged_token"], "import_campaign_assets_as_standalone": False},
+    )
+    assert com_camp.status_code == 200
+    imp_camp = repo.list_campaigns(owner_id=u2_id)[0]
+    imp_bundle = repo.get_campaign_state_bundle(imp_camp.id, owner_id=u2_id)
+    imp_msgs = repo.list_gm_messages_for_branch(imp_camp.id, {t.id for t in imp_bundle.active_branch_turns})
+    imp_asst = next(m for m in imp_msgs if m.role == "assistant")
+    assert len(imp_asst.spatial_access_proposals[0].draft.changes) == 2
+    assert imp_asst.spatial_access_proposals[0].draft.changes[0].actor_id == "user"

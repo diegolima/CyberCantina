@@ -702,6 +702,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                   characterStates: bundle.character_states ?? {},
                   personaTurnState: bundle.current_persona_turn_state,
                   personaSnapshot: bundle.campaign.persona_snapshot,
+                  activeLocationId: activeLoc.id,
                   onUpdateEdgeBranchLock,
                 })}
                 onOpenMechanicsHelp={

@@ -179,6 +179,7 @@ export type RenderedEdgeSource = Pick<
   containsUndiscoveredSecretEdge: boolean;
   containsObstacles: boolean;
   rawEdge: LocationEdge;
+  pairEdges?: LocationEdge[];
   groupedEdges?: LocationEdge[];
   passagePairCount?: number;
   maxDistanceMeters?: number;
@@ -267,6 +268,8 @@ export function buildRenderedEdgeModels(params: {
       const edgesInGroup =
         edge.isAggregated && edge.groupedEdges?.length
           ? edge.groupedEdges
+          : edge.pairEdges?.length
+          ? edge.pairEdges
           : [edge.rawEdge];
       const secretCue = edge.containsUndiscoveredSecretEdge;
       let blockedCue = edge.containsBlockedEdge;
@@ -309,7 +312,11 @@ export function buildRenderedEdgeModels(params: {
         } else if (hasAnyBlocked) {
           blockedCue = true;
           accessCueKind = "blocked";
-          accessCueLabel = "Blocked";
+          accessCueLabel = firstAccessible
+            ? `Blocked (${firstAccessible.tooltipLabel} in reverse)`
+            : resolutions.some((r) => r.status !== "blocked")
+            ? "Blocked one way"
+            : "Blocked";
         } else {
           blockedCue = false;
           accessCueKind = "none";
@@ -459,6 +466,14 @@ export function buildRenderedEdgeModels(params: {
           o.sourceNodeId === edge.targetNodeId &&
           o.targetNodeId === edge.sourceNodeId
       );
+    const reciprocal = !edge.isAggregated
+      ? projectedTopology.projectedEdges.find(
+          (o) =>
+            !o.isAggregated &&
+            o.sourceNodeId === edge.targetNodeId &&
+            o.targetNodeId === edge.sourceNodeId
+        )
+      : undefined;
     const bundle = edge.isAggregated
       ? resolveBidirectionalProjectedBundle(edge, projectedTopology.projectedEdges)
       : null;
@@ -472,6 +487,13 @@ export function buildRenderedEdgeModels(params: {
           containsObstacles: bundle.containsObstacles,
           groupedEdges: bundle.allEdges,
           passagePairCount: bundle.passagePairCount,
+        }
+      : reciprocal
+      ? {
+          ...edge,
+          containsBlockedEdge: edge.containsBlockedEdge || reciprocal.containsBlockedEdge,
+          containsObstacles: edge.containsObstacles || reciprocal.containsObstacles,
+          pairEdges: [edge.rawEdge, reciprocal.rawEdge],
         }
       : edge;
     return buildEdgeRenderItem({
@@ -513,13 +535,17 @@ export function buildRenderedEdgeModels(params: {
       ge.portalLocationId === focusedId ||
       ge.externalLocationId === selectedGhostLocId;
 
+    const recGhost = projectedTopology.ghostEdges.find(
+      (o) => o.sourceNodeId === ge.targetNodeId && o.targetNodeId === ge.sourceNodeId
+    );
     return buildEdgeRenderItem({
       edge: {
         ...ge,
         isAggregated: false,
-        containsBlockedEdge: ge.is_blocked,
+        containsBlockedEdge: ge.is_blocked || Boolean(recGhost?.is_blocked),
         containsUndiscoveredSecretEdge: ge.isUndiscoveredSecret,
         containsObstacles: (ge.obstacles?.length ?? 0) > 0,
+        pairEdges: recGhost ? [ge.rawEdge, recGhost.rawEdge] : [ge.rawEdge],
       },
       p1,
       p2,

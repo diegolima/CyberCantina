@@ -187,7 +187,7 @@ def _resolve_actor_ref(
         return None, None, "Actor ID or name is required."
     low = raw.casefold()
     p_name = bundle.campaign.persona_snapshot.name if bundle.campaign.persona_snapshot else "Player"
-    if low in (USER_PARTY_MEMBER_ID, "persona", "user", p_name.strip().casefold()):
+    if low in (USER_PARTY_MEMBER_ID, "player", "persona", "user", p_name.strip().casefold()):
         return USER_PARTY_MEMBER_ID, p_name, None
     for cid in visible_char_ids:
         rec = bundle.character_records.get(cid)

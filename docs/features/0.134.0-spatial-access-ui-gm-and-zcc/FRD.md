@@ -2,9 +2,9 @@
 feature: spatial-access-ui-gm-and-zcc
 epic: spatial-access-and-locks
 github_issue: 28
-target_version: TBD
+target_version: 0.134.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 

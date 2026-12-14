@@ -207,8 +207,25 @@ describe("spatialAccessHelpers", () => {
       parties,
       characterStates: charStates,
       personaSnapshot: persona,
+      activeLocationId: "loc_a",
     });
     expect(ctx.activePartyEscortItems.map((i) => i.name)).toEqual(["Vault Fob"]);
     expect(ctx.activePartyEscortItems.map((i) => i.name)).not.toContain("Secret Seal");
+
+    // In-transit or off-location party members never grant escort items
+    const awayCtx = extractActivePlayerPartyAccessContext({
+      edgeBlockOverrides: overrides,
+      parties,
+      characterStates: {
+        ...charStates,
+        npc_escort: {
+          ...charStates.npc_escort,
+          current_location_id: "loc_b",
+        },
+      },
+      personaSnapshot: persona,
+      activeLocationId: "loc_a",
+    });
+    expect(awayCtx.activePartyEscortItems).toEqual([]);
   });
 });

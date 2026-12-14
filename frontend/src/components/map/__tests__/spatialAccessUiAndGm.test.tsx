@@ -12,6 +12,9 @@ import { PlayerAccessOverridesPanel } from "../../PlayerAccessOverridesPanel";
 import { SaveWorldFromCampaignModalContent } from "../../SaveWorldFromCampaignModal";
 import { GmSpatialAccessProposalCard } from "../../chat/GmSpatialAccessProposalCard";
 import { BranchAccessControl } from "../BranchAccessControl";
+import { buildRenderedEdgeModels } from "../canvas/canvasTypes";
+import type { NodeShapeDescriptor } from "../mapGeometry";
+import { computeFullMapCoords, projectTopologyForDepth } from "../topologyProjection";
 
 const LOCS: LocationNode[] = [
   {
@@ -95,6 +98,28 @@ describe("Spatial Access & GM Proposal UI Components", () => {
     );
     expect(html).toContain("Courtyard ↔ Clocktower");
     expect(html).not.toContain("Hidden Catacomb");
+
+    // Defect #6: When both blocked and open passages exist, Picker surfaces blocked first + "+ N open" toggle
+    const openEdge: LocationEdge = {
+      ...EDGE_FWD,
+      id: "e_open",
+      from_location_id: "loc_a",
+      to_location_id: "loc_c",
+      is_blocked: false,
+      is_secret: false,
+    };
+    const bothHtml = renderToStaticMarkup(
+      <ItemUnlockLinksPicker
+        value={[]}
+        onChange={vi.fn()}
+        edges={[openEdge, EDGE_FWD]}
+        locations={LOCS}
+        unlockLore={true}
+        onlyBlockedOptions={false}
+      />
+    );
+    expect(bothHtml).toContain("+ 1 open");
+    expect(bothHtml).toContain("Courtyard → Clocktower (Blocked)");
   });
 
   it("BranchAccessControl renders effective status badges and hides mutation buttons when !unlockLore", () => {
@@ -290,5 +315,48 @@ describe("Spatial Access & GM Proposal UI Components", () => {
     expect(html).toContain("Bake campaign branch lock overrides into saved world links (1)");
     expect(html).toContain("Unlocked on branch");
     expect(html).not.toContain('bakeBranchLockOverrides" checked');
+  });
+
+  it("buildRenderedEdgeModels surfaces asymmetric reciprocal key access on the rendered edge label", () => {
+    const openFwd: LocationEdge = { ...EDGE_FWD, is_blocked: false };
+    const blockedRev: LocationEdge = { ...EDGE_REV, is_blocked: true };
+    const twoLocs = LOCS.slice(0, 2);
+    const proj = projectTopologyForDepth(null, [], twoLocs, [openFwd, blockedRev], "loc_a", undefined, {
+      mode: "campaign",
+      unlockLore: false,
+      revealedEdgeIds: [],
+    });
+    const fullMapCoords = computeFullMapCoords(proj.visibleLocations, [openFwd, blockedRev], "loc_a");
+    const shapeByNodeId = new Map<string, NodeShapeDescriptor>(
+      twoLocs.map((l) => [l.id, { kind: "location" }])
+    );
+    const rendered = buildRenderedEdgeModels({
+      projectedTopology: proj,
+      fullMapCoords,
+      ghostCoords: {},
+      shapeByNodeId,
+      activeLocId: "loc_a",
+      selectedEdgeState: null,
+      selectedBundleEdgeIds: null,
+      selectedPairEndpointKey: null,
+      previewTimePairKeys: new Set(),
+      consistencyReport: null,
+      reconcilePreview: null,
+      spatialAccessContext: {
+        edgeBlockOverrides: {},
+        playerBypassBlockedLinks: [],
+        playerItems: [
+          {
+            name: "Master Ring",
+            unlocks_links: [{ from_location_id: "loc_b", to_location_id: "loc_a", bidirectional: false }],
+          },
+        ],
+        activePartyEscortItems: [],
+        activePartyEscortBypassLinks: [],
+      },
+    });
+    const labeled = rendered.find((r) => r.showLabel);
+    expect(labeled?.accessCueKind).toBe("accessible");
+    expect(labeled?.hoverTitle).toContain("Accessible via Master Ring");
   });
 });

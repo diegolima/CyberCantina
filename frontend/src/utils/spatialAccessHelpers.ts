@@ -289,6 +289,7 @@ export function extractActivePlayerPartyAccessContext(params: {
   characterStates?: Readonly<Record<string, CharacterStateSnapshot>> | null;
   personaTurnState?: PersonaTurnStateSnapshot | null;
   personaSnapshot?: PersonaRecord | null;
+  activeLocationId?: string | null;
   onUpdateEdgeBranchLock?: (
     edgeId: string,
     payload: EdgeBranchLockUpdatePayload
@@ -300,6 +301,7 @@ export function extractActivePlayerPartyAccessContext(params: {
     characterStates = {},
     personaTurnState,
     personaSnapshot,
+    activeLocationId = null,
     onUpdateEdgeBranchLock,
   } = params;
 
@@ -321,6 +323,8 @@ export function extractActivePlayerPartyAccessContext(params: {
       if (memberId === "user") continue;
       const st = characterStates[memberId];
       if (!st) continue;
+      if (st.movement_plan?.in_transit) continue;
+      if (activeLocationId && st.current_location_id !== activeLocationId) continue;
       activePartyEscortItems.push(...(st.equipped ?? []), ...(st.inventory ?? []));
       if (st.movement_plan?.bypass_blocked_links) {
         activePartyEscortBypassLinks.push(...st.movement_plan.bypass_blocked_links);

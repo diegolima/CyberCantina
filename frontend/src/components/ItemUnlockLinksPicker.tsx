@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { ArrowLeftRight, ArrowRight, KeyRound, Plus, X } from "lucide-react";
 import type { LocationEdge, LocationNode, MovementLinkOverride } from "../types";
 import { buildRevealedEdgeSetAndPairs, isMovementEdgeRevealed } from "../utils/movementHelpers";
+import { resolveEffectiveEdgeBlocked } from "../utils/spatialAccessHelpers";
 
 export interface ItemUnlockLinksPickerProps {
   value: MovementLinkOverride[];
@@ -35,6 +36,7 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
   edgeBlockOverrides,
 }) => {
   const [selectedEdgeId, setSelectedEdgeId] = useState("");
+  const [showOpenEdges, setShowOpenEdges] = useState(false);
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -106,20 +108,34 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
           ov.to_location_id === edge.from_location_id)
     );
 
-  const candidateEdges = useMemo(() => {
-    const filtered = visibleEdgeSet.filter((e) => {
-      if (isAlreadyCovered(e)) return false;
-      if (!onlyBlockedOptions) return true;
-      const key = `${e.from_location_id}->${e.to_location_id}`;
-      const effBlocked =
-        edgeBlockOverrides && Object.prototype.hasOwnProperty.call(edgeBlockOverrides, key)
-          ? Boolean(edgeBlockOverrides[key])
-          : Boolean(e.is_blocked);
-      return effBlocked;
-    });
-    return filtered;
+  const isEdgeEffBlocked = (e: LocationEdge): boolean =>
+    resolveEffectiveEdgeBlocked(
+      e.from_location_id,
+      e.to_location_id,
+      Boolean(e.is_blocked),
+      edgeBlockOverrides
+    );
+
+  const { candidateEdges, blockedCandidateCount, openCandidateCount } = useMemo(() => {
+    const uncovered = visibleEdgeSet.filter((e) => !isAlreadyCovered(e));
+    const blocked: LocationEdge[] = [];
+    const open: LocationEdge[] = [];
+    for (const e of uncovered) {
+      if (isEdgeEffBlocked(e)) blocked.push(e);
+      else open.push(e);
+    }
+    const list = onlyBlockedOptions
+      ? blocked
+      : showOpenEdges || blocked.length === 0
+      ? [...blocked, ...open]
+      : blocked;
+    return {
+      candidateEdges: list,
+      blockedCandidateCount: blocked.length,
+      openCandidateCount: open.length,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleEdgeSet, value, onlyBlockedOptions, edgeBlockOverrides]);
+  }, [visibleEdgeSet, value, onlyBlockedOptions, edgeBlockOverrides, showOpenEdges]);
 
   const effectiveSelectedEdgeId = useMemo(() => {
     if (selectedEdgeId && candidateEdges.some((e) => e.id === selectedEdgeId)) {
@@ -176,6 +192,15 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
           <KeyRound size={12} />
           <span>{title}</span>
         </span>
+        {!onlyBlockedOptions && !disabled && blockedCandidateCount > 0 && openCandidateCount > 0 && (
+          <button
+            type="button"
+            className="item-unlock-links-toggle-btn"
+            onClick={() => setShowOpenEdges((v) => !v)}
+          >
+            {showOpenEdges ? "Blocked first" : `+ ${openCandidateCount} open`}
+          </button>
+        )}
       </div>
 
       {visibleValue.length > 0 ? (
