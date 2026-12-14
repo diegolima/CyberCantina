@@ -2,16 +2,16 @@
 feature: spatial-access-core
 epic: spatial-access-and-locks
 github_issue: 27
-target_version: TBD
+target_version: 0.133.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Feature Requirements Document (FRD)
 ## Spatial Access & Locks #1: Core — Directional Locks, Branch Unlocks, Item Keys & Unified Turn/Routing Resolver
 
-**Status:** Draft (Increment #1 of [Epic: Spatial Access & Locks](../../epics/spatial-access-and-locks.md), tracked by [#27](https://github.com/diegolima/CyberCantina/issues/27))
+**Status:** Completed (`0.133.0`, Increment #1 of [Epic: Spatial Access & Locks](../../epics/spatial-access-and-locks.md), tracked by [#27](https://github.com/diegolima/CyberCantina/issues/27))
 
 ---
 
@@ -118,7 +118,7 @@ CyberCantina currently stores a single static boolean `is_blocked` on directed `
 ### 3.6 Phase 5 Clerk Any-Turn Spatial Access Mutations & Lazy Unbound-Key Binding
 - **Schemas (`backend/app/schemas/turn/post_turn_world.py`, `post_turn_deltas.py`):**
   - Add `SpatialAccessMutationSpec` (`ConfigDict(json_schema_extra=require_schema_properties())`):
-    - `action: Literal["world_unblocked", "world_relocked", "actor_access_granted", "actor_access_revoked", "bind_item_key"]`
+    - `kind: Literal["world_unblocked", "world_relocked", "actor_access_granted", "actor_access_revoked", "bind_item_key"]`
     - `from_location_id: str`
     - `to_location_id: str`
     - `bidirectional: bool = True`

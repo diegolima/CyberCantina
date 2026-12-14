@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
+from fastapi.testclient import TestClient
 import pytest
 
 from app.db.repository import CantinaRepository
@@ -35,6 +38,7 @@ from app.schemas.turn import (
     CampaignMapUpdatePayload,
     CampaignWorldSettings,
     CharacterAgentDelta,
+    ItemTransferSpec,
     PostTurnStateDelta,
     PreTurnAnalysis,
     PropClaim,
@@ -400,6 +404,16 @@ async def test_st_judes_turn5_to_turn6_bind_item_key_roundtrip_and_prop_claim(
     assert len(updated_t5.post_turn.spatial_access_changes) == 1
     assert updated_t5.post_turn.spatial_access_changes[0].kind == "bind_item_key"
     assert updated_t5.post_turn.spatial_access_changes[0].item_id == unbound_key.id
+    # Door stays locked to outsiders without the key (not world_unblocked)
+    assert updated_t5.world_snapshot.edge_block_overrides == {}
+    outsider_res = resolve_actor_edge_access(
+        courtyard.id,
+        archive.id,
+        base_is_blocked=True,
+        edge_block_overrides=updated_t5.world_snapshot.edge_block_overrides,
+    )
+    assert outsider_res.status == "blocked"
+    assert outsider_res.traversable is False
 
     t5_player = repo.get_campaign_persona_turn_state(turn5.id)
     assert t5_player is not None
@@ -939,3 +953,603 @@ def test_offscreen_routing_honors_held_keys_and_world_unlocks() -> None:
         edge_block_overrides={directed_edge_key(a, b): False},
     )
     assert moved_unblocked.get("npc_nokey") == b
+
+
+@pytest.mark.asyncio
+async def test_same_turn_transfer_bind_item_key_and_drop_prop_roundtrip(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NPC->player transfer settles in Stage 4A.5 before bind_item_key, and drop->prop->claim preserves unlocks_links."""
+    repo = empty_repo
+    user = seed_user(repo)
+    persona = repo.create_persona(PersonaCreatePayload(name="Alex"), owner_id=user.id)
+    world, locs = seed_linear_world(repo, owner_id=user.id, names=("Quad", "Annex"), locked_edges=(0,))
+    quad, annex = locs
+    donor_key = ItemInstance(id="it_npc_key", name="Annex Key", note="Silver tag.")
+    npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Veronika", inventory=[donor_key])
+    camp = repo.create_campaign(
+        name="Transfer Key Flow",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        owner_id=user.id,
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    root = b0.active_branch_turns[-1]
+
+    # Turn 1: Veronika hands it_npc_key to player AND binds it to Quad <-> Annex in the same turn
+    t1 = repo.save_turn_node(
+        turn_id="t_xfer_1",
+        campaign_id=camp.id,
+        parent_turn_id=root.id,
+        depth_index=1,
+        user_message="Veronika hands me the key and unlocks Annex.",
+        actor_id=npc.id,
+        raw_prose="Veronika places the Annex Key in your palm.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=root.world_snapshot,
+        character_state=root.character_state,
+        recalled_items=[],
+    )
+    active_world_delta: list[WorldPostTurnDelta] = [
+        WorldPostTurnDelta(
+            elapsed_minutes=1,
+            transition_type="stay",
+            item_transfers=[ItemTransferSpec(item_id=donor_key.id, from_holder_id=npc.id, to_holder_id="player")],
+            spatial_access_mutations=[
+                SpatialAccessMutationSpec(
+                    kind="bind_item_key",
+                    from_location_id=quad.id,
+                    to_location_id=annex.id,
+                    bidirectional=True,
+                    actor_id="player",
+                    item_id=donor_key.id,
+                )
+            ],
+        )
+    ]
+
+    async def _fake_dispatch(ctx: ClerkTurnContext) -> None:
+        ctx.world_delta = active_world_delta[0]
+        ctx.char_deltas = {npc.id: CharacterAgentDelta(mood_label="Helpful")}
+
+    monkeypatch.setattr("app.engine.clerk.pipeline.dispatch_clerk_and_character_agents", _fake_dispatch)
+
+    quad_nbs = repo.get_neighbor_locations(world.id, quad.id, campaign_id=camp.id, valid_turn_ids={root.id, t1.id})
+    u1, _ = await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=t1,
+        active_location=quad,
+        neighbors=quad_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=repo.get_campaign_persona_turn_state(root.id),
+    )
+    p1 = repo.get_campaign_persona_turn_state(t1.id)
+    assert p1 is not None
+    transferred_key = next(it for it in p1.inventory if it.id == donor_key.id)
+    assert override_matches_edge(quad.id, annex.id, transferred_key.unlocks_links)
+
+    # Turn 2: Player drops bound key to room -> SpawnedLocationProp carries unlocks_links
+    t2 = repo.save_turn_node(
+        turn_id="t_xfer_2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="I set the Annex Key down on the bench.",
+        actor_id=npc.id,
+        raw_prose="Alex sets the Annex Key down on the stone bench.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=u1.world_snapshot,
+        character_state=u1.character_state,
+        recalled_items=[],
+    )
+    active_world_delta[0] = WorldPostTurnDelta(
+        elapsed_minutes=1,
+        transition_type="stay",
+        item_transfers=[ItemTransferSpec(item_id=donor_key.id, from_holder_id="player", to_holder_id="location")],
+    )
+    u2, _ = await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=t2,
+        active_location=quad,
+        neighbors=quad_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=p1,
+    )
+    dropped_sp = next(sp for sp in u2.world_snapshot.spawned_props if sp.name == "Annex Key")
+    assert override_matches_edge(quad.id, annex.id, dropped_sp.unlocks_links)
+
+    # Turn 3: Re-claiming dropped prop restores unlocks_links on PersonaItemInstance
+    t3 = repo.save_turn_node(
+        turn_id="t_xfer_3",
+        campaign_id=camp.id,
+        parent_turn_id=t2.id,
+        depth_index=3,
+        user_message="I pick the Annex Key back up.",
+        actor_id=npc.id,
+        raw_prose="Alex pockets the Annex Key again.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=u2.world_snapshot,
+        character_state=u2.character_state,
+        recalled_items=[],
+    )
+    active_world_delta[0] = WorldPostTurnDelta(
+        elapsed_minutes=1,
+        transition_type="stay",
+        claimed_props=[PropClaim(prop_id=dropped_sp.id, holder_id="player")],
+    )
+    await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=t3,
+        active_location=quad,
+        neighbors=quad_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=repo.get_campaign_persona_turn_state(t2.id),
+    )
+    p3 = repo.get_campaign_persona_turn_state(t3.id)
+    assert p3 is not None
+    reclaimed = next(it for it in p3.inventory if it.id == dropped_sp.id)
+    assert override_matches_edge(quad.id, annex.id, reclaimed.unlocks_links)
+
+
+def test_directional_is_blocked_http_routes_and_put_map(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Any,
+) -> None:
+    """PATCH /edges/{edge_id} and PUT /map support asymmetric directional is_blocked over HTTP."""
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("dir_http_user")
+    world, locs = seed_linear_world(repo, owner_id=user_id, names=("Outer", "Inner"))
+    outer, inner = locs
+    npc = seed_character(repo, owner_id=user_id, world_id=world.id, name="Guard")
+    camp = repo.create_campaign(name="HTTP Dir Camp", world_id=world.id, character_id=npc.id, owner_id=user_id)
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    fwd = next(e for e in b0.visible_edges if e.from_location_id == outer.id and e.to_location_id == inner.id)
+
+    resp_asym = client.patch(
+        f"/api/campaigns/{camp.id}/edges/{fwd.id}",
+        headers=headers,
+        json={"is_blocked": True, "reciprocal_is_blocked": False},
+    )
+    assert resp_asym.status_code == 200
+    edges_asym = resp_asym.json()["visible_edges"]
+    e_fwd = next(e for e in edges_asym if e["from_location_id"] == outer.id and e["to_location_id"] == inner.id)
+    e_rev = next(e for e in edges_asym if e["from_location_id"] == inner.id and e["to_location_id"] == outer.id)
+    assert e_fwd["is_blocked"] is True
+    assert e_rev["is_blocked"] is False
+
+    # Legacy omitted reciprocal_is_blocked mirrors both
+    resp_mirror = client.patch(
+        f"/api/campaigns/{camp.id}/edges/{e_fwd['id']}",
+        headers=headers,
+        json={"is_blocked": True},
+    )
+    assert resp_mirror.status_code == 200
+    edges_mir = resp_mirror.json()["visible_edges"]
+    e_fwd2 = next(e for e in edges_mir if e["from_location_id"] == outer.id)
+    e_rev2 = next(e for e in edges_mir if e["from_location_id"] == inner.id)
+    assert e_fwd2["is_blocked"] is True and e_rev2["is_blocked"] is True
+
+    # PUT /map preserves asymmetric per-edge is_blocked
+    e_rev2["is_blocked"] = False
+    resp_put = client.put(
+        f"/api/campaigns/{camp.id}/map",
+        headers=headers,
+        json={"locations": [loc.model_dump() for loc in b0.visible_locations], "edges": [e_fwd2, e_rev2]},
+    )
+    assert resp_put.status_code == 200
+    edges_put = resp_put.json()["visible_edges"]
+    assert next(e for e in edges_put if e["from_location_id"] == outer.id)["is_blocked"] is True
+    assert next(e for e in edges_put if e["from_location_id"] == inner.id)["is_blocked"] is False
+
+
+@pytest.mark.asyncio
+async def test_retry_phase5_revert_cow_edge_edit_and_gm_overrides_preserve_access(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry-Phase-5 reverts prior unlock atomically, CoW edge edits keep overrides, and GM overrides preserve fields."""
+    repo = empty_repo
+    user = seed_user(repo)
+    persona = repo.create_persona(PersonaCreatePayload(name="Casey"), owner_id=user.id)
+    world, locs = seed_linear_world(repo, owner_id=user.id, names=("Gate", "Sanctum"), locked_edges=(0,))
+    gate, sanctum = locs
+    npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Keeper")
+    camp = repo.create_campaign(
+        name="Retry & CoW",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        owner_id=user.id,
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    root = b0.active_branch_turns[-1]
+    t1 = repo.save_turn_node(
+        turn_id="t_retry_1",
+        campaign_id=camp.id,
+        parent_turn_id=root.id,
+        depth_index=1,
+        user_message="Unbolt the gate.",
+        actor_id=npc.id,
+        raw_prose="The bolts slide free.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=root.world_snapshot,
+        character_state=root.character_state,
+        recalled_items=[],
+    )
+    gate_nbs = repo.get_neighbor_locations(world.id, gate.id, campaign_id=camp.id, valid_turn_ids={root.id, t1.id})
+
+    delta_holder: list[WorldPostTurnDelta] = [
+        WorldPostTurnDelta(
+            elapsed_minutes=1,
+            transition_type="stay",
+            spatial_access_mutations=[
+                SpatialAccessMutationSpec(
+                    kind="world_unblocked",
+                    from_location_id=gate.id,
+                    to_location_id=sanctum.id,
+                    bidirectional=True,
+                ),
+                SpatialAccessMutationSpec(
+                    kind="actor_access_granted",
+                    from_location_id=gate.id,
+                    to_location_id=sanctum.id,
+                    bidirectional=True,
+                    actor_id="player",
+                ),
+            ],
+        )
+    ]
+
+    async def _fake_dispatch(ctx: ClerkTurnContext) -> None:
+        ctx.world_delta = delta_holder[0]
+        ctx.char_deltas = {npc.id: CharacterAgentDelta(mood_label="Calm")}
+
+    monkeypatch.setattr("app.engine.clerk.pipeline.dispatch_clerk_and_character_agents", _fake_dispatch)
+
+    # Attempt 1 writes world_unblocked + player clearance
+    u1, _ = await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=t1,
+        active_location=gate,
+        neighbors=gate_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=repo.get_campaign_persona_turn_state(root.id),
+    )
+    assert u1.world_snapshot.edge_block_overrides[directed_edge_key(gate.id, sanctum.id)] is False
+    p_attempt1 = repo.get_campaign_persona_turn_state(t1.id)
+    assert p_attempt1 is not None and len(p_attempt1.player_bypass_blocked_links) == 1
+
+    # Attempt 2 (retry Phase 5 from parent turn state with empty mutations) MUST revert both overrides
+    delta_holder[0] = WorldPostTurnDelta(elapsed_minutes=1, transition_type="stay", spatial_access_mutations=[])
+    u2, _ = await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=u1,
+        active_location=gate,
+        neighbors=gate_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=repo.get_campaign_persona_turn_state(root.id),
+    )
+    assert u2.world_snapshot.edge_block_overrides == {}
+    p_attempt2 = repo.get_campaign_persona_turn_state(t1.id)
+    assert p_attempt2 is not None and p_attempt2.player_bypass_blocked_links == []
+
+    # Re-run unlock + clearance on a new turn t2, then CoW-edit the edge and verify overrides survive CoW edge_id change + GM overrides
+    t2 = repo.save_turn_node(
+        turn_id="t_cow_2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Unlock gate.",
+        actor_id=npc.id,
+        raw_prose="Gate unbarred.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=u2.world_snapshot,
+        character_state=u2.character_state,
+        recalled_items=[],
+    )
+    delta_holder[0] = WorldPostTurnDelta(
+        elapsed_minutes=1,
+        transition_type="stay",
+        spatial_access_mutations=[
+            SpatialAccessMutationSpec(
+                kind="world_unblocked",
+                from_location_id=gate.id,
+                to_location_id=sanctum.id,
+                bidirectional=True,
+            ),
+            SpatialAccessMutationSpec(
+                kind="actor_access_granted",
+                from_location_id=gate.id,
+                to_location_id=sanctum.id,
+                bidirectional=True,
+                actor_id="player",
+            ),
+        ],
+    )
+    await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=t2,
+        active_location=gate,
+        neighbors=gate_nbs,
+        present_characters=[npc],
+        persona_snapshot=persona,
+        current_player_state=p_attempt2,
+    )
+    b_pre_cow = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    orig_edge = next(e for e in b_pre_cow.visible_edges if e.from_location_id == gate.id)
+    b_post_cow = repo.update_campaign_edge(camp.id, edge_id=orig_edge.id, distance_meters=55, owner_id=user.id)
+    cow_edge = next(e for e in b_post_cow.visible_edges if e.from_location_id == gate.id)
+    assert cow_edge.id != orig_edge.id
+    res_cow = resolve_actor_edge_access(
+        gate.id,
+        sanctum.id,
+        base_is_blocked=cow_edge.is_blocked,
+        edge_block_overrides=b_post_cow.current_world_snapshot.edge_block_overrides,
+    )
+    assert res_cow.status == "branch_unlocked"
+
+    b_loc_ov = repo.override_campaign_location(camp.id, sanctum.id, owner_id=user.id)
+    assert b_loc_ov.current_world_snapshot.edge_block_overrides[directed_edge_key(gate.id, sanctum.id)] is False
+    b_phys_ov = repo.override_player_physical_state(
+        camp.id, physical_stance="crouching", physical_context="by arch", owner_id=user.id
+    )
+    assert b_phys_ov.current_persona_turn_state is not None
+    assert override_matches_edge(gate.id, sanctum.id, b_phys_ov.current_persona_turn_state.player_bypass_blocked_links)
+
+
+def test_negative_escort_in_transit_rejected_mutations_and_secret_reverse_masking(
+    empty_repo: CantinaRepository,
+) -> None:
+    """In-transit/off-site party members grant no escort access; fake keys/actors/secret reverses are rejected."""
+    repo = empty_repo
+    user = seed_user(repo)
+    world, locs = seed_linear_world(repo, owner_id=user.id, names=("Hall", "Vault"), locked_edges=(0,))
+    hall, vault = locs
+    # Make Vault -> Hall an unrevealed secret reverse edge
+    rev_edge = next(e for e in world.edges if e.from_location_id == vault.id and e.to_location_id == hall.id)
+    npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Escort")
+    camp = repo.create_campaign(name="Neg Cases", world_id=world.id, character_id=npc.id, owner_id=user.id)
+    repo.update_campaign_world_settings(camp.id, CampaignWorldSettings(unlock_lore=True), owner_id=user.id)
+    repo.update_campaign_edge(
+        camp.id, edge_id=rev_edge.id, is_secret=True, update_reciprocal=False, owner_id=user.id
+    )
+    repo.update_campaign_world_settings(camp.id, CampaignWorldSettings(unlock_lore=False), owner_id=user.id)
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    root = b0.active_branch_turns[-1]
+
+    key = ItemInstance(
+        id="k_esc",
+        name="Escort Key",
+        unlocks_links=[MovementLinkOverride(from_location_id=hall.id, to_location_id=vault.id, bidirectional=True)],
+    )
+    # 1. Off-site OR in-transit party companion grants zero escort access
+    in_transit_party = PartyRecord(
+        id="p1",
+        name="In Transit",
+        location_id=hall.id,
+        member_ids=[USER_PARTY_MEMBER_ID, npc.id],
+        movement_plan=MovementPlan(mode="manual", status="moving", in_transit=True, route_stops=[RouteStop(location_id=vault.id)]),
+    )
+    e_items, e_bypass = collect_player_party_escort_access(
+        [in_transit_party],
+        {npc.id: _char_state(npc.id, hall.id, inventory=[key])},
+        active_location_id=hall.id,
+    )
+    assert e_items == [] and e_bypass == []
+
+    offsite_party = PartyRecord(id="p2", name="Active", location_id=hall.id, member_ids=[USER_PARTY_MEMBER_ID, npc.id])
+    e_items2, e_bypass2 = collect_player_party_escort_access(
+        [offsite_party],
+        {npc.id: _char_state(npc.id, vault.id, inventory=[key])},
+        active_location_id=hall.id,
+    )
+    assert e_items2 == [] and e_bypass2 == []
+
+    # 2. Rejected fabricated item_id / unknown actor_id / one-time escort (empty) / secret reverse masking
+    world_now = repo.get_world(world.id, valid_turn_ids={root.id}, campaign_id=camp.id)
+    hall_nbs = repo.get_neighbor_locations(world.id, hall.id, campaign_id=camp.id, valid_turn_ids={root.id})
+    ctx = ClerkTurnContext(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc,
+        completed_turn=root.model_copy(update={"id": "t_neg", "parent_turn_id": root.id, "depth_index": 1}),
+        active_location=hall,
+        neighbors=hall_nbs,
+        scene_characters=[npc],
+        known_participants=[npc],
+        world_for_secrets=world_now,
+        world_rec=world_now,
+        updated_states_by_char={npc.id: root.character_states[npc.id]},
+        prev_states_by_char={npc.id: root.character_states[npc.id]},
+        updated_world_snapshot=root.world_snapshot,
+        current_player_state=PersonaTurnStateSnapshot(turn_id=root.id),
+    )
+    ctx.world_delta = WorldPostTurnDelta(
+        transition_type="stay",
+        spatial_access_mutations=[
+            SpatialAccessMutationSpec(
+                kind="bind_item_key",
+                from_location_id=hall.id,
+                to_location_id=vault.id,
+                item_id="nonexistent_item_id",
+            ),
+            SpatialAccessMutationSpec(
+                kind="actor_access_granted",
+                from_location_id=hall.id,
+                to_location_id=vault.id,
+                actor_id="ghost_char_999",
+            ),
+            SpatialAccessMutationSpec(
+                kind="world_unblocked",
+                from_location_id=hall.id,
+                to_location_id=vault.id,
+                bidirectional=True,
+            ),
+        ],
+    )
+    settle_player_post_turn_state(ctx)
+    apply_spatial_access_mutations(ctx)
+    # Only forward non-secret hall->vault unblocked; secret vault->hall untouched; fake item/actor ignored
+    assert len(ctx.spatial_access_changes) == 1
+    assert ctx.updated_world_snapshot.edge_block_overrides == {directed_edge_key(hall.id, vault.id): False}
+
+
+@pytest.mark.asyncio
+async def test_stage4a5_clearance_survives_stage4b_and_same_turn_unlock_moves_offscreen_npc(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit regression: phase5_char_plans stays synced with Stage 4A.5, and same-turn unlock lets Stage 4B move an offscreen NPC."""
+    repo = empty_repo
+    user = seed_user(repo)
+    world, locs = seed_linear_world(
+        repo,
+        owner_id=user.id,
+        names=("Lobby", "Corridor", "Vault"),
+        locked_edges=(0, 1),
+    )
+    lobby, corridor, vault = locs
+    onscene_npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Aide")
+    offscreen_npc = seed_character(
+        repo,
+        owner_id=user.id,
+        world_id=world.id,
+        name="Courier",
+    )
+    camp = repo.create_campaign(
+        name="Same-Turn Stage4B",
+        world_id=world.id,
+        character_id=onscene_npc.id,
+        character_ids=[onscene_npc.id, offscreen_npc.id],
+        owner_id=user.id,
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    root = b0.active_branch_turns[-1]
+
+    # Pre-seed an arriving offscreen Courier in Corridor wanting to reach Vault across a blocked link,
+    # AND test Defect #1 by giving Aide a pre-existing movement_plan updated in Stage 4A.5.
+    courier_st = root.character_states[offscreen_npc.id].model_copy(
+        update={
+            "current_location_id": corridor.id,
+            "movement_plan": MovementPlan(mode="manual", status="moving", route_stops=[RouteStop(location_id=vault.id)]),
+        }
+    )
+    aide_st = root.character_states[onscene_npc.id].model_copy(update={"current_location_id": lobby.id})
+    t1 = repo.save_turn_node(
+        turn_id="t_s4b_1",
+        campaign_id=camp.id,
+        parent_turn_id=root.id,
+        depth_index=1,
+        user_message="Unlock Corridor and grant Aide Lobby->Corridor clearance.",
+        actor_id=onscene_npc.id,
+        raw_prose="Both locks click open.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=root.world_snapshot,
+        character_state=aide_st,
+        recalled_items=[],
+        extra_character_states=[courier_st],
+    )
+    # Move player out of Lobby->Corridor on t1 via Lobby->Corridor world_unblocked + unlock Corridor->Vault via world_unblocked?
+    # Note: Corridor->Vault isn't adjacent to Lobby unless traversed or directly overridden; so let's test Lobby->Corridor same-turn unlock
+    # while player steps or watches Aide/Courier across Lobby<->Corridor! Place Courier in Corridor with goal Lobby, player in Lobby->stay!
+    repo.save_turn_node(
+        turn_id="t_s4b_2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="I unbolt the Corridor door from the Lobby side while Courier walks toward Lobby.",
+        actor_id=onscene_npc.id,
+        raw_prose="The deadbolt into the Corridor opens.",
+        cognition=CognitionBlock(),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t1.world_snapshot,
+        character_state=aide_st.model_copy(
+            update={"movement_plan": MovementPlan(mode="manual", status="paused_on_scene", route_stops=[])}
+        ),
+        recalled_items=[],
+        extra_character_states=[
+            courier_st.model_copy(
+                update={"movement_plan": MovementPlan(mode="manual", status="moving", route_stops=[RouteStop(location_id=lobby.id)])}
+            )
+        ],
+    )
+    t2_loaded = repo.get_turn_node("t_s4b_2")
+
+    async def _fake_dispatch(ctx: ClerkTurnContext) -> None:
+        ctx.world_delta = WorldPostTurnDelta(
+            elapsed_minutes=10,
+            transition_type="stay",
+            spatial_access_mutations=[
+                SpatialAccessMutationSpec(
+                    kind="world_unblocked",
+                    from_location_id=lobby.id,
+                    to_location_id=corridor.id,
+                    bidirectional=True,
+                ),
+                SpatialAccessMutationSpec(
+                    kind="actor_access_granted",
+                    from_location_id=lobby.id,
+                    to_location_id=corridor.id,
+                    bidirectional=True,
+                    actor_id=onscene_npc.id,
+                ),
+            ],
+        )
+        ctx.char_deltas = {onscene_npc.id: CharacterAgentDelta(mood_label="Alert")}
+
+    monkeypatch.setattr("app.engine.clerk.pipeline.dispatch_clerk_and_character_agents", _fake_dispatch)
+
+    lobby_nbs = repo.get_neighbor_locations(world.id, lobby.id, campaign_id=camp.id, valid_turn_ids={root.id, t1.id, t2_loaded.id})
+    u_final, _ = await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=onscene_npc,
+        completed_turn=t2_loaded,
+        active_location=lobby,
+        neighbors=lobby_nbs,
+        present_characters=[onscene_npc],
+        all_participants=[onscene_npc, offscreen_npc],
+        persona_snapshot=None,
+        current_player_state=None,
+    )
+    # Defect #1 verification: Aide keeps newly granted bypass_blocked_links after Stage 4B (phase5_char_plans didn't overwrite it)
+    aide_after = u_final.character_states[onscene_npc.id]
+    assert aide_after.movement_plan is not None
+    assert override_matches_edge(lobby.id, corridor.id, aide_after.movement_plan.bypass_blocked_links)
+    # AC #6 verification: off-screen Courier in Corridor immediately crossed Corridor -> Lobby on the same turn!
+    assert u_final.character_states[offscreen_npc.id].current_location_id == lobby.id
+    _ = vault
+

@@ -70,15 +70,15 @@ def build_spatial_access_candidates_prompt_block(
     visible_props: Sequence[LocationProp],
 ) -> str:
     """Render spoiler-filtered candidate blocked/unlocked exits, participants, and tracked keys."""
-    if ctx.is_narrator_turn or not ctx.neighbors:
+    if ctx.completed_turn.user_message.strip().lower().startswith("[describe") or not ctx.neighbors:
         return ""
 
     world = ctx.world_for_secrets
     revealed_edge_ids = _collect_revealed_edge_ids(ctx)
-    edge_by_pair: dict[tuple[str, str], LocationEdge] = {}
+    edges_by_pair: dict[tuple[str, str], list[LocationEdge]] = {}
     if world is not None:
         for edge in world.edges:
-            edge_by_pair[(edge.from_location_id, edge.to_location_id)] = edge
+            edges_by_pair.setdefault((edge.from_location_id, edge.to_location_id), []).append(edge)
 
     ws = ctx.completed_turn.world_snapshot
     overrides = ws.edge_block_overrides or {}
@@ -103,38 +103,43 @@ def build_spatial_access_candidates_prompt_block(
             escort_items=escort_items,
             escort_bypass_links=escort_bypass,
         )
-        recip = edge_by_pair.get((n.destination.id, ctx.active_location.id))
-        recip_visible = (
-            recip is not None
-            and _is_edge_visible(
-                recip,
+        visible_recips = [
+            e
+            for e in edges_by_pair.get((n.destination.id, ctx.active_location.id), ())
+            if _is_edge_visible(
+                e,
                 gm_unlocked=ctx.gm_unlocked_spatial,
                 revealed_edge_ids=revealed_edge_ids,
             )
-        )
+        ]
+        recip_visible = bool(visible_recips)
         recip_key_exists = directed_edge_key(n.destination.id, ctx.active_location.id) in overrides
         out_key_exists = directed_edge_key(ctx.active_location.id, n.destination.id) in overrides
+        recip_any_base_blocked = any(bool(e.is_blocked) for e in visible_recips)
         recip_eff_blocked = (
-            resolve_effective_edge_blocked(
-                n.destination.id,
-                ctx.active_location.id,
-                recip.is_blocked,
-                overrides,
+            any(
+                resolve_effective_edge_blocked(
+                    n.destination.id,
+                    ctx.active_location.id,
+                    e.is_blocked,
+                    overrides,
+                )
+                for e in visible_recips
             )
-            if recip is not None and recip_visible
+            if recip_visible
             else False
         )
         include_link = (
             n.is_blocked
             or out_res.status != "open"
             or out_key_exists
-            or (recip_visible and (recip is not None and (recip.is_blocked or recip_eff_blocked or recip_key_exists)))
+            or (recip_visible and (recip_any_base_blocked or recip_eff_blocked or recip_key_exists))
         )
         if not include_link:
             continue
         out_tag = format_exit_access_tag(out_res) or "OPEN"
         recip_note = ""
-        if recip is not None and recip_visible:
+        if recip_visible:
             recip_note = f"; reverse={ 'BLOCKED' if recip_eff_blocked else 'OPEN' }"
         candidate_lines.append(
             f"- from='{ctx.active_location.id}' ({ctx.active_location.name}) -> "
@@ -148,17 +153,18 @@ def build_spatial_access_candidates_prompt_block(
         f"'{c.id}' ({c.name})" for c in ctx.scene_characters
     ]
     item_hints: list[str] = []
-    for it in player_items:
-        item_hints.append(f"item_id='{it.id}': {it.name} (holder='player')")
-    for c in ctx.scene_characters:
-        st = ctx.prev_states_by_char.get(c.id)
-        c_items = [*st.equipped, *st.inventory] if st is not None else [*c.equipped, *c.inventory]
-        for it in c_items:
-            if getattr(it, "is_secret", False) or "secret" in (it.flags or ()):
-                continue
-            item_hints.append(f"item_id='{it.id}': {it.name} (holder='{c.id}')")
-    for prop in visible_props:
-        item_hints.append(f"item_id='{prop.id}': {prop.name} (room prop if claimed)")
+    if not ctx.is_narrator_turn:
+        for it in player_items:
+            item_hints.append(f"item_id='{it.id}': {it.name} (holder='player')")
+        for c in ctx.scene_characters:
+            st = ctx.prev_states_by_char.get(c.id)
+            c_items = [*st.equipped, *st.inventory] if st is not None else [*c.equipped, *c.inventory]
+            for it in c_items:
+                if getattr(it, "is_secret", False) or "secret" in (it.flags or ()):
+                    continue
+                item_hints.append(f"item_id='{it.id}': {it.name} (holder='{c.id}')")
+        for prop in visible_props:
+            item_hints.append(f"item_id='{prop.id}': {prop.name} (room prop if claimed)")
 
     items_line = (
         "\nTrackable Key/Pass Item IDs:\n" + "\n".join(f"  - {h}" for h in item_hints[:24])
@@ -522,7 +528,11 @@ def _apply_actor_access_mutation(
             update={"player_bypass_blocked_links": next_links}
         )
     else:
-        st = ctx.updated_states_by_char.get(actor_id)
+        st = (
+            ctx.updated_states_by_char.get(actor_id)
+            or ctx.prev_states_by_char.get(actor_id)
+            or (ctx.completed_turn.character_states or {}).get(actor_id)
+        )
         if st is None:
             return None
         plan = st.movement_plan
@@ -551,6 +561,8 @@ def _apply_actor_access_mutation(
         ctx.updated_states_by_char[actor_id] = st.model_copy(
             update={"movement_plan": next_plan}
         )
+        if actor_id in ctx.phase5_char_plans:
+            ctx.phase5_char_plans[actor_id] = next_plan
 
     return ResolvedSpatialAccessMutation(
         kind=spec.kind,
@@ -617,7 +629,11 @@ def _try_bind_npc_item(
     item_id: str,
     override: MovementLinkOverride,
 ) -> tuple[bool, str | None]:
-    st: CharacterStateSnapshot | None = ctx.updated_states_by_char.get(npc_id)
+    st: CharacterStateSnapshot | None = (
+        ctx.updated_states_by_char.get(npc_id)
+        or ctx.prev_states_by_char.get(npc_id)
+        or (ctx.completed_turn.character_states or {}).get(npc_id)
+    )
     if st is None:
         return False, None
     matched_eq, next_eq, name_eq = _bind_item_list_override(st.equipped, item_id, override)

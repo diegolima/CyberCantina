@@ -2,9 +2,9 @@
 feature: spatial-access-core
 epic: spatial-access-and-locks
 github_issue: 27
-target_version: TBD
+target_version: 0.133.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 

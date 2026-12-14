@@ -28,7 +28,7 @@ from app.engine.movement import (
     is_world_clock_parseable,
 )
 from app.engine.parties import find_member_party
-from app.engine.spatial_access import apply_edge_block_overrides
+from app.engine.spatial_access import resolve_unit_traversable_edges
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
 from app.schemas.persona import PersonaKnowledgeProvenance
 from app.schemas.party import (
@@ -129,6 +129,16 @@ async def _extract_auto_routines_for_new_parties(
             extracted = await extract_fn(**routine_kwargs)
             if extracted.has_routine:
                 try:
+                    routine_member_states = [
+                        st
+                        for m in p.member_ids
+                        if m != USER_PARTY_MEMBER_ID
+                        and (
+                            st := ctx.updated_states_by_char.get(m)
+                            or (ctx.completed_turn.character_states or {}).get(m)
+                        )
+                        is not None
+                    ]
                     built_plan = build_movement_plan(
                         mode=extracted.mode,
                         current_location_id=p.location_id,
@@ -137,9 +147,10 @@ async def _extract_auto_routines_for_new_parties(
                         loop=extracted.loop,
                         dwell_minutes=extracted.dwell_minutes,
                         unit_speed_modifier=extracted.unit_speed_modifier,
-                        edges=apply_edge_block_overrides(
+                        edges=resolve_unit_traversable_edges(
                             ctx.world_rec.edges,
-                            ctx.updated_world_snapshot.edge_block_overrides,
+                            edge_block_overrides=ctx.updated_world_snapshot.edge_block_overrides,
+                            member_states=routine_member_states,
                         ),
                         valid_location_ids=ext_valid_loc_ids,
                         player_location_id=ctx.new_location_id,

@@ -2,9 +2,9 @@
 feature: spatial-access-core
 epic: spatial-access-and-locks
 github_issue: 27
-target_version: TBD
+target_version: 0.133.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
@@ -114,5 +114,5 @@ last_updated: 2026-12-14
 - [x] Code budgets & architecture docs:
   `backend/.venv/bin/python scripts/check_code_budgets.py --check`
   `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned `../cybercantina-wiki` updates (deferred to merge time):**
-  - Update the Map & Link Inspector guide page (discovered via `../cybercantina-wiki/_Sidebar.md` at merge time) to document the 4 directional lock options (`Open`, `Blocked Both Ways`, `Blocked A→B Only`, `Blocked B→A Only`) on links; full access/key/GM mechanics guide updates ship with Increment #2 (`#28`).
+- [x] **Planned `../cybercantina-wiki` updates (applied at merge time):**
+  - Updated `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` and `../cybercantina-wiki/Authoring-Worlds-Characters-and-Personas.md` to document the 4 directional lock options (`Open`, `Blocked Both Ways`, `Blocked A→B Only`, `Blocked B→A Only`) and bundle pills (`Blocked A→B`, `Blocked B→A`, `Blocked`); full access/key/GM mechanics guide updates ship with Increment #2 (`#28`).
