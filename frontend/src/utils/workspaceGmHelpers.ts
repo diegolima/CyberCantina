@@ -307,6 +307,7 @@ export function shouldToggleWorkspaceGmShortcut(
 export interface DialogStackEntry {
   id: string;
   companion: boolean;
+  allowCompanion?: boolean;
 }
 
 export function isTopDialogEntry(
@@ -325,11 +326,15 @@ export function shouldAllowCompanionTabPassthrough(
   const top = stack[stack.length - 1];
   if (!top) return false;
   if (top.companion) return true;
-  // Allow companion Tab flow when opened alongside a single base modal, while
-  // still trapping Tab inside nested confirmation dialogs stacked above it.
+  // Allow companion Tab flow alongside a single base modal or stacked sheet modals
+  // marked allowCompanion, while still trapping Tab inside nested confirm dialogs.
   const hasCompanion = stack.some((entry) => entry.companion);
-  const nonCompanionCount = stack.filter((entry) => !entry.companion).length;
-  return hasCompanion && nonCompanionCount <= 1;
+  if (!hasCompanion) return false;
+  const nonCompanion = stack.filter((entry) => !entry.companion);
+  return (
+    nonCompanion.length <= 1 ||
+    nonCompanion.every((entry) => entry.allowCompanion === true)
+  );
 }
 
 export interface WorkspaceGmMentionTrigger {

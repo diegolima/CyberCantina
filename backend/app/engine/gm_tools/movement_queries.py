@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.db.repository import CantinaRepository
-from app.engine.gm_talk import _BranchVisibility
+from app.engine.gm_talk import _BranchVisibility, is_party_visible_to_gm, visible_party_member_ids
 from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
     evaluate_routine_schedule_state,
@@ -251,6 +251,73 @@ def _format_live_routine_state(
     }
 
 
+def _serialize_visible_npc_party(
+    party: Any,
+    *,
+    vis: _BranchVisibility,
+    char_records: dict[str, Any],
+    unit_query: str,
+    reachable_ids: set[str],
+    world_edges: list[LocationEdge],
+    rev_ids: set[str],
+    rev_pairs: set[tuple[str, str]],
+    loc_names: dict[str, str],
+    world_ts: str | None,
+    valid_loc_ids: set[str],
+    ns_ids: set[str] | None,
+) -> tuple[dict[str, Any], GmSourceRef] | None:
+    vis_member_ids = visible_party_member_ids(party, vis)
+    p_name = party.name or default_party_name(
+        vis_member_ids, {cid: c.name for cid, c in char_records.items()}
+    )
+    member_names = [char_records[m].name if m in char_records else m for m in vis_member_ids]
+    if unit_query and (
+        unit_query not in party.id.lower()
+        and unit_query not in p_name.lower()
+        and not any(unit_query in mn.lower() for mn in member_names)
+    ):
+        return None
+    loc_hidden = not vis.unlock_lore and party.location_id not in reachable_ids
+    masked_mp = (
+        party.movement_plan
+        if (party.movement_plan is None or vis.unlock_lore)
+        else mask_movement_plan_for_player(
+            party.movement_plan,
+            edges=world_edges,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            non_secret_reachable_ids=reachable_ids,
+        )
+    )
+    eff_leader_id = (
+        party.leader_id
+        if party.leader_id in vis_member_ids
+        else (vis_member_ids[0] if vis_member_ids else party.leader_id)
+    )
+    entry = {
+        "party_id": party.id,
+        "name": p_name,
+        "leader_id": eff_leader_id,
+        "member_ids": list(vis_member_ids),
+        "member_names": member_names,
+        "location_id": SECRET_ROUTINE_LOCATION_SENTINEL if loc_hidden else party.location_id,
+        "location_name": (
+            "Unknown location" if loc_hidden else loc_names.get(party.location_id, party.location_id)
+        ),
+        "shared_goal": party.shared_goal,
+        "movement_plan": masked_mp.model_dump() if masked_mp is not None else None,
+        "routine_state": _format_live_routine_state(
+            party.movement_plan,
+            party.location_id,
+            world_ts=world_ts,
+            world_edges=world_edges,
+            valid_location_ids=valid_loc_ids,
+            non_secret_reachable_ids=ns_ids,
+        ),
+    }
+    return entry, GmSourceRef(kind="character", id=eff_leader_id, label=p_name)
+
+
 def _tool_get_movement_plans(
     repo: CantinaRepository,
     *,
@@ -271,58 +338,38 @@ def _tool_get_movement_plans(
     rev_ids = set(raw_snap.revealed_edge_ids or ())
     rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
     raw_parties = list(raw_snap.parties or [])
-    npc_parties = [p for p in raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
-    char_records = bundle.character_records
+    npc_parties = [
+        p
+        for p in raw_parties
+        if USER_PARTY_MEMBER_ID not in p.member_ids and is_party_visible_to_gm(p, vis)
+    ]
+    char_records = {
+        cid: c
+        for cid, c in bundle.character_records.items()
+        if cid in vis.visible_character_ids
+    }
     ns_ids = None if vis.unlock_lore else reachable_ids
 
     parties_out: list[dict[str, Any]] = []
     for party in npc_parties:
-        p_name = party.name or default_party_name(
-            party.member_ids, {cid: c.name for cid, c in char_records.items()}
+        serialized = _serialize_visible_npc_party(
+            party,
+            vis=vis,
+            char_records=char_records,
+            unit_query=unit_query,
+            reachable_ids=reachable_ids,
+            world_edges=world_edges,
+            rev_ids=rev_ids,
+            rev_pairs=rev_pairs,
+            loc_names=loc_names,
+            world_ts=world_ts,
+            valid_loc_ids=valid_loc_ids,
+            ns_ids=ns_ids,
         )
-        member_names = [char_records[m].name if m in char_records else m for m in party.member_ids]
-        if unit_query and (
-            unit_query not in party.id.lower()
-            and unit_query not in p_name.lower()
-            and not any(unit_query in mn.lower() for mn in member_names)
-        ):
-            continue
-        loc_hidden = not vis.unlock_lore and party.location_id not in reachable_ids
-        masked_mp = (
-            party.movement_plan
-            if (party.movement_plan is None or vis.unlock_lore)
-            else mask_movement_plan_for_player(
-                party.movement_plan,
-                edges=world_edges,
-                revealed_edge_ids=rev_ids,
-                revealed_edge_pairs=rev_pairs,
-                non_secret_reachable_ids=reachable_ids,
-            )
-        )
-        parties_out.append(
-            {
-                "party_id": party.id,
-                "name": p_name,
-                "leader_id": party.leader_id,
-                "member_ids": list(party.member_ids),
-                "member_names": member_names,
-                "location_id": SECRET_ROUTINE_LOCATION_SENTINEL if loc_hidden else party.location_id,
-                "location_name": (
-                    "Unknown location" if loc_hidden else loc_names.get(party.location_id, party.location_id)
-                ),
-                "shared_goal": party.shared_goal,
-                "movement_plan": masked_mp.model_dump() if masked_mp is not None else None,
-                "routine_state": _format_live_routine_state(
-                    party.movement_plan,
-                    party.location_id,
-                    world_ts=world_ts,
-                    world_edges=world_edges,
-                    valid_location_ids=valid_loc_ids,
-                    non_secret_reachable_ids=ns_ids,
-                ),
-            }
-        )
-        sources.append(GmSourceRef(kind="character", id=party.leader_id, label=p_name))
+        if serialized is not None:
+            p_entry, src_ref = serialized
+            parties_out.append(p_entry)
+            sources.append(src_ref)
 
     solos_out: list[dict[str, Any]] = []
     for cid, char in char_records.items():

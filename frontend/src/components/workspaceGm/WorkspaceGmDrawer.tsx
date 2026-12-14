@@ -375,7 +375,13 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
           <div className="wgm-context-bar">
             <span className="wgm-context-pill">
               <strong>Pinned:</strong> {activeContext.label}
-              <span className="wgm-context-kind">({activeContext.kind})</span>
+              <span className="wgm-context-kind">
+                (
+                {activeContext.kind === "character" && activeContext.world_name
+                  ? `World Cast · ${activeContext.world_name}`
+                  : activeContext.kind}
+                )
+              </span>
               <button
                 type="button"
                 className="wgm-context-clear-btn"

@@ -34,6 +34,7 @@ def build_asset_proposal(
     id_or_name: str,
     summary: str,
     patches: list[dict[str, Any]],
+    world_id: str | None = None,
 ) -> tuple[WorkspaceGmProposal, WorkspaceGmSourceRef]:
     """Validate and build a Batched Checklist Proposal for a saved World, Character, or Persona."""
     norm_kind = kind.strip().lower()
@@ -41,7 +42,7 @@ def build_asset_proposal(
         return build_world_proposal(repo, user, id_or_name=id_or_name, summary=summary, patches=patches)
     if norm_kind == "character":
         return build_character_proposal(
-            repo, user, id_or_name=id_or_name, summary=summary, patches=patches
+            repo, user, id_or_name=id_or_name, summary=summary, patches=patches, world_id=world_id
         )
     if norm_kind == "persona":
         return build_persona_proposal(repo, user, id_or_name=id_or_name, summary=summary, patches=patches)

@@ -93,6 +93,9 @@ export interface WorkspaceGmProposal {
   operation: WorkspaceGmProposalOperation;
   target_id?: string | null;
   target_label: string;
+  target_scope?: "library" | "world_bundled" | null;
+  target_world_id?: string | null;
+  target_world_name?: string | null;
   summary: string;
   will_fork_cow: boolean;
   campaigns_using: number;
@@ -129,6 +132,8 @@ export interface WorkspaceGmActiveContext {
   kind: WorkspaceGmActiveContextKind;
   id: string;
   label: string;
+  world_id?: string | null;
+  world_name?: string | null;
 }
 
 export interface WorkspaceGmMentionRef {
@@ -142,6 +147,7 @@ export interface WorkspaceGmMentionCandidate {
   id: string;
   label: string;
   subtitle?: string;
+  badge?: string | null;
 }
 
 export interface WorkspaceGmMentionsResponse {

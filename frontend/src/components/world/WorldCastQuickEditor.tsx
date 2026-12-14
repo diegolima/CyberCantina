@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, ExternalLink, Upload, X } from "lucide-react";
 import type {
   CharacterDefaultRoutineSpec,
@@ -72,6 +72,8 @@ export interface WorldCastQuickEditorProps {
   editingChar: CharacterRecord | null;
   saving: boolean;
   error: string | null;
+  workspaceGmTrigger?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
   onCancel: () => void;
   onSubmit: (
     payload: WorldCastCreatePayload,
@@ -85,6 +87,8 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
   editingChar,
   saving,
   error,
+  workspaceGmTrigger,
+  onDirtyChange,
   onCancel,
   onSubmit,
   onOpenFullSheet,
@@ -115,6 +119,59 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
   const [portraitPreviewUrl, setPortraitPreviewUrl] = useState<string | null>(
     editingChar?.portraits?.default ?? null
   );
+
+  const initialSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        name: editingChar?.name ?? "",
+        tagline: editingChar?.tagline ?? "",
+        addressAliases: editingChar?.address_aliases ?? [],
+        corePersona: editingChar?.core_persona ?? "",
+        voiceQuote: editingChar?.voice_anchors?.[0]?.snippet ?? "",
+        temperamentArchetype:
+          editingChar?.baseline_psyche?.temperament?.archetype ?? "balanced",
+        defaultStartLocId: editingChar?.default_starting_location_id ?? "",
+        defaultRoutine: editingChar?.default_routine ?? null,
+      }),
+    [editingChar]
+  );
+
+  const isQuickDirty = useMemo(() => {
+    if (pendingPortraitBlob !== null) return true;
+    const currentSnapshot = JSON.stringify({
+      name,
+      tagline,
+      addressAliases,
+      corePersona,
+      voiceQuote,
+      temperamentArchetype,
+      defaultStartLocId,
+      defaultRoutine,
+    });
+    return currentSnapshot !== initialSnapshot;
+  }, [
+    pendingPortraitBlob,
+    name,
+    tagline,
+    addressAliases,
+    corePersona,
+    voiceQuote,
+    temperamentArchetype,
+    defaultStartLocId,
+    defaultRoutine,
+    initialSnapshot,
+  ]);
+
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isQuickDirty);
+  }, [isQuickDirty]);
+  useEffect(() => {
+    return () => {
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
 
   useEffect(() => {
     const currentUrl = portraitPreviewUrl;
@@ -184,14 +241,17 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
             ? `Edit Cast Member: ${editingChar.name}`
             : "Add Supporting Character"}
         </strong>
-        <button
-          type="button"
-          className="btn"
-          onClick={onCancel}
-          aria-label="Cancel quick edit"
-        >
-          <X size={14} />
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {editingChar ? workspaceGmTrigger : null}
+          <button
+            type="button"
+            className="btn"
+            onClick={onCancel}
+            aria-label="Cancel quick edit"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
 
       {error && (

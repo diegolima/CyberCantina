@@ -1894,7 +1894,10 @@
         "propose_note_change",
         "propose_config_changes",
         "checklist proposal",
-        "copy-on-write"
+        "copy-on-write",
+        "world cast",
+        "world-bundled",
+        "address_aliases"
       ],
       "in_one_line": "Neuromancer is your out-of-character GM assistant inside campaigns (recaps, Codex & schedules via /gm) and your global Workspace companion on the Home screen and workspace/settings modals (Alt+Shift+N).",
       "scales": [
@@ -1911,7 +1914,7 @@
         {
           "label": "Spoiler & RBAC Boundary",
           "range_or_tag": "Tracks GM Mode & Role",
-          "meaning": "In campaigns, Spoiler-Safe hides unrevealed secrets and secret routine stops while GM Mode unlocks full behind-the-scenes visibility. In Workspace mode, Neuromancer strictly respects your user role and never exposes admin-only settings, credentials, URLs, or another user's assets."
+          "meaning": "In campaigns, Spoiler-Safe hides unrevealed secrets, secret routine stops, and un-met off-site world-bundled locals (plus NPC-only parties composed solely of them) until met, co-located, or promoted; GM Mode unlocks full behind-the-scenes visibility across all enrolled world-bundled locals (including `World Cast` metadata and `address_aliases`). In Workspace mode, Neuromancer strictly respects your user role and never exposes admin-only settings, credentials, URLs, or another user's assets."
         },
         {
           "label": "GM Agentic Tools (Opt-In)",
@@ -1925,8 +1928,8 @@
         "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; inside campaigns, mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
         "Ask Neuromancer to inspect active routes, routines, appointments, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger (and optional one-shot 'Depart next turn' flag), a weekday-aware Routine, dated Appointments, or targeted clearing (clear / clear_route / clear_routine / clear_appointments via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply (with GM-Mode enforcement when secret venues are redacted).",
         "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",
-        "Outside campaigns (or from Notes, Profile, or Admin during a session), click the Neuromancer compass button or press Alt+Shift+N to open Workspace Neuromancer with separate persistent history, active-modal context pinning, and @worlds:, @characters:, @personas:, @notes:, @settings:, and @mechanics: mentions. On desktop, drag the left border to resize (persisted across sessions; double-click the border to reset or snap wide) and retract the drawer with the header chevron (`Esc` or `Alt+Shift+N`) without losing your draft or active response.",
-        "Ask Workspace Neuromancer to propose refinements for saved Worlds, Characters, Personas (`propose_asset_changes`), personal Notes (`propose_note_change`), or permitted Profile and Server Settings (`propose_config_changes`). Every suggestion arrives on an interactive Batched Checklist card showing Before -> After diffs, per-item checkboxes, inline text/number/enum/tag-chip editing, Copy-on-Write campaign safety notices, coupled `{provider_id, model}` & BYOP validation, optimistic concurrency checks (`settings_revision` / `updated_at`), and dirty-modal conflict guards across World/Character/Persona/Notes/Profile/Admin modals before Apply Selected writes changes.",
+        "Outside campaigns (or from Notes, Profile, or Admin during a session), click the Neuromancer compass button or press Alt+Shift+N to open Workspace Neuromancer with separate persistent history, active-modal context pinning, and @worlds:, @characters:, @personas:, @notes:, @settings:, and @mechanics: mentions. Inside a World Sheet's Cast tab, existing World-Bundled Characters also expose an Ask Neuromancer trigger in their Full Sheet and Quick Edit headers (`World Cast · <World>` context pinning and world-badged `@characters` mentions with `address_aliases` search), allowing field edits across all active world rooms as starting locations while keeping new bundled-cast creation in Quick Add / Character Wizard. On desktop, drag the left border to resize (persisted across sessions; double-click the border to reset or snap wide) and retract the drawer with the header chevron (`Esc` or `Alt+Shift+N`) without losing your draft or active response.",
+        "Ask Workspace Neuromancer to propose refinements for saved Worlds (including `get_asset(kind=\"world\", section=\"cast\")` lookups), Library or existing World-Bundled Characters, Personas (`propose_asset_changes`), personal Notes (`propose_note_change`), or permitted Profile and Server Settings (`propose_config_changes`). Every suggestion arrives on an interactive Batched Checklist card showing Before -> After diffs, per-item checkboxes, inline text/number/enum/tag-chip editing, Copy-on-Write campaign safety notices, coupled `{provider_id, model}` & BYOP validation, optimistic concurrency checks (`settings_revision` / `updated_at`), and dirty-modal conflict guards across World/Bundled Cast/Character/Persona/Notes/Profile/Admin modals before Apply Selected writes changes.",
         "Configuration editing strictly enforces your user role (standard users can only edit `profile_preferences` and `user_model_settings`; admins gain `global_models`, `gm_settings`, `memory_config`, `model_routing`, `server_policies`, and `chloromancer_settings`) and permanently blocklists secrets, API keys, provider `base_url`s, `provider_credential_store`, `embedding_profile`, user accounts/roles, and destructive maintenance actions."
       ],
       "effect_on_play": [

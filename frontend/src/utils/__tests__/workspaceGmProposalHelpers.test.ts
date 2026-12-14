@@ -361,4 +361,49 @@ describe("workspaceGmProposalHelpers", () => {
       buildEditedValuesPayload(["chg_fallback"], { chg_fallback: null }, [nullableStrChg])
     ).toEqual({ chg_fallback: null });
   });
+
+  it("blocks matching bundled character proposals and parent world proposals when bundled cast editor is dirty", () => {
+    const bundledCharProp = makeProposal({
+      target_kind: "character",
+      target_id: "char_local_1",
+      target_label: "Old Jin",
+      target_scope: "world_bundled",
+      target_world_id: "world_1",
+      target_world_name: "Neon Harbor",
+    });
+    const parentWorldProp = makeProposal({
+      target_kind: "world",
+      target_id: "world_1",
+      target_label: "Neon Harbor",
+    });
+    const dirtyBundledState = {
+      world: { isOpen: true, entityId: "world_1", isDirty: false },
+      character: { isOpen: false, entityId: null, isDirty: false },
+      bundledCharacter: {
+        isOpen: true,
+        entityId: "char_local_1",
+        worldId: "world_1",
+        surface: "quick_edit" as const,
+        isDirty: true,
+      },
+      persona: { isOpen: false, entityId: null, isDirty: false },
+      notes: { isOpen: false, isDirty: false },
+    };
+
+    expect(checkOpenModalDirtyConflict(bundledCharProp, dirtyBundledState)).toContain(
+      "supporting cast"
+    );
+    expect(checkOpenModalDirtyConflict(parentWorldProp, dirtyBundledState)).toContain(
+      "supporting cast"
+    );
+    expect(
+      checkOpenModalDirtyConflict(parentWorldProp, {
+        ...dirtyBundledState,
+        bundledCharacter: {
+          ...dirtyBundledState.bundledCharacter,
+          isDirty: false,
+        },
+      })
+    ).toBeNull();
+  });
 });

@@ -431,6 +431,7 @@ path = "app.engine.gm_talk"
 depends_on = [
     "app.config",
     "app.db",
+    "app.engine.bundled_activation",
     "app.engine.game_mechanics",
     "app.engine.movement",
     "app.engine.parties",

@@ -51,6 +51,7 @@ export const workspaceGmApi = {
       category?: WorkspaceGmMentionCategory;
       q?: string;
       limit?: number;
+      active_world_id?: string;
     },
     signal?: AbortSignal
   ) => {
@@ -58,6 +59,7 @@ export const workspaceGmApi = {
     if (params?.category) qs.set("category", params.category);
     if (params?.q) qs.set("q", params.q);
     if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.active_world_id) qs.set("active_world_id", params.active_world_id);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return fetchJson<WorkspaceGmMentionsResponse>(
       `${API_BASE}/workspace/gm/mentions${suffix}`,

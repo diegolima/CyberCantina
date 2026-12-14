@@ -388,6 +388,10 @@
     transition: padding-right 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
+  .app-shell--workspace-gm-open .modal-backdrop .modal-backdrop {
+    padding-right: 0;
+  }
+
   .app-shell--workspace-gm-resizing {
     user-select: none;
     cursor: col-resize;

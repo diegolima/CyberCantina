@@ -8,7 +8,7 @@ import uuid
 
 from app.db.repos.base import utc_now_iso
 from app.db.repository import CantinaRepository
-from app.engine.gm_talk import _BranchVisibility
+from app.engine.gm_talk import _BranchVisibility, is_party_visible_to_gm
 from app.engine.gm_tools.definitions import MAX_GM_PROPOSALS_PER_TURN, _facade_attr
 from app.engine.gm_tools.movement_queries import (
     _load_unmasked_world_and_leaf,
@@ -575,6 +575,61 @@ def _build_clear_movement_draft(
     )
 
 
+def _filter_visible_movement_context(
+    bundle: CampaignStateBundle,
+    raw_parties: list[PartyRecord],
+    vis: _BranchVisibility,
+) -> tuple[dict[str, CharacterRecord], list[PartyRecord], list[PartyRecord]]:
+    visible_char_records = {
+        cid: c
+        for cid, c in bundle.character_records.items()
+        if cid in vis.visible_character_ids
+    }
+    visible_raw_parties = [
+        p
+        for p in raw_parties
+        if USER_PARTY_MEMBER_ID in p.member_ids or is_party_visible_to_gm(p, vis)
+    ]
+    npc_parties = [p for p in visible_raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+    return visible_char_records, visible_raw_parties, npc_parties
+
+
+def _coerce_set_mode_and_scalars(
+    args: dict[str, Any],
+    *,
+    clock_parseable: bool,
+    validation_warning: str | None,
+) -> tuple[MovementPlanMode, float, int, str | None]:
+    has_routine_arg = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
+    has_appt_arg = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
+    has_route_arg = (
+        isinstance(args.get("route_stops"), list) and len(args.get("route_stops") or []) > 0
+    ) or (
+        isinstance(args.get("target_location_ids"), list) and len(args.get("target_location_ids") or []) > 0
+    )
+    default_mode: MovementPlanMode = (
+        "manual" if has_route_arg and not has_routine_arg and not has_appt_arg else ("routine" if clock_parseable else "manual")
+    )
+    req_mode_raw = str(args.get("mode") or default_mode).strip().lower()
+    eff_mode: MovementPlanMode = "manual" if req_mode_raw == "manual" else "routine"
+    if eff_mode == "routine" and not clock_parseable:
+        eff_mode = "manual"
+        clock_warn = "Custom/unparseable calendar: converted clock routine proposal to ordered route stops."
+        validation_warning = f"{validation_warning} {clock_warn}".strip() if validation_warning else clock_warn
+    try:
+        speed = round(
+            max(MIN_UNIT_SPEED_MODIFIER, min(MAX_UNIT_SPEED_MODIFIER, float(args.get("unit_speed_modifier") or 1.0))),
+            2,
+        )
+    except (TypeError, ValueError):
+        speed = 1.0
+    try:
+        dwell = max(0, min(MAX_DWELL_MINUTES, int(round(float(args.get("dwell_minutes") or DEFAULT_DWELL_MINUTES)))))
+    except (TypeError, ValueError):
+        dwell = DEFAULT_DWELL_MINUTES
+    return eff_mode, speed, dwell, validation_warning
+
+
 def _tool_propose_movement_plan(
     repo: CantinaRepository,
     *,
@@ -596,8 +651,9 @@ def _tool_propose_movement_plan(
         _load_unmasked_world_and_leaf(repo, bundle=bundle, vis=vis)
     )
     allowed_locs = {loc.id: loc for loc in full_locs if vis.unlock_lore or loc.id in reachable_ids}
-    raw_parties = list(raw_snap.parties or [])
-    npc_parties = [p for p in raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+    visible_char_records, visible_raw_parties, npc_parties = _filter_visible_movement_context(
+        bundle, list(raw_snap.parties or []), vis
+    )
 
     unit_kind = str(args.get("unit_kind") or "").strip().lower()
     unit_q = str(args.get("unit_id_or_name") or "").strip()
@@ -613,9 +669,9 @@ def _tool_propose_movement_plan(
     unit_id, unit_name, existing_raw_plan, party_warning, unit_location_id, is_in_party, unit_err = _resolve_movement_unit(
         unit_kind=unit_kind,
         unit_q=unit_q,
-        raw_parties=raw_parties,
+        raw_parties=visible_raw_parties,
         npc_parties=npc_parties,
-        char_records=bundle.character_records,
+        char_records=visible_char_records,
         raw_states=raw_states,
         active_loc_id=active_loc_id,
         sources=sources,
@@ -641,33 +697,11 @@ def _tool_propose_movement_plan(
             rationale=rationale,
         )
     else:
-        has_routine_arg = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
-        has_appt_arg = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
-        has_route_arg = (
-            isinstance(args.get("route_stops"), list) and len(args.get("route_stops") or []) > 0
-        ) or (
-            isinstance(args.get("target_location_ids"), list) and len(args.get("target_location_ids") or []) > 0
+        eff_mode, speed, dwell, validation_warning = _coerce_set_mode_and_scalars(
+            args,
+            clock_parseable=clock_parseable,
+            validation_warning=validation_warning,
         )
-        default_mode: MovementPlanMode = "manual" if has_route_arg and not has_routine_arg and not has_appt_arg else ("routine" if clock_parseable else "manual")
-        req_mode_raw = str(args.get("mode") or default_mode).strip().lower()
-        eff_mode: MovementPlanMode = "manual" if req_mode_raw == "manual" else "routine"
-        if eff_mode == "routine" and not clock_parseable:
-            eff_mode = "manual"
-            clock_warn = (
-                "Custom/unparseable calendar: converted clock routine proposal to ordered route stops."
-            )
-            validation_warning = f"{validation_warning} {clock_warn}".strip() if validation_warning else clock_warn
-        try:
-            speed = round(
-                max(MIN_UNIT_SPEED_MODIFIER, min(MAX_UNIT_SPEED_MODIFIER, float(args.get("unit_speed_modifier") or 1.0))),
-                2,
-            )
-        except (TypeError, ValueError):
-            speed = 1.0
-        try:
-            dwell = max(0, min(MAX_DWELL_MINUTES, int(round(float(args.get("dwell_minutes") or DEFAULT_DWELL_MINUTES)))))
-        except (TypeError, ValueError):
-            dwell = DEFAULT_DWELL_MINUTES
         loop = bool(args.get("loop", False))
         depart_next_turn = bool(args.get("depart_next_turn", False))
 
@@ -689,8 +723,8 @@ def _tool_propose_movement_plan(
             unit_location_id=unit_location_id,
             is_in_party=is_in_party,
             is_in_transit=bool(existing_raw_plan and existing_raw_plan.in_transit),
-            char_records=bundle.character_records,
-            parties=raw_parties,
+            char_records=visible_char_records,
+            parties=visible_raw_parties,
         )
         if err_payload is not None or maybe_draft is None:
             return err_payload or {"status": "validation_error", "error": "Invalid movement plan."}, sources, None

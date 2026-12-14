@@ -184,7 +184,10 @@ def _format_character_detail(
     loc_id = state.current_location_id if state else None
     loc_name = _safe_gm_loc_label(loc_id, vis)
 
-    lines = [f"- {char.name} (id={char.id}): {char.tagline or char.core_persona[:140]}"]
+    scope_tag = " [World Cast]" if char.character_scope == "world_bundled" else ""
+    lines = [f"- {char.name} (id={char.id}){scope_tag}: {char.tagline or char.core_persona[:140]}"]
+    if char.character_scope == "world_bundled" and char.address_aliases:
+        lines.append(f"  Address Aliases: {', '.join(char.address_aliases)}")
     lines.append(f"  Location: {loc_name}")
     if state is not None:
         phys_str = format_physical_state_prompt_value(
@@ -341,7 +344,7 @@ def _serialize_pinned_mention(
 
     if ref.kind == "character":
         char = bundle.character_records.get(ref.id)
-        if not char:
+        if not char or char.id not in vis.visible_character_ids:
             return None
         state = bundle.character_states.get(char.id)
         return (

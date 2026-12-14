@@ -497,6 +497,7 @@ export function useWorldInspectorState({
       onRequestClose: requestClose,
     }),
     disableEscape: showExportDialog || showReimagineModal || saving,
+    allowCompanion: true,
     dialogRef,
   });
 

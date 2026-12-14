@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 import logging
 from typing import Any
 
+from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.movement import compute_non_secret_reachable_location_ids
+from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 from app.schemas.world import (
     LocationContainer,
@@ -171,6 +173,7 @@ class _BranchVisibility:
     loc_by_id: dict[str, LocationNode]
     turn_by_id: dict[str, TurnNodeRecord]
     non_secret_reachable_ids: set[str] = field(default_factory=set)
+    visible_character_ids: set[str] = field(default_factory=set)
 
 
 def _container_ancestors(
@@ -226,6 +229,16 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         visited_location_ids=visited_location_ids,
         current_location_id=bundle.active_location.id,
     )
+    char_records_map = getattr(bundle, "character_records", None) or {}
+    visible_chars = filter_eligible_mention_characters(
+        list(char_records_map.values()),
+        present_character_ids=set(getattr(bundle, "present_character_ids", None) or ()),
+        met_character_ids=getattr(snap, "met_character_ids", None) or [],
+        parties=getattr(snap, "parties", None) or [],
+        character_states=getattr(bundle, "character_states", None) or {},
+        unlock_lore=unlock_lore,
+    )
+    visible_character_ids = {c.id for c in visible_chars}
     return _BranchVisibility(
         bundle=bundle,
         valid_turn_ids=valid_turn_ids,
@@ -240,7 +253,29 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         loc_by_id=loc_by_id,
         turn_by_id=turn_by_id,
         non_secret_reachable_ids=non_secret_reachable_ids,
+        visible_character_ids=visible_character_ids,
     )
+
+
+def is_party_visible_to_gm(party: PartyRecord, vis: _BranchVisibility) -> bool:
+    """Return True if at least one NPC member in `party` is visible under `vis`."""
+    if vis.unlock_lore:
+        return True
+    return any(
+        mid != USER_PARTY_MEMBER_ID and mid in vis.visible_character_ids
+        for mid in party.member_ids
+    )
+
+
+def visible_party_member_ids(party: PartyRecord, vis: _BranchVisibility) -> list[str]:
+    """Return party member IDs visible under `vis`."""
+    if vis.unlock_lore:
+        return list(party.member_ids)
+    return [
+        mid
+        for mid in party.member_ids
+        if mid == USER_PARTY_MEMBER_ID or mid in vis.visible_character_ids
+    ]
 
 
 def _visible_location_exits_for_gm(

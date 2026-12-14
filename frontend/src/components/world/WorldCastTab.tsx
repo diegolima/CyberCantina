@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CopyPlus,
@@ -10,6 +10,10 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../../api";
+import type {
+  BundledCharacterModalState,
+  BundledCharacterSyncEvent,
+} from "../../hooks/useWorkspaceModalSync";
 import type {
   AppSettings,
   CharacterRecord,
@@ -27,6 +31,19 @@ export interface WorldCastTabProps {
   appSettings?: AppSettings | null;
   isAdmin?: boolean;
   onWorldMutated: (updated: WorldRecord) => void;
+  renderBundledCharWorkspaceGmTrigger?: (
+    char: CharacterRecord,
+    world: { id: string; name: string }
+  ) => React.ReactNode;
+  onRestoreWorldWorkspaceGmContext?: (world: { id: string; name: string }) => void;
+  onRemapBundledCharWorkspaceGmContext?: (
+    oldId: string,
+    newId: string,
+    newLabel: string
+  ) => void;
+  onBundledCharModalStateChange?: (state: BundledCharacterModalState) => void;
+  bundledCastSyncRevision?: number;
+  lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
 }
 
 export const WorldCastTab: React.FC<WorldCastTabProps> = ({
@@ -37,6 +54,12 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
   appSettings = null,
   isAdmin = false,
   onWorldMutated,
+  renderBundledCharWorkspaceGmTrigger,
+  onRestoreWorldWorkspaceGmContext,
+  onRemapBundledCharWorkspaceGmContext,
+  onBundledCharModalStateChange,
+  bundledCastSyncRevision = 0,
+  lastBundledCharacterSync = null,
 }) => {
   const [castList, setCastList] = useState<CharacterRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -46,10 +69,12 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     "closed"
   );
   const [editingChar, setEditingChar] = useState<CharacterRecord | null>(null);
+  const [quickEditDirty, setQuickEditDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [fullSheetChar, setFullSheetChar] = useState<CharacterRecord | null>(
     null
   );
+  const [fullSheetDirty, setFullSheetDirty] = useState(false);
   const [showCopyFromLib, setShowCopyFromLib] = useState(false);
   const [libraryChoices, setLibraryChoices] = useState<CharacterRecord[]>([]);
   const [copyingLibId, setCopyingLibId] = useState<string | null>(null);
@@ -69,11 +94,96 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     }
   }, [world.id, mode]);
 
+  const refreshWorldAfterCastMutation = useCallback(async () => {
+    try {
+      const freshWorld = await api.getWorld(world.id);
+      onWorldMutated(freshWorld);
+    } catch {
+      // Cast list stays current; world count refreshes on next fetch.
+    }
+  }, [world.id, onWorldMutated]);
+
   useEffect(() => {
     if (isActive && mode === "inspector") {
       loadCast();
     }
   }, [isActive, mode, loadCast]);
+
+  const onBundledStateRef = useRef(onBundledCharModalStateChange);
+  onBundledStateRef.current = onBundledCharModalStateChange;
+
+  useEffect(() => {
+    if (fullSheetChar) {
+      onBundledStateRef.current?.({
+        isOpen: true,
+        entityId: fullSheetChar.id,
+        worldId: world.id,
+        surface: "full_sheet",
+        isDirty: fullSheetDirty,
+      });
+      return;
+    }
+    if (editorMode === "edit" && editingChar) {
+      onBundledStateRef.current?.({
+        isOpen: true,
+        entityId: editingChar.id,
+        worldId: world.id,
+        surface: "quick_edit",
+        isDirty: quickEditDirty,
+      });
+      return;
+    }
+    onBundledStateRef.current?.({
+      isOpen: false,
+      entityId: null,
+      worldId: null,
+      surface: null,
+      isDirty: false,
+    });
+  }, [fullSheetChar, fullSheetDirty, editorMode, editingChar, quickEditDirty, world.id]);
+
+  useEffect(() => {
+    return () => {
+      onBundledStateRef.current?.({
+        isOpen: false,
+        entityId: null,
+        worldId: null,
+        surface: null,
+        isDirty: false,
+      });
+    };
+  }, []);
+
+  const lastProcessedSyncRevRef = useRef(0);
+  useEffect(() => {
+    if (!lastBundledCharacterSync || lastBundledCharacterSync.rev <= 0) return;
+    if (lastBundledCharacterSync.rev === lastProcessedSyncRevRef.current) return;
+    const { oldId, updatedChar, worldId } = lastBundledCharacterSync;
+    const matchesOpenTarget =
+      worldId === world.id ||
+      (oldId !== null && (fullSheetChar?.id === oldId || editingChar?.id === oldId));
+    if (!matchesOpenTarget) return;
+    lastProcessedSyncRevRef.current = lastBundledCharacterSync.rev;
+    if (updatedChar) {
+      if (fullSheetChar && (fullSheetChar.id === oldId || fullSheetChar.id === updatedChar.id)) {
+        setFullSheetChar(updatedChar);
+        setFullSheetDirty(false);
+      }
+      if (editingChar && (editingChar.id === oldId || editingChar.id === updatedChar.id)) {
+        setEditingChar(updatedChar);
+        setQuickEditDirty(false);
+      }
+    }
+    void loadCast();
+    void refreshWorldAfterCastMutation();
+  }, [
+    lastBundledCharacterSync,
+    world.id,
+    fullSheetChar,
+    editingChar,
+    loadCast,
+    refreshWorldAfterCastMutation,
+  ]);
 
   const locNameMap = useMemo(
     () => new Map(world.locations.map((l) => [l.id, l.name])),
@@ -84,15 +194,6 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     return null;
   }
 
-  const refreshWorldAfterCastMutation = async () => {
-    try {
-      const freshWorld = await api.getWorld(world.id);
-      onWorldMutated(freshWorld);
-    } catch {
-      // Cast list stays current; world count refreshes on next fetch.
-    }
-  };
-
   const handleSaveQuickEditor = async (
     payload: WorldCastCreatePayload,
     pendingPortraitBlob: Blob | null
@@ -101,8 +202,9 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const wasEditing = editorMode === "edit";
       let saved =
-        editorMode === "edit" && editingChar
+        wasEditing && editingChar
           ? await api.updateWorldCastMember(world.id, editingChar.id, payload)
           : await api.createWorldCastMember(world.id, payload);
       if (pendingPortraitBlob) {
@@ -116,6 +218,10 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
       await refreshWorldAfterCastMutation();
       setEditorMode("closed");
       setEditingChar(null);
+      setQuickEditDirty(false);
+      if (wasEditing) {
+        onRestoreWorldWorkspaceGmContext?.({ id: world.id, name: world.name });
+      }
       setNotice(`Saved "${saved.name}" to world cast.`);
     } catch (err) {
       setError(String(err));
@@ -313,22 +419,41 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
 
       {editorMode !== "closed" && (
         <WorldCastQuickEditor
-          key={editingChar?.id ?? "new-cast"}
+          key={`${editingChar?.id ?? "new-cast"}:${bundledCastSyncRevision}`}
           world={world}
           editingChar={editingChar}
           saving={saving}
           error={error}
+          workspaceGmTrigger={
+            editingChar && renderBundledCharWorkspaceGmTrigger
+              ? renderBundledCharWorkspaceGmTrigger(editingChar, {
+                  id: world.id,
+                  name: world.name,
+                })
+              : undefined
+          }
+          onDirtyChange={setQuickEditDirty}
           onCancel={() => {
+            const wasEditing = editorMode === "edit";
             setEditorMode("closed");
             setEditingChar(null);
+            setQuickEditDirty(false);
             setError(null);
+            if (wasEditing) {
+              onRestoreWorldWorkspaceGmContext?.({
+                id: world.id,
+                name: world.name,
+              });
+            }
           }}
           onSubmit={handleSaveQuickEditor}
           onOpenFullSheet={
             editingChar
               ? () => {
                   setFullSheetChar(editingChar);
+                  setFullSheetDirty(false);
                   setEditorMode("closed");
+                  setQuickEditDirty(false);
                 }
               : undefined
           }
@@ -495,16 +620,44 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
 
       {fullSheetChar && (
         <CharacterInspectorModal
-          key={fullSheetChar.id}
+          key={`${fullSheetChar.id}:${bundledCastSyncRevision}`}
           character={fullSheetChar}
           worlds={[world]}
           appSettings={appSettings}
           isAdmin={isAdmin}
-          onClose={() => setFullSheetChar(null)}
-          onSaved={async () => {
+          onDirtyChange={setFullSheetDirty}
+          workspaceGmTrigger={renderBundledCharWorkspaceGmTrigger?.(
+            fullSheetChar,
+            { id: world.id, name: world.name }
+          )}
+          onClose={() => {
+            setFullSheetChar(null);
+            setFullSheetDirty(false);
+            onRestoreWorldWorkspaceGmContext?.({
+              id: world.id,
+              name: world.name,
+            });
+          }}
+          onSaved={async (updatedChar, closeModal = true) => {
+            const prevId = fullSheetChar.id;
             await loadCast();
             await refreshWorldAfterCastMutation();
-            setFullSheetChar(null);
+            if (closeModal) {
+              setFullSheetChar(null);
+              setFullSheetDirty(false);
+              onRestoreWorldWorkspaceGmContext?.({
+                id: world.id,
+                name: world.name,
+              });
+            } else {
+              setFullSheetChar(updatedChar);
+              setFullSheetDirty(false);
+              onRemapBundledCharWorkspaceGmContext?.(
+                prevId,
+                updatedChar.id,
+                updatedChar.name
+              );
+            }
           }}
         />
       )}

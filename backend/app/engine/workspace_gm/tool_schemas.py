@@ -24,6 +24,10 @@ def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinitio
                 "properties": {
                     "kind": {"type": "string", "enum": ["world", "character", "persona"]},
                     "id_or_name": {"type": "string", "description": "Exact ID or name of the owned asset."},
+                    "world_id": {
+                        "type": "string",
+                        "description": "Optional World ID or name to disambiguate world-bundled characters.",
+                    },
                     "summary": {"type": "string", "description": "Brief 1-sentence summary of the proposed edits."},
                     "patches": {
                         "type": "array",
@@ -117,6 +121,15 @@ def build_workspace_gm_tool_definitions(*, is_admin: bool) -> list[LlmToolDefini
                         "description": "Optional asset category filter.",
                     },
                     "query": {"type": "string", "description": "Optional substring search filter."},
+                    "world_id": {
+                        "type": "string",
+                        "description": "Optional World ID or name to list that world's bundled supporting cast and linked characters.",
+                    },
+                    "include_bundled": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Set true when listing characters to include world-bundled supporting cast alongside library characters.",
+                    },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 12},
                 },
                 "required": [],
@@ -133,11 +146,15 @@ def build_workspace_gm_tool_definitions(*, is_admin: bool) -> list[LlmToolDefini
                 "properties": {
                     "kind": {"type": "string", "enum": ["world", "character", "persona", "note"]},
                     "id_or_name": {"type": "string", "description": "Exact ID or name/title."},
+                    "world_id": {
+                        "type": "string",
+                        "description": "Optional World ID or name to disambiguate world-bundled characters.",
+                    },
                     "section": {
                         "type": "string",
-                        "enum": ["overview", "rules", "lore", "map"],
+                        "enum": ["overview", "rules", "lore", "map", "cast"],
                         "default": "overview",
-                        "description": "For worlds, choose 'overview', 'rules', 'lore', or 'map'.",
+                        "description": "For worlds, choose 'overview', 'rules', 'lore', 'map', or 'cast'.",
                     },
                     "container_id": {
                         "type": "string",

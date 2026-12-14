@@ -33,6 +33,13 @@ export const ALLOWLISTED_OBJECT_INLINE_SUBFIELDS = new Set<string>([
 export interface OpenModalDirtyState {
   world: { isOpen: boolean; entityId: string | null; isDirty: boolean };
   character: { isOpen: boolean; entityId: string | null; isDirty: boolean };
+  bundledCharacter?: {
+    isOpen: boolean;
+    entityId: string | null;
+    worldId: string | null;
+    surface?: "full_sheet" | "quick_edit" | null;
+    isDirty: boolean;
+  };
   persona: { isOpen: boolean; entityId: string | null; isDirty: boolean };
   notes: { isOpen: boolean; isDirty: boolean };
   profile?: { isOpen: boolean; isDirty: boolean };
@@ -232,6 +239,14 @@ export function checkOpenModalDirtyConflict(
     ) {
       return "You have unsaved edits open in World Inspector for this world. Save or discard those edits before applying this proposal.";
     }
+    if (
+      openModals.bundledCharacter?.isOpen &&
+      openModals.bundledCharacter.isDirty &&
+      proposal.target_id &&
+      openModals.bundledCharacter.worldId === proposal.target_id
+    ) {
+      return "You have unsaved edits open for a supporting cast member inside this world. Save or discard those cast edits before applying a World proposal.";
+    }
     return null;
   }
 
@@ -243,6 +258,14 @@ export function checkOpenModalDirtyConflict(
       openModals.character.entityId === proposal.target_id
     ) {
       return "You have unsaved edits (or version history) open in Character Inspector for this character. Save, cancel, or exit history view before applying this proposal.";
+    }
+    if (
+      openModals.bundledCharacter?.isOpen &&
+      openModals.bundledCharacter.isDirty &&
+      proposal.target_id &&
+      openModals.bundledCharacter.entityId === proposal.target_id
+    ) {
+      return "You have unsaved edits (or version history) open for this supporting cast member. Save, cancel, or exit history view before applying this proposal.";
     }
     return null;
   }

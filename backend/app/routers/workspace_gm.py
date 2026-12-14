@@ -275,6 +275,7 @@ def search_workspace_gm_mention_candidates(
     category: WorkspaceGmMentionCategory | None = Query(default=None),
     q: str = Query(default=""),
     limit: int = Query(default=25, ge=1, le=50),
+    active_world_id: str | None = Query(default=None),
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorkspaceGmMentionsResponse:
     """Return owner-scoped and role-scoped `@` mention candidates for Workspace Neuromancer."""
@@ -285,6 +286,7 @@ def search_workspace_gm_mention_candidates(
         category=category,
         q=q,
         limit=limit,
+        active_world_id=active_world_id,
     )
     return WorkspaceGmMentionsResponse(items=items)
 

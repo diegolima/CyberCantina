@@ -292,7 +292,12 @@ def _lookup_entity_character(
     matches = [
         c
         for c in bundle.character_records.values()
-        if query == c.id.lower() or query in c.name.lower()
+        if c.id in vis.visible_character_ids
+        and (
+            query == c.id.lower()
+            or query in c.name.lower()
+            or any(query == alias.lower() or query in alias.lower() for alias in (c.address_aliases or ()))
+        )
     ]
     if not matches:
         return {"error": "Character not found."}, sources, None
@@ -326,6 +331,8 @@ def _lookup_entity_character(
             "kind": "character",
             "id": char.id,
             "name": char.name,
+            "character_scope": char.character_scope,
+            "address_aliases": list(char.address_aliases),
             "physical_stance": state.physical_stance if state is not None else "unspecified",
             "physical_context": state.physical_context if state is not None else "",
             "arc_objective": (

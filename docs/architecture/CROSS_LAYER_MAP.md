@@ -805,6 +805,7 @@ erDiagram
 | `backend/app/engine/workspace_gm/__init__.py` | Out-of-campaign Global Workspace Neuromancer engine package. |
 | `backend/app/engine/workspace_gm/asset_proposals.py` | Facade dispatching World, Character, and Persona proposals and atomic applies. |
 | `backend/app/engine/workspace_gm/availability.py` | Effective GM model availability evaluator for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/character_lookup.py` | Shared world-aware character lookup and disambiguation helpers for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/character_proposal_collections.py` | Collection build/apply helpers for Character sparse-patch proposals (items, voice_anchors, memory_shards). |
 | `backend/app/engine/workspace_gm/character_proposals.py` | Character sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/config_proposal_admin.py` | Admin global configuration proposal builder and atomic applier. |
@@ -1532,6 +1533,7 @@ erDiagram
 | `frontend/src/components/world/inspector/WorldInspectorSubModals.tsx` |
 | `frontend/src/components/world/inspector/WorldSheetDirtyContext.tsx` |
 | `frontend/src/components/world/inspector/useWorldInspectorState.ts` |
+| `frontend/src/components/world/inspector/worldCastWorkspaceGmProps.ts` |
 | `frontend/src/components/world/inspector/worldInspectorActions.ts` |
 | `frontend/src/components/world/inspector/worldSheetDirtyRegistry.ts` |
 | `frontend/src/components/world/mechanics/CodexMechanicsDetail.tsx` |

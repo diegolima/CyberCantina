@@ -27,6 +27,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _container_breadcrumb,
     _estimate_tokens,
     _lore_badge,
+    is_party_visible_to_gm,
     logger,
 )
 from app.engine.gm_talk.serialization import (
@@ -459,7 +460,7 @@ def _build_gm_world_scene_and_party_blocks(
     offscreen_lines: list[str] = []
     npc_member_ids: set[str] = set()
     for np_party in snap.parties or []:
-        if "user" in np_party.member_ids:
+        if "user" in np_party.member_ids or not is_party_visible_to_gm(np_party, vis):
             continue
         npc_member_ids.update(np_party.member_ids)
         if np_party.movement_plan is not None:
@@ -469,7 +470,12 @@ def _build_gm_world_scene_and_party_blocks(
                 f"- Group '{np_party.name or np_party.id}' (at {loc_label}): {status_str}"
             )
     for cid, st in (bundle.character_states or {}).items():
-        if cid in party_char_ids or cid in npc_member_ids or st.movement_plan is None:
+        if (
+            cid in party_char_ids
+            or cid in npc_member_ids
+            or cid not in vis.visible_character_ids
+            or st.movement_plan is None
+        ):
             continue
         char = bundle.character_records.get(cid)
         c_label = char.name if char else cid

@@ -18,6 +18,12 @@ from app.engine.game_mechanics import (
 from app.engine.gm_talk import _estimate_tokens, strip_reasoning_blocks
 from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.engine.workspace_gm.asset_proposals import build_asset_proposal
+from app.engine.workspace_gm.character_lookup import (
+    AmbiguousCharacterLookupError,
+    character_scope_metadata,
+    list_accessible_characters,
+    resolve_owned_character,
+)
 from app.engine.workspace_gm.config_proposals import build_config_proposal
 from app.engine.workspace_gm.config_registry import read_config_section
 from app.engine.workspace_gm.tool_schemas import build_workspace_gm_tool_definitions
@@ -69,6 +75,7 @@ WORKSPACE_GM_TOOLS_ADDENDUM = (
     "`propose_note_change` (personal `user_notes`), and `propose_config_changes` (role-permitted Profile & Server settings).\n"
     "- Inspect `get_config_section` before calling `propose_config_changes` so you propose accurate current values, "
     "`available_providers` (`{provider_id, model}`), and valid bounds. Standard users can only edit `profile_preferences` and `user_model_settings`.\n"
+    "- World-bundled supporting characters: inspect via `get_asset(kind='world', section='cast')` or `list_workspace_assets(kind='character', world_id=...)` / `include_bundled=true`, and edit existing bundled cast via `propose_asset_changes(kind='character', ...)` (pass exact ID or `world_id` if names collide; creation stays in Quick Add).\n"
     "- Never propose edits to blocklisted fields (`base_url`, `api_key`, `provider_credential_store`, `embedding_profile`, `db_path`, `media_dir`, user accounts/roles, `active_theme_id`, or `active_prompt_preset_id`).\n"
     "- `propose_asset_changes` supports at most 15 patches per proposal (max 3 proposals per turn; 1 proposal per target). "
     "For large World maps (> 12 locations), inspect `get_asset(kind='world', section='map')` first to see the full container/location hierarchy, "
@@ -148,17 +155,44 @@ def _exec_list_assets(
 ) -> dict[str, Any]:
     kind = args.get("kind")
     q_cf = str(args.get("query") or "").strip().casefold()
+    world_filter = str(args.get("world_id") or "").strip() or None
+    include_bundled = bool(args.get("include_bundled", False))
     limit = _coerce_int_limit(args.get("limit"), 12, 1, 25)
-    results: list[dict[str, str]] = []
+    results: list[dict[str, Any]] = []
 
     if kind in (None, "world"):
         for w in repo.list_worlds(owner_id=user.id):
             if not q_cf or q_cf in w.name.casefold() or q_cf in w.global_rules.genre.casefold():
-                results.append({"kind": "world", "id": w.id, "label": w.name, "meta": w.global_rules.genre})
+                meta = (
+                    f"{w.global_rules.genre} · {w.bundled_cast_count} cast"
+                    if w.bundled_cast_count > 0
+                    else w.global_rules.genre
+                )
+                results.append({"kind": "world", "id": w.id, "label": w.name, "meta": meta})
     if kind in (None, "character"):
-        for c in repo.list_characters(owner_id=user.id):
-            if not q_cf or q_cf in c.name.casefold() or q_cf in c.tagline.casefold():
-                results.append({"kind": "character", "id": c.id, "label": c.name, "meta": c.tagline[:60]})
+        chars, worlds_by_id = list_accessible_characters(
+            repo,
+            user.id,
+            include_bundled=include_bundled,
+            world_id=world_filter,
+        )
+        for c in chars:
+            aliases_cf = " ".join(c.address_aliases or []).casefold()
+            if (
+                not q_cf
+                or q_cf in c.name.casefold()
+                or q_cf in c.tagline.casefold()
+                or q_cf in aliases_cf
+            ):
+                results.append(
+                    {
+                        "kind": "character",
+                        "id": c.id,
+                        "label": c.name,
+                        "meta": c.tagline[:60],
+                        **character_scope_metadata(c, worlds_by_id),
+                    }
+                )
     if kind in (None, "persona"):
         for p in repo.list_personas(owner_id=user.id):
             if not q_cf or q_cf in p.name.casefold() or q_cf in p.tagline.casefold():
@@ -179,6 +213,7 @@ def _exec_get_asset(
     kind = str(args.get("kind") or "")
     query = str(args.get("id_or_name") or "").strip()
     section = str(args.get("section") or "overview")
+    world_filter = str(args.get("world_id") or "").strip() or None
     if not query:
         return {"error": "Missing asset id_or_name."}, []
 
@@ -192,6 +227,11 @@ def _exec_get_asset(
         offset = _coerce_int_limit(args.get("offset"), 0, 0, 500)
         raw_limit = args.get("limit")
         limit = _coerce_int_limit(raw_limit, 10, 1, 20) if raw_limit is not None else None
+        bundled_cast = (
+            repo.list_world_cast(full.id, owner_id=user.id)
+            if section in ("overview", "cast")
+            else None
+        )
         data = serialize_world_overview(
             full,
             section=section,
@@ -199,6 +239,7 @@ def _exec_get_asset(
             location_id=location_id,
             offset=offset,
             limit=limit,
+            bundled_cast=bundled_cast,
         )
         max_chars = _MAX_MAP_ASSET_CHARS if section == "map" else _MAX_ASSET_CHARS
         return (
@@ -206,11 +247,23 @@ def _exec_get_asset(
             [WorkspaceGmSourceRef(kind="world", id=full.id, label=full.name)],
         )
     if kind == "character":
-        rec = _find_by_id_or_name(repo.list_characters(owner_id=user.id), query)
-        if rec is None:
+        try:
+            full, worlds_by_id = resolve_owned_character(
+                repo,
+                user.id,
+                query,
+                world_id=world_filter,
+                allow_substring=True,
+            )
+        except AmbiguousCharacterLookupError as exc:
+            return {"error": exc.user_message, "candidates": exc.candidates}, []
+        if full is None:
             return {"error": "Character not found."}, []
-        full = repo.get_character(rec.id, owner_id=user.id)
-        linked_world = _load_linked_world_for_character(repo, full, user.id)
+        linked_world = (
+            worlds_by_id.get(full.world_id)
+            if full.world_id and full.world_id in worlds_by_id
+            else _load_linked_world_for_character(repo, full, user.id)
+        )
         return (
             {
                 "fenced_asset": fence_untrusted_asset(
@@ -265,6 +318,7 @@ def _exec_proposal_tool(
                 id_or_name=str(args.get("id_or_name") or ""),
                 summary=str(args.get("summary") or ""),
                 patches=raw_patches,
+                world_id=str(args.get("world_id") or "").strip() or None,
             )
             sources = [src]
         elif call.name == "propose_config_changes":

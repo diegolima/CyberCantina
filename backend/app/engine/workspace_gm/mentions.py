@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.db.repository import CantinaRepository
 from app.engine.game_mechanics import list_mechanics_articles, search_mechanics_articles
+from app.engine.workspace_gm.character_lookup import list_accessible_characters
 from app.engine.workspace_gm.config_registry import list_visible_config_sections
 from app.schemas.auth import UserProfile
 from app.schemas.workspace_gm import (
@@ -25,11 +26,13 @@ def search_workspace_gm_mentions(
     category: WorkspaceGmMentionCategory | None = None,
     q: str = "",
     limit: int = 25,
+    active_world_id: str | None = None,
 ) -> list[WorkspaceGmMentionCandidate]:
     """Return owner-scoped and role-scoped `@` mention candidates for Workspace Neuromancer."""
     query_cf = (q or "").strip().casefold()
     cap = max(1, min(int(limit), 50))
     is_admin = user.role == "admin"
+    active_wid = (active_world_id or "").strip() or None
     out: list[WorkspaceGmMentionCandidate] = []
 
     def _add(item: WorkspaceGmMentionCandidate) -> bool:
@@ -51,15 +54,38 @@ def search_workspace_gm_mentions(
                     return out
 
     if category in (None, "characters"):
-        for char in repo.list_characters(owner_id=user.id):
-            if _matches(query_cf, char.name, char.tagline, char.species):
+        chars, worlds_by_id = list_accessible_characters(repo, user.id, include_bundled=True)
+
+        def _char_rank(c: object) -> tuple[int, str]:
+            scope = getattr(c, "character_scope", "library")
+            wid = getattr(c, "world_id", None)
+            name_key = str(getattr(c, "name", "") or "").casefold()
+            if active_wid:
+                if scope == "world_bundled" and wid == active_wid:
+                    return (0, name_key)
+                if scope != "world_bundled":
+                    return (1, name_key)
+                return (2, name_key)
+            return (0 if scope != "world_bundled" else 1, name_key)
+
+        for char in sorted(chars, key=_char_rank):
+            world_obj = worlds_by_id.get(char.world_id) if char.world_id else None
+            world_name = world_obj.name if world_obj else ""
+            aliases_str = " ".join(char.address_aliases or [])
+            if _matches(query_cf, char.name, char.tagline, char.species, aliases_str, world_name):
                 subtitle = char.tagline or char.species or "Character"
+                badge = (
+                    f"World Cast · {world_name}"
+                    if char.character_scope == "world_bundled" and world_name
+                    else ("World Cast" if char.character_scope == "world_bundled" else None)
+                )
                 if _add(
                     WorkspaceGmMentionCandidate(
                         kind="character",
                         id=char.id,
                         label=char.name,
                         subtitle=subtitle[:80],
+                        badge=badge,
                     )
                 ):
                     return out

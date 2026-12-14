@@ -7,6 +7,7 @@ import asyncio
 from fastapi import Depends, HTTPException
 
 from app.auth import get_current_user
+from app.engine.gm_talk import _compute_branch_visibility, is_party_visible_to_gm
 from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
@@ -115,6 +116,26 @@ async def confirm_campaign_gm_movement_proposal(
                 status_code=422,
                 detail="Proposal unit_kind and unit_id cannot be reassigned during confirmation.",
             )
+        if not bundle.campaign.world_settings.unlock_lore:
+            vis = _compute_branch_visibility(bundle)
+            if (
+                eff_draft.unit_kind == "character"
+                and eff_draft.unit_id not in vis.visible_character_ids
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="This supporting character is hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
+                )
+            if eff_draft.unit_kind == "party":
+                matched_party = next(
+                    (p for p in (bundle.current_world_snapshot.parties or ()) if p.id == eff_draft.unit_id),
+                    None,
+                )
+                if matched_party is not None and not is_party_visible_to_gm(matched_party, vis):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="This NPC party is hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
+                    )
         if eff_draft.action == "set" and (
             any(e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for e in eff_draft.routine_entries)
             or any(a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for a in eff_draft.appointments)

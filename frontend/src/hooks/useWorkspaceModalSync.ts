@@ -40,9 +40,27 @@ export interface UseWorkspaceModalSyncOptions {
   ) => void;
 }
 
+export interface BundledCharacterModalState {
+  isOpen: boolean;
+  entityId: string | null;
+  worldId: string | null;
+  surface: "full_sheet" | "quick_edit" | null;
+  isDirty: boolean;
+}
+
+export interface BundledCharacterSyncEvent {
+  rev: number;
+  oldId: string | null;
+  updatedChar: CharacterRecord | null;
+  worldId: string | null;
+  forked: boolean;
+}
+
 export interface WorkspaceModalSyncRevisions {
   world: number;
+  worldCast: number;
   character: number;
+  bundledCharacter: number;
   persona: number;
   note: number;
   profile: number;
@@ -51,8 +69,10 @@ export interface WorkspaceModalSyncRevisions {
 
 export interface WorkspaceModalSyncBindings {
   syncRevisions: WorkspaceModalSyncRevisions;
+  lastBundledCharacterSync: BundledCharacterSyncEvent | null;
   onWorldDirtyChange: (dirty: boolean) => void;
   onCharacterDirtyChange: (dirty: boolean) => void;
+  onBundledCharModalStateChange: (state: BundledCharacterModalState) => void;
   onPersonaDirtyChange: (dirty: boolean) => void;
   onNotesDirtyChange: (dirty: boolean) => void;
   onProfileDirtyChange: (dirty: boolean) => void;
@@ -81,6 +101,17 @@ export function useWorkspaceModalSync({
 }: UseWorkspaceModalSyncOptions) {
   const [worldDirty, setWorldDirty] = useState(false);
   const [charDirty, setCharDirty] = useState(false);
+  const [bundledCharState, setBundledCharState] =
+    useState<BundledCharacterModalState>({
+      isOpen: false,
+      entityId: null,
+      worldId: null,
+      surface: null,
+      isDirty: false,
+    });
+  const [lastBundledCharacterSync, setLastBundledCharacterSync] =
+    useState<BundledCharacterSyncEvent | null>(null);
+  const bundledSyncCounterRef = useRef(0);
   const [personaDirty, setPersonaDirty] = useState(false);
   const [notesDirty, setNotesDirty] = useState(false);
   const [profileDirty, setProfileDirty] = useState(false);
@@ -98,7 +129,9 @@ export function useWorkspaceModalSync({
   const [syncRevisions, setSyncRevisions] =
     useState<WorkspaceModalSyncRevisions>({
       world: 0,
+      worldCast: 0,
       character: 0,
+      bundledCharacter: 0,
       persona: 0,
       note: 0,
       profile: 0,
@@ -117,6 +150,7 @@ export function useWorkspaceModalSync({
         entityId: characterInspectorId,
         isDirty: charDirty,
       },
+      bundledCharacter: bundledCharState,
       persona: {
         isOpen: Boolean(personaEditorId),
         entityId: personaEditorId,
@@ -140,6 +174,7 @@ export function useWorkspaceModalSync({
       worldDirty,
       characterInspectorId,
       charDirty,
+      bundledCharState,
       personaEditorId,
       personaDirty,
       notesModalOpen,
@@ -184,15 +219,50 @@ export function useWorkspaceModalSync({
           setSyncRevisions((prev) => ({
             ...prev,
             world: shouldSyncWorld ? prev.world + 1 : prev.world,
+            worldCast: prev.worldCast + 1,
             character: shouldSyncCharAfterWorldFork
               ? prev.character + 1
               : prev.character,
+          }));
+        } else {
+          setSyncRevisions((prev) => ({
+            ...prev,
+            worldCast: prev.worldCast + 1,
           }));
         }
         return;
       }
 
       if (resp.target_kind === "character") {
+        const isBundled =
+          resp.proposal.target_scope === "world_bundled" ||
+          resp.updated_asset?.character_scope === "world_bundled";
+        if (isBundled) {
+          const updatedChar =
+            resp.updated_asset && typeof resp.updated_asset.id === "string"
+              ? (resp.updated_asset as unknown as CharacterRecord)
+              : null;
+          const targetWorldId =
+            updatedChar?.world_id ?? resp.proposal.target_world_id ?? null;
+          await refreshWorlds();
+          if (oldId) {
+            remapActiveContextId("character", oldId, newId, newName);
+          }
+          const nextBundledRev = ++bundledSyncCounterRef.current;
+          setLastBundledCharacterSync({
+            rev: nextBundledRev,
+            oldId: oldId ?? null,
+            updatedChar,
+            worldId: targetWorldId,
+            forked: resp.forked,
+          });
+          setSyncRevisions((prev) => ({
+            ...prev,
+            worldCast: prev.worldCast + 1,
+            bundledCharacter: nextBundledRev,
+          }));
+          return;
+        }
         const cList = await refreshCharacters();
         const freshChar = cList.find((c) => c.id === newId) ?? null;
         onCharacterSynced(freshChar, { oldId, forked: resp.forked });
@@ -275,14 +345,16 @@ export function useWorkspaceModalSync({
   const modalSyncBindings = useMemo<WorkspaceModalSyncBindings>(
     () => ({
       syncRevisions,
+      lastBundledCharacterSync,
       onWorldDirtyChange: setWorldDirty,
       onCharacterDirtyChange: setCharDirty,
+      onBundledCharModalStateChange: setBundledCharState,
       onPersonaDirtyChange: setPersonaDirty,
       onNotesDirtyChange: setNotesDirty,
       onProfileDirtyChange: setProfileDirty,
       onAdminDirtyChange: setAdminDirty,
     }),
-    [syncRevisions]
+    [syncRevisions, lastBundledCharacterSync]
   );
 
   return {

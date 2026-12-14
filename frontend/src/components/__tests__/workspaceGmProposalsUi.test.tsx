@@ -87,6 +87,19 @@ describe("WorkspaceGmProposalCard & WorkspaceGmChangeRow", () => {
     );
     expect(noteCreateHtml).toContain("Session Log");
     expect(noteCreateHtml).not.toContain("Copy-on-Write copy");
+
+    const bundledHtml = renderToStaticMarkup(
+      <WorkspaceGmProposalCard
+        messageId="msg_bundled"
+        proposal={makeProposal({
+          target_kind: "character",
+          target_scope: "world_bundled",
+          target_world_id: "w_1",
+          target_world_name: "Neon Harbor",
+        })}
+      />
+    );
+    expect(bundledHtml).toContain("World Cast · Neon Harbor");
   });
 
   it("renders dirty-modal conflict alert, collapsed resolved history default, and expanded resolved item fills", () => {

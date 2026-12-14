@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -116,6 +117,7 @@ def serialize_world_overview(
     location_id: str | None = None,
     offset: int = 0,
     limit: int | None = None,
+    bundled_cast: Sequence[CharacterRecord] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded, read-only dictionary summarizing a saved WorldRecord."""
     if section == "rules":
@@ -149,6 +151,33 @@ def serialize_world_overview(
             offset=offset,
             limit=limit,
         )
+    if section == "cast":
+        loc_name_by_id = {loc.id: loc.name for loc in world.locations}
+        cast_list = list(bundled_cast or ())
+        return {
+            "id": world.id,
+            "name": world.name,
+            "bundled_cast_count": len(cast_list) if bundled_cast is not None else world.bundled_cast_count,
+            "cast": [
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "tagline": c.tagline[:80],
+                    "address_aliases": list(c.address_aliases[:10]),
+                    "default_starting_location_id": c.default_starting_location_id,
+                    "default_starting_location_name": (
+                        loc_name_by_id.get(c.default_starting_location_id)
+                        if c.default_starting_location_id
+                        else None
+                    ),
+                    "routine_stop_count": (
+                        len(c.default_routine.routine_entries) if c.default_routine else 0
+                    ),
+                }
+                for c in cast_list[:30]
+            ],
+        }
+    cast_list = list(bundled_cast or ())
     return {
         "id": world.id,
         "name": world.name,
@@ -157,6 +186,16 @@ def serialize_world_overview(
         "container_count": len(world.containers),
         "edge_count": len(world.edges),
         "lore_count": len(world.lore_nodes),
+        "bundled_cast_count": len(cast_list) if bundled_cast is not None else world.bundled_cast_count,
+        "sample_cast": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "tagline": c.tagline[:60],
+                "address_aliases": list(c.address_aliases[:5]),
+            }
+            for c in cast_list[:12]
+        ],
         "sample_locations": [
             {"id": loc.id, "name": loc.name, "container_id": loc.container_id}
             for loc in world.locations[:15]
@@ -204,16 +243,27 @@ def serialize_character_detail(
     world: WorldRecord | None = None,
 ) -> dict[str, Any]:
     """Serialize a saved CharacterRecord cleanly without raw media URLs."""
-    char_starts = [
-        {"id": loc.id, "name": loc.name}
-        for loc in (world.locations if world else [])
-        if loc.is_character_starting_location and not loc.is_starting_location
-    ]
-    default_loc_name = next(
-        (entry["name"] for entry in char_starts if entry["id"] == char.default_starting_location_id),
-        None,
-    )
     loc_name_by_id = {loc.id: loc.name for loc in (world.locations if world else [])}
+    if char.character_scope == "world_bundled":
+        char_starts = [
+            {"id": loc.id, "name": loc.name}
+            for loc in (world.locations if world else [])[:40]
+        ]
+        default_loc_name = (
+            loc_name_by_id.get(char.default_starting_location_id)
+            if char.default_starting_location_id
+            else None
+        )
+    else:
+        char_starts = [
+            {"id": loc.id, "name": loc.name}
+            for loc in (world.locations if world else [])
+            if loc.is_character_starting_location and not loc.is_starting_location
+        ]
+        default_loc_name = next(
+            (entry["name"] for entry in char_starts if entry["id"] == char.default_starting_location_id),
+            None,
+        )
     default_routine_summary: dict[str, Any] | None = None
     if char.default_routine is not None:
         default_routine_summary = {
@@ -234,6 +284,7 @@ def serialize_character_detail(
     return {
         "id": char.id,
         "name": char.name,
+        "character_scope": char.character_scope,
         "tagline": char.tagline,
         "character_bio": char.character_bio[:700],
         "species": char.species,
@@ -241,6 +292,8 @@ def serialize_character_detail(
         "sex": char.sex,
         "pronouns": char.pronouns,
         "world_id": char.world_id,
+        "world_name": world.name if world else None,
+        "address_aliases": list(char.address_aliases),
         "default_starting_location_id": char.default_starting_location_id,
         "default_starting_location_name": default_loc_name,
         "default_routine": default_routine_summary,
@@ -334,7 +387,16 @@ def _build_catalog_summary(repo: CantinaRepository, user: UserProfile) -> str:
 
     lines = [
         "=== WORKSPACE CATALOG INDEX ===",
-        "Worlds: " + (", ".join(f"{w.name} [{w.id}]" for w in worlds) or "none"),
+        "Worlds: "
+        + (
+            ", ".join(
+                f"{w.name} [{w.id}] ({w.bundled_cast_count} cast)"
+                if w.bundled_cast_count > 0
+                else f"{w.name} [{w.id}]"
+                for w in worlds
+            )
+            or "none"
+        ),
         "Characters: " + (", ".join(f"{c.name} [{c.id}]" for c in chars) or "none"),
         "Personas: " + (", ".join(f"{p.name} [{p.id}]" for p in personas) or "none"),
         "Notes: " + (", ".join(f"{(n.title or 'Untitled')} [{n.id}]" for n in notes) or "none"),
@@ -361,11 +423,20 @@ def _resolve_reference_block(
     try:
         if kind == "world":
             world = repo.get_world(ref_id, owner_id=user.id)
-            block = fence_untrusted_asset("world", world.name, serialize_world_overview(world))
+            bundled_cast = repo.list_world_cast(world.id, owner_id=user.id)
+            block = fence_untrusted_asset(
+                "world",
+                world.name,
+                serialize_world_overview(world, bundled_cast=bundled_cast),
+            )
             return block, WorkspaceGmSourceRef(kind="world", id=world.id, label=world.name)
         if kind == "character":
             char = repo.get_character(ref_id, owner_id=user.id)
+            if char.pending_deletion:
+                return None, None
             linked_world = _load_linked_world_for_character(repo, char, user.id)
+            if char.character_scope == "world_bundled" and linked_world is None:
+                return None, None
             block = fence_untrusted_asset(
                 "character",
                 char.name,

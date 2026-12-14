@@ -31,6 +31,10 @@ import {
   type WorldRecord,
 } from "../../../types";
 import type { CodexFocusRequest, WorldTab } from "../../../types/appShell";
+import type {
+  BundledCharacterModalState,
+  BundledCharacterSyncEvent,
+} from "../../../hooks/useWorkspaceModalSync";
 import { normalizeTagList } from "../../TagChipsInput";
 import type { WorldSheetDirtyRegistryStore } from "./worldSheetDirtyRegistry";
 import {
@@ -157,6 +161,19 @@ export interface WorldInspectorModalProps {
   workspaceGmTrigger?: React.ReactNode;
   onDirtyChange?: (dirty: boolean) => void;
   defaultStartingCharsByLocationId?: Record<string, string[]>;
+  renderBundledCharWorkspaceGmTrigger?: (
+    char: CharacterRecord,
+    world: { id: string; name: string }
+  ) => React.ReactNode;
+  onRestoreWorldWorkspaceGmContext?: (world: { id: string; name: string }) => void;
+  onRemapBundledCharWorkspaceGmContext?: (
+    oldId: string,
+    newId: string,
+    newLabel: string
+  ) => void;
+  onBundledCharModalStateChange?: (state: BundledCharacterModalState) => void;
+  bundledCastSyncRevision?: number;
+  lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
 }
 
 export function createInitialWorldGlobalRules(

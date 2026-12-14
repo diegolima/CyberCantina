@@ -365,6 +365,8 @@ export function useWorkspaceGm({
     mentionTrigger?.mode === "category" ? mentionTrigger.category : undefined;
   const mentionQuery = mentionTrigger?.query ?? "";
   const mentionMode = mentionTrigger?.mode;
+  const activeWorldId =
+    activeContext?.kind === "world" ? activeContext.id : activeContext?.world_id ?? undefined;
 
   useEffect(() => {
     if (!isOpen || !mentionMode || mentionMode === "browse") {
@@ -377,11 +379,7 @@ export function useWorkspaceGm({
     const timer = window.setTimeout(() => {
       void workspaceGmApi
         .searchWorkspaceGmMentions(
-          {
-            category: mentionCategory,
-            q: mentionQuery,
-            limit: 25,
-          },
+          { category: mentionCategory, q: mentionQuery, limit: 25, active_world_id: activeWorldId },
           ctrl.signal
         )
         .then((res) => {
@@ -404,7 +402,7 @@ export function useWorkspaceGm({
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [isOpen, mentionMode, mentionCategory, mentionQuery]);
+  }, [isOpen, mentionMode, mentionCategory, mentionQuery, activeWorldId]);
 
   const handleDraftChange = useCallback(
     (nextText: string, cursorPos: number) => {

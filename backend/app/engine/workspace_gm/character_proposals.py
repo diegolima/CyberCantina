@@ -9,6 +9,10 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.db.repository import CantinaRepository
+from app.engine.workspace_gm.character_lookup import (
+    AmbiguousCharacterLookupError,
+    resolve_owned_character,
+)
 from app.engine.workspace_gm.character_proposal_collections import (
     apply_item_bucket_edit,
     apply_memory_shard_edit,
@@ -28,6 +32,7 @@ from app.schemas.character import (
     CharacterObjective,
     CharacterRecord,
     CharacterUpdatePayload,
+    normalize_address_aliases,
     sanitize_character_markup,
 )
 from app.schemas.workspace_gm import (
@@ -62,6 +67,7 @@ _LIST_FIELDS: dict[str, str] = {
     "quirks_flaws": "Quirks & Flaws",
     "communication_style": "Communication Style",
     "tags": "Tags",
+    "address_aliases": "Address Aliases",
 }
 
 _FORBIDDEN_FIELDS: frozenset[str] = frozenset(
@@ -69,6 +75,7 @@ _FORBIDDEN_FIELDS: frozenset[str] = frozenset(
         "portraits",
         "gallery",
         "world_id",
+        "character_scope",
         "physical_appearance",
         "modifications",
         "unsupported_fields",
@@ -78,22 +85,26 @@ _FORBIDDEN_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def _find_character_owned(repo: CantinaRepository, user: UserProfile, id_or_name: str) -> CharacterRecord:
-    q = id_or_name.strip()
-    q_cf = q.casefold()
-    chars = repo.list_characters(owner_id=user.id)
-    match = next((c for c in chars if c.id == q), None)
-    if match is None:
-        match = next((c for c in chars if c.name.strip().casefold() == q_cf), None)
-    if match is None:
-        raise ProposalNotFoundError("Character not found or not accessible.")
+def _find_character_owned(
+    repo: CantinaRepository,
+    user: UserProfile,
+    id_or_name: str,
+    *,
+    world_id: str | None = None,
+) -> tuple[CharacterRecord, dict[str, Any]]:
     try:
-        full = repo.get_character(match.id, owner_id=user.id)
-    except KeyError as exc:
-        raise ProposalNotFoundError("Character not found or not accessible.") from exc
-    if full.pending_deletion:
-        raise ProposalNotFoundError("Character is archived and cannot be edited.")
-    return full
+        full, worlds_by_id = resolve_owned_character(
+            repo,
+            user.id,
+            id_or_name,
+            world_id=world_id,
+            allow_substring=False,
+        )
+    except AmbiguousCharacterLookupError as exc:
+        raise ProposalValidationError(exc.user_message) from exc
+    if full is None:
+        raise ProposalNotFoundError("Character not found or not accessible.")
+    return full, worlds_by_id
 
 
 def _parse_finite_float(raw: Any, default: float, label: str) -> float:
@@ -295,14 +306,15 @@ def _resolve_character_default_starting_location(
         raise ProposalValidationError(
             f"Location '{query}' was not found in world '{world.name}'."
         )
-    if matched.is_starting_location:
-        raise ProposalValidationError(
-            "Use null to follow the Player Starting Location, or choose a flagged Character Starting Location."
-        )
-    if not matched.is_character_starting_location:
-        raise ProposalValidationError(
-            f"Location '{matched.name}' is not flagged as a Character Starting Location in '{world.name}'."
-        )
+    if char.character_scope != "world_bundled":
+        if matched.is_starting_location:
+            raise ProposalValidationError(
+                "Use null to follow the Player Starting Location, or choose a flagged Character Starting Location."
+            )
+        if not matched.is_character_starting_location:
+            raise ProposalValidationError(
+                f"Location '{matched.name}' is not flagged as a Character Starting Location in '{world.name}'."
+            )
     return matched.id, matched.name
 
 
@@ -395,11 +407,14 @@ def _build_character_single_change(
         if not isinstance(value, list):
             raise ProposalValidationError(f"'{field}' must be a list of strings.")
         before_list = list(getattr(char, field, []) or [])
-        clean_list = [
-            s
-            for s in (sanitize_character_markup(str(x), single_line=True).strip() for x in value)
-            if s
-        ]
+        if field == "address_aliases":
+            clean_list = normalize_address_aliases([str(x) for x in value])
+        else:
+            clean_list = [
+                s
+                for s in (sanitize_character_markup(str(x), single_line=True).strip() for x in value)
+                if s
+            ]
         if clean_list == before_list:
             return None
         return WorkspaceGmChangeItem(
@@ -424,6 +439,7 @@ def build_character_proposal(
     id_or_name: str,
     summary: str,
     patches: list[dict[str, Any]],
+    world_id: str | None = None,
 ) -> tuple[WorkspaceGmProposal, WorkspaceGmSourceRef]:
     """Validate Character sparse patches and construct a batched checklist proposal."""
     if not patches:
@@ -431,7 +447,7 @@ def build_character_proposal(
     if len(patches) > MAX_CHANGES_PER_PROPOSAL:
         raise ProposalValidationError(f"Too many patches (max {MAX_CHANGES_PER_PROPOSAL}).")
 
-    char = _find_character_owned(repo, user, id_or_name)
+    char, worlds_by_id = _find_character_owned(repo, user, id_or_name, world_id=world_id)
     changes: list[WorkspaceGmChangeItem] = []
     for idx, patch in enumerate(patches):
         if not isinstance(patch, dict):
@@ -444,6 +460,7 @@ def build_character_proposal(
         raise ProposalValidationError("Proposed edits matched existing values (no changes needed).")
 
     campaigns_using = repo.count_campaigns_using_character(char.id)
+    target_world = worlds_by_id.get(char.world_id) if char.world_id else None
     proposal = WorkspaceGmProposal(
         proposal_id=f"cprop_{uuid.uuid4().hex[:12]}",
         domain="asset",
@@ -451,6 +468,13 @@ def build_character_proposal(
         operation="update",
         target_id=char.id,
         target_label=char.name,
+        target_scope=char.character_scope,
+        target_world_id=char.world_id if char.character_scope == "world_bundled" else None,
+        target_world_name=(
+            target_world.name
+            if char.character_scope == "world_bundled" and target_world is not None
+            else None
+        ),
         summary=(summary or f"Proposed updates to {char.name}").strip()[:500],
         will_fork_cow=campaigns_using > 0,
         campaigns_using=campaigns_using,
@@ -482,6 +506,19 @@ async def apply_character_proposal(
         raise ProposalConflictError(
             "This character was archived by a newer copy. Ask Neuromancer for an updated proposal."
         )
+    if orig.character_scope == "world_bundled":
+        if not orig.world_id:
+            raise ProposalConflictError("This world-bundled character is missing its parent world.")
+        try:
+            parent_world = repo.get_world(orig.world_id, base_only=True, owner_id=user.id)
+        except KeyError as exc:
+            raise ProposalConflictError(
+                "This character's parent world was archived or replaced. Ask Neuromancer for a fresh proposal."
+            ) from exc
+        if getattr(parent_world, "pending_deletion", False):
+            raise ProposalConflictError(
+                "This character's parent world was archived or replaced. Ask Neuromancer for a fresh proposal."
+            )
     if (
         (proposal.base_version is not None and int(orig.version) != int(proposal.base_version))
         or compute_character_snapshot_hash(orig) != proposal.base_snapshot_hash
@@ -520,6 +557,7 @@ async def apply_character_proposal(
         "baseline_psyche": orig.baseline_psyche.model_dump(),
         "memory_shards": [ms.model_dump() for ms in orig.memory_shards],
         "tags": list(orig.tags),
+        "address_aliases": list(orig.address_aliases),
         "creator": orig.creator,
         "creator_notes": orig.creator_notes,
         "unsupported_fields": dict(orig.unsupported_fields or {}),
@@ -549,11 +587,14 @@ async def apply_character_proposal(
                 raise ProposalValidationError(f"{_SCALAR_FIELDS[fp][0]} cannot be empty.")
             data[fp] = clean
         elif fp in _LIST_FIELDS:
-            data[fp] = [
-                s
-                for s in (sanitize_character_markup(str(x), single_line=True).strip() for x in (eff_val or []))
-                if s
-            ]
+            if fp == "address_aliases":
+                data[fp] = normalize_address_aliases([str(x) for x in (eff_val or [])])
+            else:
+                data[fp] = [
+                    s
+                    for s in (sanitize_character_markup(str(x), single_line=True).strip() for x in (eff_val or []))
+                    if s
+                ]
         elif fp.startswith("baseline_psyche."):
             _apply_psyche_field(data["baseline_psyche"], fp, eff_val)
         elif fp in ("equipped", "inventory"):

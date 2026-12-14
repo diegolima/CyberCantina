@@ -185,7 +185,7 @@ export const CharacterInspectorModal: React.FC<
   useModalDialog({
     isOpen: true,
     onClose: requestClose,
-    disableEscape: saving,
+    disableEscape: saving, allowCompanion: true,
     dialogRef,
   });
 

@@ -89,7 +89,10 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
 
   const showBody = isPending || isExpanded;
   const isBusy = Boolean(busyAction) || isStreamingPreview;
-  const kindLabel = formatProposalTargetKindLabel(proposal.target_kind);
+  const kindLabel =
+    proposal.target_kind === "character" && proposal.target_scope === "world_bundled"
+      ? `World Cast${proposal.target_world_name ? ` · ${proposal.target_world_name}` : ""}`
+      : formatProposalTargetKindLabel(proposal.target_kind);
   const statusLabel = getProposalStatusLabel(proposal);
   const hasCowCopy =
     !isPending &&

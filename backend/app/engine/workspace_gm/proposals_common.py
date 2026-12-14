@@ -185,6 +185,7 @@ def compute_character_snapshot_hash(char: CharacterRecord) -> str:
         "baseline_psyche": char.baseline_psyche.model_dump(),
         "memory_shards": [ms.model_dump() for ms in char.memory_shards],
         "tags": list(char.tags),
+        "address_aliases": list(char.address_aliases),
         "creator": char.creator,
         "creator_notes": char.creator_notes,
     }

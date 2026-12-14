@@ -5,6 +5,7 @@ import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
 import type { WorkspaceModalSyncBindings } from "../hooks/useWorkspaceModalSync";
 import { useTheme } from "../providers/ThemeContext";
 import { buildDefaultStartingCharsByLocationId } from "../utils/characterWorldFilter";
+import { buildBundledCastWorkspaceGmProps } from "./world/inspector/worldCastWorkspaceGmProps";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { buildSettingsSectionActiveContext } from "../utils/workspaceGmHelpers";
 import { WorkspaceGmTriggerButton } from "./workspaceGm";
@@ -459,6 +460,11 @@ export const AppModals: React.FC<AppModalsProps> = ({
             id: inspectingWorld.id,
             label: inspectingWorld.name,
           })}
+          {...buildBundledCastWorkspaceGmProps(
+            workspaceGm,
+            modalSync,
+            renderModalWorkspaceGmTrigger
+          )}
           onClose={() => {
             workspaceGm?.clearActiveContextIfMatch("world", inspectingWorld.id);
             setInspectingWorld(null);

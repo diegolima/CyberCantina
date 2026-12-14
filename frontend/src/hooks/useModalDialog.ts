@@ -38,6 +38,7 @@ export interface UseModalDialogOptions {
   onClose?: () => void;
   disableEscape?: boolean;
   companion?: boolean;
+  allowCompanion?: boolean;
   dialogRef: React.RefObject<HTMLElement | null>;
 }
 
@@ -53,6 +54,7 @@ export function useModalDialog({
   onClose,
   disableEscape = false,
   companion = false,
+  allowCompanion = false,
   dialogRef,
 }: UseModalDialogOptions): void {
   const dialogId = useId();
@@ -64,7 +66,7 @@ export function useModalDialog({
   useEffect(() => {
     if (!isOpen || typeof document === "undefined") return;
 
-    openDialogStack.push({ id: dialogId, companion });
+    openDialogStack.push({ id: dialogId, companion, allowCompanion });
     const previousActive =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -169,5 +171,5 @@ export function useModalDialog({
         previousActive.focus();
       }
     };
-  }, [companion, dialogId, dialogRef, isOpen]);
+  }, [allowCompanion, companion, dialogId, dialogRef, isOpen]);
 }

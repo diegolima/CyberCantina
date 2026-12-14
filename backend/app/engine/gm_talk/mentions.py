@@ -72,6 +72,7 @@ class _MentionSearchAccumulator:
 def _collect_character_mentions(
     acc: _MentionSearchAccumulator,
     bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
     party_ids: set[str],
     present_ids: set[str],
 ) -> None:
@@ -90,7 +91,11 @@ def _collect_character_mentions(
             boost=-5,
         )
     for char in bundle.character_records.values():
+        if char.id not in vis.visible_character_ids:
+            continue
         tags_bits: list[str] = []
+        if char.character_scope == "world_bundled":
+            tags_bits.append("World Cast")
         if char.id in party_ids:
             tags_bits.append("In Party")
         if char.id in present_ids:
@@ -105,7 +110,7 @@ def _collect_character_mentions(
                 subtitle=_collapse_inline(char.tagline or char.core_persona, 72),
                 badge=badge,
             ),
-            extra_search=" ".join(char.tags),
+            extra_search=" ".join([*char.tags, *(char.address_aliases or [])]),
             boost=-3 if char.id in party_ids else (-1 if char.id in present_ids else 0),
         )
 
@@ -376,7 +381,7 @@ def search_gm_mentions(
 
     acc = _MentionSearchAccumulator(category=category, ql=ql)
     if category in (None, "characters"):
-        _collect_character_mentions(acc, bundle, party_ids, present_ids)
+        _collect_character_mentions(acc, bundle, vis, party_ids, present_ids)
     _collect_lore_and_spatial_mentions(acc, vis, bundle, category)
     if category in (None, "turns"):
         _collect_turn_mentions(acc, bundle, turn_digits)

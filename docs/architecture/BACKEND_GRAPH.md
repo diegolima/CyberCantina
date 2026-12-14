@@ -26,7 +26,7 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.telemetry`, `app.engine.workspace_gm`, `app.engine.world_clock`, `app.prompts`, `app.providers`, `app.schemas` |
 | `app.engine.game_mechanics` | *(leaf / none)* |
 | `app.engine.gm_codex` | `app.config`, `app.db`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
-| `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
+| `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.bundled_activation`, `app.engine.game_mechanics`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
 | `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.movement`, `app.engine.parties`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm_client` | `app.config`, `app.engine.llm`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
@@ -182,6 +182,7 @@ graph TD
     app.engine.gm_codex --> app.security
     app.engine.gm_talk --> app.config
     app.engine.gm_talk --> app.db
+    app.engine.gm_talk --> app.engine.bundled_activation
     app.engine.gm_talk --> app.engine.game_mechanics
     app.engine.gm_talk --> app.engine.movement
     app.engine.gm_talk --> app.engine.parties

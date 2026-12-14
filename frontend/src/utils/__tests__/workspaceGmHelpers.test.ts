@@ -233,6 +233,23 @@ describe("useModalDialog companion stack precedence", () => {
     expect(
       shouldAllowCompanionTabPassthrough(stackWithConfirmTop, true)
     ).toBe(false);
+
+    // Stacked allowCompanion sheet modals (World Inspector + nested Full Sheet) still allow drawer Tab
+    const stackWithTwoAllowCompanion: DialogStackEntry[] = [
+      { id: "world_modal", companion: false, allowCompanion: true },
+      { id: "workspace_gm", companion: true },
+      { id: "full_sheet_modal", companion: false, allowCompanion: true },
+    ];
+    expect(
+      shouldAllowCompanionTabPassthrough(stackWithTwoAllowCompanion, true)
+    ).toBe(true);
+    // Any non-allowCompanion confirmation above them still traps Tab
+    expect(
+      shouldAllowCompanionTabPassthrough(
+        [...stackWithTwoAllowCompanion, { id: "confirm_del", companion: false }],
+        true
+      )
+    ).toBe(false);
   });
 });
 

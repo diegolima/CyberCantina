@@ -91,6 +91,8 @@ class WorkspaceGmActiveContext(BaseModel):
     kind: WorkspaceGmActiveContextKind
     id: str = Field(..., min_length=1, max_length=256)
     label: str = Field(..., min_length=1, max_length=200)
+    world_id: str | None = Field(default=None, max_length=256)
+    world_name: str | None = Field(default=None, max_length=200)
 
 
 class WorkspaceGmMentionRef(BaseModel):
@@ -108,6 +110,7 @@ class WorkspaceGmMentionCandidate(BaseModel):
     id: str
     label: str
     subtitle: str = ""
+    badge: str | None = None
 
 
 class WorkspaceGmMentionsResponse(BaseModel):
@@ -154,6 +157,9 @@ class WorkspaceGmProposal(BaseModel):
     operation: WorkspaceGmProposalOperation = "update"
     target_id: str | None = None
     target_label: str = Field(..., min_length=1, max_length=200)
+    target_scope: Literal["library", "world_bundled"] | None = None
+    target_world_id: str | None = None
+    target_world_name: str | None = None
     summary: str = Field(..., min_length=1, max_length=500)
     will_fork_cow: bool = False
     campaigns_using: int = 0

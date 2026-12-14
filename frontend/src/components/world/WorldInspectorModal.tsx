@@ -77,6 +77,12 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onSaveWorldToLibrary,
     onReturnToStoryMajorEvents,
     workspaceGmTrigger,
+    renderBundledCharWorkspaceGmTrigger,
+    onRestoreWorldWorkspaceGmContext,
+    onRemapBundledCharWorkspaceGmContext,
+    onBundledCharModalStateChange,
+    bundledCastSyncRevision = 0,
+    lastBundledCharacterSync = null,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -177,6 +183,12 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
               appSettings={appSettings}
               isAdmin={isAdmin}
               onWorldMutated={s.handleWorldMediaMutated}
+              renderBundledCharWorkspaceGmTrigger={renderBundledCharWorkspaceGmTrigger}
+              onRestoreWorldWorkspaceGmContext={onRestoreWorldWorkspaceGmContext}
+              onRemapBundledCharWorkspaceGmContext={onRemapBundledCharWorkspaceGmContext}
+              onBundledCharModalStateChange={onBundledCharModalStateChange}
+              bundledCastSyncRevision={bundledCastSyncRevision}
+              lastBundledCharacterSync={lastBundledCharacterSync}
             />
           )}
 

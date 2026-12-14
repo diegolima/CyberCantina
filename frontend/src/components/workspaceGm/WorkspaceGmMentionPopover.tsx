@@ -150,7 +150,7 @@ export const WorkspaceGmMentionPopover: React.FC<
                       <span className="gm-mention-row-sub">{item.subtitle}</span>
                     )}
                   </div>
-                  <span className="gm-mention-kind-badge">{item.kind}</span>
+                  <span className="gm-mention-kind-badge">{item.badge ?? item.kind}</span>
                 </button>
               );
             })
