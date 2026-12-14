@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.engine.movement.advancement import advance_movement_plan
+from app.engine.world_clock import has_spelled_clock_time
 from app.engine.movement.appointment_lifecycle import (
     AppointmentOutcome,
     finalize_requested_appointment_ends,
@@ -74,6 +75,7 @@ __all__ = [
     "format_recent_arrivals_cue",
     "get_in_transit_character_ids",
     "has_live_ongoing_appointment",
+    "has_spelled_clock_time",
     "is_edge_traversable",
     "is_world_clock_parseable",
     "mask_movement_events_for_player",

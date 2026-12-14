@@ -459,6 +459,7 @@ async def extract_and_apply_dialogue_appointments(
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
     remote_comms_characters: Sequence[CharacterRecord] = (),
+    touches_schedule: bool = False,
 ) -> AppointmentExtractionApplyResult:
     """Opt-in Clerk dialogue extraction adding, rescheduling, cancelling, or ending appointments."""
     now_dt = parse_routine_world_timestamp(world_timestamp)
@@ -496,7 +497,8 @@ async def extract_and_apply_dialogue_appointments(
         if not has_local_units or not should_run_appointment_end_check(user_message, turn_prose, has_ongoing):
             return AppointmentExtractionApplyResult(source="skipped_prefilter")
     elif not (
-        should_run_appointment_extractor(user_message, turn_prose, has_pending)
+        touches_schedule
+        or should_run_appointment_extractor(user_message, turn_prose, has_pending)
         or (has_local_units and should_run_appointment_end_check(user_message, turn_prose, has_ongoing))
     ):
         return AppointmentExtractionApplyResult(source="skipped_prefilter")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -29,6 +30,7 @@ from app.engine.movement import (
     advance_movement_plan,
     build_movement_plan,
     execute_excused_departure_step,
+    has_spelled_clock_time,
     mask_movement_events_for_player,
     mask_movement_plan_for_player,
 )
@@ -2311,3 +2313,204 @@ async def test_departing_scene_character_end_only_finalizes_ongoing_appointment(
     assert len(ctx.appointment_history_rows) == 1
     assert ctx.appointment_history_rows[0]["outcome"] == "completed"
     assert ctx.appointment_history_rows[0]["outcome_subtype"] == "explicit_end"
+
+
+def test_has_spelled_clock_time_and_prefilter_spelled_forms() -> None:
+    # Exact turn_45ab2f0b2b dialogue reproduction
+    assert (
+        should_run_appointment_extractor(
+            '"three-thirty today at the library then," I say with a smile, "I\'ll look for your pencil, I promise,"',
+            '"Three-thirty," she murmurs, offering a small, polite nod.',
+            False,
+        )
+        is True
+    )
+    for sample in (
+        "three-thirty today at the library then",
+        "seven fifteen",
+        "twelve forty-five",
+        "nine oh five",
+        "half past three",
+        "quarter to five",
+        "quarter till noon",
+        "three pm",
+        "eight a.m.",
+        "3 p.m.",
+        "3p.m.",
+        "four o\u2019clock",
+    ):
+        assert has_spelled_clock_time(sample) is True, sample
+        assert should_run_appointment_extractor(sample, "", False) is True, sample
+
+    # Negative false-positive guards
+    for non_clock in (
+        "two fifteen-minute breaks",
+        "one ten-year-old",
+        "There were three. Thirty minutes later they left.",
+        "She stared at three guards.",
+        "Dawn broke over the alley.",
+    ):
+        assert has_spelled_clock_time(non_clock) is False, non_clock
+
+    # ReDoS linear-time guard
+    adversarial = ("three " + "a" * 5000 + " ") * 12
+    t0 = time.monotonic()
+    assert has_spelled_clock_time(adversarial) is False
+    assert (time.monotonic() - t0) < 0.1
+
+
+@pytest.mark.asyncio
+async def test_touches_schedule_bypasses_keyword_prefilter_except_end_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.engine.clerk.stage4_movement_gossip import _extract_auto_appointments_from_dialogue
+
+    locs = [_loc("hub", "Hub", is_start=True), _loc("library", "The Great Library")]
+    edges = [_edge("e1", "hub", "library"), _edge("e2", "library", "hub")]
+    lilly = CharacterRecord(
+        id="c_lilly",
+        owner_id="u1",
+        world_id="w1",
+        name="Lilly Shepherd",
+        tagline="Student",
+        core_persona="Student",
+        core_drive="Learn",
+        core_fear="Failing",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Learn",
+            core_fear="Failing",
+            default_want="Study",
+            default_plan="Read",
+        ),
+        voice_lines=["See you then."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    class _AddLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def complete_structured(self, *args: Any, **kwargs: Any) -> Any:
+            self.calls += 1
+            return AppointmentExtractionResult(
+                operations=[
+                    AppointmentExtractionOp(
+                        op="add",
+                        explicitly_agreed=True,
+                        unit_kind="character",
+                        unit_id="c_lilly",
+                        scheduled_arrival_at="2024-09-02 15:30",
+                        location_id="library",
+                        label="Meet at library",
+                        meeting_with=["player"],
+                    )
+                ]
+            )
+
+    llm = _AddLLM()
+    res_true = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2024-09-02 12:45",
+        user_message="Sounds good, see you then at the library.",
+        turn_prose="Lilly nods.",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[lilly],
+        character_states={"c_lilly": _snap("c_lilly", "hub", None)},
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=llm,
+        touches_schedule=True,
+    )
+    assert res_true.source == "llm"
+    assert llm.calls == 1
+    assert res_true.updated_char_plans["c_lilly"] is not None
+    assert len(res_true.updated_char_plans["c_lilly"].appointments) == 1
+
+    # end_only=True must NOT bypass should_run_appointment_end_check even when touches_schedule=True
+    ongoing = AppointmentEntry(
+        id="a_now",
+        scheduled_arrival_at="2024-09-02 12:40",
+        location_id="hub",
+        status="ongoing",
+        arrived_at="2024-09-02 12:40",
+        started_at="2024-09-02 12:40",
+    )
+    res_end_only = await extract_and_apply_dialogue_appointments(
+        world_timestamp="2024-09-02 12:45",
+        user_message="Sounds good, see you then at the library.",
+        turn_prose="Lilly nods.",
+        edges=edges,
+        allowed_locations=locs,
+        co_present_characters=[lilly],
+        character_states={
+            "c_lilly": _snap("c_lilly", "hub", MovementPlan(mode="routine", appointments=[ongoing]))
+        },
+        co_present_npc_parties=[],
+        player_location_id="hub",
+        llm_client_override=llm,
+        end_only=True,
+        touches_schedule=True,
+    )
+    assert res_end_only.source == "skipped_prefilter"
+    assert llm.calls == 1
+
+    # Stage 4B forwards pre_turn.touches_schedule into extractor kwargs
+    captured_kwargs: list[dict[str, Any]] = []
+
+    async def _fake_extract(**kwargs: Any):
+        captured_kwargs.append(kwargs)
+        from app.engine.appointment_extractor import AppointmentExtractionApplyResult
+
+        return AppointmentExtractionApplyResult(source="skipped_prefilter")
+
+    monkeypatch.setattr(
+        "app.engine.clerk.stage4_movement_gossip.resolve_appointment_extractor_fn",
+        lambda: _fake_extract,
+    )
+
+    class _MinRepo:
+        pass
+
+    turn_obj = SimpleNamespace(
+        id="t_sched",
+        campaign_id="camp1",
+        parent_turn_id="t0",
+        depth_index=1,
+        actor_id="c_lilly",
+        user_message="Sounds good, see you then.",
+        raw_prose="Lilly nods.",
+        pre_turn=PreTurnAnalysis(touches_schedule=True),
+        world_snapshot=WorldStateSnapshot(
+            turn_id="t_sched",
+            active_location_id="hub",
+            world_timestamp="2024-09-02 12:45",
+            visited_location_ids=["hub", "library"],
+            parties=[],
+        ),
+        character_states={"c_lilly": _snap("c_lilly", "hub", None, turn_id="t_sched")},
+        created_at="2026-01-01T00:00:00Z",
+    )
+    ctx = ClerkTurnContext(
+        repo=_MinRepo(),  # type: ignore[arg-type]
+        campaign_id="camp1",
+        world_id="w1",
+        character=lilly,
+        completed_turn=turn_obj,  # type: ignore[arg-type]
+        active_location=locs[0],
+        neighbors=[],
+        present_characters=[lilly],
+        all_participants=[lilly],
+    )
+    ctx.world_rec = SimpleNamespace(id="w1", locations=locs, edges=edges)  # type: ignore[assignment]
+    ctx.scene_characters = [lilly]
+    ctx.known_participants = [lilly]
+    ctx.updated_world_snapshot = turn_obj.world_snapshot.model_copy(deep=True)
+    ctx.new_location_id = "hub"
+    ctx.current_timestamp = "2024-09-02 12:43"
+    ctx.new_timestamp = "2024-09-02 12:45"
+    ctx.auto_extract_appointments_enabled = True
+    ctx.is_narrator_turn = False
+
+    await _extract_auto_appointments_from_dialogue(ctx, [])
+    assert len(captured_kwargs) == 1
+    assert captured_kwargs[0]["touches_schedule"] is True

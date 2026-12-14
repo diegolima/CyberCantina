@@ -6,7 +6,11 @@ from collections.abc import Sequence
 from typing import Literal
 import uuid
 
-from app.engine.movement import build_movement_plan, reroute_movement_plan_after_relocation
+from app.engine.movement import (
+    build_movement_plan,
+    has_spelled_clock_time,
+    reroute_movement_plan_after_relocation,
+)
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import (
     AppointmentAttendee,
@@ -235,6 +239,7 @@ def should_run_appointment_extractor(
         _has_hhmm_token(combined)
         or _has_ampm_token(combined)
         or _has_relative_offset_token(combined)
+        or has_spelled_clock_time(combined)
         or any(tok in combined for tok in _EXPLICIT_TEMPORAL_TOKENS)
     ):
         return True

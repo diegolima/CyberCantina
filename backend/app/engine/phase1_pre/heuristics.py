@@ -7,6 +7,7 @@ import random
 import re
 
 from app.engine.mentions import DecomposedUserMessage, MentionTargetScope
+from app.engine.movement import has_spelled_clock_time
 from app.engine.parties import build_party_invite_roll_directives
 from app.engine.phase1_pre.disclosures_and_dice import (
     detect_persona_disclosures_token_matching,
@@ -142,6 +143,8 @@ def detect_schedule_query_heuristic(user_message: str) -> bool:
     if any(phrase in cleaned for phrase in _SCHEDULE_QUERY_PHRASES):
         return True
     if _SCHEDULE_CLOCK_TIME_RE.search(cleaned):
+        return True
+    if has_spelled_clock_time(cleaned):
         return True
     if _SCHEDULE_WEEKDAY_PHRASE_RE.search(cleaned):
         return True

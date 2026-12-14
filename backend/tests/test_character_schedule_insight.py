@@ -109,8 +109,13 @@ def test_phase1_touches_schedule_schema_required_and_heuristic_fallback() -> Non
     assert detect_schedule_query_heuristic("What are your plans later tonight?") is True
     assert detect_schedule_query_heuristic("Are you free around 18:30 on Mondays?") is True
     assert detect_schedule_query_heuristic("Where can I find you tomorrow?") is True
+    assert detect_schedule_query_heuristic("three-thirty today at the library then") is True
+    assert detect_schedule_query_heuristic("half past seven") is True
+    assert detect_schedule_query_heuristic("eight pm") is True
     assert detect_schedule_query_heuristic("He draws his pistol and aims at the door.") is False
     assert detect_schedule_query_heuristic("Meet my gaze and tell me the truth.") is False
+    assert detect_schedule_query_heuristic("two fifteen-minute breaks") is False
+    assert detect_schedule_query_heuristic("There were three. Thirty seconds later.") is False
 
     loc = _loc("hub", "Station Hub", is_start=True)
     kira = _char("kira", "Kira")

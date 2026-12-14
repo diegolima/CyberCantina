@@ -439,11 +439,14 @@ async def _extract_auto_appointments_from_dialogue(
         player_location_id=ctx.new_location_id,
         clerk_profile=ctx.clerk_prof,
     )
+    pre_turn = getattr(ctx.completed_turn, "pre_turn", None)
+    touches_schedule = bool(getattr(pre_turn, "touches_schedule", False))
     optional_kwargs: dict[str, object] = {
         "end_only": end_only,
         "known_characters": list(ctx.known_participants),
         "all_parties": parties,
         "remote_comms_characters": remote_chars,
+        "touches_schedule": touches_schedule,
     }
     if ctx.appointment_extractor_prompt_template is not None:
         optional_kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template

@@ -608,3 +608,127 @@ def parse_wait_interval_minutes(
     if abs_res is not None:
         return abs_res
     return WaitParseResult(kind="fallback")
+
+
+_SPELLED_HOUR_WORDS = frozenset(
+    {
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+    }
+)
+_CLOCK_HOUR_DIGITS = frozenset({str(h) for h in range(1, 13)})
+_FRACTIONAL_HOUR_TARGETS = (
+    _SPELLED_HOUR_WORDS | _CLOCK_HOUR_DIGITS | frozenset({"noon", "midnight"})
+)
+_SINGLE_MINUTE_WORDS = frozenset({"ten", "fifteen", "twenty", "thirty", "forty", "fifty"})
+_ONES_MINUTE_WORDS = frozenset(
+    {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
+)
+_OH_MINUTE_WORDS = frozenset({"oh", "o"})
+
+
+def _is_tight_clock_sep(gap: str) -> bool:
+    return bool(gap) and all(ch in " \t-" for ch in gap)
+
+
+def has_spelled_clock_time(text: str) -> bool:
+    """Linear O(n) single-pass check for spelled-out or dotted clock times."""
+    raw = (text or "").lower().replace("\u2019", "'")
+    if not raw:
+        return False
+
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    n_raw = len(raw)
+    prev_end = 0
+    while pos < n_raw:
+        ch = raw[pos]
+        if ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "'":
+            start = pos
+            pos += 1
+            while pos < n_raw:
+                c2 = raw[pos]
+                if ("a" <= c2 <= "z") or ("0" <= c2 <= "9") or c2 == "'":
+                    pos += 1
+                else:
+                    break
+            word = raw[start:pos].strip("'")
+            if word:
+                tokens.append((word, raw[prev_end:start]))
+                prev_end = pos
+        else:
+            pos += 1
+
+    n = len(tokens)
+    for i, (word, _) in enumerate(tokens):
+        if word == "o'clock":
+            return True
+        if word in _SPELLED_HOUR_WORDS and i + 1 < n and _is_tight_clock_sep(tokens[i + 1][1]):
+            nxt = tokens[i + 1][0]
+            if nxt in _SINGLE_MINUTE_WORDS:
+                if (
+                    i + 2 < n
+                    and tokens[i + 2][1] == "-"
+                    and tokens[i + 2][0] not in _ONES_MINUTE_WORDS
+                ):
+                    continue
+                return True
+            if (
+                nxt in _OH_MINUTE_WORDS
+                and i + 2 < n
+                and _is_tight_clock_sep(tokens[i + 2][1])
+                and tokens[i + 2][0] in _ONES_MINUTE_WORDS
+            ):
+                return True
+        if (
+            word in ("half", "quarter")
+            and i + 2 < n
+            and _is_tight_clock_sep(tokens[i + 1][1])
+            and _is_tight_clock_sep(tokens[i + 2][1])
+        ):
+            prep = tokens[i + 1][0]
+            target = tokens[i + 2][0]
+            if word == "half" and prep == "past" and target in _FRACTIONAL_HOUR_TARGETS:
+                return True
+            if (
+                word == "quarter"
+                and prep in ("past", "to", "til", "till", "of")
+                and target in _FRACTIONAL_HOUR_TARGETS
+            ):
+                return True
+        if (
+            word in _SPELLED_HOUR_WORDS
+            and i + 1 < n
+            and _is_tight_clock_sep(tokens[i + 1][1])
+            and tokens[i + 1][0] in ("am", "pm")
+        ):
+            return True
+        if (
+            word in (_SPELLED_HOUR_WORDS | _CLOCK_HOUR_DIGITS)
+            and i + 2 < n
+            and _is_tight_clock_sep(tokens[i + 1][1])
+            and tokens[i + 1][0] in ("a", "p")
+            and tokens[i + 2][1] == "."
+            and tokens[i + 2][0] == "m"
+        ):
+            return True
+        if (
+            len(word) >= 2
+            and word[:-1] in _CLOCK_HOUR_DIGITS
+            and word[-1] in ("a", "p")
+            and i + 1 < n
+            and tokens[i + 1][1] == "."
+            and tokens[i + 1][0] == "m"
+        ):
+            return True
+    return False
