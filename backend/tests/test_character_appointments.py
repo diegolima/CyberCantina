@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import settings
+from app.config import ModelProfile, settings
 from app.db.repository import CantinaRepository
 from app.engine.appointment_extractor import (
     AppointmentExtractionOp,
@@ -44,6 +44,7 @@ from app.schemas.character import (
     BaselinePsyche,
     CharacterRecord,
     CharacterStateSnapshot,
+    CognitionBlock,
     MemoryShard,
 )
 from app.schemas.gm import GmMovementPlanProposalDraft, GmMovementProposal
@@ -1892,3 +1893,421 @@ def test_appointment_extractor_prefilter_gates_atmospheric_words() -> None:
     assert should_run_appointment_extractor("I'll be there at midnight.", "", False) is True
     assert should_run_appointment_extractor("Next Tuesday at the plaza?", "", False) is True
     assert should_run_appointment_extractor("Four o'clock by the gate.", "", False) is True
+
+
+@pytest.mark.asyncio
+async def test_departing_scene_character_keeps_appointment_extraction_and_routine_leg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.engine.clerk.stage4_movement_gossip import _extract_auto_appointments_from_dialogue
+
+    locs = [
+        _loc("refectory", "The Refectory", is_start=True),
+        _loc("hall", "The Great Hall"),
+        _loc("room101", "Room 101"),
+        _loc("library", "The Great Library"),
+    ]
+    edges = [
+        _edge("e_rh", "refectory", "hall", distance=60.0),
+        _edge("e_hr", "hall", "refectory", distance=60.0),
+        _edge("e_h1", "hall", "room101", distance=60.0),
+        _edge("e_1h", "room101", "hall", distance=60.0),
+        _edge("e_hl", "hall", "library", distance=60.0),
+        _edge("e_lh", "library", "hall", distance=60.0),
+    ]
+    lilly = CharacterRecord(
+        id="c_lilly",
+        owner_id="u1",
+        world_id="w1",
+        name="Lilly Shepherd",
+        tagline="Bookish student",
+        core_persona="Bookish student",
+        core_drive="Learn",
+        core_fear="Failing",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Learn",
+            core_fear="Failing",
+            default_want="Make it to class",
+            default_plan="Walk to Room 101",
+        ),
+        voice_lines=["Three-thirty."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+    routine_entries = [
+        RoutineEntry(
+            target_time="12:45",
+            location_id="room101",
+            label="2nd Period",
+            days_of_week=[0, 1, 2, 3, 4],
+        ),
+        RoutineEntry(
+            target_time="15:36",
+            location_id="library",
+            label="Study",
+            days_of_week=[0, 1, 2, 3, 4],
+        ),
+    ]
+    lilly_plan = MovementPlan(
+        mode="routine",
+        routine_entries=routine_entries,
+        appointments=[],
+        status="moving",
+        target_index=0,
+        waypoints=["hall", "room101"],
+        scheduled_departure_at="2024-09-02 12:44",
+        scheduled_arrival_at="2024-09-02 12:45",
+    )
+    lilly_post_state = _snap("c_lilly", "hall", lilly_plan, turn_id="t19")
+    turn19 = SimpleNamespace(
+        id="t19",
+        campaign_id="camp1",
+        parent_turn_id="t18",
+        depth_index=19,
+        actor_id="c_lilly",
+        user_message='"Three-thirty today at the library then," I say.',
+        raw_prose='"Three-thirty," Lilly confirms. "See you later," she adds before slipping out into the hall.',
+        world_snapshot=WorldStateSnapshot(
+            turn_id="t19",
+            active_location_id="refectory",
+            world_timestamp="2024-09-02 12:45",
+            visited_location_ids=["refectory", "hall", "room101", "library"],
+            parties=[],
+        ),
+        character_states={"c_lilly": lilly_post_state},
+        created_at="2026-01-01T00:00:00Z",
+    )
+
+    class _MinRepo:
+        pass
+
+    captured_prompts: list[str] = []
+
+    class _DepartingAddLLM:
+        async def complete_structured(self, messages: list[dict[str, str]], *args: Any, **kwargs: Any) -> Any:
+            captured_prompts.append(messages[1]["content"])
+            return AppointmentExtractionResult(
+                operations=[
+                    AppointmentExtractionOp(
+                        op="add",
+                        explicitly_agreed=True,
+                        unit_kind="character",
+                        unit_id="c_lilly",
+                        scheduled_arrival_at="2024-09-02 15:30",
+                        location_id="library",
+                        label="Meet at the library",
+                        meeting_with=["player"],
+                    )
+                ]
+            )
+
+    from app.engine import appointment_extractor as ae_mod
+
+    monkeypatch.setattr(ae_mod, "llm_client", _DepartingAddLLM())
+
+    ctx = ClerkTurnContext(
+        repo=_MinRepo(),  # type: ignore[arg-type]
+        campaign_id="camp1",
+        world_id="w1",
+        character=lilly,
+        completed_turn=turn19,  # type: ignore[arg-type]
+        active_location=locs[0],
+        neighbors=[],
+        present_characters=[lilly],
+        all_participants=[lilly],
+    )
+    ctx.clerk_prof = ModelProfile(provider="ollama", model="test", max_tokens=200)
+    ctx.world_rec = SimpleNamespace(id="w1", locations=locs, edges=edges)  # type: ignore[assignment]
+    ctx.scene_characters = [lilly]
+    ctx.known_participants = [lilly]
+    ctx.updated_world_snapshot = turn19.world_snapshot.model_copy(deep=True)
+    ctx.updated_states_by_char = {"c_lilly": lilly_post_state}
+    ctx.new_location_id = "refectory"
+    ctx.current_timestamp = "2024-09-02 12:43"
+    ctx.new_timestamp = "2024-09-02 12:45"
+    ctx.auto_extract_appointments_enabled = True
+    ctx.is_narrator_turn = False
+
+    movement_events: list[MovementEvent] = []
+    await _extract_auto_appointments_from_dialogue(ctx, movement_events)
+
+    assert len(captured_prompts) == 1
+    assert "character id=c_lilly name=Lilly Shepherd" in captured_prompts[0]
+    updated_state = ctx.updated_states_by_char["c_lilly"]
+    assert updated_state.current_location_id == "hall"
+    plan = updated_state.movement_plan
+    assert plan is not None
+    assert len(plan.appointments) == 1
+    assert plan.appointments[0].scheduled_arrival_at == "2024-09-02 15:30"
+    assert plan.appointments[0].location_id == "library"
+    # Active 12:45 routine leg must be preserved rather than skipped to 15:36
+    assert plan.status == "moving"
+    assert plan.target_index == 0
+    assert plan.scheduled_arrival_at == "2024-09-02 12:45"
+    assert plan.waypoints == ["hall", "room101"]
+    assert any(
+        e.kind == "auto_extracted_appointment" and e.character_id == "c_lilly"
+        for e in movement_events
+    )
+
+
+@pytest.mark.asyncio
+async def test_player_move_away_includes_scene_chars_pre_scene_party_and_excludes_dormant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.engine.clerk.stage4_movement_gossip import _extract_auto_appointments_from_dialogue
+    from app.engine.appointment_extractor import AppointmentExtractionApplyResult
+
+    locs = [
+        _loc("refectory", "The Refectory", is_start=True),
+        _loc("hall", "The Great Hall"),
+        _loc("library", "The Great Library"),
+    ]
+    edges = [
+        _edge("e_rh", "refectory", "hall", distance=60.0),
+        _edge("e_hr", "hall", "refectory", distance=60.0),
+        _edge("e_hl", "hall", "library", distance=60.0),
+        _edge("e_lh", "library", "hall", distance=60.0),
+    ]
+    lilly = CharacterRecord(
+        id="c_lilly",
+        owner_id="u1",
+        world_id="w1",
+        name="Lilly Shepherd",
+        tagline="Student",
+        core_persona="Student",
+        core_drive="Learn",
+        core_fear="Failing",
+        baseline_psyche=BaselinePsyche(
+            core_drive="Learn",
+            core_fear="Failing",
+            default_want="Study",
+            default_plan="Read",
+        ),
+        voice_lines=["See you later."],
+        created_at="2026-01-01T00:00:00Z",
+    )
+    dormant = lilly.model_copy(update={"id": "c_dormant", "name": "Dormant NPC"})
+    party_member = lilly.model_copy(update={"id": "c_pm", "name": "Party Member"})
+    party_member2 = lilly.model_copy(update={"id": "c_pm2", "name": "Party Member 2"})
+    npc_party = PartyRecord(
+        id="p_study",
+        name="Study Group",
+        member_ids=["c_pm", "c_pm2"],
+        leader_id="c_pm",
+        location_id="library",
+    )
+    turn_obj = SimpleNamespace(
+        id="t_move",
+        campaign_id="camp1",
+        parent_turn_id="t0",
+        depth_index=2,
+        actor_id="c_lilly",
+        user_message="See you at 16:00 at the library, heading to the hall now.",
+        raw_prose="You wave goodbye to Lilly and the Study Group as you head into the hall.",
+        world_snapshot=WorldStateSnapshot(
+            turn_id="t_move",
+            active_location_id="hall",
+            world_timestamp="2024-09-02 12:45",
+            visited_location_ids=["refectory", "hall", "library"],
+            parties=[npc_party],
+        ),
+        character_states={
+            "c_lilly": _snap("c_lilly", "refectory", None, turn_id="t_move"),
+            "c_dormant": _snap("c_dormant", "refectory", None, turn_id="t_move"),
+            "c_pm": _snap("c_pm", "library", None, turn_id="t_move"),
+            "c_pm2": _snap("c_pm2", "library", None, turn_id="t_move"),
+        },
+        created_at="2026-01-01T00:00:00Z",
+    )
+    captured_kwargs: list[dict[str, Any]] = []
+
+    async def _fake_extract(**kwargs: Any) -> AppointmentExtractionApplyResult:
+        captured_kwargs.append(kwargs)
+        return AppointmentExtractionApplyResult(source="skipped_prefilter")
+
+    monkeypatch.setattr(
+        "app.engine.clerk.stage4_movement_gossip.resolve_appointment_extractor_fn",
+        lambda: _fake_extract,
+    )
+
+    class _MinRepo:
+        pass
+
+    ctx = ClerkTurnContext(
+        repo=_MinRepo(),  # type: ignore[arg-type]
+        campaign_id="camp1",
+        world_id="w1",
+        character=lilly,
+        completed_turn=turn_obj,  # type: ignore[arg-type]
+        active_location=locs[0],
+        neighbors=[],
+        present_characters=[lilly, dormant],
+        all_participants=[lilly, dormant, party_member, party_member2],
+        dormant_bundled_character_ids={"c_dormant"},
+    )
+    ctx.clerk_prof = ModelProfile(provider="ollama", model="test", max_tokens=200)
+    ctx.world_rec = SimpleNamespace(id="w1", locations=locs, edges=edges)  # type: ignore[assignment]
+    ctx.scene_characters = [lilly, dormant]
+    ctx.known_participants = [lilly, dormant, party_member, party_member2]
+    ctx.updated_world_snapshot = turn_obj.world_snapshot.model_copy(deep=True)
+    ctx.pre_on_scene_party_ids = {"p_study"}
+    ctx.new_location_id = "hall"
+    ctx.current_timestamp = "2024-09-02 12:43"
+    ctx.new_timestamp = "2024-09-02 12:45"
+    ctx.auto_extract_appointments_enabled = True
+    ctx.is_narrator_turn = False
+
+    await _extract_auto_appointments_from_dialogue(ctx, [])
+
+    assert len(captured_kwargs) == 1
+    passed_char_ids = {c.id for c in captured_kwargs[0]["co_present_characters"]}
+    passed_party_ids = {p.id for p in captured_kwargs[0]["co_present_npc_parties"]}
+    assert "c_lilly" in passed_char_ids
+    assert "c_dormant" not in passed_char_ids
+    assert "p_study" in passed_party_ids
+
+
+@pytest.mark.asyncio
+async def test_departing_scene_character_end_only_finalizes_ongoing_appointment(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, repo, _ = api_env
+    _, user_id, _ = api_user_factory("clerk_depart_end")
+    persona = repo.create_persona(PersonaCreatePayload(name="Jake"), user_id)
+    w = seed_world(
+        repo,
+        owner_id=user_id,
+        locations=[
+            LocationNodeDraft(key="refectory", name="Refectory", summary="R", description="R", is_starting_location=True),
+            LocationNodeDraft(key="hall", name="Great Hall", summary="H", description="H", is_character_starting_location=True),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="refectory", to_key="hall", direction_label="N", distance_meters=60),
+            LocationEdgeDraft(from_key="hall", to_key="refectory", direction_label="S", distance_meters=60),
+        ],
+        global_rules=WorldGlobalRules(
+            genre="Slice of Life",
+            tone="Warm",
+            setting_overview="College",
+            tech_or_magic_rules="Modern",
+            starting_timestamp="2024-09-02 12:40",
+            auto_extract_appointments=False,
+        ),
+    )
+    ref_id, hall_id = w.locations[0].id, w.locations[1].id
+    lilly = seed_character(repo, owner_id=user_id, world_id=w.id, name="Lilly Shepherd")
+    camp = repo.create_campaign(
+        name="Departing End",
+        world_id=w.id,
+        character_id=lilly.id,
+        character_ids=[lilly.id],
+        persona_id=persona.id,
+        owner_id=user_id,
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    assert b0 is not None
+    root_tid = camp.active_leaf_turn_id
+    assert root_tid is not None
+
+    ongoing = AppointmentEntry(
+        id="a_lunch_meet",
+        scheduled_arrival_at="2024-09-02 12:40",
+        location_id=ref_id,
+        linger_minutes=45,
+        grace_minutes=15,
+        status="ongoing",
+        arrived_at="2024-09-02 12:40",
+        started_at="2024-09-02 12:40",
+        attended_ids=["player"],
+    )
+    st_start = b0.character_states[lilly.id].model_copy(
+        update={
+            "current_location_id": ref_id,
+            "movement_plan": MovementPlan(mode="routine", appointments=[ongoing]),
+        }
+    )
+    st_departed = st_start.model_copy(update={"current_location_id": hall_id})
+    ws_next = b0.current_world_snapshot.model_copy(
+        update={"active_location_id": ref_id, "world_timestamp": "2024-09-02 12:45"}
+    )
+    t1 = repo.save_turn_node(
+        turn_id="t_depart_end",
+        campaign_id=camp.id,
+        parent_turn_id=root_tid,
+        depth_index=1,
+        user_message="Let's wrap up this meeting now before your class.",
+        actor_id=lilly.id,
+        raw_prose="Lilly nods, wrapping up before heading into the hall.",
+        cognition=CognitionBlock(skipped=False),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=ws_next,
+        character_state=st_departed,
+        recalled_items=[],
+    )
+
+    class _DepartEndLLM:
+        async def complete_structured(self, messages: list[dict[str, str]], *args: Any, **kwargs: Any) -> Any:
+            assert f"character id={lilly.id} name=Lilly Shepherd" in messages[1]["content"]
+            assert "a_lunch_meet" in messages[1]["content"]
+            return AppointmentExtractionResult(
+                operations=[
+                    AppointmentExtractionOp(
+                        op="end",
+                        explicitly_agreed=True,
+                        unit_kind="character",
+                        unit_id=lilly.id,
+                        appointment_id="a_lunch_meet",
+                    )
+                ]
+            )
+
+    from app.engine import appointment_extractor as ae_mod
+
+    monkeypatch.setattr(ae_mod, "llm_client", _DepartEndLLM())
+
+    ctx = ClerkTurnContext(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=w.id,
+        character=lilly,
+        completed_turn=t1,
+        active_location=w.locations[0],
+        neighbors=[],
+        present_characters=[lilly],
+        all_participants=[lilly],
+        persona_snapshot=persona,
+    )
+    ctx.clerk_prof = ModelProfile(provider="ollama", model="test", max_tokens=200)
+    ctx.world_rec = w
+    ctx.scene_characters = [lilly]
+    ctx.known_participants = [lilly]
+    ctx.char_name_map = {lilly.id: lilly.name}
+    ctx.updated_world_snapshot = ws_next.model_copy(deep=True)
+    ctx.new_location_id = ref_id
+    ctx.current_timestamp = "2024-09-02 12:40"
+    ctx.new_timestamp = "2024-09-02 12:45"
+    ctx.turn_elapsed = 5
+    ctx.new_campaign_elapsed = 5
+    ctx.auto_extract_appointments_enabled = False
+    ctx.all_char_locations = {lilly.id: ref_id}
+    ctx.prev_states_by_char = {lilly.id: st_start}
+    ctx.pre_on_scene_char_ids = {lilly.id}
+    ctx.resolved_end_locs = {lilly.id: hall_id}
+    ctx.updated_states_by_char = {lilly.id: st_departed.model_copy()}
+    ctx.world_delta = WorldPostTurnDelta()
+
+    await advance_movements_routines_and_gossip(ctx)
+
+    assert ctx.updated_states_by_char[lilly.id].current_location_id == hall_id
+    assert ctx.updated_states_by_char[lilly.id].movement_plan is None
+    ended_evs = [
+        e
+        for e in (ctx.party_event_delta.movement_events if ctx.party_event_delta else [])
+        if e.kind == "appointment_ended_early"
+    ]
+    assert len(ended_evs) == 1
+    assert len(ctx.appointment_history_rows) == 1
+    assert ctx.appointment_history_rows[0]["outcome"] == "completed"
+    assert ctx.appointment_history_rows[0]["outcome_subtype"] == "explicit_end"

@@ -371,18 +371,26 @@ async def _extract_auto_appointments_from_dialogue(
         **ctx.updated_states_by_char,
     }
     parties = list(ctx.updated_world_snapshot.parties or [])
+    pre_scene_party_ids = set(ctx.pre_on_scene_party_ids or ())
     co_present_npc_parties = [
         p
         for p in parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids and p.location_id == ctx.new_location_id
+        if USER_PARTY_MEMBER_ID not in p.member_ids
+        and (p.location_id == ctx.new_location_id or p.id in pre_scene_party_ids)
     ]
     chars_by_id: dict[str, CharacterRecord] = {}
     for ch in (*ctx.known_participants, *ctx.scene_characters):
         chars_by_id.setdefault(ch.id, ch)
+    dormant_ids = set(ctx.dormant_bundled_character_ids or ())
+    scene_char_ids = {ch.id for ch in ctx.scene_characters if ch.id not in dormant_ids}
     co_present_chars: list[CharacterRecord] = []
     for cid, ch in chars_by_id.items():
+        if cid in dormant_ids:
+            continue
         st = effective_states.get(cid)
-        if st is None or st.current_location_id != ctx.new_location_id:
+        if st is None:
+            continue
+        if st.current_location_id != ctx.new_location_id and cid not in scene_char_ids:
             continue
         co_present_chars.append(ch)
     co_present_id_set = {c.id for c in co_present_chars}

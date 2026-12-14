@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import Literal
 import uuid
 
-from app.engine.movement import build_movement_plan
+from app.engine.movement import build_movement_plan, reroute_movement_plan_after_relocation
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import (
     AppointmentAttendee,
@@ -356,6 +356,28 @@ def rebuild_unit_plan_with_appointments(
     routine_entries = list(existing_plan.routine_entries) if existing_plan else []
     if not sorted_appts and not routine_entries:
         return None
+    if existing_plan is not None and routine_entries and not existing_plan.route_stops:
+        valid_ids = {a.id for a in sorted_appts}
+        active_id = (
+            existing_plan.active_appointment_id
+            if existing_plan.active_appointment_id in valid_ids
+            else None
+        )
+        seeded = existing_plan.model_copy(
+            update={
+                "mode": "routine",
+                "appointments": sorted_appts,
+                "active_appointment_id": active_id,
+            }
+        )
+        return reroute_movement_plan_after_relocation(
+            seeded,
+            current_location_id,
+            edges,
+            valid_location_ids=valid_location_ids,
+            player_location_id=player_location_id,
+            world_timestamp=world_timestamp,
+        )
     return build_movement_plan(
         mode="routine",
         current_location_id=current_location_id,
