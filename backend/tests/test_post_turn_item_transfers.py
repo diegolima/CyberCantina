@@ -17,6 +17,7 @@ from app.engine.char_agent.inventory import (
     detect_inventory_disputes,
     enforce_permanent_item_locks,
 )
+from app.engine.character_agent import heuristic_character_agent_delta
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
 from app.engine.llm_client import llm_client
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
@@ -1000,3 +1001,292 @@ async def test_heuristic_fallback_only_runs_on_llm_error_never_overrides_empty_l
         tr.item_id == "tpl_inv_apt01" and tr.to_holder_id == "player"
         for tr in h_delta.item_transfers
     )
+
+
+@pytest.mark.asyncio
+async def test_player_failed_roll_blocks_while_failed_npc_defense_or_voluntary_removal_allows(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, world, hall, _, veronika, _, persona, camp, root_turn = _setup_college_scene(empty_repo)
+    player_state_0 = empty_repo.get_campaign_persona_turn_state(root_turn.id)
+
+    # 1. Player-side solo failed grab roll (character_id=None, Simple Failure) blocks transfer
+    solo_fail = _make_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id="__solo__",
+        user_message="I try to snatch the dorm key.",
+        raw_prose="You miss.",
+        location_id=hall.id,
+        present_chars=[veronika],
+        pre_turn=PreTurnAnalysis(
+            spatial_intent="stay",
+            active_speaker_id="__solo__",
+            resolved_roll=DiceRollResult(
+                character_id=None,
+                action_description="Grab the dorm key",
+                skill_or_approach="Sleight of Hand",
+                d20_raw=4,
+                modifier=0,
+                total=4,
+                difficulty_class=12,
+                outcome_tier="Simple Failure",
+                narrative_directive="Grab fails.",
+            ),
+        ),
+    )
+
+    async def llm_grab(_messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=1,
+                item_transfers=[
+                    ItemTransferSpec(item_id="tpl_inv_dorme1", from_holder_id=veronika.id, to_holder_id="player")
+                ],
+            )
+        return CharacterAgentDelta(mood_label="Wary")
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_grab)
+    upd_fail, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=veronika,
+        completed_turn=solo_fail,
+        active_location=hall,
+        neighbors=empty_repo.get_neighbor_locations(world.id, hall.id),
+        present_characters=[veronika],
+        persona_snapshot=persona,
+        current_player_state=player_state_0,
+    )
+    assert upd_fail.post_turn is not None
+    assert upd_fail.post_turn.item_transfers == []
+    assert any("Failed roll blocked unwilling transfer" in n for n in upd_fail.post_turn.arbitration_notes)
+
+    # 2. Contrast: NPC contested_reaction fails (Simple Failure) -> transfer succeeds!
+    npc_fail_def = _make_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id=veronika.id,
+        user_message="I swipe the dorm key before she reacts.",
+        raw_prose="Veronika fumbles; you pluck the key from her pocket.",
+        location_id=hall.id,
+        present_chars=[veronika],
+        pre_turn=PreTurnAnalysis(
+            spatial_intent="stay",
+            character_rolls={
+                veronika.id: DiceRollResult(
+                    character_id=veronika.id,
+                    character_name=veronika.name,
+                    check_role="contested_reaction",
+                    action_description="Veronika resists player attempting to snatch the dorm key",
+                    skill_or_approach="Perception",
+                    d20_raw=3,
+                    modifier=0,
+                    total=3,
+                    difficulty_class=14,
+                    outcome_tier="Simple Failure",
+                    narrative_directive="Defense fails.",
+                )
+            },
+        ),
+    )
+    upd_succ, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=veronika,
+        completed_turn=npc_fail_def,
+        active_location=hall,
+        neighbors=empty_repo.get_neighbor_locations(world.id, hall.id),
+        present_characters=[veronika],
+        persona_snapshot=persona,
+        current_player_state=player_state_0,
+    )
+    assert upd_succ.post_turn is not None
+    assert [t.item_id for t in upd_succ.post_turn.item_transfers] == ["tpl_inv_dorme1"]
+
+
+@pytest.mark.asyncio
+async def test_narrator_and_static_describe_skip_transfer_prompts_and_validation(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, world, hall, _, veronika, _, persona, camp, root_turn = _setup_college_scene(empty_repo)
+    player_state_0 = empty_repo.get_campaign_persona_turn_state(root_turn.id)
+    prompts_seen: list[str] = []
+
+    for msg in ("[Look around]", "[Describe the Great Hall]"):
+        nturn = _make_turn(
+            empty_repo,
+            campaign_id=camp.id,
+            parent_turn=root_turn,
+            depth=1,
+            actor_id="__narrator__",
+            user_message=msg,
+            raw_prose="The hall is quiet.",
+            location_id=hall.id,
+            present_chars=[veronika],
+        )
+
+        async def llm_narr(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
+            assert response_model is WorldPostTurnDelta
+            prompts_seen.append(messages[1]["content"])
+            return WorldPostTurnDelta(
+                elapsed_minutes=0,
+                item_transfers=[
+                    ItemTransferSpec(item_id="tpl_inv_apt01", from_holder_id=veronika.id, to_holder_id="player")
+                ],
+            )
+
+        monkeypatch.setattr(llm_client, "complete_structured", llm_narr)
+        updated, _ = await run_phase5_post_turn_clerk(
+            repo=empty_repo,
+            campaign_id=camp.id,
+            world_id=world.id,
+            character=veronika,
+            completed_turn=nturn,
+            active_location=hall,
+            neighbors=empty_repo.get_neighbor_locations(world.id, hall.id),
+            present_characters=[veronika],
+            persona_snapshot=persona,
+            current_player_state=player_state_0,
+        )
+        assert updated.post_turn is not None
+        assert updated.post_turn.item_transfers == []
+
+    assert all("Transferable Held Items" not in p for p in prompts_seen)
+
+
+def test_heuristic_consumed_items_multi_character_and_player_scoping(
+    empty_repo: CantinaRepository,
+) -> None:
+    _, _, hall, _, veronika, extra, _, camp, root_turn = _setup_college_scene(
+        empty_repo, with_second_npc=True
+    )
+    claire = extra[0]
+    neighbors = empty_repo.get_neighbor_locations(veronika.world_id or "", hall.id)
+
+    # Player says "I drink my spiced tea flask" and prose says "Claire drinks her spiced tea flask"
+    turn = _make_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id=veronika.id,
+        user_message="I drink my spiced tea flask and nod.",
+        raw_prose="Claire drinks her spiced tea flask while Veronika watches quietly.",
+        location_id=hall.id,
+        present_chars=[veronika, claire],
+    )
+    delta = heuristic_character_agent_delta(
+        character=veronika,
+        prev_state=turn.character_states[veronika.id],
+        completed_turn=turn,
+        active_location=hall,
+        neighbors=neighbors,
+        present_characters=[veronika, claire],
+    )
+    assert delta.items_consumed == []
+
+
+@pytest.mark.asyncio
+async def test_npc_location_drop_at_moved_destination_and_invalid_transfer_specs(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, world, hall, west, veronika, extra, persona, camp, root_turn = _setup_college_scene(
+        empty_repo, with_second_npc=True
+    )
+    claire = extra[0]
+    # Persist a parent turn where both Veronika and Claire hold item_shared_torch
+    shared_id_item = ItemInstance(id="item_shared_torch", name="Brass Torch", flags=[])
+    veronika_with_torch = veronika.model_copy(
+        update={"inventory": [*veronika.inventory, shared_id_item]}
+    )
+    claire_with_torch = claire.model_copy(
+        update={"inventory": [*claire.inventory, shared_id_item]}
+    )
+    # Build turn0 directly from char definitions without inheriting root_turn's stripped states
+    turn0 = _make_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn.model_copy(update={"character_states": {}}),
+        depth=1,
+        actor_id=veronika.id,
+        user_message="Grab the torches.",
+        raw_prose="Both carry a torch.",
+        location_id=hall.id,
+        present_chars=[veronika_with_torch, claire_with_torch],
+    )
+    player_state_0 = empty_repo.get_campaign_persona_turn_state(turn0.id)
+
+    turn1 = _make_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=turn0,
+        depth=2,
+        actor_id=veronika.id,
+        user_message="Veronika goes to the Western Wing and drops the shawl.",
+        raw_prose="Veronika walks to the Western Wing and sets down her woolen shawl; both torches change hands.",
+        location_id=hall.id,
+        present_chars=[veronika_with_torch, claire_with_torch],
+    )
+
+    async def llm_edge_cases(_messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=2,
+                item_transfers=[
+                    # Invalid specs that must be ignored:
+                    ItemTransferSpec(item_id="item_shawl", from_holder_id=veronika.id, to_holder_id=veronika.id),  # self
+                    ItemTransferSpec(item_id="item_shawl", from_holder_id="location", to_holder_id="player"),  # location donor
+                    ItemTransferSpec(item_id="missing_id", from_holder_id=veronika.id, to_holder_id="player"),  # unknown item
+                    # Valid NPC drop after moving to Western Wing + duplicate in same turn (only 1 applied):
+                    ItemTransferSpec(item_id="item_shawl", from_holder_id=veronika.id, to_holder_id="location"),
+                    ItemTransferSpec(item_id="item_shawl", from_holder_id=veronika.id, to_holder_id="player"),
+                    # Distinct holders sharing item_id="item_shared_torch" must BOTH succeed:
+                    ItemTransferSpec(item_id="item_shared_torch", from_holder_id=veronika.id, to_holder_id="player"),
+                    ItemTransferSpec(item_id="item_shared_torch", from_holder_id=claire.id, to_holder_id=veronika.id),
+                ],
+            )
+        if response_model is CharacterAgentDelta:
+            # Veronika independently moves to Western Wing
+            return CharacterAgentDelta(
+                mood_label="Focused",
+                location_transition="move_to_neighbor",
+                target_location_id=west.id,
+            )
+        raise AssertionError(response_model)
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_edge_cases)
+    updated, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=veronika,
+        completed_turn=turn1,
+        active_location=hall,
+        neighbors=empty_repo.get_neighbor_locations(world.id, hall.id),
+        present_characters=[veronika, claire],
+        persona_snapshot=persona,
+        current_player_state=player_state_0,
+    )
+    assert updated.post_turn is not None
+    # Shawl dropped in Western Wing (NPC's resolved_end_loc), NOT Great Hall
+    shawl_tr = next(t for t in updated.post_turn.item_transfers if t.item_id == "item_shawl")
+    assert shawl_tr.to_holder_id == "location"
+    assert shawl_tr.to_holder_name == "Western Wing"
+    assert len(updated.post_turn.dropped_item_props) == 1
+    assert updated.post_turn.dropped_item_props[0].location_id == west.id
+    assert any(p.name == "Woolen Shawl" for p in resolve_effective_location_props(west, updated.world_snapshot))
+    assert resolve_effective_location_props(hall, updated.world_snapshot) == []
+    # Both distinct-donor shared-ID transfers succeeded
+    assert len(updated.post_turn.item_transfers) == 3
+    p_state = empty_repo.get_campaign_persona_turn_state(updated.id)
+    assert p_state is not None
+    assert "item_shared_torch" in {it.id for it in p_state.inventory}
+    assert "item_shared_torch" in {it.id for it in updated.character_states[veronika.id].inventory}
+    assert "item_shared_torch" not in {it.id for it in updated.character_states[claire.id].inventory}

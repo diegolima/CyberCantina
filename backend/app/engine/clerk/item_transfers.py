@@ -42,9 +42,12 @@ _GRAB_THEFT_ROLL_RE = re.compile(
 
 _HEURISTIC_HANDOFF_RE = re.compile(
     r"\b(?:hands?\s+over|hands?\s+(?:you|her|him|them)|gives?\s+(?:you|her|him|them)|"
-    r"passes?\s+(?:you|her|him|them)|holds?\s+(?:it|the\b[^.!?]{1,40})\s+out\s+(?:to|toward)\s+you|"
-    r"extends?\s+[^.!?]{1,40}\s+(?:to|toward)\s+you|offers?\s+[^.!?]{1,40}\s+to\s+you|"
-    r"slips?\s+[^.!?]{1,40}\s+into\s+your\s+hand|presses?\s+[^.!?]{1,40}\s+into\s+your\s+palm)\b",
+    r"passes?\s+(?:you|her|him|them)|"
+    r"holds?\s+(?:it|the(?:\s+[^\s.!?]+){1,6})\s+out\s+(?:to|toward)\s+you|"
+    r"extends?(?:\s+[^\s.!?]+){1,6}\s+(?:to|toward)\s+you|"
+    r"offers?(?:\s+[^\s.!?]+){1,6}\s+to\s+you|"
+    r"slips?(?:\s+[^\s.!?]+){1,6}\s+into\s+your\s+hand|"
+    r"presses?(?:\s+[^\s.!?]+){1,6}\s+into\s+your\s+palm)\b",
     re.IGNORECASE,
 )
 
@@ -340,7 +343,7 @@ def reconcile_validated_item_transfers(ctx: ClerkTurnContext) -> None:
         and not ctx.decomposed_msg.public_text.strip()
         and ctx.decomposed_msg.whispers_by_character_id
     )
-    seen_item_ids: set[str] = set()
+    seen_donor_items: set[tuple[str, str]] = set()
 
     for spec in ctx.world_delta.item_transfers:
         from_id = (spec.from_holder_id or "").strip()
@@ -351,7 +354,7 @@ def reconcile_validated_item_transfers(ctx: ClerkTurnContext) -> None:
             or from_id not in held_by_holder
             or to_id not in valid_recipients
             or from_id == to_id
-            or item_id in seen_item_ids
+            or (from_id, item_id) in seen_donor_items
         ):
             continue
         item = held_by_holder[from_id].get(item_id)
@@ -375,7 +378,7 @@ def reconcile_validated_item_transfers(ctx: ClerkTurnContext) -> None:
             )
             continue
 
-        seen_item_ids.add(item_id)
+        seen_donor_items.add((from_id, item_id))
         ctx.transferred_out_ids_by_holder.setdefault(from_id, set()).add(item_id)
         _strip_transfer_from_char_deltas(
             ctx.char_deltas, from_id=from_id, to_id=to_id, item_name=item.name
@@ -579,6 +582,35 @@ def materialize_location_drops_and_unclaimed_props(
         )
 
 
+def _is_heuristic_grab_blocked(
+    pre_turn: PreTurnAnalysis,
+    *,
+    donor_id: str | None = None,
+) -> bool:
+    for r in pre_turn.room_mechanics_rolls():
+        desc = f"{r.action_description} {r.skill_or_approach}"
+        desc_low = desc.lower()
+        grab_word = bool(_GRAB_THEFT_ROLL_RE.search(desc))
+        if r.character_id is None and r.outcome_tier in _FAILED_OUTCOME_TIERS and grab_word:
+            return True
+        if (
+            donor_id is not None
+            and r.character_id == donor_id
+            and r.check_role == "contested_reaction"
+            and r.outcome_tier in ("Clean Success", "Critical Success")
+            and (grab_word or "resist" in desc_low)
+        ):
+            return True
+    return False
+
+
+def _matches_exact_item_phrase(text: str, item_name: str) -> bool:
+    clean = item_name.strip()
+    if len(clean) < 2:
+        return False
+    return bool(re.search(rf"\b{re.escape(clean)}\b", text, re.IGNORECASE))
+
+
 def extract_heuristic_item_transfers(
     *,
     user_message: str,
@@ -596,23 +628,19 @@ def extract_heuristic_item_transfers(
     dormant = dormant_bundled_character_ids or set()
     active_chars = [ch for ch in (present_characters or ()) if ch.id not in dormant]
     transfers: list[ItemTransferSpec] = []
-    seen_item_ids: set[str] = set()
+    seen_donor_items: set[tuple[str, str]] = set()
 
-    failed_grab = any(
-        r.outcome_tier in _FAILED_OUTCOME_TIERS
-        and _GRAB_THEFT_ROLL_RE.search(f"{r.action_description} {r.skill_or_approach}")
-        for r in pre_turn.room_mechanics_rolls()
-    )
-
-    if not failed_grab and prev_states_by_char and _HEURISTIC_HANDOFF_RE.search(raw_prose):
+    if prev_states_by_char and _HEURISTIC_HANDOFF_RE.search(raw_prose):
         for ch in active_chars:
+            if _is_heuristic_grab_blocked(pre_turn, donor_id=ch.id):
+                continue
             st = prev_states_by_char.get(ch.id)
             if st is None:
                 continue
             for it in coerce_item_list([*st.equipped, *st.inventory]):
-                if "permanent" in it.flags or it.id in seen_item_ids:
+                if "permanent" in it.flags or (ch.id, it.id) in seen_donor_items:
                     continue
-                if item_names_match_word_bounded(raw_prose, it.name):
+                if _matches_exact_item_phrase(raw_prose, it.name):
                     transfers.append(
                         ItemTransferSpec(
                             item_id=it.id,
@@ -620,7 +648,7 @@ def extract_heuristic_item_transfers(
                             to_holder_id="player",
                         )
                     )
-                    seen_item_ids.add(it.id)
+                    seen_donor_items.add((ch.id, it.id))
                     break
 
     player_items = _collect_non_permanent_player_items(current_player_state, persona_snapshot)
@@ -628,7 +656,10 @@ def extract_heuristic_item_transfers(
         u_low = user_message.lower()
         if _HEURISTIC_DROP_RE.search(u_low):
             for pit in player_items:
-                if pit.id not in seen_item_ids and item_names_match_word_bounded(user_message, pit.name):
+                if (
+                    ("player", pit.id) not in seen_donor_items
+                    and _matches_exact_item_phrase(user_message, pit.name)
+                ):
                     transfers.append(
                         ItemTransferSpec(
                             item_id=pit.id,
@@ -636,7 +667,7 @@ def extract_heuristic_item_transfers(
                             to_holder_id="location",
                         )
                     )
-                    seen_item_ids.add(pit.id)
+                    seen_donor_items.add(("player", pit.id))
         elif active_chars and re.search(r"\b(?:hand|give|pass|return)\b", u_low):
             target_char = next(
                 (
@@ -648,7 +679,10 @@ def extract_heuristic_item_transfers(
             )
             if target_char is not None:
                 for pit in player_items:
-                    if pit.id not in seen_item_ids and item_names_match_word_bounded(user_message, pit.name):
+                    if (
+                        ("player", pit.id) not in seen_donor_items
+                        and _matches_exact_item_phrase(user_message, pit.name)
+                    ):
                         transfers.append(
                             ItemTransferSpec(
                                 item_id=pit.id,
@@ -656,6 +690,6 @@ def extract_heuristic_item_transfers(
                                 to_holder_id=target_char.id,
                             )
                         )
-                        seen_item_ids.add(pit.id)
+                        seen_donor_items.add(("player", pit.id))
 
     return transfers

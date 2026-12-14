@@ -65,6 +65,7 @@ from app.engine.char_agent.matching import (
     logger,
     normalize_inventory_item,
     normalize_mood_label,
+    split_consumed_from_removed,
 )
 
 def _extract_scoped_heuristic_inventory(
@@ -207,61 +208,6 @@ def _extract_scoped_heuristic_inventory(
                 items_obtained.append(obj[0].upper() + obj[1:])
 
     return items_equipped, items_unequipped, items_obtained, items_removed
-
-
-_HEURISTIC_CONSUME_RE = re.compile(
-    r"\b(?:drink|drinks|drank|eat|eats|ate|swallow|swallows|swallowed|"
-    r"burn|burns|burned|burnt|tear\s+up|tears\s+up|tore\s+up|shatter|shatters|shattered|"
-    r"expend|expends|expended|consume|consumes|consumed|finish\s+off|finishes\s+off)\b",
-    re.IGNORECASE,
-)
-
-
-def _extract_scoped_heuristic_consumed_items(
-    *,
-    user_message: str,
-    raw_prose: str,
-    prev_state: CharacterStateSnapshot,
-) -> list[str]:
-    """Identify held items consumed or destroyed in prose for offline heuristic deltas."""
-    consumed: list[str] = []
-    combined = f"{user_message}\n{raw_prose}"
-    for seg in re.split(r"(?<=[.!?])\s+|\n+", combined):
-        seg_clean = seg.strip()
-        if not seg_clean or not _HEURISTIC_CONSUME_RE.search(seg_clean):
-            continue
-        seg_low = seg_clean.lower()
-        for item in [*prev_state.equipped, *prev_state.inventory]:
-            if isinstance(item, ItemInstance) and "permanent" in item.flags:
-                continue
-            norm = normalize_inventory_item(item)
-            if not norm:
-                continue
-            label = item.name if isinstance(item, ItemInstance) else str(item)
-            if norm in seg_low or any(
-                re.search(rf"\b{re.escape(tok)}\b", seg_low)
-                for tok in re.findall(r"[a-z0-9]{4,}", norm)
-                if tok not in _GENERIC_ITEM_ADJECTIVES
-            ):
-                if label not in consumed:
-                    consumed.append(label)
-    return consumed
-
-
-def _split_consumed_from_removed(
-    *,
-    user_message: str,
-    raw_prose: str,
-    prev_state: CharacterStateSnapshot,
-    inv_rem: list[str],
-) -> tuple[list[str], list[str]]:
-    inv_consumed = _extract_scoped_heuristic_consumed_items(
-        user_message=user_message, raw_prose=raw_prose, prev_state=prev_state
-    )
-    if not inv_consumed:
-        return inv_rem, []
-    consumed_norms = {normalize_inventory_item(x) for x in inv_consumed}
-    return [r for r in inv_rem if normalize_inventory_item(r) not in consumed_norms], inv_consumed
 
 
 def _extract_scoped_char_physical_state(
@@ -567,8 +513,14 @@ def heuristic_character_agent_delta(
         raw_prose=raw_prose,
         prev_state=prev_state,
     )
-    inv_rem, inv_consumed = _split_consumed_from_removed(
-        user_message=user_msg, raw_prose=raw_prose, prev_state=prev_state, inv_rem=inv_rem
+    inv_rem, inv_consumed = split_consumed_from_removed(
+        character=character,
+        is_active_speaker=is_speaker,
+        present_characters=present_characters,
+        user_message=user_msg,
+        raw_prose=raw_prose,
+        prev_state=prev_state,
+        inv_rem=inv_rem,
     )
 
     # 4. Independent Character Location Transition (respecting party allegiance & Phase 3 travel_intent)

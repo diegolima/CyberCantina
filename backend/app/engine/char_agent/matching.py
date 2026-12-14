@@ -7,6 +7,7 @@ import re
 
 from app.schemas.character import (
     CharacterRecord,
+    CharacterStateSnapshot,
     ItemInstance,
 )
 from collections.abc import Sequence
@@ -370,3 +371,136 @@ def format_relationship_notes_for_prompt(
             label = lookup.get(key, key)
         parts.append(f"{label}: {note}")
     return "; ".join(parts)
+
+
+_HEURISTIC_CONSUME_RE = re.compile(
+    r"\b(?:drink|drinks|drank|eat|eats|ate|swallow|swallows|swallowed|"
+    r"burn|burns|burned|burnt|tear\s+up|tears\s+up|tore\s+up|shatter|shatters|shattered|"
+    r"expend|expends|expended|consume|consumes|consumed|finish\s+off|finishes\s+off)\b",
+    re.IGNORECASE,
+)
+
+_PLAYER_CONSUME_RE = re.compile(
+    r"\b(?:i|you)\s+(?:drink|drinks|drank|eat|eats|ate|swallow|swallows|swallowed|"
+    r"burn|burns|burned|burnt|tear\s+up|tears\s+up|tore\s+up|shatter|shatters|shattered|"
+    r"expend|expends|expended|consume|consumes|consumed|finish\s+off|finishes\s+off)\b",
+    re.IGNORECASE,
+)
+
+
+def _segment_applies_for_consumed(
+    seg_clean: str,
+    *,
+    consume_match: re.Match[str],
+    from_user: bool,
+    character: CharacterRecord,
+    is_active_speaker: bool,
+    present_characters: list[CharacterRecord],
+) -> bool:
+    seg_low = seg_clean.lower()
+    char_first = character.name.split()[0].lower() if character.name.split() else character.name.lower()
+
+    def _mentions(text: str, name: str, first: str) -> bool:
+        return name.lower() in text or (
+            len(first) >= 3 and bool(re.search(rf"\b{re.escape(first)}\b", text))
+        )
+
+    subject_ctx = seg_clean[max(0, consume_match.start() - 40) : consume_match.start()].lower()
+    self_in_subject = _mentions(subject_ctx, character.name, char_first)
+    if self_in_subject:
+        return True
+
+    # If the verb subject is explicitly the player or another NPC, do not attribute to self
+    if re.search(r"\b(?:i|you)\s*$", subject_ctx) or _PLAYER_CONSUME_RE.search(
+        seg_clean[max(0, consume_match.start() - 12) : consume_match.end()]
+    ):
+        return False
+    for oc in present_characters:
+        if oc.id == character.id:
+            continue
+        oc_first = oc.name.split()[0].lower() if oc.name.split() else oc.name.lower()
+        if _mentions(subject_ctx, oc.name, oc_first):
+            return False
+
+    if _mentions(seg_low, character.name, char_first):
+        return True
+    if from_user:
+        return False
+    for oc in present_characters:
+        if oc.id == character.id:
+            continue
+        oc_first = oc.name.split()[0].lower() if oc.name.split() else oc.name.lower()
+        if _mentions(seg_low, oc.name, oc_first):
+            return False
+    return is_active_speaker
+
+
+def extract_scoped_heuristic_consumed_items(
+    *,
+    character: CharacterRecord,
+    is_active_speaker: bool,
+    present_characters: list[CharacterRecord],
+    user_message: str,
+    raw_prose: str,
+    prev_state: CharacterStateSnapshot,
+) -> list[str]:
+    """Identify held items consumed or destroyed by this character in prose for offline heuristic deltas."""
+    consumed: list[str] = []
+    segments: list[tuple[str, bool]] = [
+        *[(s.strip(), True) for s in re.split(r"(?<=[.!?])\s+|\n+", user_message) if s.strip()],
+        *[(s.strip(), False) for s in re.split(r"(?<=[.!?])\s+|\n+", raw_prose) if s.strip()],
+    ]
+    for seg_clean, from_user in segments:
+        consume_match = _HEURISTIC_CONSUME_RE.search(seg_clean)
+        if not consume_match:
+            continue
+        if not _segment_applies_for_consumed(
+            seg_clean,
+            consume_match=consume_match,
+            from_user=from_user,
+            character=character,
+            is_active_speaker=is_active_speaker,
+            present_characters=present_characters,
+        ):
+            continue
+        seg_low = seg_clean.lower()
+        for item in [*prev_state.equipped, *prev_state.inventory]:
+            if isinstance(item, ItemInstance) and "permanent" in item.flags:
+                continue
+            norm = normalize_inventory_item(item)
+            if not norm:
+                continue
+            label = item.name if isinstance(item, ItemInstance) else str(item)
+            if norm in seg_low or any(
+                re.search(rf"\b{re.escape(tok)}\b", seg_low)
+                for tok in re.findall(r"[a-z0-9]{4,}", norm)
+                if tok not in _GENERIC_ITEM_ADJECTIVES
+            ):
+                if label not in consumed:
+                    consumed.append(label)
+    return consumed
+
+
+def split_consumed_from_removed(
+    *,
+    character: CharacterRecord,
+    is_active_speaker: bool,
+    present_characters: list[CharacterRecord],
+    user_message: str,
+    raw_prose: str,
+    prev_state: CharacterStateSnapshot,
+    inv_rem: list[str],
+) -> tuple[list[str], list[str]]:
+    """Split consumed items out of heuristic removed items using character-scoped matching."""
+    inv_consumed = extract_scoped_heuristic_consumed_items(
+        character=character,
+        is_active_speaker=is_active_speaker,
+        present_characters=present_characters,
+        user_message=user_message,
+        raw_prose=raw_prose,
+        prev_state=prev_state,
+    )
+    if not inv_consumed:
+        return inv_rem, []
+    consumed_norms = {normalize_inventory_item(x) for x in inv_consumed}
+    return [r for r in inv_rem if normalize_inventory_item(r) not in consumed_norms], inv_consumed

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { computeAgentPillSpecs } from "../chat/turnCard/turnCardHelpers";
 import { ClerkChangesModalView } from "../inspector/agentChanges/ClerkChangesModalView";
 import type {
   CampaignStateBundle,
@@ -189,5 +190,74 @@ describe("ClerkChangesModalView item transfers & room drops", () => {
     expect(html).toContain("Woolen Shawl");
     expect(html).not.toContain("Dropped by Jake in Great Hall");
     expect(html).not.toContain("environment composition and world clock maintained steady state");
+
+    // Verify zero-elapsed turn pill still counts item_transfers, dropped_item_props, and items_consumed
+    const pillTurn: TurnNodeRecord = {
+      ...turn,
+      post_turn: {
+        ...turn.post_turn!,
+        character_deltas: {
+          [VERONIKA.id]: {
+            mood_label: "Calm",
+            valence_delta: 0,
+            arousal_delta: 0,
+            stance_updates: {},
+            items_equipped: [],
+            items_unequipped: [],
+            items_obtained: [],
+            items_removed: [],
+            items_consumed: ["Spiced Tea Flask"],
+            location_transition: "stay_here",
+            new_memories: [],
+          },
+        },
+      },
+    };
+    const pills = computeAgentPillSpecs(pillTurn, bundle, {});
+    const clerkPill = pills.find((p) => p.agentKey === "clerk");
+    const npcPill = pills.find((p) => p.agentKey === VERONIKA.id);
+    expect(clerkPill?.mutations).toBe(4); // 2 item_transfers + 2 dropped_item_props
+    expect(npcPill?.mutations).toBe(1); // 1 items_consumed
+
+    // Negative case: unresolved provisional item_transfers must NOT leak raw item IDs
+    const provisionalOnlyTurn: TurnNodeRecord = {
+      ...turn,
+      post_turn: null,
+    };
+    const provisionalHtml = renderToStaticMarkup(
+      <ClerkChangesModalView
+        target={{ turnId: turn.id, agentKey: "clerk" }}
+        bundle={bundle}
+        turn={provisionalOnlyTurn}
+        parentTurn={null}
+        isReconciled={false}
+        progressAgent={{
+          agentKey: "clerk",
+          kind: "world_clerk",
+          label: "clerk",
+          channel: "local",
+          status: "completed",
+          reconciled: false,
+          provisionalWorldDelta: {
+            elapsed_minutes: 0,
+            transition_type: "stay",
+            scene_flags_updated: [],
+            scene_flags_removed: [],
+            item_transfers: [
+              {
+                item_id: "raw_secret_item_id",
+                from_holder_id: VERONIKA.id,
+                to_holder_id: "player",
+              },
+            ],
+          },
+        }}
+        dialogRef={{ current: null }}
+        titleId="clerk-title-prov"
+        onClose={() => {}}
+      />
+    );
+    expect(provisionalHtml).not.toContain("raw_secret_item_id");
+    expect(provisionalHtml).not.toContain("Item Transfers &amp; Room Drops");
   });
 });

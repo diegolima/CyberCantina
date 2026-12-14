@@ -1,15 +1,15 @@
 ---
 feature: post-turn-item-transfers
-target_version: TBD
+target_version: 0.131.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Feature Requirements Document (FRD)
 ## Post-Turn Item Transfers, Handouts & Room Drops
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`v0.131.0`)
 
 ---
 
