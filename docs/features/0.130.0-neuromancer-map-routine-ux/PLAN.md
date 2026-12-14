@@ -1,14 +1,14 @@
 ---
 feature: neuromancer-map-routine-ux
-target_version: TBD
+target_version: 0.130.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Implementation Plan — Neuromancer Proposals, Map Notices & Routine Picker UX Polish
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.130.0`)  
 **Worktree:** `.worktrees/neuromancer-map-routine-ux` (`feat/neuromancer-map-routine-ux`)
 
 ---
@@ -118,4 +118,5 @@ last_updated: 2026-12-14
 - [x] Regenerate & verify architecture docs and code budgets:
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check`
-- [ ] Present review summary and wait for user go-ahead before committing/merging/updating wiki.
+- [x] Present review summary and wait for user go-ahead before committing/merging/updating wiki.
+- [x] Pre-merge adversarial audit fixes applied (`RoutineStopsEditor` Add-Stop day reset, stable draft `unitKey`, sequenced `useTopologyStatusNotice` confirmation timer reset, `CharacterDefaultRoutineSection` stale `pickerState` clearing, and strengthened Vitest negative/edge coverage) with full backend + frontend suites green.

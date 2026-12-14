@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 
 export const MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS = 3500;
@@ -47,6 +47,21 @@ export function resolveNoticeOnDirtyTransition(
   return currentNotice;
 }
 
+export interface StatusNoticeEntry {
+  text: string;
+  seq: number;
+}
+
+/** Resolve a React SetStateAction<string | null> against a sequenced notice entry so repeated confirm notices reset timers. */
+export function applyStatusNoticeAction(
+  prev: StatusNoticeEntry | null,
+  action: React.SetStateAction<string | null>,
+  nextSeq: number
+): StatusNoticeEntry | null {
+  const nextText = typeof action === "function" ? action(prev?.text ?? null) : action;
+  return nextText === null ? null : { text: nextText, seq: nextSeq };
+}
+
 export interface UseTopologyStatusNoticeResult {
   statusNotice: string | null;
   setStatusNotice: React.Dispatch<React.SetStateAction<string | null>>;
@@ -56,8 +71,16 @@ export interface UseTopologyStatusNoticeResult {
 export function useTopologyStatusNotice(
   effectiveDirty: boolean
 ): UseTopologyStatusNoticeResult {
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<StatusNoticeEntry | null>(null);
+  const seqRef = useRef(0);
   const prevDirtyRef = useRef<boolean>(effectiveDirty);
+
+  const setStatusNotice = useCallback<React.Dispatch<React.SetStateAction<string | null>>>(
+    (action) => {
+      setNotice((prev) => applyStatusNoticeAction(prev, action, ++seqRef.current));
+    },
+    []
+  );
 
   useEffect(() => {
     const prevDirty = prevDirtyRef.current;
@@ -67,17 +90,18 @@ export function useTopologyStatusNotice(
         resolveNoticeOnDirtyTransition(curr, prevDirty, effectiveDirty)
       );
     }
-  }, [effectiveDirty]);
+  }, [effectiveDirty, setStatusNotice]);
 
   useEffect(() => {
-    if (!statusNotice || classifyMapStatusNotice(statusNotice) !== "confirm") {
+    if (!notice || classifyMapStatusNotice(notice.text) !== "confirm") {
       return;
     }
+    const activeSeq = notice.seq;
     const timer = setTimeout(() => {
-      setStatusNotice((curr) => (curr === statusNotice ? null : curr));
+      setNotice((curr) => (curr?.seq === activeSeq ? null : curr));
     }, MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [statusNotice]);
+  }, [notice]);
 
-  return { statusNotice, setStatusNotice };
+  return { statusNotice: notice?.text ?? null, setStatusNotice };
 }

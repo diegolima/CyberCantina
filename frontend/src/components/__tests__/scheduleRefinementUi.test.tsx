@@ -36,6 +36,7 @@ import { PartyPlanSummary } from "../party/PartyPlanSummary";
 import { RouteStopsTable } from "../party/RouteStopsTable";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
 import { ScheduleEditor } from "../party/ScheduleEditor";
+import { ScheduleRoutineSection } from "../party/ScheduleRoutineSection";
 import { SoloCharactersSection } from "../party/SoloCharactersSection";
 import { TravelSettingsPanel } from "../party/TravelSettingsPanel";
 import { CodexCharacterDetail } from "../world/CodexCharacterDetail";
@@ -760,6 +761,32 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
     expect(formatRoutineCompactDayBadge([0, 1, 2, 3, 4])).toBe("Wkdy");
     expect(formatRoutineCompactDayBadge([5, 6])).toBe("Wknd");
     expect(formatRoutineCompactDayBadge([0, 2])).toBe("Mon/Wed");
+    expect(formatRoutineCompactDayBadge([6])).toBe("Sun");
+    expect(formatRoutineCompactDayBadge([0, 0, 99])).toBe("Mon");
+    expect(formatRoutineCompactDayBadge([0, 1, 2, 3, 4, 5, 6])).toBeNull();
+
+    const routineSectionHtml = renderToStaticMarkup(
+      <ScheduleRoutineSection
+        unitKey="vex-1"
+        unitLabel="Vex"
+        entries={mixedEntries}
+        speedInput="1"
+        clockParseable={true}
+        locations={[HUB, DOCK]}
+        edges={EDGES}
+        currentLocationId={HUB.id}
+        bypassBlockedLinks={[]}
+        knownSecretLinks={[]}
+        isLocked={false}
+        suggesting={false}
+        hasSecretRedactedStops={false}
+        onChangeEntries={() => {}}
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        onPickLocation={() => {}}
+      />
+    );
+    expect(routineSectionHtml).toContain('title="Clear all routine stops"');
 
     const partySummaryHtml = renderToStaticMarkup(
       <PartyPlanSummary

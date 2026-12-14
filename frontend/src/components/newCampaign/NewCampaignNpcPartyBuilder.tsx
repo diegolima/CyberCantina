@@ -373,6 +373,7 @@ export const NewCampaignNpcPartyBuilder: React.FC<
         )}
         {npcBuilderRoutine && (
           <RoutineStopsEditor
+            unitKey="npc-party-builder"
             unitLabel={npcBuilderName.trim() || "New NPC Party"}
             entries={npcBuilderRoutine.routine_entries}
             speedInput={speedDraft ?? String(npcBuilderRoutine.unit_speed_modifier)}

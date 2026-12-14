@@ -411,7 +411,12 @@ describe("Map, Schedule & Codex UX Polish Regressions", () => {
     const canConfirmCalls = mapLocationPickerSource.match(/canConfirmSingle\(/g)?.length ?? 0;
     expect(canConfirmCalls).toBeGreaterThanOrEqual(4);
     expect(mapLocationPickerSource).toContain("createPortal(modalMarkup, document.body)");
-    expect(mapLocationPickerSource).toContain("e.stopPropagation();");
+    expect(mapLocationPickerSource).toMatch(
+      /className="modal-backdrop map-picker-backdrop"[\s\S]*?onClick=\{\(e\)\s*=>\s*\{[\s\S]*?e\.stopPropagation\(\);[\s\S]*?requestClose\(\);/
+    );
+    expect(mapLocationPickerSource).toMatch(
+      /if \(!isImeComposing\(e\) && e\.key === "Enter"\)\s*\{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*if \(searchResults\.length > 0\)/
+    );
 
     const scheduleCtxPasses =
       codexDetailPaneSource.match(/scheduleContext=\{scheduleContext\}/g)?.length ?? 0;

@@ -694,6 +694,7 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
     expect(editableRoutineHtml).toContain("schedule-dest-btn");
     expect(editableRoutineHtml).toContain("Unknown / Removed Location");
     expect(editableRoutineHtml).not.toContain("removed_loc_uuid");
+    expect(editableRoutineHtml).toContain('title="Clear all routine stops"');
 
     // readOnly CharacterDefaultRoutineSection keeps fallback <select> disabled without map picker button
     const readOnlyRoutineHtml = renderToStaticMarkup(
@@ -716,7 +717,7 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
     expect(readOnlyRoutineHtml).not.toContain("schedule-dest-btn");
     expect(readOnlyRoutineHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
 
-    // CharacterBaseTab Default Starting Location uses container <optgroup>s + preserves " (Start)"
+    // CharacterBaseTab Default Starting Location uses container <optgroup>s + preserves " (Start)" for world-bundled
     const baseTabHtml = renderToStaticMarkup(
       <CharacterBaseTab
         characterId="char_1"
@@ -734,5 +735,56 @@ describe("Pre-populated Character Default Routines UI & Step 3", () => {
     expect(baseTabHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
     expect(baseTabHtml).toContain('<optgroup label="Top-Level / Standalone">');
     expect(baseTabHtml).toContain("Station Hub (Start)");
+
+    // Non-world-bundled CharacterBaseTab uses container <optgroup>s for charStartLocations without " (Start)"
+    const libraryBaseHtml = renderToStaticMarkup(
+      <CharacterBaseTab
+        characterId="char_lib"
+        worlds={[groupedWorld]}
+        data={{
+          name: "Libra",
+          character_scope: "library",
+          world_id: groupedWorld.id,
+          default_starting_location_id: CAFE.id,
+          tagline: "Scout",
+        }}
+      />
+    );
+    expect(libraryBaseHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
+    expect(libraryBaseHtml).toContain("Corner Cafe");
+    expect(libraryBaseHtml).not.toContain("Corner Cafe (Start)");
+    expect(libraryBaseHtml).not.toContain("Station Hub (Start)");
+
+    // Step 3 NewCampaignSoloRow renders grouped <optgroup>s in fallback RoutineStopsEditor
+    const step3SoloHtml = renderToStaticMarkup(
+      <NewCampaignSoloRow
+        character={makeCharacter()}
+        selectedWorld={groupedWorld}
+        edges={EDGES}
+        charLocationMap={{ char_default_routine: CAFE.id }}
+        soloRoutine={{
+          routine_entries: [{ target_time: "09:00", location_id: CAFE.id, label: null }],
+          unit_speed_modifier: 1,
+        }}
+        isRoutineOpen={true}
+        isImportActive={false}
+        suggestingKey={null}
+        startLocId={HUB.id}
+        charStartingLocs={[CAFE]}
+        availableSpawnLocations={[HUB, CAFE]}
+        nonSecretReachableLocations={groupedWorld.locations}
+        canConfigureStartingRoutines={true}
+        isSubmitting={false}
+        step3CopySources={[]}
+        onSetCharLocationMap={() => {}}
+        onSetCharRoutines={() => {}}
+        onSetRoutineSpeedDrafts={() => {}}
+        onSetOpenRoutineKey={() => {}}
+        onSetActiveImportKey={() => {}}
+        onClearSuggestUiKey={() => {}}
+        onRunRoutineSuggest={() => {}}
+      />
+    );
+    expect(step3SoloHtml).toContain('<optgroup label="Lower Ward › Rusty Anchor">');
   });
 });

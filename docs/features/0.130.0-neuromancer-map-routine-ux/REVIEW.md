@@ -1,14 +1,14 @@
 ---
 feature: neuromancer-map-routine-ux
-target_version: TBD
+target_version: 0.130.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Pre-Implementation Review — Neuromancer Proposals, Map Notices & Routine Picker UX Polish
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.130.0`)  
 **Builds On:** [FRD.md](./FRD.md)
 
 ---

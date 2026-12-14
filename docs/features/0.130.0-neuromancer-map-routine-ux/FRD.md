@@ -1,15 +1,15 @@
 ---
 feature: neuromancer-map-routine-ux
-target_version: TBD
+target_version: 0.130.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Feature Requirements Document (FRD)
 ## Neuromancer Proposals, Map Notices & Routine Picker UX Polish
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.130.0`)  
 **Scope:** Frontend UX polish across Workspace/Campaign Neuromancer proposal cards, Map Topology feedback notices, Character/Party Routine filtering, and Out-of-Campaign Location Pickers (no backend schema or API changes required).
 
 ---

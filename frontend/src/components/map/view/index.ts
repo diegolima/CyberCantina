@@ -6,10 +6,12 @@ export {
 export { useTopologyPreviewsAndPersistence } from "./useTopologyPreviewsAndPersistence";
 export {
   MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS,
+  applyStatusNoticeAction,
   classifyMapStatusNotice,
   resolveNoticeOnDirtyTransition,
   useTopologyStatusNotice,
   type MapStatusNoticeTone,
+  type StatusNoticeEntry,
   type UseTopologyStatusNoticeResult,
 } from "./useTopologyStatusNotice";
 export {

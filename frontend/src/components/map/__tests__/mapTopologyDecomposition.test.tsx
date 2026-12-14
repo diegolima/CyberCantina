@@ -21,6 +21,7 @@ import {
 } from "../../SpatialTopologyView";
 import {
   MAP_CONFIRM_NOTICE_AUTO_DISMISS_MS,
+  applyStatusNoticeAction,
   classifyMapStatusNotice,
   resolveNoticeOnDirtyTransition,
 } from "../view";
@@ -734,5 +735,16 @@ describe("Map Topology Editor decomposition parity & invariants", () => {
       expect(resolveNoticeOnDirtyTransition(errMsg, true, false)).toBe(errMsg);
     }
     expect(resolveNoticeOnDirtyTransition(null, true, false)).toBeNull();
+
+    // Repeated identical confirm notices get distinct sequence ids so auto-dismiss timers reset
+    const firstSave = applyStatusNoticeAction(null, "Map saved.", 1);
+    expect(firstSave).toEqual({ text: "Map saved.", seq: 1 });
+    const secondSave = applyStatusNoticeAction(firstSave, "Map saved.", 2);
+    expect(secondSave).toEqual({ text: "Map saved.", seq: 2 });
+    expect(secondSave?.seq).not.toBe(firstSave?.seq);
+    expect(
+      applyStatusNoticeAction(secondSave, (curr) => (curr === "Map saved." ? null : curr), 3)
+    ).toBeNull();
+    expect(applyStatusNoticeAction(secondSave, null, 4)).toBeNull();
   });
 });

@@ -70,6 +70,15 @@ export const CharacterDefaultRoutineSection: React.FC<
     initialLocId: string;
     onSelect: (locId: string) => void;
   } | null>(null);
+  const [prevWorldId, setPrevWorldId] = useState<string | null>(linkedWorld?.id ?? null);
+  const currentWorldId = linkedWorld?.id ?? null;
+  if (currentWorldId !== prevWorldId) {
+    setPrevWorldId(currentWorldId);
+    if (pickerState) setPickerState(null);
+  }
+  if ((!expanded || readOnly || !linkedWorld) && pickerState) {
+    setPickerState(null);
+  }
 
   const worldLocations = useMemo(() => linkedWorld?.locations ?? [], [linkedWorld]);
   const worldEdges = useMemo(() => linkedWorld?.edges ?? [], [linkedWorld]);
@@ -344,7 +353,7 @@ export const CharacterDefaultRoutineSection: React.FC<
               )}
 
               <RoutineStopsEditor
-                unitKey={characterId ?? characterName}
+                unitKey={characterId ?? "__draft__"}
                 unitLabel={characterName || "Character"}
                 entries={defaultRoutine.routine_entries}
                 speedInput={activeSpeedDisplay}

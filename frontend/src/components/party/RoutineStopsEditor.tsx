@@ -129,6 +129,7 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
   if (!filterCounts.hasDayRestrictedStops && dayFilter !== "all") {
     setDayFilter("all");
     if (movedOutNotice) setMovedOutNotice(null);
+    if (!pendingDaysTouched) setPendingDays(null);
   }
 
   const locNameById = useMemo(() => {
