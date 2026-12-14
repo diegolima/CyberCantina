@@ -329,12 +329,21 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 prop_flags = [f for f in prop.flags if f != "artifact"]
                 if mapped_lore_id:
                     prop_flags.append("artifact")
+                mapped_links = [
+                    {
+                        "from_location_id": loc_id_map[ov.from_location_id],
+                        "to_location_id": loc_id_map[ov.to_location_id],
+                        "bidirectional": bool(ov.bidirectional),
+                    }
+                    for ov in (getattr(prop, "unlocks_links", None) or [])
+                    if ov.from_location_id in loc_id_map and ov.to_location_id in loc_id_map
+                ]
                 conn.execute(
                     """
                     INSERT INTO location_props (
-                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
+                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
                     )
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_prop_id,
@@ -344,6 +353,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                         prop.note,
                         json.dumps(prop_flags),
                         mapped_lore_id,
+                        json.dumps(mapped_links),
                         1 if prop.is_hidden else 0,
                         p_idx,
                     ),

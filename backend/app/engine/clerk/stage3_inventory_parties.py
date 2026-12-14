@@ -15,6 +15,7 @@ from app.engine.parties import (
     is_character_mentioned_word_bounded,
     resolve_phase5_spatial_and_parties,
 )
+from app.engine.spatial_access import apply_edge_block_overrides
 from app.schemas.character import CharacterRecord
 from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
 from app.schemas.turn import Phase4ProgressEvent
@@ -195,7 +196,11 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
         name_map=ctx.char_name_map,
         prior_char_movement_plans=prior_char_movement_plans,
         updated_char_plans_out=ctx.phase5_char_plans,
-        edges=world_rec.edges if world_rec is not None else (),
+        edges=apply_edge_block_overrides(
+            world_rec.edges, ctx.updated_world_snapshot.edge_block_overrides
+        )
+        if world_rec is not None
+        else (),
         valid_location_ids={loc.id for loc in world_rec.locations} if world_rec is not None else set(),
         world_timestamp=ctx.new_timestamp,
         prev_world_timestamp=ctx.current_timestamp,

@@ -37,6 +37,7 @@ from app.schemas.turn import (
     Phase5ProgressCallback,
     PropClaim,
     ResolvedItemTransfer,
+    ResolvedSpatialAccessMutation,
     TurnNodeRecord,
     WorldPostTurnDelta,
     WorldStateSnapshot,
@@ -278,6 +279,12 @@ class ClerkTurnContext:
     updated_states_by_char: dict[str, CharacterStateSnapshot] = field(default_factory=dict)
     remote_comms_recaps: dict[str, str] = field(default_factory=dict)
     physical_reset_reasons: dict[str, PhysicalStateResetReason] = field(default_factory=dict)
+    player_state_settled: bool = False
+    resolved_player_stance: str = "unspecified"
+    resolved_player_context: str = ""
+    claimed_player_items: list[PersonaItemInstance] = field(default_factory=list)
+    removed_player_item_ids: set[str] | None = None
+    spatial_access_changes: list[ResolvedSpatialAccessMutation] = field(default_factory=list)
     objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
     verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)
     appointment_miss_memory_char_ids: set[str] = field(default_factory=set)

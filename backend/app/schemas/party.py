@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import re
 from typing import Literal
 
@@ -31,6 +30,11 @@ from app.schemas.appointments import (
     parse_canonical_world_timestamp as parse_canonical_world_timestamp,
     validate_appointment_windows_no_overlap as validate_appointment_windows_no_overlap,
     validate_meeting_with_targets as validate_meeting_with_targets,
+)
+
+from app.schemas.spatial_links import (
+    MovementLinkOverride as MovementLinkOverride,
+    _dedupe_schema_link_overrides as _dedupe_schema_link_overrides,
 )
 
 SECRET_ROUTINE_LOCATION_SENTINEL = "__secret__"
@@ -148,24 +152,6 @@ MovementEventKind = Literal[
 ]
 
 
-class MovementLinkOverride(BaseModel):
-    """Per-unit override allowing traversal over a specific secret or blocked link."""
-
-    from_location_id: str
-    to_location_id: str
-    bidirectional: bool = True
-
-    @model_validator(mode="after")
-    def _normalize_ids(self) -> MovementLinkOverride:
-        self.from_location_id = str(self.from_location_id or "").strip()
-        self.to_location_id = str(self.to_location_id or "").strip()
-        if not self.from_location_id or not self.to_location_id:
-            raise ValueError("MovementLinkOverride endpoints must be non-empty location IDs.")
-        if self.from_location_id == self.to_location_id:
-            raise ValueError("MovementLinkOverride endpoints must reference two distinct locations.")
-        return self
-
-
 class RoutineEntry(BaseModel):
     """Single chronological daily/weekly checkpoint in a Mode 2 clock-driven routine."""
 
@@ -255,21 +241,6 @@ def _collapse_consecutive_route_stops(stops: list[RouteStop]) -> list[RouteStop]
         if not collapsed or collapsed[-1].location_id != stop.location_id:
             collapsed.append(stop)
     return collapsed[:64]
-
-
-def _dedupe_schema_link_overrides(
-    overrides: Sequence[MovementLinkOverride],
-) -> list[MovementLinkOverride]:
-    seen: set[tuple[str, str, bool]] = set()
-    out: list[MovementLinkOverride] = []
-    for ov in overrides:
-        if ov.from_location_id == ov.to_location_id:
-            continue
-        key = (ov.from_location_id, ov.to_location_id, bool(ov.bidirectional))
-        if key not in seen:
-            seen.add(key)
-            out.append(ov)
-    return out
 
 
 class StartingRoutineSpec(BaseModel):

@@ -6,6 +6,7 @@ from typing import Any
 
 from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase2_context import resolve_character_previous_state
+from app.engine.spatial_access import collect_player_party_escort_access
 from app.engine.world_clock import format_wait_duration_label
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
 from app.schemas.character import format_item_names
@@ -133,6 +134,11 @@ def build_phase1_kwargs(
     char_states: dict[str, Any],
 ) -> dict[str, Any]:
     """Assemble keyword arguments for run_phase1_pre_analysis."""
+    escort_items, escort_bypass_links = collect_player_party_escort_access(
+        ctx.parent_turn.world_snapshot.parties,
+        char_states,
+        active_location_id=ctx.active_location.id,
+    )
     return dict(
         user_message=ctx.effective_user_message,
         character=target_character,
@@ -165,4 +171,12 @@ def build_phase1_kwargs(
         routing_rules=ctx.phase1_routing_rules,
         remote_characters=ctx.remote_comms_characters,
         remote_overflow_names=ctx.remote_comms_overflow_names,
+        edge_block_overrides=ctx.parent_turn.world_snapshot.edge_block_overrides,
+        player_bypass_blocked_links=(
+            ctx.current_player_state.player_bypass_blocked_links
+            if ctx.current_player_state is not None
+            else ()
+        ),
+        escort_items=escort_items,
+        escort_bypass_links=escort_bypass_links,
     )

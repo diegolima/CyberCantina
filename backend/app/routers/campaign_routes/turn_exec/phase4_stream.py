@@ -288,6 +288,7 @@ def _persist_provisional_turn_node(
         active_location_id=ctx.active_location.id,
         scene_flags=ctx.parent_turn.world_snapshot.scene_flags,
         revealed_edge_ids=ctx.initial_revealed_edge_ids,
+        edge_block_overrides=dict(ctx.parent_turn.world_snapshot.edge_block_overrides or {}),
         revealed_prop_ids=ctx.initial_revealed_prop_ids,
         claimed_prop_ids=list(ctx.parent_turn.world_snapshot.claimed_prop_ids or []),
         spawned_props=ctx.initial_spawned_props,

@@ -16,6 +16,10 @@ from app.schemas.character import (
     VALID_ITEM_FLAGS,
     sanitize_character_markup,
 )
+from app.schemas.spatial_links import (
+    MovementLinkOverride,
+    _dedupe_schema_link_overrides,
+)
 from app.schemas.world.lore_timestamps import (
     MAX_LORE_EVENT_TIMESTAMP_LENGTH,
     normalize_lore_event_timestamp,
@@ -373,6 +377,11 @@ class LocationProp(BaseModel):
         default=False,
         description="True when generated dynamically on a /search Critical Success.",
     )
+    unlocks_links: list[MovementLinkOverride] = Field(
+        default_factory=list,
+        max_length=32,
+        description="Directed or bidirectional blocked links unlocked when claimed and held.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -394,6 +403,7 @@ class LocationProp(BaseModel):
                     fc = flag.strip().lower()
                     if fc in VALID_ITEM_FLAGS and fc not in dedup_flags:
                         dedup_flags.append(fc)
+            raw_links = data.get("unlocks_links")
             return {
                 **data,
                 "id": raw_id,
@@ -403,6 +413,7 @@ class LocationProp(BaseModel):
                 "lore_id": raw_lore,
                 "is_hidden": bool(data.get("is_hidden", False)),
                 "auto_spawned": bool(data.get("auto_spawned", False)),
+                "unlocks_links": raw_links if isinstance(raw_links, list) else [],
             }
         return data
 
@@ -411,6 +422,7 @@ class LocationProp(BaseModel):
         if not self.id or not self.id.strip():
             self.id = f"prop_{uuid.uuid4().hex[:10]}"
         self.lore_id = (self.lore_id or "").strip() or None
+        self.unlocks_links = _dedupe_schema_link_overrides(self.unlocks_links)[:32]
         dedup: list[ItemFlag] = []
         for f in self.flags:
             if f in VALID_ITEM_FLAGS and f not in dedup:
@@ -430,6 +442,7 @@ class LocationProp(BaseModel):
             note=self.note,
             flags=list(self.flags),
             lore_id=self.lore_id,
+            unlocks_links=[ov.model_copy() for ov in self.unlocks_links],
         )
 
 

@@ -21,14 +21,17 @@ from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
     get_in_transit_character_ids,
 )
+from app.engine.spatial_access import format_exit_access_tag, resolve_actor_edge_access
 from app.schemas.character import (
     CharacterJoinMetadata,
     CharacterRecord,
     CharacterStateSnapshot,
     CognitionBlock,
+    ItemInstance,
     format_item_names,
 )
-from app.schemas.persona import PersonaRecord
+from app.schemas.persona import PersonaItemInstance, PersonaRecord
+from app.schemas.spatial_links import MovementLinkOverride
 from app.schemas.physical import format_physical_state_prompt_value
 from app.schemas.turn import (
     EpisodicChunkRecord,
@@ -445,10 +448,17 @@ def format_zone4_exits_and_rng(
     recalled_items: Sequence[RecalledMemoryItem],
     pre_turn: PreTurnAnalysis,
     name_lookup_local: Mapping[str, str],
+    active_location_id: str | None = None,
+    edge_block_overrides: Mapping[str, bool] | None = None,
+    player_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
+    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    escort_bypass_links: Sequence[MovementLinkOverride] = (),
 ) -> tuple[str, str, str]:
     """Render Zone 4 exits text, recalled memories text, and mechanics outcome block."""
     discovered_set = newly_discovered_edge_ids or set()
     has_newly_discovered = False
+    has_blocked_exit = False
     exit_lines: list[str] = []
     for n in neighbors:
         is_new_secret = n.edge_id in discovered_set
@@ -460,13 +470,34 @@ def format_zone4_exits_and_rng(
         ]
         if n.obstacles:
             meta_parts.append(f"obstacles: {', '.join(n.obstacles)}")
-        if n.is_blocked:
+        if active_location_id:
+            resolution = resolve_actor_edge_access(
+                active_location_id,
+                n.destination.id,
+                base_is_blocked=n.is_blocked,
+                edge_block_overrides=edge_block_overrides,
+                actor_items=player_items,
+                actor_bypass_links=player_bypass_blocked_links,
+                escort_items=escort_items,
+                escort_bypass_links=escort_bypass_links,
+            )
+            tag = format_exit_access_tag(resolution)
+            if tag:
+                meta_parts.append(tag)
+            if resolution.status == "blocked":
+                has_blocked_exit = True
+        elif n.is_blocked:
             meta_parts.append("BLOCKED")
+            has_blocked_exit = True
         if is_new_secret:
             meta_parts.append("NEWLY DISCOVERED SECRET PASSAGE")
         exit_lines.append(
             f"  - [{n.compass_direction or 'N'}] {n.direction_label} -> {n.destination.name} "
             f"({n.destination.summary}) [{'; '.join(meta_parts)}]"
+        )
+    if has_blocked_exit:
+        exit_lines.append(
+            "  *(Note: Any exit tagged BLOCKED is physically obstructed or locked; do not walk casually through it without an explicit unlock, key, escort, or successful bypass.)*"
         )
     if has_newly_discovered:
         exit_lines.append(

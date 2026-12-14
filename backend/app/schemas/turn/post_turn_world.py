@@ -404,6 +404,59 @@ class DroppedItemPropRecord(BaseModel):
     location_name: str
 
 
+SpatialAccessMutationKind = Literal[
+    "world_unblocked",
+    "world_relocked",
+    "actor_access_granted",
+    "actor_access_revoked",
+    "bind_item_key",
+]
+
+
+class SpatialAccessMutationSpec(BaseModel):
+    """Structured spatial access or key-binding mutation emitted by the World Clerk."""
+
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
+
+    kind: SpatialAccessMutationKind = Field(
+        description=(
+            "Mutation type: 'world_unblocked', 'world_relocked', "
+            "'actor_access_granted', 'actor_access_revoked', or 'bind_item_key'."
+        )
+    )
+    from_location_id: str = Field(description="Origin location ID of the link.")
+    to_location_id: str = Field(description="Destination location ID of the link.")
+    bidirectional: bool = Field(
+        default=True,
+        description="Whether this unlock, clearance, or key binding applies in both directions.",
+    )
+    actor_id: str | None = Field(
+        default=None,
+        description="Target 'player' or co-present character_id for actor_access_*, or holder hint for bind_item_key.",
+    )
+    item_id: str | None = Field(
+        default=None,
+        description="Exact tracked held item_id for kind == 'bind_item_key'; null otherwise.",
+    )
+    reason: str = Field(
+        default="",
+        description="Brief 1-line summary of the lock, clearance, or key-binding change.",
+    )
+
+
+class ResolvedSpatialAccessMutation(BaseModel):
+    """Validated audit record stored on PostTurnStateDelta for a spatial access change."""
+
+    kind: SpatialAccessMutationKind
+    from_location_id: str
+    to_location_id: str
+    bidirectional: bool = True
+    actor_id: str | None = None
+    item_id: str | None = None
+    item_name: str | None = None
+    reason: str = ""
+
+
 class WorldPostTurnDelta(BaseModel):
     """Global world-state output produced by the Post-Turn World Clerk (clock, space, flags, macro events)."""
 
@@ -468,6 +521,14 @@ class WorldPostTurnDelta(BaseModel):
         description=(
             "Validated tracked-item transfers between 'player' and co-present NPCs, or drops to 'location'. "
             "Empty list if no held item changed custody."
+        ),
+    )
+    spatial_access_mutations: list[SpatialAccessMutationSpec] = Field(
+        default_factory=list,
+        description=(
+            "Emit ONLY when this turn unlocked/relocked a blocked exit, proved a held key opens a link, "
+            "or granted/revoked standing clearance/permission to 'player' or a co-present character. "
+            "Empty list on routine turns or one-time bypasses."
         ),
     )
     major_event: MajorEventSpec | None = Field(

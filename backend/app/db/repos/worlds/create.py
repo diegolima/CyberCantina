@@ -208,9 +208,9 @@ class WorldsCreateMixin:
             conn.execute(
                 """
                 INSERT INTO location_props (
-                    id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
+                    id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     prop_id,
@@ -220,6 +220,7 @@ class WorldsCreateMixin:
                     prop.note,
                     json.dumps(list(prop.flags)),
                     prop.lore_id,
+                    json.dumps([ov.model_dump() for ov in (getattr(prop, "unlocks_links", None) or [])]),
                     1 if prop.is_hidden else 0,
                     p_idx,
                 ),

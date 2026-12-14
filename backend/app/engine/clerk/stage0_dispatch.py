@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import asyncio
 import inspect
 
@@ -27,10 +28,18 @@ from app.engine.clerk.remote_comms import (
     resolve_clerk_remote_comms_characters,
     run_remote_char_agent_entry,
 )
+from app.engine.clerk.spatial_access_mutations import (
+    build_spatial_access_candidates_prompt_block,
+)
 from app.engine.clerk.spatial_improviser import resolve_spatial_improvisation_step2
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
 from app.engine.phase2_context import resolve_character_previous_state
+from app.engine.spatial_access import (
+    format_exit_access_tag,
+    resolve_actor_edge_access,
+    resolve_player_access_inputs,
+)
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
     format_candidate_known_locations_block,
@@ -43,12 +52,14 @@ from app.engine.world_clock import (
     parse_world_timestamp,
 )
 from app.prompts import get_default_prompt, render_template
-from app.schemas.character import CharacterRecord
+from app.schemas.character import CharacterRecord, ItemInstance
+from app.schemas.persona import PersonaItemInstance
 from app.schemas.physical import (
     format_physical_state_prompt_value,
     normalize_physical_stance,
     sanitize_physical_context,
 )
+from app.schemas.spatial_links import MovementLinkOverride
 from app.schemas.turn import (
     CharacterAgentDelta,
     Phase4ProgressEvent,
@@ -103,14 +114,37 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
     ctx.known_participants = known_parts
 
 
-def _format_clerk_neighbor_line(n: NeighborLocationView) -> str:
+def _format_clerk_neighbor_line(
+    n: NeighborLocationView,
+    *,
+    active_location_id: str | None = None,
+    edge_block_overrides: Mapping[str, bool] | None = None,
+    player_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    player_bypass_links: Sequence[MovementLinkOverride] = (),
+    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    escort_bypass_links: Sequence[MovementLinkOverride] = (),
+) -> str:
     meta = [
         format_distance_meters(n.distance_meters),
         format_exit_travel_phrase(n.distance_meters, n.speed_modifier, n.travel_mode),
     ]
     if n.obstacles:
         meta.append(f"obstacles: {', '.join(n.obstacles)}")
-    if n.is_blocked:
+    if active_location_id:
+        res = resolve_actor_edge_access(
+            active_location_id,
+            n.destination.id,
+            base_is_blocked=n.is_blocked,
+            edge_block_overrides=edge_block_overrides,
+            actor_items=player_items,
+            actor_bypass_links=player_bypass_links,
+            escort_items=escort_items,
+            escort_bypass_links=escort_bypass_links,
+        )
+        tag = format_exit_access_tag(res)
+        if tag:
+            meta.append(tag)
+    elif n.is_blocked:
         meta.append("BLOCKED")
     return (
         f"- [{n.compass_direction or 'N'}] id='{n.destination.id}': {n.destination.name} "
@@ -232,7 +266,26 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
             "Emit claimed_props ONLY if the narrative prose clearly depicts the player or a co-present NPC picking up, pocketing, or taking one of these props.\n"
         )
 
-    neighbor_options = "\n".join(_format_clerk_neighbor_line(n) for n in ctx.neighbors) or "None"
+    ws_dispatch = ctx.completed_turn.world_snapshot
+    p_items, p_bypass, e_items, e_bypass = resolve_player_access_inputs(
+        ctx.current_player_state,
+        ctx.persona_snapshot,
+        ws_dispatch.parties or (),
+        ctx.prev_states_by_char,
+        active_location_id=ctx.active_location.id,
+    )
+    neighbor_options = "\n".join(
+        _format_clerk_neighbor_line(
+            n,
+            active_location_id=ctx.active_location.id,
+            edge_block_overrides=ws_dispatch.edge_block_overrides,
+            player_items=p_items,
+            player_bypass_links=p_bypass,
+            escort_items=e_items,
+            escort_bypass_links=e_bypass,
+        )
+        for n in ctx.neighbors
+    ) or "None"
     existing_flags_str = (
         ", ".join(ctx.completed_turn.world_snapshot.scene_flags)
         if ctx.completed_turn.world_snapshot.scene_flags
@@ -302,6 +355,10 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         is_narrator_turn=ctx.is_narrator_turn,
         is_describe_turn=ctx.completed_turn.user_message.strip().lower().startswith("[describe"),
     )
+    spatial_access_candidates_block = build_spatial_access_candidates_prompt_block(
+        ctx,
+        visible_props=visible_props,
+    )
     prev_turn_block = build_previous_turn_disambiguation_block(ctx.prior_branch_turns)
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
@@ -322,6 +379,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"{candidate_secrets_block}"
         f"{visible_props_block}"
         f"{transferable_items_block}"
+        f"{spatial_access_candidates_block}"
         f"{prev_turn_block}\n"
         f"User Message: {ctx.completed_turn.user_message}\n"
         f"{speaker_label} Response:\n{ctx.completed_turn.raw_prose}"

@@ -97,6 +97,7 @@ export interface WorldStateSnapshot {
   visited_container_ids?: string[];
   revealed_lore_ids?: string[];
   revealed_edge_ids?: string[];
+  edge_block_overrides?: Record<string, boolean>;
   revealed_prop_ids?: string[];
   claimed_prop_ids?: string[];
   spawned_props?: SpawnedLocationProp[];

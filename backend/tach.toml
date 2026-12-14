@@ -50,6 +50,7 @@ depends_on = [
     "app.engine.affective_engine",
     "app.engine.movement",
     "app.engine.parties",
+    "app.engine.spatial_access",
     "app.errors",
     "app.prompts",
     "app.providers",
@@ -108,8 +109,15 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.spatial_access"
+depends_on = [
+    "app.schemas",
+]
+
+[[modules]]
 path = "app.engine.movement"
 depends_on = [
+    "app.engine.spatial_access",
     "app.engine.world_clock",
     "app.schemas",
 ]
@@ -118,6 +126,7 @@ depends_on = [
 path = "app.engine.parties"
 depends_on = [
     "app.engine.movement",
+    "app.engine.spatial_access",
     "app.schemas",
 ]
 
@@ -199,6 +208,7 @@ depends_on = [
     "app.engine.model_router",
     "app.engine.movement",
     "app.engine.parties",
+    "app.engine.spatial_access",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
     "app.prompts",
@@ -215,6 +225,7 @@ depends_on = [
     "app.engine.mentions",
     "app.engine.movement",
     "app.engine.parties",
+    "app.engine.spatial_access",
     "app.engine.telemetry",
     "app.engine.workspace_gm",
     "app.engine.world_clock",
@@ -334,6 +345,7 @@ depends_on = [
     "app.engine.parties",
     "app.engine.phase2_context",
     "app.engine.routine_extractor",
+    "app.engine.spatial_access",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
     "app.engine.workspace_gm",
@@ -544,6 +556,7 @@ depends_on = [
     "app.engine.phase5_clerk",
     "app.engine.prop_spawn",
     "app.engine.routine_extractor",
+    "app.engine.spatial_access",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
     "app.engine.workspace_gm",

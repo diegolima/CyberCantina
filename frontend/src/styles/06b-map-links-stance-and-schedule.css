@@ -360,10 +360,6 @@
   cursor: inherit;
 }
 
-.link-toggle-checkbox--rose {
-  accent-color: var(--accent-rose);
-}
-
 .link-toggle-checkbox--violet {
   accent-color: var(--accent-violet);
 }

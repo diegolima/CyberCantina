@@ -17,6 +17,7 @@ from app.errors import DomainBadRequestError
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import PartyRecord
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.spatial_links import coerce_edge_block_overrides
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn import (
@@ -103,6 +104,9 @@ def resolve_effective_location_props(
                 lore_id=sp.lore_id,
                 is_hidden=sp.is_hidden,
                 auto_spawned=sp.auto_spawned,
+                unlocks_links=[
+                    ov.model_copy() for ov in (getattr(sp, "unlocks_links", None) or ())
+                ],
             )
 
     merged: list[LocationProp] = []
@@ -246,6 +250,7 @@ class TurnsHydrationMixin:
                     ws.visited_container_ids_json,
                     ws.revealed_lore_ids_json,
                     ws.revealed_edge_ids_json,
+                    ws.edge_block_overrides_json,
                     ws.revealed_prop_ids_json,
                     ws.claimed_prop_ids_json,
                     ws.spawned_props_json,
@@ -331,6 +336,7 @@ class TurnsHydrationMixin:
                     ws.visited_container_ids_json,
                     ws.revealed_lore_ids_json,
                     ws.revealed_edge_ids_json,
+                    ws.edge_block_overrides_json,
                     ws.revealed_prop_ids_json,
                     ws.claimed_prop_ids_json,
                     ws.spawned_props_json,
@@ -388,6 +394,7 @@ class TurnsHydrationMixin:
                     ws.visited_container_ids_json,
                     ws.revealed_lore_ids_json,
                     ws.revealed_edge_ids_json,
+                    ws.edge_block_overrides_json,
                     ws.revealed_prop_ids_json,
                     ws.claimed_prop_ids_json,
                     ws.spawned_props_json,
@@ -562,6 +569,12 @@ class TurnsHydrationMixin:
         def _row_json(col: str) -> Any:
             return json.loads(r[col] or "[]") if col in keys else []
 
+        edge_overrides_map: dict[str, bool] = {}
+        if "edge_block_overrides_json" in keys and r["edge_block_overrides_json"]:
+            raw_ebo = cls._parse_json_field_or(r["edge_block_overrides_json"], None)
+            if isinstance(raw_ebo, dict):
+                edge_overrides_map = coerce_edge_block_overrides(raw_ebo)
+
         return WorldStateSnapshot(
             turn_id=r["id"],
             world_timestamp=r["world_timestamp"],
@@ -572,6 +585,7 @@ class TurnsHydrationMixin:
             visited_container_ids=_row_json("visited_container_ids_json"),
             revealed_lore_ids=_row_json("revealed_lore_ids_json"),
             revealed_edge_ids=_row_json("revealed_edge_ids_json"),
+            edge_block_overrides=edge_overrides_map,
             revealed_prop_ids=_row_json("revealed_prop_ids_json"),
             claimed_prop_ids=_row_json("claimed_prop_ids_json"),
             spawned_props=spawned_props_list,

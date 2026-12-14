@@ -29,6 +29,10 @@ from app.engine.clerk.stage3_inventory_parties import (
     arbitrate_inventory_and_reconcile_parties,
 )
 from app.engine.clerk.stage4_characters import reconcile_character_states_with_care
+from app.engine.clerk.spatial_access_mutations import (
+    apply_spatial_access_mutations,
+    settle_player_post_turn_state,
+)
 from app.engine.clerk.stage4_movement_gossip import advance_movements_routines_and_gossip
 from app.engine.clerk.stage5_memories_events_indexing import persist_and_index_turn_post_clerk
 from app.engine.llm_client import llm_client
@@ -126,5 +130,7 @@ async def run_phase5_post_turn_clerk(
     resolve_clock_reveals_and_props(ctx)
     await arbitrate_inventory_and_reconcile_parties(ctx)
     reconcile_character_states_with_care(ctx)
+    settle_player_post_turn_state(ctx)
+    apply_spatial_access_mutations(ctx)
     await advance_movements_routines_and_gossip(ctx)
     return await persist_and_index_turn_post_clerk(ctx)

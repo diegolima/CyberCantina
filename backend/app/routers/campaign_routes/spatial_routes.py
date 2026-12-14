@@ -112,6 +112,7 @@ def update_campaign_edge_distance(
             travel_mode_provided="travel_mode" in req.model_fields_set,
             obstacles=req.obstacles,
             is_blocked=req.is_blocked,
+            reciprocal_is_blocked=req.reciprocal_is_blocked,
             is_secret=req.is_secret,
             distance_mode=req.distance_mode,
             is_vertical=req.is_vertical,

@@ -17,6 +17,7 @@ from app.engine.mentions import (
     sanitize_prose_guidance_for_prompt,
 )
 from app.engine.parties import render_zone4_party_and_movement_blocks
+from app.engine.spatial_access import resolve_player_access_inputs
 from app.engine.world_clock import describe_world_timestamp
 from app.schemas.character import (
     CharacterRecord,
@@ -217,6 +218,42 @@ def resolve_character_previous_state(
     return current_state
 
 
+def _resolve_and_format_zone4_exits(
+    *,
+    neighbors: list[NeighborLocationView],
+    newly_discovered_edge_ids: set[str] | None,
+    recalled_items: list[RecalledMemoryItem],
+    pre_turn: PreTurnAnalysis,
+    name_lookup_local: dict[str, str],
+    active_location_id: str,
+    world_snapshot: WorldStateSnapshot,
+    current_player_state: PersonaTurnStateSnapshot | None,
+    persona_snapshot: PersonaRecord | None,
+    eff_parties: list[PartyRecord],
+    z4_states: dict[str, CharacterStateSnapshot],
+) -> tuple[str, str, str]:
+    player_items, player_bypass, escort_items, escort_bypass = resolve_player_access_inputs(
+        current_player_state,
+        persona_snapshot,
+        eff_parties,
+        z4_states,
+        active_location_id=active_location_id,
+    )
+    return format_zone4_exits_and_rng(
+        neighbors=neighbors,
+        newly_discovered_edge_ids=newly_discovered_edge_ids,
+        recalled_items=recalled_items,
+        pre_turn=pre_turn,
+        name_lookup_local=name_lookup_local,
+        active_location_id=active_location_id,
+        edge_block_overrides=world_snapshot.edge_block_overrides,
+        player_items=player_items,
+        player_bypass_blocked_links=player_bypass,
+        escort_items=escort_items,
+        escort_bypass_links=escort_bypass,
+    )
+
+
 def build_zone4_ephemeral_tail_frame(
     *,
     user_message: str,
@@ -260,12 +297,18 @@ def build_zone4_ephemeral_tail_frame(
     for pc in present_characters or []:
         name_lookup_local.setdefault(pc.id, pc.name)
 
-    exits_text, memories_text, rng_section = format_zone4_exits_and_rng(
-        neighbors=neighbors,
-        newly_discovered_edge_ids=newly_discovered_edge_ids,
-        recalled_items=recalled_items,
-        pre_turn=pre_turn,
-        name_lookup_local=name_lookup_local,
+    eff_parties = list(active_parties) if active_parties is not None else list(world_snapshot.parties or [])
+    z4_states = (
+        all_character_states
+        if all_character_states is not None
+        else ({character.id: character_state} if character is not None and character_state is not None else {})
+    )
+    exits_text, memories_text, rng_section = _resolve_and_format_zone4_exits(
+        neighbors=neighbors, newly_discovered_edge_ids=newly_discovered_edge_ids,
+        recalled_items=recalled_items, pre_turn=pre_turn, name_lookup_local=name_lookup_local,
+        active_location_id=active_location.id, world_snapshot=world_snapshot,
+        current_player_state=current_player_state, persona_snapshot=persona_snapshot,
+        eff_parties=eff_parties, z4_states=z4_states,
     )
 
     env_tags = ", ".join(active_location.environmental_tags) if active_location.environmental_tags else "None"
@@ -593,7 +636,6 @@ def build_zone4_ephemeral_tail_frame(
 
     from app.engine.context.remote_comms import build_zone4_remote_comms_block
 
-    eff_parties = list(active_parties) if active_parties is not None else list(world_snapshot.parties or [])
     remote_comms_section = (
         build_zone4_remote_comms_block(
             remote_characters=remote_comms_characters,
@@ -617,11 +659,6 @@ def build_zone4_ephemeral_tail_frame(
             visited_location_ids=world_snapshot.visited_location_ids or (),
             active_location_id=active_location.id,
         )
-    z4_states = (
-        all_character_states
-        if all_character_states is not None
-        else ({character.id: character_state} if character is not None and character_state is not None else {})
-    )
     eff_cognitions = (
         established_cognitions
         if established_cognitions

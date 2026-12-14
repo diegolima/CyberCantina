@@ -14,6 +14,7 @@ import type {
 import type { ChoiceComplianceOutcome } from "./mechanics";
 import type {
   CharacterDefaultRoutineSpec,
+  MovementLinkOverride,
   MovementPlan,
   PartyInviteDecision,
   TravelIntent,
@@ -122,6 +123,7 @@ export interface ItemInstance {
   note: string;
   flags: ItemFlag[];
   lore_id?: string | null;
+  unlocks_links?: MovementLinkOverride[];
 }
 
 export type InventoryItemInput = string | ItemInstance;

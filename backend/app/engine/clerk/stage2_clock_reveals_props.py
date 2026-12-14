@@ -293,6 +293,11 @@ def resolve_clock_reveals_and_props(ctx: ClerkTurnContext) -> None:
     reconcile_validated_item_transfers(ctx)
 
     snap = ctx.completed_turn.world_snapshot
+    prior_edge_block_overrides = (
+        dict(ctx.prior_branch_turns[-1].world_snapshot.edge_block_overrides or {})
+        if ctx.prior_branch_turns
+        else dict(snap.edge_block_overrides or {})
+    )
     ctx.updated_world_snapshot = WorldStateSnapshot(
         turn_id=ctx.completed_turn.id,
         world_timestamp=ctx.new_timestamp,
@@ -303,6 +308,7 @@ def resolve_clock_reveals_and_props(ctx: ClerkTurnContext) -> None:
         visited_container_ids=merged_visited_containers,
         revealed_lore_ids=merged_revealed_lore_ids,
         revealed_edge_ids=merged_revealed_edge_ids,
+        edge_block_overrides=prior_edge_block_overrides,
         revealed_prop_ids=list(snap.revealed_prop_ids or []),
         claimed_prop_ids=merged_claimed_prop_ids,
         spawned_props=list(snap.spawned_props or []),

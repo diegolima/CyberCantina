@@ -70,7 +70,7 @@ def test_schema_subpackages_preserve_all_exports_and_transitive_reexports() -> N
 
     assert len(set(char_mod.__all__)) == 67  # 62 + 5 world-bundled cast contracts
     assert len(set(world_mod.__all__)) == 117
-    assert len(set(turn_mod.__all__)) == 91  # 87 defined + 4 transitive (incl. 3 item-transfer contracts)
+    assert len(set(turn_mod.__all__)) == 94  # 90 defined + 4 transitive (incl. item-transfer & spatial-access contracts)
 
     for mod in (char_mod, world_mod, turn_mod):
         for sym in mod.__all__:

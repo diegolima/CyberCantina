@@ -56,6 +56,7 @@ _TURN_HYDRATE_SELECT = """
         ws.visited_container_ids_json,
         ws.revealed_lore_ids_json,
         ws.revealed_edge_ids_json,
+        ws.edge_block_overrides_json,
         ws.revealed_prop_ids_json,
         ws.claimed_prop_ids_json,
         ws.spawned_props_json,

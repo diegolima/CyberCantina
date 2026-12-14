@@ -311,6 +311,7 @@ def _to_persona_item(
         lore_id=item.lore_id,
         is_secret=is_whisper_only,
         trigger_keywords=[item.name.lower()],
+        unlocks_links=[ov.model_copy() for ov in item.unlocks_links],
     )
 
 
@@ -321,6 +322,7 @@ def _to_npc_item(item: ItemInstance | PersonaItemInstance) -> ItemInstance:
         note=item.note,
         flags=list(item.flags),
         lore_id=item.lore_id,
+        unlocks_links=[ov.model_copy() for ov in item.unlocks_links],
     )
 
 
@@ -498,6 +500,7 @@ def _make_spawned_prop_and_record(
         note=item.note,
         flags=list(item.flags),
         lore_id=item.lore_id,
+        unlocks_links=[ov.model_copy() for ov in item.unlocks_links],
         is_hidden=False,
         auto_spawned=False,
     )

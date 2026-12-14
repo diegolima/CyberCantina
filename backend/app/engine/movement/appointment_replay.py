@@ -16,6 +16,7 @@ from app.engine.movement.appointment_trace import (
     TraceSink,
     build_constant_trace,
 )
+from app.engine.spatial_access import resolve_unit_traversable_edges
 from app.engine.world_clock import format_world_timestamp
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
@@ -71,6 +72,7 @@ def replay_released_units(
     new_world_timestamp: str | None,
     moved_char_locations: dict[str, str],
     all_events: list[MovementEvent],
+    edge_block_overrides: Mapping[str, bool] | None = None,
 ) -> None:
     """Replay Pass 1 (at most once per unit) from release_dt -> new_dt for early-ended appointments."""
     seen: set[tuple[Literal["party", "solo"], str]] = set()
@@ -100,6 +102,15 @@ def replay_released_units(
                     "waypoints": [req.release_location_id],
                 }
             )
+            unit_edges = resolve_unit_traversable_edges(
+                edges,
+                edge_block_overrides=edge_block_overrides,
+                member_states=[
+                    character_states[m]
+                    for m in p.member_ids
+                    if m != USER_PARTY_MEMBER_ID and m in character_states
+                ],
+            )
             loc, rep_plan, evs = advance_movement_plan(
                 unit_kind="party",
                 unit_id=p.id,
@@ -108,7 +119,7 @@ def replay_released_units(
                 character_id=None,
                 current_location_id=req.release_location_id,
                 plan=seed,
-                edges=edges,
+                edges=unit_edges,
                 valid_location_ids=valid_location_ids,
                 location_names=location_names,
                 elapsed_minutes=rem_mins,
@@ -138,6 +149,11 @@ def replay_released_units(
                 "waypoints": [req.release_location_id],
             }
         )
+        unit_edges = resolve_unit_traversable_edges(
+            edges,
+            edge_block_overrides=edge_block_overrides,
+            member_states=[snap],
+        )
         loc, rep_plan, evs = advance_movement_plan(
             unit_kind="solo",
             unit_id=req.unit_id,
@@ -146,7 +162,7 @@ def replay_released_units(
             character_id=req.unit_id,
             current_location_id=req.release_location_id,
             plan=seed,
-            edges=edges,
+            edges=unit_edges,
             valid_location_ids=valid_location_ids,
             location_names=location_names,
             elapsed_minutes=rem_mins,
@@ -173,6 +189,7 @@ def apply_post_pass2_unpause(
     new_player_location_id: str | None,
     new_world_timestamp: str | None,
     unpause_fn: Callable[..., MovementPlan | None],
+    edge_block_overrides: Mapping[str, bool] | None = None,
 ) -> None:
     """Unpause paused_on_scene units after Pass 2 unless an appointment is ongoing*."""
     for idx, p in enumerate(parties):
@@ -180,10 +197,19 @@ def apply_post_pass2_unpause(
             continue
         if has_live_ongoing_appointment(p.movement_plan):
             continue
+        unit_edges = resolve_unit_traversable_edges(
+            edges,
+            edge_block_overrides=edge_block_overrides,
+            member_states=[
+                character_states[m]
+                for m in p.member_ids
+                if m != USER_PARTY_MEMBER_ID and m in character_states
+            ],
+        )
         unpaused = unpause_fn(
             p.movement_plan,
             p.location_id,
-            edges=edges,
+            edges=unit_edges,
             valid_location_ids=valid_location_ids,
             new_player_location_id=new_player_location_id,
             new_world_timestamp=new_world_timestamp,
@@ -196,10 +222,15 @@ def apply_post_pass2_unpause(
         if cur_plan is None or is_plan_paused_in_party(cur_plan) or has_live_ongoing_appointment(cur_plan):
             continue
         loc = moved_char_locations.get(cid, snap.current_location_id)
+        unit_edges = resolve_unit_traversable_edges(
+            edges,
+            edge_block_overrides=edge_block_overrides,
+            member_states=[snap],
+        )
         char_plans[cid] = unpause_fn(
             cur_plan,
             loc,
-            edges=edges,
+            edges=unit_edges,
             valid_location_ids=valid_location_ids,
             new_player_location_id=new_player_location_id,
             new_world_timestamp=new_world_timestamp,

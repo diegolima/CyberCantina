@@ -107,6 +107,9 @@ def _materialize_campaign_props_for_location(
             lore_id=sp.lore_id,
             is_hidden=bool(sp.is_hidden),
             auto_spawned=False,
+            unlocks_links=[
+                ov.model_copy() for ov in (getattr(sp, "unlocks_links", None) or ())
+            ],
         )
 
     merged: list[LocationProp] = []

@@ -209,6 +209,7 @@ CREATE TABLE IF NOT EXISTS location_props (
     note TEXT NOT NULL DEFAULT '',
     flags_json TEXT NOT NULL DEFAULT '[]',
     lore_id TEXT NULL,
+    unlocks_links_json TEXT NOT NULL DEFAULT '[]',
     is_hidden INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0
 );
@@ -441,6 +442,7 @@ CREATE TABLE IF NOT EXISTS world_state_snapshots (
     visited_container_ids_json TEXT NOT NULL DEFAULT '[]',
     revealed_lore_ids_json TEXT NOT NULL DEFAULT '[]',
     revealed_edge_ids_json TEXT NOT NULL DEFAULT '[]',
+    edge_block_overrides_json TEXT NOT NULL DEFAULT '{}',
     revealed_prop_ids_json TEXT NOT NULL DEFAULT '[]',
     claimed_prop_ids_json TEXT NOT NULL DEFAULT '[]',
     spawned_props_json TEXT NOT NULL DEFAULT '[]',
@@ -503,7 +505,8 @@ CREATE TABLE IF NOT EXISTS persona_turn_states (
     equipped_json TEXT NOT NULL DEFAULT '[]',
     inventory_json TEXT NOT NULL DEFAULT '[]',
     physical_stance TEXT NOT NULL DEFAULT 'unspecified',
-    physical_context TEXT NOT NULL DEFAULT ''
+    physical_context TEXT NOT NULL DEFAULT '',
+    player_bypass_blocked_links_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS episodic_chunks (

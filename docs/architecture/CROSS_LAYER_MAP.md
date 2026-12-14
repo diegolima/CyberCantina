@@ -438,6 +438,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0008_appointment_history.py` | Add campaign_appointment_history table for archived terminal appointments. |
 | `backend/app/db/migrations/versions/m0009_gm_chapter_proposals.py` | Add chapter_proposals_json column to gm_chat_messages. |
 | `backend/app/db/migrations/versions/m0010_world_bundled_characters.py` | Add world-bundled character scope, address aliases, met tracking, and nullable campaign character_id. |
+| `backend/app/db/migrations/versions/m0011_spatial_access_core.py` | Add unlocks_links_json, edge_block_overrides_json, and player_bypass_blocked_links_json columns. |
 
 #### `app.db.repos`
 
@@ -590,6 +591,7 @@ erDiagram
 | `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
 | `backend/app/engine/clerk/remote_comms.py` | Phase 5 clerk helpers for dispatching and reconciling remote_comms participants. |
+| `backend/app/engine/clerk/spatial_access_mutations.py` | Stage 4A.5 player custody settlement, Clerk candidate context, and spatial access mutations. |
 | `backend/app/engine/clerk/spatial_improviser.py` | Phase 5 Stage 0 Step 2: conditional location hydration and mismatch disambiguation. |
 | `backend/app/engine/clerk/stage0_dispatch.py` | Phase 5 clerk Stage 0: turn setup, prompt assembly, and parallel/sequential LLM dispatch. |
 | `backend/app/engine/clerk/stage1_spatial.py` | Phase 5 clerk Stage 1: spatial transition resolution, duplicate-name guard, and geometry clamping. |
@@ -706,6 +708,7 @@ erDiagram
 | `backend/app/engine/movement/appointment_replay.py` | Pass-2 trace assembly, bounded RELEASE replay, and post-Pass-2 on-scene unpausing. |
 | `backend/app/engine/movement/appointment_trace.py` | Turn-local spatial trace segments and interval queries for Pass 2 appointment lifecycle. |
 | `backend/app/engine/movement/appointments.py` | One-time dated appointment scheduling, lookahead conflict checks, and chronological tick logic. |
+| `backend/app/engine/movement/excused_departure.py` | Excused departure step helper for overdue Mode 2 units. |
 | `backend/app/engine/movement/masking.py` | Player-mode spoiler masking for movement plans, events, and recent arrivals. |
 | `backend/app/engine/movement/orchestration.py` | Batch off-screen unit movement advancement, excused departures, and in-transit queries. |
 | `backend/app/engine/movement/plan_builder.py` | MovementPlan construction and relocation rerouting. |
@@ -786,6 +789,12 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/routine_extractor.py` | Constrained Clerk-model routine & route extraction for Magic Wand suggestions and opt-in party splits. |
+
+#### `app.engine.spatial_access`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/spatial_access.py` | Pure effective spatial-access resolver and boundary edge projection helpers. |
 
 #### `app.engine.spatial_geometry`
 
@@ -973,6 +982,7 @@ erDiagram
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/samplers.py` | Pydantic schema re-exports for Actor prose sampler presets and configuration. |
 | `backend/app/schemas/seed.py` | Leaf schemas for showcase/seed update inspection, confirmation, and dismissal. |
+| `backend/app/schemas/spatial_links.py` | Leaf spatial link override and directed-edge key schemas. |
 | `backend/app/schemas/telemetry.py` | Leaf Pydantic v2 schemas for per-turn LLM token usage and Context Health telemetry. |
 | `backend/app/schemas/theme.py` | Leaf Pydantic schemas and built-in presets for customizable UI themes. |
 | `backend/app/schemas/turn/__init__.py` | Turn pipeline, mechanics/RNG, state snapshot, and campaign tree schemas. |
@@ -1264,6 +1274,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/map/DirectionalBlockControl.tsx` |
 | `frontend/src/components/map/MapConsistencyPanel.tsx` |
 | `frontend/src/components/map/MapDetailsDrawer.tsx` |
 | `frontend/src/components/map/MapDialogs.tsx` |

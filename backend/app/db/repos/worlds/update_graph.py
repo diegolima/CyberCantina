@@ -551,16 +551,27 @@ class WorldsUpdateGraphMixin:
                 prop_flags = [f for f in prop.flags if f != "artifact"]
                 if mapped_lore_id:
                     prop_flags.append("artifact")
+                prop_links = [
+                    {
+                        "from_location_id": loc_id_map.get(ov.from_location_id, ov.from_location_id),
+                        "to_location_id": loc_id_map.get(ov.to_location_id, ov.to_location_id),
+                        "bidirectional": bool(ov.bidirectional),
+                    }
+                    for ov in (getattr(prop, "unlocks_links", None) or [])
+                    if loc_id_map.get(ov.from_location_id, ov.from_location_id)
+                    and loc_id_map.get(ov.to_location_id, ov.to_location_id)
+                ]
                 conn.execute(
                     """
                     INSERT INTO location_props (
-                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
+                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
                     )
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         prop_id, target_world_id, mapped_loc_id, prop.name, prop.note,
-                        json.dumps(prop_flags), mapped_lore_id, 1 if prop.is_hidden else 0, p_idx,
+                        json.dumps(prop_flags), mapped_lore_id, json.dumps(prop_links),
+                        1 if prop.is_hidden else 0, p_idx,
                     ),
                 )
             for loc_lore in loc.lore_nodes:

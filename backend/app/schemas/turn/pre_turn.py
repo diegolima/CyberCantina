@@ -12,6 +12,7 @@ from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.character import CanonicalOutcomeTier
 from app.schemas.json_schema import require_schema_keys, require_schema_properties
 from app.schemas.party import PartyActionSpec, PartyRecord
+from app.schemas.spatial_links import coerce_edge_block_overrides
 from app.schemas.prose_diagnostics import (
     AppliedProseHintRecord,
     ProseAutoSensitivity,
@@ -476,6 +477,10 @@ class WorldStateSnapshot(BaseModel):
     visited_container_ids: list[str] = Field(default_factory=list)
     revealed_lore_ids: list[str] = Field(default_factory=list)
     revealed_edge_ids: list[str] = Field(default_factory=list)
+    edge_block_overrides: dict[str, bool] = Field(
+        default_factory=dict,
+        description="Branch-scoped directed edge block overrides keyed by 'from_id->to_id' -> bool.",
+    )
     revealed_prop_ids: list[str] = Field(default_factory=list)
     claimed_prop_ids: list[str] = Field(default_factory=list)
     spawned_props: list[SpawnedLocationProp] = Field(default_factory=list)
@@ -486,6 +491,11 @@ class WorldStateSnapshot(BaseModel):
         default_factory=list,
         description="Character IDs physically co-located with the player on at least one turn in this branch.",
     )
+
+    @field_validator("edge_block_overrides", mode="before")
+    @classmethod
+    def _coerce_edge_block_overrides(cls, v: Any) -> dict[str, bool]:
+        return coerce_edge_block_overrides(v)
 
 
 NarrativeVoice = Literal["first_person", "storyteller"]

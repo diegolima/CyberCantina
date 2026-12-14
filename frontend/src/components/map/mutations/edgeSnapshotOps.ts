@@ -32,6 +32,7 @@ export interface EdgePairPatch {
   travel_mode?: string | null;
   obstacles?: string[];
   is_blocked?: boolean;
+  reciprocal_is_blocked?: boolean;
   is_secret?: boolean;
   distance_mode?: EdgeDistanceMode;
   is_vertical?: boolean;
@@ -360,8 +361,13 @@ export function applyEdgePairPatchToEdges(
         itemChanged = true;
       }
     }
-    if (patch.is_blocked !== undefined && updated.is_blocked !== patch.is_blocked) {
-      updated.is_blocked = patch.is_blocked;
+    const desiredBlocked = isPrimary
+      ? patch.is_blocked
+      : patch.reciprocal_is_blocked !== undefined
+      ? patch.reciprocal_is_blocked
+      : patch.is_blocked;
+    if (desiredBlocked !== undefined && updated.is_blocked !== desiredBlocked) {
+      updated.is_blocked = desiredBlocked;
       itemChanged = true;
     }
     if (patch.is_secret !== undefined && updated.is_secret !== patch.is_secret) {

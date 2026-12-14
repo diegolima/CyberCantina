@@ -141,6 +141,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("parties_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("revealed_lore_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("revealed_edge_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("edge_block_overrides_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("revealed_prop_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("claimed_prop_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("spawned_props_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -180,6 +181,13 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (
             ("physical_stance", "TEXT NOT NULL DEFAULT 'unspecified'"),
             ("physical_context", "TEXT NOT NULL DEFAULT ''"),
+            ("player_bypass_blocked_links_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ),
+    ),
+    (
+        "location_props",
+        (
+            ("unlocks_links_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
     (

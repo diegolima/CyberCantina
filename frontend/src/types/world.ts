@@ -1,4 +1,5 @@
 import type { ItemFlag } from "./character";
+import type { MovementLinkOverride } from "./party";
 
 export interface WorldGlobalRules {
   genre: string;
@@ -22,6 +23,7 @@ export interface LocationProp {
   lore_id?: string | null;
   is_hidden: boolean;
   auto_spawned?: boolean;
+  unlocks_links?: MovementLinkOverride[];
 }
 
 import type { SeedUpdateInfo } from "./seed";

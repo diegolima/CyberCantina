@@ -38,6 +38,7 @@ from app.schemas.turn.post_turn_world import (
     ImprovisedLocationSpec,
     MajorEventRecord,
     ResolvedItemTransfer,
+    ResolvedSpatialAccessMutation,
 )
 from app.schemas.turn.pre_turn import (
     FirstVisitDescriptionCard,
@@ -513,6 +514,10 @@ class PostTurnStateDelta(BaseModel):
     dropped_item_props: list[DroppedItemPropRecord] = Field(
         default_factory=list,
         description="Visible room props spawned from holder drops or unclaimed NPC item removals in Phase 5.",
+    )
+    spatial_access_changes: list[ResolvedSpatialAccessMutation] = Field(
+        default_factory=list,
+        description="Validated spatial access, lock override, clearance, and item-key bindings applied in Phase 5.",
     )
     major_event: MajorEventRecord | None = Field(
         default=None,

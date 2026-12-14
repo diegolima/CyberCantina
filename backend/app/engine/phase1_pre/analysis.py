@@ -30,6 +30,7 @@ from app.engine.phase1_pre.heuristics import (
     _build_phase1_mode_and_remote_hints,
     _normalize_party_invite_rolls,
 )
+from app.engine.spatial_access import format_phase1_neighbor_summary
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
     format_candidate_known_locations_block,
@@ -39,6 +40,7 @@ from app.prompts import get_default_prompt, render_template
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
+    ItemInstance,
     format_item_names,
 )
 from app.schemas.party import PartyActionSpec
@@ -47,6 +49,7 @@ from app.schemas.persona import (
     PersonaItemInstance,
     PersonaRecord,
 )
+from app.schemas.spatial_links import MovementLinkOverride
 from app.schemas.turn import (
     DEFAULT_GATE_DC,
     CharacterCheckSpec,
@@ -118,9 +121,20 @@ def _build_phase1_hints_and_user_prompt(
     scorable_routing_rules: list[ModelRoutingRule],
     remote_characters: Sequence[CharacterRecord] = (),
     remote_overflow_names: Sequence[str] = (),
+    edge_block_overrides: Mapping[str, bool] | None = None,
+    player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
+    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    escort_bypass_links: Sequence[MovementLinkOverride] = (),
 ) -> str:
-    neighbor_desc = (
-        ", ".join(f"{n.destination.name} (via {n.direction_label})" for n in neighbors) or "None"
+    p1_items: Sequence[ItemInstance | PersonaItemInstance] = (
+        current_player_items if current_player_items is not None
+        else ([*persona_snapshot.equipped, *persona_snapshot.inventory] if persona_snapshot else ())
+    )
+    neighbor_desc = format_phase1_neighbor_summary(
+        neighbors, active_location_id=active_location.id,
+        edge_block_overrides=edge_block_overrides, player_items=p1_items,
+        player_bypass_blocked_links=player_bypass_blocked_links,
+        escort_items=escort_items, escort_bypass_links=escort_bypass_links,
     )
     library_room_chars = [c for c in room_chars if c.character_scope != "world_bundled"]
     bundled_room_chars = [c for c in room_chars if c.character_scope == "world_bundled"]
@@ -674,6 +688,10 @@ async def run_phase1_pre_analysis(
     routing_rules: Sequence[ModelRoutingRule] = (),
     remote_characters: Sequence[CharacterRecord] = (),
     remote_overflow_names: Sequence[str] = (),
+    edge_block_overrides: Mapping[str, bool] | None = None,
+    player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
+    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    escort_bypass_links: Sequence[MovementLinkOverride] = (),
 ) -> PreTurnAnalysis:
     """Execute Phase 1 Pre-Turn Analysis via the Auxiliary Clerk (with offline fallback) and resolve RNG."""
     original_dice_mode = dice_mode
@@ -725,6 +743,10 @@ async def run_phase1_pre_analysis(
         scorable_routing_rules=scorable_routing_rules,
         remote_characters=remote_chars,
         remote_overflow_names=remote_overflow_names,
+        edge_block_overrides=edge_block_overrides,
+        player_bypass_blocked_links=player_bypass_blocked_links,
+        escort_items=escort_items,
+        escort_bypass_links=escort_bypass_links,
     )
 
     raw_output, analysis = await _invoke_phase1_llm_or_heuristic(

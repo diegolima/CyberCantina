@@ -415,6 +415,7 @@ export const campaignsApi = {
       travel_mode?: string | null;
       obstacles?: string[];
       is_blocked?: boolean;
+      reciprocal_is_blocked?: boolean;
       is_secret?: boolean;
       distance_mode?: "flexible" | "locked" | "non_euclidean";
       is_vertical?: boolean;

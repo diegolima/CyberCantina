@@ -16,16 +16,11 @@ from app.engine.clerk.memories import (
     apply_extracted_character_memories,
     compact_character_memories,
 )
+from app.engine.clerk.spatial_access_mutations import settle_player_post_turn_state
 from app.engine.movement import get_in_transit_character_ids
 from app.engine.world_clock import extract_world_date_label
 from app.schemas.character import CharacterJoinMetadata, CharacterRecord, MemoryShard
-from app.schemas.persona import PersonaItemInstance, PersonaTurnStateSnapshot
-from app.schemas.physical import (
-    is_physical_state_established,
-    normalize_physical_stance,
-    resolve_post_turn_physical_state,
-    sanitize_physical_context,
-)
+from app.schemas.persona import PersonaItemInstance
 from app.schemas.turn import (
     EpisodicChunkRecord,
     ExtractedCharacterMemory,
@@ -38,7 +33,6 @@ from app.schemas.world import (
     normalize_lore_event_timestamp,
     strip_legacy_major_event_date_prefix,
 )
-from app.schemas.character import normalize_item_key
 
 _EPHEMERAL_COMPACTION_MIN_BATCH = 3
 _EPHEMERAL_COMPACTION_FORCE_AGE_BUFFER = 20
@@ -271,107 +265,7 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
 def _update_player_post_turn_state(
     ctx: ClerkTurnContext,
 ) -> tuple[str, str, list[PersonaItemInstance], set[str] | None]:
-    if ctx.is_static_describe:
-        resolved_player_stance = ctx.prev_player_stance
-        resolved_player_context = ctx.prev_player_context
-        player_reset_reason = None
-    else:
-        raw_player_stance = normalize_physical_stance(ctx.world_delta.player_physical_stance)
-        raw_player_ctx = sanitize_physical_context(ctx.world_delta.player_physical_context)
-        if (
-            raw_player_stance == "unspecified"
-            and not raw_player_ctx
-            and is_physical_state_established(ctx.prev_player_stance, ctx.prev_player_context)
-        ):
-            raw_player_stance = ctx.prev_player_stance
-            raw_player_ctx = ctx.prev_player_context
-        resolved_player_stance, resolved_player_context, player_reset_reason = (
-            resolve_post_turn_physical_state(
-                ctx.prev_player_stance,
-                ctx.prev_player_context,
-                raw_player_stance,
-                raw_player_ctx,
-                location_changed=ctx.location_changed,
-                time_elapsed_minutes=ctx.turn_elapsed,
-            )
-        )
-    if player_reset_reason is not None:
-        ctx.physical_reset_reasons["user"] = player_reset_reason
-
-    if ctx.current_player_state is not None:
-        ctx.current_player_state = ctx.current_player_state.model_copy(
-            update={
-                "turn_id": ctx.completed_turn.id,
-                "physical_stance": resolved_player_stance,
-                "physical_context": resolved_player_context,
-            }
-        )
-    else:
-        ctx.current_player_state = PersonaTurnStateSnapshot(
-            turn_id=ctx.completed_turn.id,
-            equipped=list(ctx.persona_snapshot.equipped) if ctx.persona_snapshot else [],
-            inventory=list(ctx.persona_snapshot.inventory) if ctx.persona_snapshot else [],
-            physical_stance=resolved_player_stance,
-            physical_context=resolved_player_context,
-        )
-
-    added_player_items: list[PersonaItemInstance] = []
-    removed_player_item_ids: set[str] = set()
-    if not ctx.is_narrator_turn and not ctx.is_static_describe:
-        out_ids = ctx.transferred_out_ids_by_holder.get("player", set())
-        if out_ids:
-            removed_player_item_ids = set(out_ids)
-            next_eq = [
-                it
-                for it in ctx.current_player_state.equipped
-                if "permanent" in it.flags or it.id not in out_ids
-            ]
-            next_inv = [
-                it
-                for it in ctx.current_player_state.inventory
-                if "permanent" in it.flags or it.id not in out_ids
-            ]
-            ctx.current_player_state = ctx.current_player_state.model_copy(
-                update={"equipped": next_eq, "inventory": next_inv}
-            )
-
-        for raw_transferred in ctx.transferred_in_items_by_holder.get("player", []):
-            if isinstance(raw_transferred, PersonaItemInstance):
-                added_player_items.append(raw_transferred)
-
-    player_claimed_props = ctx.claimed_props_by_holder.get("player", [])
-    for claimed_prop in player_claimed_props:
-        added_player_items.append(
-            PersonaItemInstance(
-                id=claimed_prop.id,
-                name=claimed_prop.name,
-                note=claimed_prop.note,
-                flags=list(claimed_prop.flags),
-                lore_id=claimed_prop.lore_id,
-                is_secret=False,
-                trigger_keywords=[claimed_prop.name.lower()],
-            )
-        )
-
-    if added_player_items:
-        next_player_inv = list(ctx.current_player_state.inventory)
-        for added_inst in added_player_items:
-            added_key = normalize_item_key(added_inst.name)
-            if all(
-                it.id != added_inst.id and normalize_item_key(it.name) != added_key
-                for it in [*ctx.current_player_state.equipped, *next_player_inv]
-            ):
-                next_player_inv.append(added_inst)
-        ctx.current_player_state = ctx.current_player_state.model_copy(
-            update={"inventory": next_player_inv}
-        )
-
-    return (
-        resolved_player_stance,
-        resolved_player_context,
-        added_player_items,
-        removed_player_item_ids or None,
-    )
+    return settle_player_post_turn_state(ctx)
 
 
 async def _index_turn_vectors_and_chunks(
@@ -560,6 +454,7 @@ async def persist_and_index_turn_post_clerk(
         claimed_props=ctx.validated_claimed_props,
         item_transfers=ctx.validated_item_transfers,
         dropped_item_props=ctx.dropped_item_props,
+        spatial_access_changes=ctx.spatial_access_changes,
         major_event=persisted_major_event,
         player_physical_stance=resolved_player_stance,
         player_physical_context=resolved_player_context,

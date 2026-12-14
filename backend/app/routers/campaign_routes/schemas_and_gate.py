@@ -281,6 +281,7 @@ class CampaignEdgeDistanceUpdateRequest(BaseModel):
     travel_mode: str | None = Field(default=None, max_length=MAX_EDGE_TRAVEL_MODE_LENGTH)
     obstacles: list[str] | None = None
     is_blocked: bool | None = None
+    reciprocal_is_blocked: bool | None = None
     is_secret: bool | None = None
     distance_mode: EdgeDistanceMode | None = None
     is_vertical: bool | None = None

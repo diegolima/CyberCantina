@@ -130,6 +130,7 @@ class CampaignOverridesMixin:
                 campaign_elapsed_minutes=leaf_turn.world_snapshot.campaign_elapsed_minutes,
                 visited_location_ids=merged_visited,
                 visited_container_ids=merged_visited_containers,
+                edge_block_overrides=dict(leaf_turn.world_snapshot.edge_block_overrides or {}),
                 parties=reconciled_parties,
                 met_character_ids=merged_met,
             ),

@@ -22,6 +22,7 @@ from app.schemas.character import (
     CognitionBlock,
     dump_items_json,
 )
+from app.schemas.spatial_links import coerce_edge_block_overrides
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
@@ -82,12 +83,16 @@ class TurnsSaveMixin:
         search_depths = dict(world_snapshot.location_search_last_turn_depth or {})
         auto_spawned_locs = list(dict.fromkeys(world_snapshot.auto_spawned_prop_location_ids or []))
         met_char_ids = list(dict.fromkeys(world_snapshot.met_character_ids or []))
+        edge_block_overrides = coerce_edge_block_overrides(
+            getattr(world_snapshot, "edge_block_overrides", None) or {}
+        )
 
         if parent_turn_id is not None:
             parent_ws = conn.execute(
                 """
                 SELECT visited_location_ids_json, visited_container_ids_json,
                        revealed_lore_ids_json, revealed_edge_ids_json,
+                       edge_block_overrides_json,
                        revealed_prop_ids_json, claimed_prop_ids_json,
                        spawned_props_json, location_search_last_turn_depth_json,
                        auto_spawned_prop_location_ids_json, met_character_ids_json
@@ -111,6 +116,17 @@ class TurnsSaveMixin:
                     revealed_lore_ids = cls._merge_unique_str_list(None, parent_ws["revealed_lore_ids_json"])
                 if not world_snapshot.revealed_edge_ids and "revealed_edge_ids_json" in p_keys:
                     revealed_edge_ids = cls._merge_unique_str_list(None, parent_ws["revealed_edge_ids_json"])
+                if (
+                    not edge_block_overrides
+                    and "edge_block_overrides_json" in p_keys
+                    and parent_ws["edge_block_overrides_json"]
+                ):
+                    try:
+                        edge_block_overrides = coerce_edge_block_overrides(
+                            json.loads(parent_ws["edge_block_overrides_json"] or "{}")
+                        )
+                    except Exception:
+                        edge_block_overrides = {}
                 if not world_snapshot.revealed_prop_ids and "revealed_prop_ids_json" in p_keys:
                     revealed_prop_ids = cls._merge_unique_str_list(None, parent_ws["revealed_prop_ids_json"])
                 if not world_snapshot.claimed_prop_ids and "claimed_prop_ids_json" in p_keys:
@@ -151,12 +167,12 @@ class TurnsSaveMixin:
             INSERT INTO world_state_snapshots (
                 turn_id, world_timestamp, active_location_id, scene_flags_json,
                 campaign_elapsed_minutes, visited_location_ids_json, visited_container_ids_json,
-                revealed_lore_ids_json, revealed_edge_ids_json,
+                revealed_lore_ids_json, revealed_edge_ids_json, edge_block_overrides_json,
                 revealed_prop_ids_json, claimed_prop_ids_json, spawned_props_json,
                 location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
                 parties_json, met_character_ids_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turn_id,
@@ -168,6 +184,7 @@ class TurnsSaveMixin:
                 json.dumps(visited_container_ids),
                 json.dumps(revealed_lore_ids),
                 json.dumps(revealed_edge_ids),
+                json.dumps(edge_block_overrides),
                 json.dumps(revealed_prop_ids),
                 json.dumps(claimed_prop_ids),
                 json.dumps([sp.model_dump() for sp in spawned_props]),
@@ -206,19 +223,27 @@ class TurnsSaveMixin:
 
             parent_pts = conn.execute(
                 """
-                SELECT equipped_json, inventory_json, physical_stance, physical_context
+                SELECT equipped_json, inventory_json, physical_stance, physical_context,
+                       player_bypass_blocked_links_json
                 FROM persona_turn_states WHERE turn_id = ?
                 """,
                 (parent_turn_id,),
             ).fetchone()
             if parent_pts:
                 pts_keys = parent_pts.keys()
+                pb_json = (
+                    parent_pts["player_bypass_blocked_links_json"]
+                    if "player_bypass_blocked_links_json" in pts_keys
+                    and parent_pts["player_bypass_blocked_links_json"]
+                    else "[]"
+                )
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO persona_turn_states (
-                        turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                        turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                        player_bypass_blocked_links_json
                     )
-                    VALUES (?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
                         turn_id,
@@ -230,6 +255,7 @@ class TurnsSaveMixin:
                         sanitize_physical_context(
                             parent_pts["physical_context"] if "physical_context" in pts_keys else ""
                         ),
+                        pb_json,
                     ),
                 )
 

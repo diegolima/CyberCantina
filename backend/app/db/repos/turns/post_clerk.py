@@ -28,6 +28,10 @@ from app.schemas.character import (
 )
 from app.schemas.persona import PersonaItemInstance, PersonaTurnStateSnapshot
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.spatial_links import (
+    _dedupe_schema_link_overrides,
+    coerce_edge_block_overrides,
+)
 from app.schemas.turn import PostTurnStateDelta, SpawnedLocationProp, TurnNodeRecord, WorldStateSnapshot
 
 
@@ -116,7 +120,8 @@ class TurnsPostClerkMixin:
             SET world_timestamp = ?, active_location_id = ?, scene_flags_json = ?,
                 campaign_elapsed_minutes = ?, visited_location_ids_json = ?,
                 visited_container_ids_json = ?, revealed_lore_ids_json = ?,
-                revealed_edge_ids_json = ?, revealed_prop_ids_json = ?,
+                revealed_edge_ids_json = ?, edge_block_overrides_json = ?,
+                revealed_prop_ids_json = ?,
                 claimed_prop_ids_json = ?, spawned_props_json = ?,
                 location_search_last_turn_depth_json = ?,
                 auto_spawned_prop_location_ids_json = ?, parties_json = ?,
@@ -132,6 +137,11 @@ class TurnsPostClerkMixin:
                 json.dumps(merged_visited_containers),
                 json.dumps(merged_revealed_lore),
                 json.dumps(merged_revealed_edges),
+                json.dumps(
+                    coerce_edge_block_overrides(
+                        getattr(updated_world_snapshot, "edge_block_overrides", None) or {}
+                    )
+                ),
                 json.dumps(merged_revealed_props),
                 json.dumps(merged_claimed_props),
                 json.dumps([sp.model_dump() for sp in merged_spawned_props]),
@@ -154,15 +164,33 @@ class TurnsPostClerkMixin:
         removed_player_item_ids: set[str] | None = None,
     ) -> tuple[list[PersonaItemInstance], list[PersonaItemInstance]]:
         """Preserve authoritative live persona inventory edits while applying Phase 5 claims/transfers."""
+        clerk_by_id: dict[str, PersonaItemInstance] = {}
+        clerk_by_key: dict[str, PersonaItemInstance] = {}
+        for ci in [*clerk_equipped, *clerk_inventory]:
+            clerk_by_id[ci.id] = ci
+            ck = normalize_item_key(ci.name)
+            if ck and ck not in clerk_by_key:
+                clerk_by_key[ck] = ci
+
         if claimed_player_items is not None or removed_player_item_ids is not None:
             rem_ids = removed_player_item_ids or set()
+
+            def _with_clerk_links(it: PersonaItemInstance) -> PersonaItemInstance:
+                cm = clerk_by_id.get(it.id) or clerk_by_key.get(normalize_item_key(it.name))
+                if cm is None or not cm.unlocks_links:
+                    return it
+                merged_links = _dedupe_schema_link_overrides(
+                    [*it.unlocks_links, *cm.unlocks_links]
+                )[:32]
+                return it.model_copy(update={"unlocks_links": merged_links})
+
             merged_eq = [
-                it
+                _with_clerk_links(it)
                 for it in live_equipped
                 if "permanent" in it.flags or it.id not in rem_ids
             ]
             merged_inv = [
-                it
+                _with_clerk_links(it)
                 for it in live_inventory
                 if "permanent" in it.flags or it.id not in rem_ids
             ]
@@ -171,7 +199,7 @@ class TurnsPostClerkMixin:
             for claimed in (claimed_player_items or ()):
                 ck = normalize_item_key(claimed.name)
                 if claimed.id not in present_ids and ck not in present_keys:
-                    merged_inv.append(claimed)
+                    merged_inv.append(_with_clerk_links(claimed))
                     present_ids.add(claimed.id)
                     present_keys.add(ck)
             return merged_eq, merged_inv
@@ -189,6 +217,9 @@ class TurnsPostClerkMixin:
             for it in items:
                 live = live_by_id.get(it.id) or live_by_key.get(normalize_item_key(it.name))
                 if live is not None:
+                    merged_links = _dedupe_schema_link_overrides(
+                        [*live.unlocks_links, *it.unlocks_links]
+                    )[:32]
                     it = it.model_copy(
                         update={
                             "id": live.id,
@@ -197,6 +228,7 @@ class TurnsPostClerkMixin:
                             "lore_id": live.lore_id,
                             "is_secret": live.is_secret,
                             "trigger_keywords": list(live.trigger_keywords),
+                            "unlocks_links": merged_links,
                         }
                     )
                 out.append(it)
@@ -245,14 +277,16 @@ class TurnsPostClerkMixin:
             conn.execute(
                 """
                 INSERT INTO persona_turn_states (
-                    turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                    turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                    player_bypass_blocked_links_json
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(turn_id) DO UPDATE SET
                     equipped_json = excluded.equipped_json,
                     inventory_json = excluded.inventory_json,
                     physical_stance = excluded.physical_stance,
-                    physical_context = excluded.physical_context
+                    physical_context = excluded.physical_context,
+                    player_bypass_blocked_links_json = excluded.player_bypass_blocked_links_json
                 """,
                 (
                     turn_id,
@@ -260,6 +294,12 @@ class TurnsPostClerkMixin:
                     json.dumps([it.model_dump() for it in merged_p_inv]),
                     normalize_physical_stance(updated_persona_turn_state.physical_stance),
                     sanitize_physical_context(updated_persona_turn_state.physical_context),
+                    json.dumps(
+                        [
+                            ov.model_dump()
+                            for ov in (updated_persona_turn_state.player_bypass_blocked_links or [])
+                        ]
+                    ),
                 ),
             )
 

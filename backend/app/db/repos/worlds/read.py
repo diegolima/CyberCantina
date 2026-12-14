@@ -361,12 +361,21 @@ class WorldsReadMixin:
             flags = json.loads(r["flags_json"] or "[]")
         except Exception:
             flags = []
+        raw_links = []
+        if "unlocks_links_json" in r.keys() and r["unlocks_links_json"]:
+            try:
+                parsed = json.loads(r["unlocks_links_json"] or "[]")
+                if isinstance(parsed, list):
+                    raw_links = parsed
+            except Exception:
+                raw_links = []
         return LocationProp(
             id=r["id"],
             name=r["name"],
             note=r["note"] or "",
             flags=flags if isinstance(flags, list) else [],
             lore_id=r["lore_id"] or None,
+            unlocks_links=raw_links,
             is_hidden=bool(r["is_hidden"]),
             auto_spawned=False,
         )

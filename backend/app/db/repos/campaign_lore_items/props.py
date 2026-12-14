@@ -91,6 +91,7 @@ class CampaignPropsMixin:
                         note=clean_prop.note,
                         flags=list(clean_prop.flags),
                         lore_id=clean_prop.lore_id,
+                        unlocks_links=[ov.model_copy() for ov in clean_prop.unlocks_links],
                         is_hidden=clean_prop.is_hidden,
                         auto_spawned=bool(prev_sp.auto_spawned if prev_sp else clean_prop.auto_spawned),
                     )
@@ -101,6 +102,7 @@ class CampaignPropsMixin:
                     or clean_prop.note != base_match.note
                     or list(clean_prop.flags) != list(base_match.flags)
                     or clean_prop.lore_id != base_match.lore_id
+                    or list(clean_prop.unlocks_links) != list(base_match.unlocks_links)
                     or bool(clean_prop.is_hidden) != bool(base_match.is_hidden)
                 )
                 if changed:
@@ -112,6 +114,7 @@ class CampaignPropsMixin:
                             note=clean_prop.note,
                             flags=list(clean_prop.flags),
                             lore_id=clean_prop.lore_id,
+                            unlocks_links=[ov.model_copy() for ov in clean_prop.unlocks_links],
                             is_hidden=clean_prop.is_hidden,
                             auto_spawned=False,
                         )
@@ -248,6 +251,7 @@ class CampaignPropsMixin:
                         note=found_prop.note,
                         flags=list(found_prop.flags),
                         lore_id=found_prop.lore_id,
+                        unlocks_links=[ov.model_copy() for ov in found_prop.unlocks_links],
                         is_hidden=True,
                         auto_spawned=found_prop.auto_spawned,
                     )
@@ -314,7 +318,7 @@ class CampaignPropsMixin:
             conn.execute("BEGIN IMMEDIATE;")
             if clean_holder == "player":
                 pts_row = conn.execute(
-                    "SELECT equipped_json, inventory_json, physical_stance, physical_context FROM persona_turn_states WHERE turn_id = ?",
+                    "SELECT equipped_json, inventory_json, physical_stance, physical_context, player_bypass_blocked_links_json FROM persona_turn_states WHERE turn_id = ?",
                     (leaf_turn_id,),
                 ).fetchone()
                 if pts_row:
@@ -328,12 +332,14 @@ class CampaignPropsMixin:
                     ]
                     stance = pts_row["physical_stance"] or "unspecified"
                     pctx = pts_row["physical_context"] or ""
+                    pb_raw = pts_row["player_bypass_blocked_links_json"] if "player_bypass_blocked_links_json" in pts_row.keys() else "[]"
                 else:
                     psnap = campaign.persona_snapshot
                     eq = list(psnap.equipped) if psnap else []
                     inv = list(psnap.inventory) if psnap else []
                     stance = "unspecified"
                     pctx = ""
+                    pb_raw = "[]"
                 if all(it.id != target_prop.id for it in inv):
                     inv.append(
                         PersonaItemInstance(
@@ -344,14 +350,15 @@ class CampaignPropsMixin:
                             lore_id=target_prop.lore_id,
                             is_secret=False,
                             trigger_keywords=[target_prop.name.lower()],
+                            unlocks_links=[ov.model_copy() for ov in target_prop.unlocks_links],
                         )
                     )
                 conn.execute(
                     """
                     INSERT INTO persona_turn_states (
-                        turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                        turn_id, equipped_json, inventory_json, physical_stance, physical_context, player_bypass_blocked_links_json
                     )
-                    VALUES (?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(turn_id) DO UPDATE SET inventory_json = excluded.inventory_json
                     """,
                     (
@@ -360,6 +367,7 @@ class CampaignPropsMixin:
                         json.dumps([it.model_dump() for it in inv]),
                         stance,
                         pctx,
+                        pb_raw or "[]",
                     ),
                 )
             else:

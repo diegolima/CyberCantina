@@ -21,6 +21,7 @@ from app.engine.movement import (
     reroute_movement_plan_after_relocation,
 )
 from app.engine.parties import apply_party_disband, create_npc_only_party, find_member_party
+from app.engine.spatial_access import resolve_unit_traversable_edges
 from app.schemas.party import (
     AppointmentEndRequestReason,
     AppointmentEntry,
@@ -193,9 +194,25 @@ class CampaignPartiesMixin:
             eff_stops=eff_stops, eff_routine=eff_routine, eff_loop=eff_loop, loop=loop,
             b_links=b_links, unlock_lore=unlock_lore, reachable=reachable,
         )
+        unit_member_states: list[Any] = []
+        if owner_kind == "party":
+            party_obj = next((p for p in (leaf_turn.world_snapshot.parties or []) if p.id == owner_id), None)
+            if party_obj is not None:
+                unit_member_states = [
+                    leaf_turn.character_states[m]
+                    for m in party_obj.member_ids
+                    if m != USER_PARTY_MEMBER_ID and m in (leaf_turn.character_states or {})
+                ]
+        elif owner_id and owner_id in (leaf_turn.character_states or {}):
+            unit_member_states = [leaf_turn.character_states[owner_id]]
+        unit_edges = resolve_unit_traversable_edges(
+            world.edges,
+            edge_block_overrides=getattr(leaf_turn.world_snapshot, "edge_block_overrides", None),
+            member_states=unit_member_states,
+        )
         built = build_movement_plan(
             current_location_id=unit_location_id, route_stops=eff_stops, routine_entries=eff_routine,
-            appointments=eff_appointments, edges=world.edges, valid_location_ids=valid_ids,
+            appointments=eff_appointments, edges=unit_edges, valid_location_ids=valid_ids,
             loop=eff_loop, dwell_minutes=eff_dwell, unit_speed_modifier=eff_speed,
             known_secret_links=k_links, bypass_blocked_links=b_links,
             active_appointment_id=existing_plan.active_appointment_id if existing_plan else None,

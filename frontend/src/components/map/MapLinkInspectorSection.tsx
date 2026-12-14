@@ -30,6 +30,7 @@ import {
   type ReconciliationAdjustment,
 } from "./spatialConsistency";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import { DirectionalBlockControl } from "./DirectionalBlockControl";
 import { isImeComposing } from "../../utils/keyboard";
 import {
   LINK_SPEED_PRESET_GROUPS,
@@ -236,7 +237,15 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
             const r = pair.reciprocal;
             const fromName = locNameMap.get(p.from_location_id) ?? p.from_location_id;
             const toName = locNameMap.get(p.to_location_id) ?? p.to_location_id;
-            const rowBlocked = Boolean(p.is_blocked || r?.is_blocked);
+            const rowFwdBlocked = Boolean(p.is_blocked);
+            const rowRevBlocked = Boolean(r?.is_blocked);
+            const rowBlocked = rowFwdBlocked || rowRevBlocked;
+            const rowBlockedLabel =
+              r && rowFwdBlocked !== rowRevBlocked
+                ? rowFwdBlocked
+                  ? "Blocked A→B"
+                  : "Blocked B→A"
+                : "Blocked";
             const rowSecret = Boolean(p.is_secret || r?.is_secret);
             const rowObstacles =
               (p.obstacles?.length ?? 0) > 0 ? p.obstacles : (r?.obstacles ?? []);
@@ -281,7 +290,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
                   <div className="link-bundle-row-pills">
                     {rowBlocked && (
                       <span className="link-status-pill link-status-pill--blocked">
-                        <Lock size={9} /> Blocked
+                        <Lock size={9} /> {rowBlockedLabel}
                       </span>
                     )}
                     {rowSecret && (
@@ -1067,30 +1076,14 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
 
       {/* Access & Visibility Toggles */}
       <div className="link-inspector-card">
-        <label
-          className={`link-toggle-row ${
-            isMutatingLocked ? "link-toggle-row--disabled" : ""
-          }`}
-        >
-          <input
-            type="checkbox"
-            aria-label="Blocked link"
-            className="link-toggle-checkbox link-toggle-checkbox--rose"
-            checked={Boolean(primary.is_blocked)}
-            disabled={isMutatingLocked}
-            onChange={(e) =>
-              onPatchEdgePair?.(primary.id, { is_blocked: e.target.checked })
-            }
-          />
-          <span>
-            <strong style={{ color: primary.is_blocked ? "var(--rose-fg)" : "inherit" }}>
-              Blocked
-            </strong>
-            <div className="link-toggle-desc">
-              Shows a barricade cue and triggers an obstacle check on quick exits.
-            </div>
-          </span>
-        </label>
+        <DirectionalBlockControl
+          primary={primary}
+          reciprocal={reciprocal}
+          fromName={fromName}
+          toName={toName}
+          isMutatingLocked={isMutatingLocked}
+          onPatchEdgePair={onPatchEdgePair}
+        />
 
         {canEditSecret ? (
           <label

@@ -113,6 +113,7 @@ class CampaignEdgesMixin:
         travel_mode: str | None,
         obstacles: list[str] | None,
         is_blocked: bool,
+        reciprocal_is_blocked: bool | None = None,
         is_secret: bool,
         distance_mode: str,
         is_vertical: bool,
@@ -127,6 +128,11 @@ class CampaignEdgesMixin:
         norm_mode = normalize_edge_travel_mode(travel_mode)
         norm_obstacles_json = json.dumps(normalize_edge_obstacles(obstacles or []))
         blocked_int = 1 if is_blocked else 0
+        rev_blocked_int = (
+            blocked_int
+            if reciprocal_is_blocked is None
+            else (1 if reciprocal_is_blocked else 0)
+        )
         secret_int = 1 if is_secret else 0
         norm_dist_mode = normalize_edge_distance_mode(distance_mode)
         vertical_int = 1 if normalize_edge_is_vertical(is_vertical) else 0
@@ -160,7 +166,7 @@ class CampaignEdgesMixin:
                     (
                         rev_edge_id, world_id, to_location_id, from_location_id,
                         f"Return passage to {from_name}", rev_dir, resolved_meters, norm_speed,
-                        norm_mode, norm_obstacles_json, blocked_int, secret_int,
+                        norm_mode, norm_obstacles_json, rev_blocked_int, secret_int,
                         norm_dist_mode, vertical_int, turn_id,
                     ),
                 )
@@ -179,6 +185,7 @@ class CampaignEdgesMixin:
         travel_mode: str | None = None,
         obstacles: list[str] | None = None,
         is_blocked: bool = False,
+        reciprocal_is_blocked: bool | None = None,
         is_secret: bool = False,
         distance_mode: str = "flexible",
         is_vertical: bool = False,
@@ -237,6 +244,7 @@ class CampaignEdgesMixin:
                 travel_mode=travel_mode,
                 obstacles=obstacles,
                 is_blocked=is_blocked,
+                reciprocal_is_blocked=reciprocal_is_blocked,
                 is_secret=is_secret,
                 distance_mode=distance_mode,
                 is_vertical=is_vertical,
@@ -262,6 +270,7 @@ class CampaignEdgesMixin:
         travel_mode_provided: bool,
         obstacles: list[str] | None,
         is_blocked: bool | None,
+        reciprocal_is_blocked: bool | None = None,
         is_secret: bool | None,
         distance_mode: str | None,
         is_vertical: bool | None,
@@ -284,7 +293,8 @@ class CampaignEdgesMixin:
             )
             next_mode = normalize_edge_travel_mode(travel_mode) if travel_mode_provided else edge.travel_mode
             next_obs = normalize_edge_obstacles(obstacles) if obstacles is not None else list(edge.obstacles)
-            next_blocked = bool(is_blocked) if is_blocked is not None else bool(edge.is_blocked)
+            target_blocked = is_blocked if is_primary or reciprocal_is_blocked is None else reciprocal_is_blocked
+            next_blocked = bool(target_blocked) if target_blocked is not None else bool(edge.is_blocked)
             next_secret = bool(is_secret) if is_secret is not None else bool(edge.is_secret)
             next_distance_mode = (
                 normalize_edge_distance_mode(distance_mode)
@@ -358,6 +368,7 @@ class CampaignEdgesMixin:
         travel_mode_provided: bool = False,
         obstacles: list[str] | None = None,
         is_blocked: bool | None = None,
+        reciprocal_is_blocked: bool | None = None,
         is_secret: bool | None = None,
         distance_mode: str | None = None,
         is_vertical: bool | None = None,
@@ -419,6 +430,7 @@ class CampaignEdgesMixin:
                 travel_mode_provided=travel_mode_provided,
                 obstacles=obstacles,
                 is_blocked=is_blocked,
+                reciprocal_is_blocked=reciprocal_is_blocked,
                 is_secret=is_secret,
                 distance_mode=distance_mode,
                 is_vertical=is_vertical,

@@ -29,6 +29,10 @@ from app.schemas.physical import (
     normalize_physical_stance,
     sanitize_physical_context,
 )
+from app.schemas.spatial_links import (
+    MovementLinkOverride,
+    _dedupe_schema_link_overrides,
+)
 from app.db.repos.base import _sanitize_persona_media, utc_now_iso
 from app.errors import DomainBadRequestError
 from app.security.media_path import PathTraversalError, safe_resolve_persona_media_dir, safe_resolve_persona_media_file_path, validate_safe_persona_id
@@ -780,43 +784,33 @@ class PersonasMixin:
         """Retrieve the player's dynamic inventory, equipped items, and physical state for a turn."""
         conn = self._connect()
         try:
-            if campaign_id is not None:
-                r = conn.execute(
-                    """
-                    SELECT pts.equipped_json, pts.inventory_json,
-                           pts.physical_stance, pts.physical_context
-                    FROM persona_turn_states pts
-                    JOIN turn_nodes tn ON tn.id = pts.turn_id
-                    WHERE pts.turn_id = ? AND tn.campaign_id = ?
-                    """,
-                    (turn_id, campaign_id),
-                ).fetchone()
-            else:
-                r = conn.execute(
-                    """
-                    SELECT equipped_json, inventory_json, physical_stance, physical_context
-                    FROM persona_turn_states
-                    WHERE turn_id = ?
-                    """,
-                    (turn_id,),
-                ).fetchone()
+            sql = (
+                """SELECT pts.equipped_json, pts.inventory_json, pts.physical_stance,
+                          pts.physical_context, pts.player_bypass_blocked_links_json
+                   FROM persona_turn_states pts JOIN turn_nodes tn ON tn.id = pts.turn_id
+                   WHERE pts.turn_id = ? AND tn.campaign_id = ?"""
+                if campaign_id is not None
+                else """SELECT equipped_json, inventory_json, physical_stance, physical_context,
+                               player_bypass_blocked_links_json
+                        FROM persona_turn_states WHERE turn_id = ?"""
+            )
+            params = (turn_id, campaign_id) if campaign_id is not None else (turn_id,)
+            r = conn.execute(sql, params).fetchone()
             if not r:
                 return None
             r_keys = r.keys()
             equipped_raw = json.loads(r["equipped_json"] or "[]")
             inventory_raw = json.loads(r["inventory_json"] or "[]")
-            stance = normalize_physical_stance(
-                r["physical_stance"] if "physical_stance" in r_keys else "unspecified"
-            )
-            context = sanitize_physical_context(
-                r["physical_context"] if "physical_context" in r_keys else ""
-            )
+            stance = normalize_physical_stance(r["physical_stance"] if "physical_stance" in r_keys else "unspecified")
+            context = sanitize_physical_context(r["physical_context"] if "physical_context" in r_keys else "")
+            bypass_raw = json.loads(r["player_bypass_blocked_links_json"] or "[]") if ("player_bypass_blocked_links_json" in r_keys and r["player_bypass_blocked_links_json"]) else []
             return PersonaTurnStateSnapshot(
                 turn_id=turn_id,
                 equipped=[PersonaItemInstance.model_validate(it) for it in equipped_raw],
                 inventory=[PersonaItemInstance.model_validate(it) for it in inventory_raw],
                 physical_stance=stance,
                 physical_context=context,
+                player_bypass_blocked_links=_dedupe_schema_link_overrides(bypass_raw) if isinstance(bypass_raw, list) else [],
             )
         finally:
             conn.close()
@@ -829,30 +823,36 @@ class PersonasMixin:
         *,
         physical_stance: PhysicalStance = "unspecified",
         physical_context: str = "",
+        player_bypass_blocked_links: list[MovementLinkOverride] | None = None,
     ) -> None:
         """Persist or update the player's turn-indexed dynamic inventory and physical state."""
         norm_stance = normalize_physical_stance(physical_stance)
         clean_ctx = sanitize_physical_context(physical_context)
+        bypass_json = (
+            json.dumps([ov.model_dump() for ov in _dedupe_schema_link_overrides(player_bypass_blocked_links)[:64]])
+            if player_bypass_blocked_links is not None
+            else None
+        )
         conn = self._connect()
         try:
             conn.execute(
-                """
-                INSERT INTO persona_turn_states (
-                    turn_id, equipped_json, inventory_json, physical_stance, physical_context
-                )
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(turn_id) DO UPDATE SET
-                    equipped_json = excluded.equipped_json,
-                    inventory_json = excluded.inventory_json,
-                    physical_stance = excluded.physical_stance,
-                    physical_context = excluded.physical_context
-                """,
+                """INSERT INTO persona_turn_states (
+                       turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                       player_bypass_blocked_links_json
+                   ) VALUES (?, ?, ?, ?, ?, COALESCE(?, '[]'))
+                   ON CONFLICT(turn_id) DO UPDATE SET
+                       equipped_json = excluded.equipped_json,
+                       inventory_json = excluded.inventory_json,
+                       physical_stance = excluded.physical_stance,
+                       physical_context = excluded.physical_context,
+                       player_bypass_blocked_links_json = CASE
+                           WHEN ? IS NOT NULL THEN excluded.player_bypass_blocked_links_json
+                           ELSE persona_turn_states.player_bypass_blocked_links_json
+                       END""",
                 (
-                    turn_id,
-                    json.dumps([it.model_dump() for it in equipped]),
-                    json.dumps([it.model_dump() for it in inventory]),
-                    norm_stance,
-                    clean_ctx,
+                    turn_id, json.dumps([it.model_dump() for it in equipped]),
+                    json.dumps([it.model_dump() for it in inventory]), norm_stance,
+                    clean_ctx, bypass_json, bypass_json,
                 ),
             )
             conn.commit()

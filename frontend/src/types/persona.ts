@@ -1,4 +1,5 @@
 import type { GalleryImage, ItemFlag } from "./character";
+import type { MovementLinkOverride } from "./party";
 import type { PhysicalStance } from "./physical";
 
 export type DisclosureDetectionMode = "llm_intent" | "token_matching" | "hybrid";
@@ -11,6 +12,7 @@ export interface PersonaItemInstance {
   lore_id?: string | null;
   is_secret: boolean;
   trigger_keywords: string[];
+  unlocks_links?: MovementLinkOverride[];
 }
 
 export interface PersonaItemActionPayload {
@@ -111,6 +113,7 @@ export interface PersonaTurnStateSnapshot {
   inventory: PersonaItemInstance[];
   physical_stance?: PhysicalStance;
   physical_context?: string;
+  player_bypass_blocked_links?: MovementLinkOverride[];
 }
 
 // ---------------------------------------------------------------------------

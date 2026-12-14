@@ -17,6 +17,10 @@ from app.schemas.physical import (
     normalize_physical_stance,
     sanitize_physical_context,
 )
+from app.schemas.spatial_links import (
+    MovementLinkOverride,
+    _dedupe_schema_link_overrides,
+)
 from app.schemas.unsupported import sanitize_unsupported_fields_dict
 
 DisclosureDetectionMode = Literal["llm_intent", "token_matching", "hybrid"]
@@ -61,6 +65,11 @@ class PersonaItemInstance(BaseModel):
         default_factory=list,
         description="Keywords that reveal this item when typed in the user prompt or mentioned in gossip.",
     )
+    unlocks_links: list[MovementLinkOverride] = Field(
+        default_factory=list,
+        max_length=32,
+        description="Directed or bidirectional blocked links unlocked while holding this item.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -98,6 +107,7 @@ class PersonaItemInstance(BaseModel):
             kws = data.get("trigger_keywords")
             if not isinstance(kws, list):
                 kws = [raw_name.lower()]
+            raw_links = data.get("unlocks_links")
             return {
                 **data,
                 "id": item_id,
@@ -106,6 +116,7 @@ class PersonaItemInstance(BaseModel):
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
                 "trigger_keywords": [str(k).strip().lower() for k in kws if str(k).strip()],
+                "unlocks_links": raw_links if isinstance(raw_links, list) else [],
             }
         return data
 
@@ -114,6 +125,7 @@ class PersonaItemInstance(BaseModel):
         if not self.id or not self.id.strip():
             self.id = deterministic_persona_item_id(self.name)
         self.lore_id = (self.lore_id or "").strip() or None
+        self.unlocks_links = _dedupe_schema_link_overrides(self.unlocks_links)[:32]
         dedup: list[ItemFlag] = []
         for f in self.flags:
             if f in VALID_ITEM_FLAGS and f not in dedup:
@@ -402,6 +414,11 @@ class PersonaTurnStateSnapshot(BaseModel):
     inventory: list[PersonaItemInstance] = Field(default_factory=list)
     physical_stance: PhysicalStance = Field(default="unspecified")
     physical_context: str = Field(default="")
+    player_bypass_blocked_links: list[MovementLinkOverride] = Field(
+        default_factory=list,
+        max_length=64,
+        description="Standing non-item player clearances across blocked links on this branch.",
+    )
 
     @field_validator("physical_stance", mode="before")
     @classmethod
@@ -412,3 +429,10 @@ class PersonaTurnStateSnapshot(BaseModel):
     @classmethod
     def _coerce_physical_context(cls, val: Any) -> str:
         return sanitize_physical_context(val)
+
+    @model_validator(mode="after")
+    def _normalize_bypass_links(self) -> PersonaTurnStateSnapshot:
+        self.player_bypass_blocked_links = _dedupe_schema_link_overrides(
+            self.player_bypass_blocked_links
+        )[:64]
+        return self

@@ -472,23 +472,14 @@ class CampaignMapUpdateMixin:
                             continue
                         prop_id = prop.id if prop.id and not prop.id.startswith("new_") else f"prop_{uuid.uuid4().hex[:10]}"
                         conn.execute(
-                            """
-                            INSERT INTO location_props (
-                                id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
-                            )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
+                            """INSERT INTO location_props (
+                                id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (
-                                prop_id,
-                                campaign.world_id,
-                                nloc.id,
-                                campaign_id,
-                                prop.name,
-                                prop.note,
-                                json.dumps(list(prop.flags)),
-                                prop.lore_id,
-                                1 if prop.is_hidden else 0,
-                                p_idx,
+                                prop_id, campaign.world_id, nloc.id, campaign_id,
+                                prop.name, prop.note, json.dumps(list(prop.flags)), prop.lore_id,
+                                json.dumps([ov.model_dump() for ov in (getattr(prop, "unlocks_links", None) or [])]),
+                                1 if prop.is_hidden else 0, p_idx,
                             ),
                         )
                 else:

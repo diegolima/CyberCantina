@@ -640,7 +640,8 @@ class CampaignPersonaItemsMixin:
             )
             pts_row = conn.execute(
                 """
-                SELECT equipped_json, inventory_json, physical_stance, physical_context
+                SELECT equipped_json, inventory_json, physical_stance, physical_context,
+                       player_bypass_blocked_links_json
                 FROM persona_turn_states
                 WHERE turn_id = ?
                 """,
@@ -657,10 +658,17 @@ class CampaignPersonaItemsMixin:
                 ]
                 stance = normalize_physical_stance(pts_row["physical_stance"])
                 pctx = sanitize_physical_context(pts_row["physical_context"])
+                pb_raw = (
+                    pts_row["player_bypass_blocked_links_json"]
+                    if "player_bypass_blocked_links_json" in pts_row.keys()
+                    and pts_row["player_bypass_blocked_links_json"]
+                    else "[]"
+                )
             else:
                 equipped, inventory, stance, pctx = self._persona_item_seed_from_snapshot(
                     campaign.persona_snapshot
                 )
+                pb_raw = "[]"
 
             equipped, inventory, parent_backfill_target = (
                 self._persona_item_apply_action_conn(
@@ -688,9 +696,10 @@ class CampaignPersonaItemsMixin:
             conn.execute(
                 """
                 INSERT INTO persona_turn_states (
-                    turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                    turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                    player_bypass_blocked_links_json
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(turn_id) DO UPDATE SET
                     equipped_json = excluded.equipped_json,
                     inventory_json = excluded.inventory_json
@@ -701,6 +710,7 @@ class CampaignPersonaItemsMixin:
                     json.dumps([it.model_dump() for it in inventory]),
                     stance,
                     pctx,
+                    pb_raw,
                 ),
             )
             self._persona_item_backfill_parent_conn(

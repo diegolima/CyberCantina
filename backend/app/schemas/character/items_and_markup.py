@@ -11,6 +11,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.spatial_links import (
+    MovementLinkOverride,
+    _dedupe_schema_link_overrides,
+)
+
 
 MemoryOrigin = Literal[
     "backstory", "clerk_ephemeral", "clerk_promoted", "compacted"
@@ -87,6 +92,11 @@ class ItemInstance(BaseModel):
         default=None,
         description="Linked World LoreNode ID if flagged as a world artifact.",
     )
+    unlocks_links: list[MovementLinkOverride] = Field(
+        default_factory=list,
+        max_length=32,
+        description="Directed or bidirectional blocked links unlocked while holding this item.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -120,6 +130,7 @@ class ItemInstance(BaseModel):
                     fc = flag.strip().lower()
                     if fc in VALID_ITEM_FLAGS and fc not in dedup_flags:
                         dedup_flags.append(fc)
+            raw_links = data.get("unlocks_links")
             return {
                 **data,
                 "id": raw_id,
@@ -127,6 +138,7 @@ class ItemInstance(BaseModel):
                 "note": raw_note,
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
+                "unlocks_links": raw_links if isinstance(raw_links, list) else [],
             }
         return data
 
@@ -135,6 +147,7 @@ class ItemInstance(BaseModel):
         if not self.id or not self.id.strip():
             self.id = deterministic_item_id(self.name)
         self.lore_id = (self.lore_id or "").strip() or None
+        self.unlocks_links = _dedupe_schema_link_overrides(self.unlocks_links)[:32]
         dedup: list[ItemFlag] = []
         for f in self.flags:
             if f in VALID_ITEM_FLAGS and f not in dedup:

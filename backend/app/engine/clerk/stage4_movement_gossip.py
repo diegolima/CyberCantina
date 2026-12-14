@@ -28,6 +28,7 @@ from app.engine.movement import (
     is_world_clock_parseable,
 )
 from app.engine.parties import find_member_party
+from app.engine.spatial_access import apply_edge_block_overrides
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
 from app.schemas.persona import PersonaKnowledgeProvenance
 from app.schemas.party import (
@@ -136,7 +137,10 @@ async def _extract_auto_routines_for_new_parties(
                         loop=extracted.loop,
                         dwell_minutes=extracted.dwell_minutes,
                         unit_speed_modifier=extracted.unit_speed_modifier,
-                        edges=ctx.world_rec.edges,
+                        edges=apply_edge_block_overrides(
+                            ctx.world_rec.edges,
+                            ctx.updated_world_snapshot.edge_block_overrides,
+                        ),
                         valid_location_ids=ext_valid_loc_ids,
                         player_location_id=ctx.new_location_id,
                         world_timestamp=ctx.new_timestamp,
@@ -585,6 +589,7 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             start_char_locations=start_char_locations,
             player_follower_char_ids=player_follower_char_ids,
             active_character_ids=set(offscreen_input_states.keys()),
+            edge_block_overrides=ctx.updated_world_snapshot.edge_block_overrides,
         )
         ctx.updated_world_snapshot.parties = adv_res.parties
         tick_char_plans = adv_res.char_plans

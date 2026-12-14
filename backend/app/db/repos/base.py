@@ -28,6 +28,7 @@ from app.db.repos.character_clone_helpers import (  # noqa: F401
 from app.db.vector_store import VectorStore
 from app.errors import DomainConflictError, DomainForbiddenError
 from app.schemas.affective import AffectiveCareState
+from app.schemas.spatial_links import _dedupe_schema_link_overrides
 from app.schemas.character import (
     CharacterJoinMetadata,
     CharacterObjective,
@@ -247,12 +248,16 @@ def _merge_live_clerk_state_items(
         for it in items:
             live = live_by_id.get(it.id) or live_by_key.get(normalize_item_key(it.name))
             if live is not None:
+                merged_links = _dedupe_schema_link_overrides(
+                    [*live.unlocks_links, *it.unlocks_links]
+                )[:32]
                 it = it.model_copy(
                     update={
                         "id": live.id,
                         "note": live.note,
                         "flags": list(live.flags),
                         "lore_id": live.lore_id,
+                        "unlocks_links": merged_links,
                     }
                 )
             out.append(it)
