@@ -34,10 +34,10 @@ def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinitio
                         "items": {
                             "type": "object",
                             "properties": {
-                                "field": {"type": "string", "description": "Allowed field path (e.g. 'global_rules.tone', 'location.description', 'lore_nodes', 'core_persona', 'default_starting_location_id', 'equipped')."},
+                                "field": {"type": "string", "description": "Allowed field path (e.g. 'global_rules.tone', 'location.description', 'container.depth' [int 1-4], 'lore_nodes', 'core_persona', 'default_starting_location_id', 'equipped')."},
                                 "op": {"type": "string", "enum": ["set", "add_item", "update_item", "remove_item"]},
                                 "value": {"description": "Replacement value or item/lore object (omit for remove_item)."},
-                                "target_id": {"type": "string", "description": "Item, shard, voice anchor ('va_0'), location, container (depth=1), or lore ID."},
+                                "target_id": {"type": "string", "description": "Item, shard, voice anchor ('va_0'), location, container (any L1-L4 for 'container.depth'; depth=1 for narrative container fields), or lore ID."},
                                 "parent_id": {"type": "string", "description": "Parent location or depth=1 container ID for scoped lore_nodes."},
                                 "rationale": {"type": "string", "description": "Short reason why this edit helps."},
                             },

@@ -151,6 +151,7 @@ export interface MapDetailsDrawerProps {
   ) => { allowed: boolean; reason?: string; parentLabel?: string };
   onDeleteLocation?: (locId: string) => void;
   onDeleteContainer?: (contId: string) => void;
+  onChangeContainerDepth?: (contId: string, nextDepth: 1 | 2 | 3 | 4) => void;
   onSetStartingLocation?: (locId: string) => void;
   onConvertToContainer?: (locId: string) => void;
   onMoveOutToParent?: (kind: "location" | "container", id: string) => void;

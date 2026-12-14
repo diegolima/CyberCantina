@@ -823,6 +823,7 @@ erDiagram
 | `backend/app/engine/workspace_gm/proposals_common.py` | Shared snapshot hashing, CoW counters, inline-edit merging, and curated proposal errors. |
 | `backend/app/engine/workspace_gm/tool_schemas.py` | Role-scoped LLM function-tool definitions for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/tools.py` | Compact read-only tool definitions, RBAC-enforced executors, and bounded tool loop for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/world_container_depth.py` | Container layer-level (depth 1-4) validation, icon sync, and batch helpers for Workspace GM. |
 | `backend/app/engine/workspace_gm/world_proposals.py` | World sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 
 #### `app.engine.world_clock`

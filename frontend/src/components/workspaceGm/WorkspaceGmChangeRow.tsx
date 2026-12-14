@@ -197,7 +197,7 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
             className="wgm-prop-input"
             min={change.min_value ?? undefined}
             max={change.max_value ?? undefined}
-            step="any"
+            step={change.field_path === "container.depth" ? 1 : "any"}
             disabled={Boolean(change.nullable && isClearedNull)}
             value={isClearedNull ? "" : numberDraft}
             onChange={(e) => {

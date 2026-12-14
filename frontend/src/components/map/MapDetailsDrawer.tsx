@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { WorldPromptContext } from "../../types";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { MapLinkInspectorSection } from "./MapLinkInspectorSection";
 import { ContainerInspectorForm } from "./drawer/ContainerInspectorForm";
+import { computeContainerDepthOptionsPure } from "./topologySnapshotOps";
 import {
   type ContainerSupernodeStats,
   type ExternalPortalEntry,
@@ -91,6 +92,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   canMoveOutToParent,
   onDeleteLocation,
   onDeleteContainer,
+  onChangeContainerDepth,
   onSetStartingLocation,
   onConvertToContainer,
   onMoveOutToParent,
@@ -100,6 +102,17 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   mapPresence,
   projectedPresence,
 }) => {
+  const containerDepthOptions = useMemo(
+    () =>
+      mode === "editor" && selectedContainer
+        ? computeContainerDepthOptionsPure({
+            container: selectedContainer,
+            containers,
+          })
+        : null,
+    [mode, selectedContainer, containers]
+  );
+
   const [lightboxImage, setLightboxImage] = useState<{
     url: string;
     label: string;
@@ -296,6 +309,8 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
           canDeleteContainer={canDeleteContainer}
           onMoveOutToParent={onMoveOutToParent}
           onDeleteContainer={onDeleteContainer}
+          depthOptions={containerDepthOptions}
+          onChangeContainerDepth={onChangeContainerDepth}
           onOpenLightbox={setLightboxImage}
           occupants={containerOccupants}
         />

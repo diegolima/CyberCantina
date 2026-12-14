@@ -1370,6 +1370,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     scales: CONTAINER_DEPTH_SCALES,
     howItChanges: [
       "Opening or entering an interior building/structure drills inside its Level 1 Container, rendering exterior destinations as Ghost Stubs.",
+      "Outside campaigns, container layer levels (L1–L4) can be adjusted in the World Map Editor or via Workspace Neuromancer within parent/child hierarchy and Level 1 lore bounds.",
       "Crossing outside a building uses designated [Entry/Exit Portal] threshold rooms so indoor hallways don't leak straight onto city highways.",
       "On the Inspector Mini-Map, all connected exits remain visible: compass directions with 2+ destinations group into a stacked 'N locations' cluster node (click to open its destination preview card or browse every route in Exits).",
       "Entering an unvisited location or container emits collapsible First-Visit Arrival descriptions/visuals in chat (zero LLM prompt bloat).",

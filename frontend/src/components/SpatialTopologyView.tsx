@@ -784,7 +784,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
           setIconBrowserTarget={setIconBrowserTarget} canDeleteLocation={mut.canDeleteLocation}
           canDeleteContainer={mut.canDeleteContainer} canConvertLocation={mut.canConvertLocation}
           canMoveOutToParent={mut.canMoveOutToParent} handleDeleteLocation={mut.handleDeleteLocation}
-          handleDeleteContainer={mut.handleDeleteContainer}
+          handleDeleteContainer={mut.handleDeleteContainer} onChangeContainerDepth={mut.handleChangeContainerDepth}
           handleSetStartingLocation={mut.handleSetStartingLocation}
           handleConvertLocationToContainer={mut.handleConvertLocationToContainer}
           handleMoveOutToParent={actions.handleMoveOutToParent}

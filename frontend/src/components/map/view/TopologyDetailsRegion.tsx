@@ -123,6 +123,7 @@ export interface TopologyDetailsRegionProps {
   ) => { allowed: boolean; reason?: string; parentLabel?: string };
   handleDeleteLocation: (locId: string) => void;
   handleDeleteContainer: (contId: string) => void;
+  onChangeContainerDepth?: (contId: string, nextDepth: 1 | 2 | 3 | 4) => void;
   handleSetStartingLocation: (locId: string) => void;
   handleConvertLocationToContainer: (locId: string) => void;
   handleMoveOutToParent: (kind: "location" | "container", id: string) => void;
@@ -201,6 +202,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
   canMoveOutToParent,
   handleDeleteLocation,
   handleDeleteContainer,
+  onChangeContainerDepth,
   handleSetStartingLocation,
   handleConvertLocationToContainer,
   handleMoveOutToParent,
@@ -374,6 +376,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               canMoveOutToParent={canMoveOutToParent}
               onDeleteLocation={handleDeleteLocation}
               onDeleteContainer={handleDeleteContainer}
+              onChangeContainerDepth={onChangeContainerDepth}
               onSetStartingLocation={handleSetStartingLocation}
               onConvertToContainer={handleConvertLocationToContainer}
               onMoveOutToParent={handleMoveOutToParent}

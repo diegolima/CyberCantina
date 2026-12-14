@@ -15,10 +15,17 @@ from app.engine.workspace_gm.proposals_common import (
     compute_world_snapshot_hash,
     merge_inline_edited_value,
 )
+from app.engine.workspace_gm.world_container_depth import (
+    apply_ordered_container_changes,
+    build_container_depth_change_item,
+    find_world_container_any_depth,
+    prescan_world_post_batch_depths,
+    simulate_world_container_batch,
+    validate_combined_world_containers,
+)
 from app.schemas.auth import UserProfile
 from app.schemas.character import sanitize_character_markup
 from app.schemas.world import (
-    LocationContainer,
     LocationNode,
     LoreNode,
     WorldGlobalRules,
@@ -76,7 +83,6 @@ _WORLD_FORBIDDEN_FIELDS: frozenset[str] = frozenset(
         "location.props",
         "location.edges",
         "container.parent_container_id",
-        "container.depth",
         "container.ui_x",
         "container.ui_y",
         "container.ghost_coords",
@@ -175,19 +181,6 @@ def _find_location(world: WorldRecord, loc_id: str | None) -> LocationNode:
     return loc
 
 
-def _find_level1_container(world: WorldRecord, cont_id: str | None) -> LocationContainer:
-    if not cont_id:
-        raise ProposalValidationError("Container patch requires target container ID.")
-    cont = next((c for c in (world.containers or []) if c.id == cont_id), None)
-    if cont is None:
-        raise ProposalNotFoundError("Target container was not found in this world.")
-    if int(cont.depth) != 1:
-        raise ProposalValidationError(
-            "Container edits and lore are only permitted on Level 1 (depth=1) containers."
-        )
-    return cont
-
-
 def _build_world_lore_change(
     world: WorldRecord,
     *,
@@ -198,6 +191,7 @@ def _build_world_lore_change(
     parent_id: str | None,
     rationale: str,
     change_id: str,
+    post_batch_depths: dict[str, int] | None = None,
 ) -> WorkspaceGmChangeItem | None:
     if field == "lore_nodes":
         location_id, container_id, scope_label = None, None, "World Lore"
@@ -207,8 +201,13 @@ def _build_world_lore_change(
         location_id, container_id, scope_label = loc.id, None, f"Location ({loc.name}) Lore"
         lore_list = loc.lore_nodes
     else:
-        cont = _find_level1_container(world, parent_id)
-        if int(cont.depth) != 1:
+        cont = find_world_container_any_depth(world, parent_id)
+        effective_depth = (
+            post_batch_depths.get(cont.id, int(cont.depth))
+            if post_batch_depths is not None
+            else int(cont.depth)
+        )
+        if op != "remove_item" and effective_depth != 1:
             raise ProposalValidationError(
                 "Lore nodes are only permitted on Level 1 (depth=1) containers."
             )
@@ -342,8 +341,22 @@ def _build_world_container_change(
     target_id: str | None,
     rationale: str,
     change_id: str,
+    post_batch_depths: dict[str, int] | None = None,
 ) -> WorkspaceGmChangeItem | None:
-    cont = _find_level1_container(world, target_id)
+    if field == "container.depth":
+        return build_container_depth_change_item(
+            world, target_id=target_id, value=value, rationale=rationale, change_id=change_id
+        )
+    cont = find_world_container_any_depth(world, target_id)
+    effective_depth = (
+        post_batch_depths.get(cont.id, int(cont.depth))
+        if post_batch_depths is not None
+        else int(cont.depth)
+    )
+    if effective_depth != 1:
+        raise ProposalValidationError(
+            "Container edits and lore are only permitted on Level 1 (depth=1) containers."
+        )
     if field == "container.environmental_tags":
         if not isinstance(value, list):
             raise ProposalValidationError("Container environmental_tags must be a list of strings.")
@@ -452,7 +465,11 @@ def _build_world_scalar_change(
 
 
 def _build_world_single_change(
-    world: WorldRecord, patch: dict[str, Any], idx: int
+    world: WorldRecord,
+    patch: dict[str, Any],
+    idx: int,
+    *,
+    post_batch_depths: dict[str, int] | None = None,
 ) -> WorkspaceGmChangeItem | None:
     field = str(patch.get("field") or "").strip()
     op = str(patch.get("op") or "set").strip()
@@ -476,6 +493,7 @@ def _build_world_single_change(
             parent_id=parent_id,
             rationale=rationale,
             change_id=change_id,
+            post_batch_depths=post_batch_depths,
         )
     if op != "set":
         raise ProposalValidationError(f"Field '{field}' only supports 'set' operation.")
@@ -487,9 +505,18 @@ def _build_world_single_change(
         return _build_world_location_change(
             world, field=field, value=value, target_id=target_id, rationale=rationale, change_id=change_id
         )
-    if field in _CONTAINER_SCALAR_FIELDS or field == "container.environmental_tags":
+    if (
+        field in _CONTAINER_SCALAR_FIELDS
+        or field in ("container.environmental_tags", "container.depth")
+    ):
         return _build_world_container_change(
-            world, field=field, value=value, target_id=target_id, rationale=rationale, change_id=change_id
+            world,
+            field=field,
+            value=value,
+            target_id=target_id,
+            rationale=rationale,
+            change_id=change_id,
+            post_batch_depths=post_batch_depths,
         )
     raise ProposalValidationError(f"Unsupported or read-only World field '{field}'.")
 
@@ -509,16 +536,25 @@ def build_world_proposal(
         raise ProposalValidationError(f"Too many patches (max {MAX_CHANGES_PER_PROPOSAL}).")
 
     world = _find_world_owned(repo, user, id_or_name)
+    post_batch_depths = prescan_world_post_batch_depths(world, patches)
     changes: list[WorkspaceGmChangeItem] = []
     for idx, patch in enumerate(patches):
         if not isinstance(patch, dict):
             raise ProposalValidationError("Each patch entry must be an object.")
-        item = _build_world_single_change(world, patch, idx)
+        item = _build_world_single_change(world, patch, idx, post_batch_depths=post_batch_depths)
         if item is not None:
             changes.append(item)
 
     if not changes:
         raise ProposalValidationError("Proposed edits matched existing values (no changes needed).")
+
+    if any(chg.field_path in ("container.depth", "container.lore_nodes") for chg in changes):
+        simulate_world_container_batch(
+            world,
+            changes,
+            apply_lore_edit_fn=_apply_lore_collection_edit,
+            sanitize_str_fn=sanitize_character_markup,
+        )
 
     campaigns_using = repo.count_campaigns_using_world(world.id)
     proposal = WorkspaceGmProposal(
@@ -697,39 +733,17 @@ async def apply_world_proposal(
                         raise ProposalValidationError("Location name cannot be empty.")
                     setattr(loc_obj, subkey, clean_s.strip() if subkey == "name" else clean_s)
         elif fp.startswith("container."):
-            if fp == "container.lore_nodes":
-                cont_obj = next((c for c in containers if c.id == chg.parent_id), None)
-                if cont_obj is None or int(cont_obj.depth) != 1:
-                    raise ProposalConflictError("Target Level-1 container no longer exists.")
-                cont_obj.lore_nodes = _apply_lore_collection_edit(
-                    cont_obj.lore_nodes,
-                    world_id=orig.id,
-                    location_id=None,
-                    container_id=cont_obj.id,
-                    chg=chg,
-                    eff_after=eff_val,
-                )
-            else:
-                cont_obj = next((c for c in containers if c.id == chg.target_id), None)
-                if cont_obj is None:
-                    raise ProposalConflictError("Target container no longer exists.")
-                subkey = fp.split(".", 1)[1]
-                if subkey == "environmental_tags":
-                    cont_obj.environmental_tags = [
-                        clean_t
-                        for clean_t in (
-                            sanitize_character_markup(str(t), single_line=True).strip()
-                            for t in (eff_val or [])
-                        )
-                        if clean_t
-                    ]
-                else:
-                    clean_s = sanitize_character_markup(
-                        str(eff_val or ""), single_line=(subkey == "name")
-                    )
-                    if subkey == "name" and not clean_s.strip():
-                        raise ProposalValidationError("Container name cannot be empty.")
-                    setattr(cont_obj, subkey, clean_s.strip() if subkey == "name" else clean_s)
+            continue
+
+    apply_ordered_container_changes(
+        containers,
+        world_id=orig.id,
+        selected_items=selected_items,
+        resolve_value=lambda item: merge_inline_edited_value(item, edited_values),
+        apply_lore_edit_fn=_apply_lore_collection_edit,
+        sanitize_str_fn=sanitize_character_markup,
+    )
+    containers = validate_combined_world_containers(orig.id, containers, locations)
 
     try:
         payload = WorldUpdatePayload(

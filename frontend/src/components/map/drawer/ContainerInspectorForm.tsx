@@ -23,6 +23,7 @@ import type { ContainerSupernodeStats } from "./drawerTypes";
 import { MapEntityImageSection } from "./MapEntityImageSection";
 import { MapIconPicker } from "./MapIconPickerPopover";
 import { MapOccupantsSection } from "./MapOccupantsSection";
+import type { ContainerDepthOptionsResult } from "../topologySnapshotOps";
 import type { MapOccupantItem } from "../../../utils/mapPresence";
 
 export interface ContainerInspectorFormProps {
@@ -68,6 +69,8 @@ export interface ContainerInspectorFormProps {
   canDeleteContainer?: (contId: string) => { allowed: boolean; reason?: string };
   onMoveOutToParent?: (kind: "location" | "container", id: string) => void;
   onDeleteContainer?: (contId: string) => void;
+  depthOptions?: ContainerDepthOptionsResult | null;
+  onChangeContainerDepth?: (contId: string, nextDepth: 1 | 2 | 3 | 4) => void;
   onOpenLightbox: (img: {
     url: string;
     label: string;
@@ -106,6 +109,8 @@ export const ContainerInspectorForm: React.FC<ContainerInspectorFormProps> = ({
   canDeleteContainer,
   onMoveOutToParent,
   onDeleteContainer,
+  depthOptions = null,
+  onChangeContainerDepth,
   onOpenLightbox,
   occupants = [],
 }) => {
@@ -179,6 +184,56 @@ export const ContainerInspectorForm: React.FC<ContainerInspectorFormProps> = ({
         </button>
 
         {mode === "campaign" && <MapOccupantsSection occupants={occupants} showLocationNames />}
+
+        {mode === "editor" && depthOptions && (
+          <div className="field-group" style={{ gap: 5 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+              }}
+            >
+              <label style={{ fontSize: "0.71rem", margin: 0 }}>
+                Container Layer Level
+              </label>
+              <span style={{ fontSize: "0.69rem", color: "var(--amber-fg)" }}>
+                L{selectedContainer.depth} · {depthLabels[selectedContainer.depth]}
+              </span>
+            </div>
+            <div
+              className="map-depth-segmented"
+              role="group"
+              aria-label="Container Layer Level"
+            >
+              {depthOptions.options.map((opt) => {
+                const isActive = opt.depth === selectedContainer.depth;
+                const isDisabled = isMutatingLocked || (!opt.allowed && !isActive);
+                const tooltip =
+                  opt.reason ?? `L${opt.depth} · ${depthLabels[opt.depth]}`;
+                return (
+                  <button
+                    key={opt.depth}
+                    type="button"
+                    className={`btn map-depth-btn${isActive ? " is-active" : ""}`}
+                    aria-pressed={isActive}
+                    disabled={isDisabled}
+                    title={tooltip}
+                    onClick={() => {
+                      if (!isActive && opt.allowed && !isMutatingLocked) {
+                        onChangeContainerDepth?.(selectedContainer.id, opt.depth);
+                      }
+                    }}
+                  >
+                    L{opt.depth}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="map-depth-hint">{depthOptions.constraintHint}</div>
+          </div>
+        )}
 
         {/* Cosmetic Icon & Coords (Always editable unless turn busy) */}
         <div className="field-group" style={{ gap: 4 }}>

@@ -16,6 +16,7 @@ import {
   canDeleteContainerPure,
   canDeleteLocationPure,
   canMoveOutToParentPure,
+  computeChangeContainerDepthSnapshot,
   computeGroupIntoContainerSnapshot,
   computeLocationToContainerSnapshot,
   computeMoveOutSnapshot,
@@ -616,6 +617,33 @@ export function useTopologyEntityMutations({
     ]
   );
 
+  const handleChangeContainerDepth = useCallback(
+    (contId: string, nextDepth: 1 | 2 | 3 | 4) => {
+      if (mode !== "editor" || isMutatingLocked) return;
+      const result = computeChangeContainerDepthSnapshot({
+        contId,
+        nextDepth,
+        workingContainers,
+        workingLocations,
+        workingEdges,
+      });
+      if (!result.allowed) {
+        if (result.reason) setStatusNotice(result.reason);
+        return;
+      }
+      commitGraphWithConsistencyAutoSync(result.snapshot, true);
+    },
+    [
+      mode,
+      isMutatingLocked,
+      workingContainers,
+      workingLocations,
+      workingEdges,
+      commitGraphWithConsistencyAutoSync,
+      setStatusNotice,
+    ]
+  );
+
   const handleSetStartingLocation = useCallback(
     (locId: string) => {
       if (mode === "campaign") return;
@@ -650,6 +678,7 @@ export function useTopologyEntityMutations({
     canMoveOutToParent,
     handleDeleteLocation,
     handleDeleteContainer,
+    handleChangeContainerDepth,
     handleConvertLocationToContainer,
     handleSetStartingLocation,
   };

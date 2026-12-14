@@ -431,3 +431,43 @@
   gap: 5px;
   touch-action: manipulation;
 }
+
+/* Container Layer Level Segmented Control */
+.map-depth-segmented {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.map-depth-btn {
+  justify-content: center;
+  padding: 5px 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  touch-action: manipulation;
+}
+
+.map-depth-btn:hover:not(:disabled) {
+  border-color: var(--cyan-border);
+  color: var(--text-primary);
+}
+
+.map-depth-btn.is-active {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-fg-soft);
+}
+
+.map-depth-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.map-depth-hint {
+  font-size: 0.68rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}

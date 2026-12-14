@@ -384,3 +384,132 @@ export function computeLocationToContainerSnapshot(params: {
     },
   };
 }
+
+export interface ContainerDepthOptionState {
+  depth: 1 | 2 | 3 | 4;
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface ContainerDepthOptionsResult {
+  minLevel: 1 | 2 | 3 | 4;
+  maxLevel: 1 | 2 | 3 | 4;
+  hasLore: boolean;
+  loreCount: number;
+  options: ContainerDepthOptionState[];
+  constraintHint: string;
+}
+
+const ALL_CONTAINER_DEPTHS: readonly (1 | 2 | 3 | 4)[] = [1, 2, 3, 4];
+
+/** Compute allowed layer levels (L1-L4) for a container from child floor, parent ceiling, and L1 lore guard. */
+export function computeContainerDepthOptionsPure(params: {
+  container: LocationContainer;
+  containers: readonly LocationContainer[];
+}): ContainerDepthOptionsResult {
+  const { container, containers } = params;
+  const directChildren = containers.filter((c) => c.parent_container_id === container.id);
+  const maxChildDepth = directChildren.reduce((maxD, c) => Math.max(maxD, c.depth), 0);
+  const blockingChildren =
+    maxChildDepth > 0 ? directChildren.filter((c) => c.depth === maxChildDepth) : [];
+  const minLevel = Math.min(4, maxChildDepth + 1) as 1 | 2 | 3 | 4;
+
+  const parent = container.parent_container_id
+    ? containers.find((c) => c.id === container.parent_container_id)
+    : undefined;
+  const maxLevel = Math.max(1, parent ? parent.depth - 1 : 4) as 1 | 2 | 3 | 4;
+
+  const loreCount = container.lore_nodes?.length ?? 0;
+  const hasLore = loreCount > 0;
+
+  const childFloorReason =
+    blockingChildren.length > 1
+      ? `Contains ${blockingChildren.length} L${maxChildDepth} containers (e.g., "${blockingChildren[0].name}") — lower or move them out first.`
+      : blockingChildren.length === 1
+      ? `Contains L${maxChildDepth} "${blockingChildren[0].name}" — lower or move it out first.`
+      : undefined;
+  const parentCeilingReason = parent
+    ? `Inside L${parent.depth} "${parent.name}" — move out or raise "${parent.name}" first.`
+    : undefined;
+  const loreReason = `Remove or relocate this container's ${loreCount} lore ${loreCount === 1 ? "entry" : "entries"} before raising above Level 1.`;
+
+  const options: ContainerDepthOptionState[] = ALL_CONTAINER_DEPTHS.map((d) => {
+    if (d === container.depth) {
+      return { depth: d, allowed: true };
+    }
+    if (d < minLevel && childFloorReason) {
+      return { depth: d, allowed: false, reason: childFloorReason };
+    }
+    if (d > maxLevel && parentCeilingReason) {
+      return { depth: d, allowed: false, reason: parentCeilingReason };
+    }
+    if (container.depth === 1 && d > 1 && hasLore) {
+      return { depth: d, allowed: false, reason: loreReason };
+    }
+    return { depth: d, allowed: true };
+  });
+
+  let constraintHint: string;
+  if (minLevel >= maxLevel) {
+    const parts: string[] = [];
+    if (blockingChildren.length > 0) parts.push(`child L${maxChildDepth}`);
+    if (parent) parts.push(`parent L${parent.depth} "${parent.name}"`);
+    constraintHint =
+      parts.length > 0
+        ? `Locked at L${container.depth} by ${parts.join(" and ")}.`
+        : `Locked at L${container.depth}.`;
+  } else if (container.depth === 1 && hasLore) {
+    constraintHint = loreReason;
+  } else if (blockingChildren.length > 0 && parent) {
+    constraintHint = `Allowed: L${minLevel}–L${maxLevel} (above L${maxChildDepth} child, inside L${parent.depth} "${parent.name}").`;
+  } else if (blockingChildren.length > 0) {
+    constraintHint = `Allowed: L${minLevel}–L4 (contains L${maxChildDepth} child container${blockingChildren.length > 1 ? "s" : ""}).`;
+  } else if (parent) {
+    constraintHint = `Allowed: L1–L${maxLevel} (inside L${parent.depth} "${parent.name}"). Only L1 holds lore & scene ambiance.`;
+  } else {
+    constraintHint = "Only L1 containers hold Container Lore and inject ambient descriptions into scenes.";
+  }
+
+  return { minLevel, maxLevel, hasLore, loreCount, options, constraintHint };
+}
+
+/** Pure snapshot builder for updating a container's layer depth and syncing default tier icons. */
+export function computeChangeContainerDepthSnapshot(params: {
+  contId: string;
+  nextDepth: 1 | 2 | 3 | 4;
+  workingContainers: LocationContainer[];
+  workingLocations: LocationNode[];
+  workingEdges: LocationEdge[];
+}):
+  | { allowed: true; snapshot: GraphSnapshot }
+  | { allowed: false; reason?: string } {
+  const { contId, nextDepth, workingContainers, workingLocations, workingEdges } = params;
+  const target = workingContainers.find((c) => c.id === contId);
+  if (!target || target.depth === nextDepth) {
+    return { allowed: false };
+  }
+  const check = computeContainerDepthOptionsPure({
+    container: target,
+    containers: workingContainers,
+  });
+  const option = check.options.find((o) => o.depth === nextDepth);
+  if (!option || !option.allowed) {
+    return { allowed: false, reason: option?.reason };
+  }
+  const oldDefaultIcon = getDefaultMapIconKey("container", target.depth);
+  const nextIcon =
+    !target.icon || target.icon === oldDefaultIcon
+      ? getDefaultMapIconKey("container", nextDepth)
+      : target.icon;
+  const nextConts = workingContainers.map((c) =>
+    c.id === contId ? { ...c, depth: nextDepth, icon: nextIcon } : c
+  );
+  return {
+    allowed: true,
+    snapshot: {
+      containers: nextConts,
+      locations: workingLocations,
+      edges: workingEdges,
+    },
+  };
+}

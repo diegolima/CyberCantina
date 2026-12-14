@@ -129,8 +129,10 @@ def compute_world_snapshot_hash(world: WorldRecord) -> str:
         "containers": [
             {
                 "id": cont.id,
+                "parent_container_id": cont.parent_container_id,
                 "depth": int(cont.depth),
                 "name": cont.name,
+                "icon": cont.icon,
                 "description": cont.description,
                 "environmental_tags": list(cont.environmental_tags),
                 "lore_nodes": [
