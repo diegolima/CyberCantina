@@ -913,10 +913,10 @@ export async function probeRemoteProvider(opts: {
   const timeoutCtrl = hasNativeTimeout ? null : new AbortController();
   const timer = timeoutCtrl ? setTimeout(() => timeoutCtrl.abort(), 5000) : null;
   const timeoutSignal = hasNativeTimeout ? AbortSignal.timeout(5000) : timeoutCtrl!.signal;
-  const combinedSignal =
-    opts.signal && typeof (AbortSignal as any).any === "function"
-      ? (AbortSignal as any).any([opts.signal, timeoutSignal])
-      : timeoutSignal;
+  const canCombineSignal = Boolean(opts.signal && typeof (AbortSignal as any).any === "function");
+  const combinedSignal = canCombineSignal
+    ? (AbortSignal as any).any([opts.signal, timeoutSignal])
+    : timeoutSignal;
 
   try {
     const adapter = getOpenAiCompatAdapter(opts.type);
@@ -1008,7 +1008,7 @@ export async function probeRemoteProvider(opts: {
       configVersion: opts.configVersion,
     });
   } catch (err) {
-    const classified = classifyFetchError(err, root, Boolean(opts.signal?.aborted));
+    const classified = classifyFetchError(err, root, Boolean(canCombineSignal && opts.signal?.aborted));
     return buildProbeResponse({
       providerId: opts.providerId,
       reachable: false,

@@ -221,6 +221,12 @@
   padding: 0 3px;
 }
 
+.map-inline-edge-input:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
+  border-color: var(--accent-cyan);
+}
+
 .map-inline-edge-walk-hint {
   font-size: 10px;
   color: var(--cyan-fg);

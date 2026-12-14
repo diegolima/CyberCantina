@@ -1,15 +1,15 @@
 ---
 feature: modern-web-hygiene-and-a11y
-target_version: TBD
+target_version: 0.128.0
 document_type: review
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Pre-Implementation Architectural Review
 ## Modern Web Hygiene, Accessibility & CSS/Rendering Modernization (Batch 1 + Batch 2)
 
-**Status:** Draft (Pending Approval)  
+**Status:** Completed (v0.128.0)  
 **Companion Docs:** [FRD.md](./FRD.md) · [PLAN.md](./PLAN.md)
 
 ---

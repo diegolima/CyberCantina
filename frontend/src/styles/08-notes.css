@@ -489,6 +489,13 @@
   outline: none;
 }
 
+.notes-title-input:focus-visible,
+.notes-tag-input:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .notes-title-input::placeholder {
   color: var(--text-muted);
 }
@@ -621,6 +628,12 @@
   font-size: 0.88rem;
   line-height: 1.6;
   white-space: pre-wrap;
+}
+
+.notes-textarea:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .notes-textarea::placeholder {

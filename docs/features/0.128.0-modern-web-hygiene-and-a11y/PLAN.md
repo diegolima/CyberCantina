@@ -1,8 +1,8 @@
 ---
 feature: modern-web-hygiene-and-a11y
-target_version: TBD
+target_version: 0.128.0
 document_type: plan
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 

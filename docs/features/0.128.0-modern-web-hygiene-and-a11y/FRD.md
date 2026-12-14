@@ -1,15 +1,15 @@
 ---
 feature: modern-web-hygiene-and-a11y
-target_version: TBD
+target_version: 0.128.0
 document_type: frd
-status: in_progress
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Feature Requirements Document (FRD)
 ## Modern Web Hygiene, Accessibility & CSS/Rendering Modernization (Batch 1 + Batch 2)
 
-**Status:** Draft (Pending Approval)  
+**Status:** Completed (v0.128.0)  
 **Companion Docs:** [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 
 ---

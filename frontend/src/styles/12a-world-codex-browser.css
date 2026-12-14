@@ -375,6 +375,8 @@
 }
 
 .codex-list-row:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: -2px;
   box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35);
 }
 
