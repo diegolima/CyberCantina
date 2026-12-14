@@ -7,6 +7,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.chapter import CampaignChapterRecord
+from app.schemas.gm_spatial_access import (  # noqa: F401
+    GmSpatialAccessChangeItem,
+    GmSpatialAccessChangeKind,
+    GmSpatialAccessProposal,
+    GmSpatialAccessProposalConfirmRequest,
+    GmSpatialAccessProposalConfirmResponse,
+    GmSpatialAccessProposalDraft,
+    GmSpatialAccessProposalStatus,
+)
 from app.schemas.party import (
     AppointmentEntry,
     DEFAULT_DWELL_MINUTES,
@@ -455,6 +464,7 @@ class GmChatMessage(BaseModel):
     proposals: list[GmCodexProposal] = Field(default_factory=list)
     movement_proposals: list[GmMovementProposal] = Field(default_factory=list)
     chapter_proposals: list[GmChapterProposal] = Field(default_factory=list)
+    spatial_access_proposals: list[GmSpatialAccessProposal] = Field(default_factory=list)
     created_at: str
 
 

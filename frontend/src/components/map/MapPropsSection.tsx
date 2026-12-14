@@ -10,7 +10,16 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import type { ItemFlag, LocationProp, LoreNode } from "../../types";
+import type {
+  ItemFlag,
+  LocationEdge,
+  LocationNode,
+  LocationProp,
+  LoreNode,
+  MovementLinkOverride,
+} from "../../types";
+import { ItemUnlockLinksPicker } from "../ItemUnlockLinksPicker";
+import { MapPropCampaignForm } from "./MapPropCampaignForm";
 
 export interface PropTransferTarget {
   id: string;
@@ -25,8 +34,11 @@ export interface MapPropsSectionProps {
   propsList: LocationProp[];
   savedInDb: boolean;
   worldArtifactLore?: LoreNode[];
+  allLocations?: LocationNode[];
+  allEdges?: LocationEdge[];
   unlockLore?: boolean;
   revealedPropIds?: readonly string[];
+  revealedEdgeIds?: readonly string[];
   onDraftUpdate?: (nextProps: LocationProp[]) => void;
   onCampaignSave?: (
     locationId: string,
@@ -73,8 +85,11 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
   propsList,
   savedInDb,
   worldArtifactLore = [],
+  allLocations = [],
+  allEdges = [],
   unlockLore = false,
   revealedPropIds = [],
+  revealedEdgeIds = [],
   onDraftUpdate,
   onCampaignSave,
   onTogglePropReveal,
@@ -122,6 +137,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
   const [campPropHidden, setCampPropHidden] = useState(false);
   const [campPropFlags, setCampPropFlags] = useState<ItemFlag[]>([]);
   const [campPropLoreId, setCampPropLoreId] = useState<string>("");
+  const [campPropUnlocksLinks, setCampPropUnlocksLinks] = useState<MovementLinkOverride[]>([]);
   const [campPropError, setCampPropError] = useState<string | null>(null);
   const [isSavingCampProp, setIsSavingCampProp] = useState(false);
 
@@ -209,6 +225,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
         flags: [...campPropFlags],
         lore_id: campPropLoreId || null,
         is_hidden: campPropHidden,
+        unlocks_links: campPropUnlocksLinks,
       });
     } else {
       const existing = propsList[campFormMode.index];
@@ -221,6 +238,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
         flags: [...campPropFlags],
         lore_id: campPropLoreId || null,
         is_hidden: campPropHidden,
+        unlocks_links: campPropUnlocksLinks,
       };
     }
 
@@ -320,6 +338,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
               setCampPropHidden(false);
               setCampPropFlags([]);
               setCampPropLoreId("");
+              setCampPropUnlocksLinks([]);
               setCampPropError(null);
             }}
           >
@@ -347,133 +366,35 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
       )}
 
       {canEditCampaignProps && campFormMode && (
-        <div
-          style={{
-            border: "1px solid var(--amber-border)",
-            borderRadius: 6,
-            padding: 9,
-            background: "var(--bg-panel)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 7,
+        <MapPropCampaignForm
+          mode={campFormMode.mode}
+          locationName={locationName}
+          name={campPropName}
+          onChangeName={setCampPropName}
+          note={campPropNote}
+          onChangeNote={setCampPropNote}
+          isHidden={campPropHidden}
+          onChangeHidden={setCampPropHidden}
+          flags={campPropFlags}
+          onChangeFlags={setCampPropFlags}
+          loreId={campPropLoreId}
+          onChangeLoreId={setCampPropLoreId}
+          unlocksLinks={campPropUnlocksLinks}
+          onChangeUnlocksLinks={setCampPropUnlocksLinks}
+          artifactOptions={artifactOptions}
+          allLocations={allLocations}
+          allEdges={allEdges}
+          revealedEdgeIds={revealedEdgeIds}
+          unlockLore={unlockLore}
+          isSaving={isSavingCampProp}
+          isLocked={isMutatingLocked}
+          error={campPropError}
+          onCancel={() => {
+            setCampFormMode(null);
+            setCampPropError(null);
           }}
-        >
-          <div
-            style={{
-              fontSize: "0.74rem",
-              fontWeight: 700,
-              color: "var(--accent-amber)",
-            }}
-          >
-            {campFormMode.mode === "add"
-              ? `New Prop in ${locationName}`
-              : "Edit Prop"}
-          </div>
-          <input
-            className="field-input"
-            placeholder="Prop name (required)"
-            value={campPropName}
-            disabled={isSavingCampProp || isMutatingLocked}
-            onChange={(e) => setCampPropName(e.target.value)}
-          />
-          <textarea
-            className="field-textarea"
-            rows={2}
-            placeholder="Brief description, clue, or usage hint..."
-            value={campPropNote}
-            disabled={isSavingCampProp || isMutatingLocked}
-            onChange={(e) => setCampPropNote(e.target.value)}
-          />
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 10,
-              fontSize: "0.72rem",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <label
-              style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}
-            >
-              <input
-                type="checkbox"
-                checked={campPropHidden}
-                disabled={isSavingCampProp || isMutatingLocked}
-                onChange={(e) => setCampPropHidden(e.target.checked)}
-              />
-              <span>Hidden</span>
-            </label>
-            <label
-              style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}
-            >
-              <input
-                type="checkbox"
-                checked={campPropFlags.includes("artifact")}
-                disabled={isSavingCampProp || isMutatingLocked}
-                onChange={() =>
-                  setCampPropFlags((prev) => toggleItemFlag(prev, "artifact"))
-                }
-              />
-              <span>Artifact</span>
-            </label>
-            <label
-              style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}
-            >
-              <input
-                type="checkbox"
-                checked={campPropFlags.includes("permanent")}
-                disabled={isSavingCampProp || isMutatingLocked}
-                onChange={() =>
-                  setCampPropFlags((prev) => toggleItemFlag(prev, "permanent"))
-                }
-              />
-              <span>Permanent</span>
-            </label>
-          </div>
-          {artifactOptions.length > 0 && (
-            <select
-              className="field-select"
-              value={campPropLoreId}
-              disabled={isSavingCampProp || isMutatingLocked}
-              onChange={(e) => setCampPropLoreId(e.target.value)}
-            >
-              <option value="">No linked Codex artifact</option>
-              {artifactOptions.map((art) => (
-                <option key={art.id} value={art.id}>
-                  Artifact: {art.title}
-                </option>
-              ))}
-            </select>
-          )}
-          {campPropError && (
-            <div style={{ fontSize: "0.7rem", color: "#fda4af" }}>
-              {campPropError}
-            </div>
-          )}
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "3px 9px", fontSize: "0.72rem" }}
-              onClick={() => {
-                setCampFormMode(null);
-                setCampPropError(null);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-amber"
-              style={{ padding: "3px 10px", fontSize: "0.72rem" }}
-              disabled={isSavingCampProp || isMutatingLocked}
-              onClick={submitCampaignPropForm}
-            >
-              {isSavingCampProp ? "Saving..." : "Save Prop"}
-            </button>
-          </div>
-        </div>
+          onSubmit={submitCampaignPropForm}
+        />
       )}
 
       {visibleProps.length === 0 ? (
@@ -689,6 +610,19 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                         ))}
                       </select>
                     )}
+                    {allEdges.length > 0 && (
+                      <ItemUnlockLinksPicker
+                        value={prop.unlocks_links ?? []}
+                        onChange={(nextLinks) =>
+                          updateDraftPropAt(idx, { unlocks_links: nextLinks })
+                        }
+                        edges={allEdges}
+                        locations={allLocations}
+                        unlockLore={true}
+                        disabled={isMutatingLocked}
+                        compact
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -864,6 +798,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                           setCampPropHidden(Boolean(prop.is_hidden));
                           setCampPropFlags([...(prop.flags ?? [])]);
                           setCampPropLoreId(prop.lore_id ?? "");
+                          setCampPropUnlocksLinks([...(prop.unlocks_links ?? [])]);
                           setCampPropError(null);
                         }}
                       >
@@ -904,6 +839,19 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                   >
                     Linked Artifact: {linkedArtifactTitle}
                   </div>
+                )}
+
+                {(prop.unlocks_links?.length ?? 0) > 0 && (
+                  <ItemUnlockLinksPicker
+                    value={prop.unlocks_links ?? []}
+                    onChange={() => {}}
+                    edges={allEdges}
+                    locations={allLocations}
+                    unlockLore={unlockLore}
+                    revealedEdgeIds={[...revealedEdgeIds]}
+                    disabled={true}
+                    compact
+                  />
                 )}
 
                 {canEditCampaignProps && prop.id && onTransferProp && (

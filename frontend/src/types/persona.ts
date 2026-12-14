@@ -26,6 +26,7 @@ export interface PersonaItemActionPayload {
   lore_id?: string | null;
   is_secret?: boolean;
   trigger_keywords?: string[];
+  unlocks_links?: MovementLinkOverride[];
 }
 
 export interface PersonaLoreEntry {

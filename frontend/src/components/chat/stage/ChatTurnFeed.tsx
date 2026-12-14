@@ -667,6 +667,12 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           onCancelChapterProposal={(msgId, propId) => {
             void gmTalk.cancelChapterProposal(msgId, propId);
           }}
+          onConfirmSpatialAccessProposal={(msgId, propId, draft) => {
+            void gmTalk.confirmSpatialAccessProposal(msgId, propId, draft);
+          }}
+          onCancelSpatialAccessProposal={(msgId, propId) => {
+            void gmTalk.cancelSpatialAccessProposal(msgId, propId);
+          }}
           onOpenChapter={
             onOpenChapterInStory
               ? (cid) => {

@@ -2,11 +2,15 @@ import React, { useMemo, useState } from "react";
 import { Check, Plus } from "lucide-react";
 import {
   ItemFlag,
+  LocationNode,
   LoreNode,
+  MovementLinkOverride,
   PersonaItemActionPayload,
   PersonaItemInstance,
   PersonaRecord,
 } from "../../../types";
+import { PlayerAccessOverridesPanel } from "../../PlayerAccessOverridesPanel";
+import type { CodexCharacterScheduleContext } from "./CampaignCharacterScheduleTab";
 import {
   PersonaInventoryItemCard,
   buildPersonaItemUpdatePayload,
@@ -23,6 +27,9 @@ export interface CampaignPersonaInventoryTabProps {
   isCampaignMode: boolean;
   isMutatingLocked: boolean;
   isActive: boolean;
+  locations?: readonly LocationNode[];
+  unlockLore?: boolean;
+  scheduleContext?: CodexCharacterScheduleContext;
   onPersonaItemAction?: (payload: PersonaItemActionPayload) => Promise<void> | void;
   onJumpToLore?: (loreId: string) => void;
 }
@@ -38,6 +45,9 @@ export const CampaignPersonaInventoryTab: React.FC<
   isCampaignMode,
   isMutatingLocked,
   isActive,
+  locations = [],
+  unlockLore = true,
+  scheduleContext,
   onPersonaItemAction,
   onJumpToLore,
 }) => {
@@ -55,6 +65,7 @@ export const CampaignPersonaInventoryTab: React.FC<
   const [editIsPermanent, setEditIsPermanent] = useState(false);
   const [editIsArtifact, setEditIsArtifact] = useState(false);
   const [editLoreId, setEditLoreId] = useState<string>("");
+  const [editUnlocksLinks, setEditUnlocksLinks] = useState<MovementLinkOverride[]>([]);
   const [isSavingItemEdit, setIsSavingItemEdit] = useState(false);
   const [itemError, setItemError] = useState<string | null>(null);
   const [itemSaveSuccess, setItemSaveSuccess] = useState<string | null>(null);
@@ -76,6 +87,7 @@ export const CampaignPersonaInventoryTab: React.FC<
     setEditIsPermanent(hasPersonaItemFlag(item, "permanent"));
     setEditIsArtifact(hasPersonaItemFlag(item, "artifact"));
     setEditLoreId(resolveInitialEditLoreId(item, worldArtifactNodes));
+    setEditUnlocksLinks(item.unlocks_links ?? []);
     setItemError(null);
   };
 
@@ -147,6 +159,7 @@ export const CampaignPersonaInventoryTab: React.FC<
           editLoreId,
           isSecret: editIsSecret,
           editTriggerKeywords,
+          editUnlocksLinks,
         })
       );
       setExpandedItemId(null);
@@ -263,6 +276,12 @@ export const CampaignPersonaInventoryTab: React.FC<
               editIsPermanent={editIsPermanent}
               editIsArtifact={editIsArtifact}
               editLoreId={editLoreId}
+              editUnlocksLinks={editUnlocksLinks}
+              edges={scheduleContext?.edges}
+              locations={locations}
+              revealedEdgeIds={scheduleContext?.revealedEdgeIds}
+              edgeBlockOverrides={scheduleContext?.edgeBlockOverrides}
+              unlockLore={unlockLore}
               onChangeEditName={setEditItemName}
               onChangeEditNote={setEditItemNote}
               onToggleEditSecret={() => setEditIsSecret((prev) => !prev)}
@@ -278,6 +297,7 @@ export const CampaignPersonaInventoryTab: React.FC<
                 }
               }}
               onChangeEditLoreId={setEditLoreId}
+              onChangeEditUnlocksLinks={setEditUnlocksLinks}
               onToggleExpand={() => handleToggleExpandItem(item)}
               onMoveBucket={(action) => handleMoveBucket(item, action)}
               onRemove={() => handleRemoveItem(item)}
@@ -408,6 +428,20 @@ export const CampaignPersonaInventoryTab: React.FC<
         "No items in carried inventory.",
         inventoryList,
         "inventory"
+      )}
+      {isCampaignMode && scheduleContext?.onUpdatePlayerAccess && (
+        <PlayerAccessOverridesPanel
+          value={scheduleContext.playerBypassBlockedLinks ?? []}
+          edges={scheduleContext.edges ?? []}
+          locations={[...locations]}
+          unlockLore={unlockLore}
+          revealedEdgeIds={scheduleContext.revealedEdgeIds}
+          edgeBlockOverrides={scheduleContext.edgeBlockOverrides}
+          disabled={isMutatingLocked}
+          saving={scheduleContext.isUpdatingAccess}
+          error={scheduleContext.accessActionError}
+          onSave={scheduleContext.onUpdatePlayerAccess}
+        />
       )}
     </div>
   );

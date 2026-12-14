@@ -548,7 +548,6 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 dst_l = loc_id_map.get(edge.to_location_id)
                 if src_l and dst_l:
                     valid_edge_pairs.add((src_l, dst_l))
-                    valid_edge_pairs.add((dst_l, src_l))
             clone_world_bundled_cast_conn(
                 conn,
                 self,
@@ -614,6 +613,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
             include_major_events=req.include_major_events,
             use_current_clock=req.use_current_clock,
             allow_future_history=req.allow_future_history,
+            bake_branch_lock_overrides=req.bake_branch_lock_overrides,
         )
         if materialized.validation_errors:
             raise SaveWorldValidationError(materialized.validation_errors[0])

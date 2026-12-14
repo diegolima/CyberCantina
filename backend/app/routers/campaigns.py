@@ -91,6 +91,8 @@ from app.routers.campaign_routes.schemas_and_gate import (  # noqa: F401
     LinkedLocationCreateRequest,
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
+    CampaignEdgeBranchLockRequest,
+    CampaignPlayerAccessUpdateRequest,
     CampaignEdgeUpdateRequest,
     CampaignEdgeRevealRequest,
     CampaignWorldSettingsPatchRequest,
@@ -137,6 +139,8 @@ from app.routers.campaign_routes.spatial_routes import (  # noqa: F401
     create_campaign_linked_location,
     connect_campaign_locations,
     update_campaign_edge_distance,
+    update_campaign_edge_branch_lock,
+    update_campaign_player_access,
     toggle_campaign_edge_reveal,
     remove_campaign_edge,
     update_campaign_map,
@@ -178,6 +182,10 @@ from app.routers.campaign_routes.gm_proposal_routes import (  # noqa: F401
 from app.routers.campaign_routes.gm_chapter_routes import (  # noqa: F401
     confirm_campaign_gm_chapter_proposal,
     update_campaign_gm_chapter_proposal,
+)
+from app.routers.campaign_routes.gm_spatial_access_routes import (  # noqa: F401
+    confirm_campaign_gm_spatial_access_proposal,
+    update_campaign_gm_spatial_access_proposal,
 )
 from app.routers.campaign_routes.save_world_routes import (  # noqa: F401
     get_campaign_save_world_preview,

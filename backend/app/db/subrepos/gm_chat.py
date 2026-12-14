@@ -19,6 +19,9 @@ from app.schemas.gm import (
     GmMovementPlanProposalDraft,
     GmMovementProposal,
     GmSourceRef,
+    GmSpatialAccessChangeItem,
+    GmSpatialAccessProposal,
+    GmSpatialAccessProposalStatus,
 )
 from app.schemas.world import WorldLoreNodeDraft
 
@@ -37,6 +40,11 @@ def _row_to_gm_message(row: sqlite3.Row) -> GmChatMessage:
     chapter_proposals_raw = (
         json.loads(row["chapter_proposals_json"] or "[]")
         if "chapter_proposals_json" in row_keys
+        else []
+    )
+    spatial_access_proposals_raw = (
+        json.loads(row["spatial_access_proposals_json"] or "[]")
+        if "spatial_access_proposals_json" in row_keys
         else []
     )
     mentions: list[GmMentionRef] = []
@@ -69,6 +77,14 @@ def _row_to_gm_message(row: sqlite3.Row) -> GmChatMessage:
             chapter_proposals.append(GmChapterProposal.model_validate(item))
         except Exception:
             continue
+    spatial_access_proposals: list[GmSpatialAccessProposal] = []
+    for item in (
+        spatial_access_proposals_raw if isinstance(spatial_access_proposals_raw, list) else []
+    ):
+        try:
+            spatial_access_proposals.append(GmSpatialAccessProposal.model_validate(item))
+        except Exception:
+            continue
     return GmChatMessage(
         id=str(row["id"]),
         campaign_id=str(row["campaign_id"]),
@@ -80,6 +96,7 @@ def _row_to_gm_message(row: sqlite3.Row) -> GmChatMessage:
         proposals=proposals,
         movement_proposals=movement_proposals,
         chapter_proposals=chapter_proposals,
+        spatial_access_proposals=spatial_access_proposals,
         created_at=str(row["created_at"]),
     )
 
@@ -109,7 +126,7 @@ class GmChatRepo:
         with self.db.connection() as conn:
             rows = conn.execute(
                 f"""
-                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
+                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
                 FROM gm_chat_messages
                 WHERE campaign_id = ? AND {clause}
                 ORDER BY created_at ASC, rowid ASC
@@ -127,7 +144,7 @@ class GmChatRepo:
         with self.db.connection() as conn:
             row = conn.execute(
                 """
-                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
+                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
                 FROM gm_chat_messages
                 WHERE campaign_id = ? AND id = ?
                 """,
@@ -146,6 +163,7 @@ class GmChatRepo:
         assistant_proposals: list[GmCodexProposal] | None = None,
         assistant_movement_proposals: list[GmMovementProposal] | None = None,
         assistant_chapter_proposals: list[GmChapterProposal] | None = None,
+        assistant_spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
     ) -> tuple[GmChatMessage, GmChatMessage]:
         """Persist a completed user + Neuromancer message pair atomically on the active branch."""
         user_id = f"gm_{uuid.uuid4().hex[:12]}"
@@ -162,21 +180,25 @@ class GmChatRepo:
         movement_proposals_json = json.dumps([p.model_dump() for p in movement_proposals_list])
         chapter_proposals_list = list(assistant_chapter_proposals or [])
         chapter_proposals_json = json.dumps([p.model_dump() for p in chapter_proposals_list])
+        spatial_access_proposals_list = list(assistant_spatial_access_proposals or [])
+        spatial_access_proposals_json = json.dumps(
+            [p.model_dump() for p in spatial_access_proposals_list]
+        )
 
         with self.db.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO gm_chat_messages (
-                    id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
-                ) VALUES (?, ?, ?, 'user', ?, ?, '[]', '[]', '[]', '[]', ?)
+                    id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
+                ) VALUES (?, ?, ?, 'user', ?, ?, '[]', '[]', '[]', '[]', '[]', ?)
                 """,
                 (user_id, campaign_id, anchor_turn_id, user_content, mentions_json, user_ts),
             )
             conn.execute(
                 """
                 INSERT INTO gm_chat_messages (
-                    id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
-                ) VALUES (?, ?, ?, 'assistant', ?, '[]', ?, ?, ?, ?, ?)
+                    id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
+                ) VALUES (?, ?, ?, 'assistant', ?, '[]', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     asst_id,
@@ -187,6 +209,7 @@ class GmChatRepo:
                     proposals_json,
                     movement_proposals_json,
                     chapter_proposals_json,
+                    spatial_access_proposals_json,
                     asst_ts,
                 ),
             )
@@ -203,6 +226,7 @@ class GmChatRepo:
                 proposals=[],
                 movement_proposals=[],
                 chapter_proposals=[],
+                spatial_access_proposals=[],
                 created_at=user_ts,
             ),
             GmChatMessage(
@@ -216,6 +240,7 @@ class GmChatRepo:
                 proposals=proposals_list,
                 movement_proposals=movement_proposals_list,
                 chapter_proposals=chapter_proposals_list,
+                spatial_access_proposals=spatial_access_proposals_list,
                 created_at=asst_ts,
             ),
         )
@@ -230,7 +255,7 @@ class GmChatRepo:
         with self.db.transaction() as conn:
             row = conn.execute(
                 """
-                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
+                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
                 FROM gm_chat_messages
                 WHERE campaign_id = ? AND id = ?
                 """,
@@ -512,12 +537,116 @@ class GmChatRepo:
                 return updated_prop
             return None
 
+    def get_gm_spatial_access_proposal(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+    ) -> tuple[str, GmSpatialAccessProposal] | None:
+        """Return (message_id, proposal) for a GM spatial access proposal on the active branch."""
+        clause, params = (
+            _branch_filter_clause(valid_turn_ids)
+            if valid_turn_ids is not None
+            else ("1=1", [])
+        )
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT id, spatial_access_proposals_json
+                FROM gm_chat_messages
+                WHERE campaign_id = ? AND {clause} AND spatial_access_proposals_json != '[]'
+                """,
+                [campaign_id, *params],
+            ).fetchall()
+            for row in rows:
+                try:
+                    raw_list = json.loads(row["spatial_access_proposals_json"] or "[]")
+                except Exception:
+                    continue
+                if not isinstance(raw_list, list):
+                    continue
+                for item in raw_list:
+                    try:
+                        prop = GmSpatialAccessProposal.model_validate(item)
+                    except Exception:
+                        continue
+                    if prop.id == proposal_id:
+                        return str(row["id"]), prop
+            return None
+
+    def update_gm_spatial_access_proposal_status(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        status: GmSpatialAccessProposalStatus,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+        final_changes: list[GmSpatialAccessChangeItem] | None = None,
+        expected_status: GmSpatialAccessProposalStatus | None = None,
+        conn: sqlite3.Connection | None = None,
+    ) -> GmSpatialAccessProposal | None:
+        """Update status and optional edited changes for a GM spatial access proposal."""
+        clause, params = (
+            _branch_filter_clause(valid_turn_ids)
+            if valid_turn_ids is not None
+            else ("1=1", [])
+        )
+
+        def _apply(active_conn: sqlite3.Connection) -> GmSpatialAccessProposal | None:
+            rows = active_conn.execute(
+                f"""
+                SELECT id, spatial_access_proposals_json
+                FROM gm_chat_messages
+                WHERE campaign_id = ? AND {clause} AND spatial_access_proposals_json != '[]'
+                """,
+                [campaign_id, *params],
+            ).fetchall()
+            for row in rows:
+                try:
+                    raw_list = json.loads(row["spatial_access_proposals_json"] or "[]")
+                except Exception:
+                    continue
+                if not isinstance(raw_list, list):
+                    continue
+                parsed: list[GmSpatialAccessProposal] = []
+                matched_idx = -1
+                for item in raw_list:
+                    try:
+                        prop = GmSpatialAccessProposal.model_validate(item)
+                    except Exception:
+                        continue
+                    if prop.id == proposal_id and matched_idx == -1:
+                        matched_idx = len(parsed)
+                    parsed.append(prop)
+                if matched_idx == -1:
+                    continue
+                target = parsed[matched_idx]
+                if expected_status is not None and target.status != expected_status:
+                    return None
+                updates: dict[str, Any] = {"status": status}
+                if final_changes is not None:
+                    updates["changes"] = list(final_changes)
+                updated_prop = target.model_copy(update=updates)
+                parsed[matched_idx] = updated_prop
+                active_conn.execute(
+                    "UPDATE gm_chat_messages SET spatial_access_proposals_json = ? WHERE id = ? AND campaign_id = ?",
+                    (json.dumps([p.model_dump() for p in parsed]), row["id"], campaign_id),
+                )
+                return updated_prop
+            return None
+
+        if conn is not None:
+            return _apply(conn)
+        with self.db.transaction() as own_conn:
+            return _apply(own_conn)
+
     def list_all_gm_messages(self, campaign_id: str) -> list[dict[str, Any]]:
         """Return raw GM Talk rows across all branches of a campaign for `.zcc` v2 export."""
         with self.db.connection() as conn:
             rows = conn.execute(
                 """
-                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
+                SELECT id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
                 FROM gm_chat_messages
                 WHERE campaign_id = ?
                 ORDER BY created_at ASC, rowid ASC

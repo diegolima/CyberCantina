@@ -33,7 +33,7 @@ from app.db.repos.character_routine_helpers import (
 )
 from app.db.repos.base import (
     _build_character_version_snapshot,
-    _validate_world_artifact_lore_id,
+    _sanitize_world_character_items_conn,
     _validate_world_character_starting_location_id,
     _sanitize_character_media,
     slugify_tag,
@@ -95,9 +95,12 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                     ).fetchone()
                     if staged_row and staged_row["user_id"] != owner_id:
                         raise DomainBadRequestError("Access denied for staged character ID.")
-            for it in [*draft.equipped, *draft.inventory]:
-                if it.lore_id:
-                    _validate_world_artifact_lore_id(conn, world_id, it.lore_id)
+            clean_equipped = _sanitize_world_character_items_conn(
+                conn, list(draft.equipped), target_world_id=clean_world_id
+            )
+            clean_inventory = _sanitize_world_character_items_conn(
+                conn, list(draft.inventory), target_world_id=clean_world_id
+            )
             default_loc_id = _validate_world_character_starting_location_id(
                 conn,
                 clean_world_id,
@@ -108,8 +111,8 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                 conn, clean_world_id, getattr(draft, "default_routine", None)
             )
             default_routine_json = serialize_character_default_routine(default_routine)
-            equipped_json = dump_items_json(draft.equipped)
-            inventory_json = dump_items_json(draft.inventory)
+            equipped_json = dump_items_json(clean_equipped)
+            inventory_json = dump_items_json(clean_inventory)
             insert_character_row_conn(
                 conn,
                 character_id=c_id,
@@ -139,8 +142,8 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                 source=draft,
                 physical_appearance=draft.physical_appearance,
                 modifications=list(draft.modifications),
-                equipped=draft.equipped,
-                inventory=draft.inventory,
+                equipped=clean_equipped,
+                inventory=clean_inventory,
                 tags=clean_tags,
                 address_aliases=clean_aliases,
                 creator=creator_str,

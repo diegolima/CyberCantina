@@ -80,6 +80,17 @@ export function buildSaveWorldDeltaPills(
   return pills;
 }
 
+export function buildSaveWorldBranchLockPill(
+  preview: CampaignSaveWorldPreviewResponse | null | undefined
+): DeltaPillItem | null {
+  const count = preview?.branch_lock_override_count ?? 0;
+  if (count <= 0) return null;
+  return {
+    label: `~${count} branch lock override${count === 1 ? "" : "s"}`,
+    tone: "amber",
+  };
+}
+
 export function resolveDefaultNameForSaveMode(
   preview: CampaignSaveWorldPreviewResponse,
   mode: CampaignSaveWorldMode

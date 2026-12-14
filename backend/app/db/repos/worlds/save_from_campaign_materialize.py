@@ -10,6 +10,8 @@ from app.db.repos.worlds.history_clock_filter import (
     filter_lore_nodes_for_save,
     is_history_lore_within_starting_clock,
 )
+from app.engine.movement import compute_non_secret_reachable_location_ids
+from app.engine.spatial_access import resolve_effective_edge_blocked
 from app.schemas.turn import CampaignRecord, TurnNodeRecord, WorldStateSnapshot
 from app.schemas.world import (
     CampaignSaveWorldDelta,
@@ -20,6 +22,8 @@ from app.schemas.world import (
     LoreNode,
     WorldGlobalRules,
     WorldRecord,
+    is_edge_revealed,
+    resolve_revealed_edge_pairs,
     sanitize_location_anchors,
     sanitize_world_unsupported_fields,
     validate_container_hierarchy_integrity,
@@ -283,12 +287,70 @@ def _materialize_locations_and_containers(
     return clean_containers, clean_locations, loc_major_avail, loc_major_inc
 
 
+def _bake_branch_lock_overrides_for_save(
+    clean_edges: list[LocationEdge],
+    clean_locations: list[LocationNode],
+    leaf_snap: WorldStateSnapshot,
+    *,
+    unlock_lore: bool,
+) -> list[LocationEdge]:
+    """Bake active `edge_block_overrides` onto materialized edges cleanly (spoiler-safe)."""
+    overrides = leaf_snap.edge_block_overrides or {}
+    if not overrides:
+        return clean_edges
+    allowed_bake_edge_ids: set[str] | None = None
+    if not unlock_lore:
+        rev_ids = set(leaf_snap.revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(clean_edges, rev_ids)
+        visited_locs = set(leaf_snap.visited_location_ids or ())
+        starter_loc = next(
+            (loc.id for loc in clean_locations if loc.is_starting_location),
+            leaf_snap.active_location_id,
+        )
+        vis_loc_ids = compute_non_secret_reachable_location_ids(
+            clean_locations,
+            clean_edges,
+            start_location_id=starter_loc,
+            revealed_edge_ids=rev_ids,
+            revealed_edge_pairs=rev_pairs,
+            visited_location_ids=visited_locs,
+            current_location_id=leaf_snap.active_location_id,
+        )
+        allowed_bake_edge_ids = {
+            e.id
+            for e in clean_edges
+            if e.from_location_id in vis_loc_ids
+            and e.to_location_id in vis_loc_ids
+            and (
+                not e.is_secret
+                or is_edge_revealed(
+                    e.id, e.from_location_id, e.to_location_id, rev_ids, rev_pairs
+                )
+            )
+        }
+    baked_edges: list[LocationEdge] = []
+    for edge in clean_edges:
+        if allowed_bake_edge_ids is None or edge.id in allowed_bake_edge_ids:
+            eff = resolve_effective_edge_blocked(
+                edge.from_location_id,
+                edge.to_location_id,
+                bool(edge.is_blocked),
+                overrides,
+            )
+            if eff != bool(edge.is_blocked):
+                baked_edges.append(edge.model_copy(update={"is_blocked": eff}))
+                continue
+        baked_edges.append(edge)
+    return baked_edges
+
+
 def build_materialized_world_data(
     ctx: _CampaignBranchContext,
     *,
     include_major_events: bool,
     use_current_clock: bool,
     allow_future_history: bool = False,
+    bake_branch_lock_overrides: bool = False,
 ) -> _MaterializedWorldData:
     """Flatten active branch topology, lore, and props into clean base-world models."""
     branch_world = ctx.branch_world
@@ -331,6 +393,13 @@ def build_materialized_world_data(
         for edge in branch_world.edges
         if edge.from_location_id in clean_loc_ids and edge.to_location_id in clean_loc_ids
     ]
+    if bake_branch_lock_overrides:
+        clean_edges = _bake_branch_lock_overrides_for_save(
+            clean_edges,
+            clean_locations,
+            leaf_snap,
+            unlock_lore=unlock_lore,
+        )
     sanitize_location_anchors(clean_containers, clean_locations)
 
     global_rules = ctx.base_world.global_rules.model_copy(
@@ -396,8 +465,15 @@ def compute_base_world_delta(
     )
     vis_lore_ids = {ln.id for ln in vis_world_lore} | vis_loc_lore_ids | vis_cont_lore_ids
 
+    def _prop_signature(p: LocationProp) -> tuple[Any, ...]:
+        links = tuple(
+            (ov.from_location_id, ov.to_location_id, bool(ov.bidirectional))
+            for ov in (getattr(p, "unlocks_links", None) or [])
+        )
+        return (p.name, p.note, list(p.flags), p.lore_id, bool(p.is_hidden), links)
+
     base_props_map = {
-        p.id: (p.name, p.note, list(p.flags), p.lore_id, bool(p.is_hidden))
+        p.id: _prop_signature(p)
         for loc in base_world.locations
         for p in loc.props
     }
@@ -405,8 +481,7 @@ def compute_base_world_delta(
         1
         for plist in vis_props_by_loc.values()
         for p in plist
-        if p.id not in base_props_map
-        or base_props_map[p.id] != (p.name, p.note, list(p.flags), p.lore_id, bool(p.is_hidden))
+        if p.id not in base_props_map or base_props_map[p.id] != _prop_signature(p)
     )
 
     if not unlock_lore:

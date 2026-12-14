@@ -18,6 +18,7 @@ from app.schemas.world import (
 )
 from app.services.zcc.campaign_remap_core import (
     _remap_id,
+    _remap_link_overrides_json,
     _remap_memory_shards_json,
     _topological_sort_turns,
 )
@@ -464,12 +465,16 @@ def _insert_improvised_edges_and_props(
         new_pid = id_remap.get(old_pid) or f"prop_{uuid.uuid4().hex[:10]}"
         old_lore = pr.get("lore_id")
         mapped_lore = id_remap.get(str(old_lore)) if old_lore else None
+        remapped_unlocks_json = _remap_link_overrides_json(
+            pr.get("unlocks_links_json") if pr.get("unlocks_links_json") is not None else pr.get("unlocks_links"),
+            id_remap,
+        )
         conn.execute(
             """
             INSERT INTO location_props (
-                id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
+                id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_pid,
@@ -482,6 +487,7 @@ def _insert_improvised_edges_and_props(
                 mapped_lore,
                 1 if pr.get("is_hidden") else 0,
                 int(pr.get("sort_order") or 0),
+                remapped_unlocks_json,
             ),
         )
 

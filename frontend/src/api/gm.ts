@@ -13,6 +13,9 @@ import type {
   GmMovementProposal,
   GmMovementProposalConfirmPayload,
   GmMovementProposalConfirmResponse,
+  GmSpatialAccessProposal,
+  GmSpatialAccessProposalConfirmPayload,
+  GmSpatialAccessProposalConfirmResponse,
   GmStreamChapterModelHintEvent,
   GmStreamChapterProposalEvent,
   GmStreamCodexProposalEvent,
@@ -20,6 +23,7 @@ import type {
   GmStreamMetaEvent,
   GmStreamMovementProposalEvent,
   GmStreamNoticeEvent,
+  GmStreamSpatialAccessProposalEvent,
   GmStreamToolStatusEvent,
   WorldLoreNodeDraft,
 } from "../types";
@@ -39,6 +43,7 @@ export interface GmStreamCallbacks {
   onCodexProposal?: (event: GmStreamCodexProposalEvent) => void;
   onMovementProposal?: (event: GmStreamMovementProposalEvent) => void;
   onChapterProposal?: (event: GmStreamChapterProposalEvent) => void;
+  onSpatialAccessProposal?: (event: GmStreamSpatialAccessProposalEvent) => void;
   onChapterModelHint?: (event: GmStreamChapterModelHintEvent) => void;
   onDone?: (data: GmStreamDoneEvent) => void;
   onError?: (detail: string) => void;
@@ -163,6 +168,11 @@ export const gmApi = {
               parsed as GmStreamChapterProposalEvent
             );
             break;
+          case "spatial_access_proposal":
+            callbacks.onSpatialAccessProposal?.(
+              parsed as GmStreamSpatialAccessProposalEvent
+            );
+            break;
           case "chapter_model_hint":
             callbacks.onChapterModelHint?.(
               parsed as GmStreamChapterModelHintEvent
@@ -269,6 +279,32 @@ export const gmApi = {
       `${API_BASE}/campaigns/${encodeURIComponent(
         campaignId
       )}/gm/chapter-proposals/${encodeURIComponent(proposalId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "cancelled" }),
+      }
+    ),
+
+  confirmGmSpatialAccessProposal: (
+    campaignId: string,
+    proposalId: string,
+    payload: GmSpatialAccessProposalConfirmPayload
+  ) =>
+    fetchJson<GmSpatialAccessProposalConfirmResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/spatial-access-proposals/${encodeURIComponent(proposalId)}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  cancelGmSpatialAccessProposal: (campaignId: string, proposalId: string) =>
+    fetchJson<{ proposal: GmSpatialAccessProposal }>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/spatial-access-proposals/${encodeURIComponent(proposalId)}`,
       {
         method: "PATCH",
         body: JSON.stringify({ status: "cancelled" }),

@@ -47,6 +47,7 @@ export interface SoloCharactersSectionProps {
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
   onOpenCharacterSchedule?: (characterId: string) => void;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
 }
 
 export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
@@ -77,6 +78,7 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
   onPatchCharacterMovementPlan,
   onSuggestMovementPlan,
   onOpenCharacterSchedule,
+  edgeBlockOverrides = null,
 }) => {
   if (soloCharacters.length === 0) return null;
 
@@ -182,6 +184,11 @@ export const SoloCharactersSection: React.FC<SoloCharactersSectionProps> = ({
                       participants={participants}
                       parties={parties}
                       personaName={personaName}
+                      edgeBlockOverrides={edgeBlockOverrides}
+                      unitKeyItems={(() => {
+                        const st = characterStates[ch.id];
+                        return st ? [...(st.equipped ?? []), ...(st.inventory ?? [])] : [];
+                      })()}
                       onSuggest={
                         onSuggestMovementPlan
                           ? (preferredMode) =>

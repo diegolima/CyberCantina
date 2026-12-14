@@ -16,6 +16,7 @@ import type {
   PartyRecord,
   WorldMediaItem,
 } from "../types";
+import type { CampaignSpatialAccessContext } from "../utils/spatialAccessHelpers";
 import type { WorldPromptContext } from "./map/MapDetailsDrawer";
 import type { PropTransferTarget } from "./map/MapPropsSection";
 import type {
@@ -170,6 +171,7 @@ export interface SpatialTopologyViewProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   onSaveWorldToLibrary?: () => void;
   isSaveWorldLocked?: boolean;
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 
 const EMPTY_CONTAINERS: LocationContainer[] = [];
@@ -703,8 +705,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
             projectedPresence={proj.projectedPresence}
             externalFocusHighlight={externalFocusHighlight}
             reconcilePreview={reconcilePreview}
-            onApplyReconcilePreview={actions.handleApplyReconcilePreview}
-            onCancelReconcilePreview={actions.handleCancelReconcilePreview}
+            onApplyReconcilePreview={actions.handleApplyReconcilePreview} onCancelReconcilePreview={actions.handleCancelReconcilePreview}
+            spatialAccessContext={props.spatialAccessContext}
           />
 
           <TopologyDialogsHost
@@ -789,8 +791,8 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
           handleConvertLocationToContainer={mut.handleConvertLocationToContainer}
           handleMoveOutToParent={actions.handleMoveOutToParent}
           onOpenMechanicsHelp={props.onOpenMechanicsHelp}
-          mapPresence={proj.mapPresence}
-          projectedPresence={proj.projectedPresence}
+          mapPresence={proj.mapPresence} projectedPresence={proj.projectedPresence}
+          spatialAccessContext={props.spatialAccessContext}
         />
       </div>
     </div>

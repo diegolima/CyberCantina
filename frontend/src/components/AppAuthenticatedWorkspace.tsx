@@ -2,7 +2,8 @@ import React, { useCallback, useRef } from "react";
 import { api } from "../api";
 import type { useAppAuthAndBootstrap } from "../hooks/useAppAuthAndBootstrap";
 import type { UseCampaignLazyTurnsResult } from "../hooks/useCampaignLazyTurns";
-import type { useCampaignShellModals } from "../hooks/useCampaignShellModals";
+import { useCampaignShellModals } from "../hooks/useCampaignShellModals";
+import { useSpatialAccessActions } from "../hooks/useSpatialAccessActions";
 import type { useCampaignTurnActions } from "../hooks/useCampaignTurnActions";
 import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
 import type { useResponsiveCampaignLayout } from "../hooks/useResponsiveCampaignLayout";
@@ -114,6 +115,11 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
     profileModels: auth.profileModels,
     appSettings: auth.appSettings,
     allowUserProviders,
+  });
+
+  const spatialAccessActions = useSpatialAccessActions({
+    campaignId: bundle?.campaign.id,
+    setBundle,
   });
 
   const modalSync = useWorkspaceModalSync({
@@ -548,12 +554,14 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           onSaveWorldToLibrary={() => shellModals.setIsSaveWorldModalOpen(true)}
           dismissFullMapNonce={shellModals.dismissFullMapNonce}
           isMutatingLocked={isCampaignMutatingLocked}
+          onUpdateEdgeBranchLock={spatialAccessActions.handleUpdateEdgeBranchLock}
         />
       )}
 
       <CampaignModalsHost
         bundle={bundle}
         setBundle={setBundle}
+        spatialAccessActions={spatialAccessActions}
         campaignWorld={campaignWorld}
         setCampaignWorld={setCampaignWorld}
         campaignCharacter={campaignCharacter}

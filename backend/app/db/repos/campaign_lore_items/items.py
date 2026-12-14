@@ -9,6 +9,10 @@ from typing import Any
 import uuid
 
 from app.db.repos.base import UNSET, _validate_world_artifact_lore_id
+from app.db.repos.spatial_access_helpers import (
+    validate_campaign_spatial_link_overrides_conn,
+    walk_campaign_branch_turn_ids_conn,
+)
 from app.schemas.character import (
     ItemFlag,
     ItemInstance,
@@ -18,6 +22,7 @@ from app.schemas.character import (
     normalize_item_key,
     strip_item_location_affixes,
 )
+from app.schemas.party import MovementLinkOverride
 from app.schemas.turn import CampaignStateBundle
 
 
@@ -121,9 +126,12 @@ class CampaignItemsMixin:
                 dst.append(moved_clean)
             else:
                 ex = dst[existing_idx]
-                if (moved_clean.note or moved_clean.flags or moved_clean.lore_id) and not (
-                    ex.note or ex.flags or ex.lore_id
-                ):
+                if (
+                    moved_clean.note
+                    or moved_clean.flags
+                    or moved_clean.lore_id
+                    or moved_clean.unlocks_links
+                ) and not (ex.note or ex.flags or ex.lore_id or ex.unlocks_links):
                     dst[existing_idx] = moved_clean
         elif clean_target:
             if not any(normalize_item_key(dst_it.name) == target_key for dst_it in dst):
@@ -134,7 +142,10 @@ class CampaignItemsMixin:
         cls,
         conn: sqlite3.Connection,
         *,
+        campaign_id: str,
         world_id: str,
+        leaf_turn_id: str,
+        unlock_lore: bool,
         equipped: list[ItemInstance],
         inventory: list[ItemInstance],
         action: str,
@@ -149,9 +160,24 @@ class CampaignItemsMixin:
         note: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
+        unlocks_links: list[MovementLinkOverride] | None | Any,
     ) -> tuple[list[ItemInstance], list[ItemInstance], tuple[ItemInstance, ItemInstance] | None]:
         """Mutate equipped/inventory lists for equip/unequip/remove/add/update."""
         parent_backfill_target: tuple[ItemInstance, ItemInstance] | None = None
+        validated_unlocks: list[MovementLinkOverride] | Any = UNSET
+        if action in ("add", "update") and unlocks_links is not UNSET:
+            valid_turn_ids = walk_campaign_branch_turn_ids_conn(
+                conn, campaign_id=campaign_id, leaf_turn_id=leaf_turn_id
+            )
+            validated_unlocks = validate_campaign_spatial_link_overrides_conn(
+                conn,
+                world_id=world_id,
+                valid_turn_ids=valid_turn_ids,
+                links=list(unlocks_links or ()),
+                unlock_lore=unlock_lore,
+                leaf_turn_id=leaf_turn_id,
+                max_items=32,
+            )
         if action == "equip":
             cls._move_item_between_buckets(
                 inventory, equipped, clean_item_id=clean_item_id, clean_target=clean_target,
@@ -192,7 +218,14 @@ class CampaignItemsMixin:
             next_note, next_flags, next_lore = cls._resolve_equip_item_metadata_conn(
                 conn, world_id=world_id, base_item=None, note=note, flags=flags, lore_id=lore_id
             )
-            new_inst = ItemInstance(name=clean_target[:160], note=next_note, flags=next_flags, lore_id=next_lore)
+            next_links = [] if validated_unlocks is UNSET else list(validated_unlocks)
+            new_inst = ItemInstance(
+                name=clean_target[:160],
+                note=next_note,
+                flags=next_flags,
+                lore_id=next_lore,
+                unlocks_links=next_links,
+            )
             taken_ids = {x.id for x in [*equipped, *inventory]}
             if new_inst.id in taken_ids:
                 new_inst = new_inst.model_copy(update={"id": f"{new_inst.id}_{uuid.uuid4().hex[:6]}"})
@@ -224,8 +257,19 @@ class CampaignItemsMixin:
             next_note, next_flags, next_lore = cls._resolve_equip_item_metadata_conn(
                 conn, world_id=world_id, base_item=base_item, note=note, flags=flags, lore_id=lore_id
             )
+            next_links = (
+                list(base_item.unlocks_links)
+                if validated_unlocks is UNSET
+                else list(validated_unlocks)
+            )
             updated_item = base_item.model_copy(
-                update={"name": updated_label, "note": next_note, "flags": next_flags, "lore_id": next_lore}
+                update={
+                    "name": updated_label,
+                    "note": next_note,
+                    "flags": next_flags,
+                    "lore_id": next_lore,
+                    "unlocks_links": next_links,
+                }
             )
             found_bucket[found_idx] = updated_item
             parent_backfill_target = (base_item, updated_item)
@@ -247,6 +291,7 @@ class CampaignItemsMixin:
                 parent_backfill_target[1].note
                 or parent_backfill_target[1].flags
                 or parent_backfill_target[1].lore_id
+                or parent_backfill_target[1].unlocks_links
             )
         ):
             return
@@ -264,13 +309,14 @@ class CampaignItemsMixin:
         for p_bucket in (p_eq, p_inv):
             for i, p_it in enumerate(p_bucket):
                 if p_it.id == orig_it.id or normalize_item_key(p_it.name) == orig_key:
-                    if not p_it.note and not p_it.flags and p_it.lore_id is None:
+                    if not p_it.note and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
                         p_bucket[i] = p_it.model_copy(
                             update={
                                 "id": upd_it.id,
                                 "note": upd_it.note,
                                 "flags": list(upd_it.flags),
                                 "lore_id": upd_it.lore_id,
+                                "unlocks_links": [ov.model_copy() for ov in upd_it.unlocks_links],
                             }
                         )
                         parent_changed = True
@@ -300,6 +346,7 @@ class CampaignItemsMixin:
         note: str | None | Any = UNSET,
         flags: list[ItemFlag] | None | Any = UNSET,
         lore_id: str | None | Any = UNSET,
+        unlocks_links: list[MovementLinkOverride] | None | Any = UNSET,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
         """Equip, unequip, remove, add, or update an item on the active leaf turn (atomic BEGIN IMMEDIATE)."""
@@ -355,7 +402,10 @@ class CampaignItemsMixin:
             inventory = coerce_item_list(json.loads(cs_row["inventory_json"] or "[]"))
             equipped, inventory, parent_backfill_target = self._apply_item_action_conn(
                 conn,
+                campaign_id=campaign_id,
                 world_id=campaign.world_id,
+                leaf_turn_id=leaf_turn_id,
+                unlock_lore=bool(campaign.world_settings.unlock_lore),
                 equipped=equipped,
                 inventory=inventory,
                 action=action,
@@ -370,6 +420,7 @@ class CampaignItemsMixin:
                 note=note,
                 flags=flags,
                 lore_id=lore_id,
+                unlocks_links=unlocks_links,
             )
             conn.execute(
                 """

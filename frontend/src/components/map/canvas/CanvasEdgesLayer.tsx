@@ -1,5 +1,5 @@
 import type React from "react";
-import { AlertTriangle, ArrowUpDown, EyeOff, Lock, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, EyeOff, KeyRound, Lock, LockOpen, Sparkles } from "lucide-react";
 import type { MapContextMenuState } from "../MapDialogs";
 import { LOCATION_PORT_RADIUS } from "../mapGeometry";
 import {
@@ -84,6 +84,7 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                     isDirect,
                     isSelected,
                     blockedCue,
+                    accessCueKind = blockedCue ? "blocked" : "none",
                     secretCue,
                     hasNonEuclideanCue,
                     hasVerticalCue,
@@ -114,6 +115,10 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                       : "#64748b"
                     : blockedCue
                     ? "#fb7185"
+                    : accessCueKind === "accessible"
+                    ? "#f59e0b"
+                    : accessCueKind === "branch_unlocked"
+                    ? "#10b981"
                     : isDirect
                     ? "#06b6d4"
                     : edge.isAggregated
@@ -125,7 +130,7 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                     ? "7 3 2 3"
                     : isGhost
                     ? "5 4"
-                    : blockedCue
+                    : blockedCue || accessCueKind === "accessible"
                     ? "4 3"
                     : hasVerticalCue
                     ? "2 3"
@@ -142,6 +147,8 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                       : 0.6
                     : blockedCue
                     ? 0.9
+                    : accessCueKind === "accessible" || accessCueKind === "branch_unlocked"
+                    ? 0.95
                     : 1;
                   const lineWidth = isPortPreviewed
                     ? edge.isAggregated
@@ -281,6 +288,7 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                     isDirect,
                     isSelected,
                     blockedCue,
+                    accessCueKind = blockedCue ? "blocked" : "none",
                     secretCue,
                     hasLockedCue,
                     hasNonEuclideanCue,
@@ -328,6 +336,10 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                       ? "#a78bfa"
                       : blockedCue
                       ? "#fb7185"
+                      : accessCueKind === "accessible"
+                      ? "#f59e0b"
+                      : accessCueKind === "branch_unlocked"
+                      ? "#10b981"
                       : hasLockedCue
                       ? "#38bdf8"
                       : isDirect
@@ -356,6 +368,28 @@ export const CanvasEdgesLayer: React.FC<CanvasEdgesLayerProps> = ({
                           x={iconCursorX}
                           y={clipped.midY - 5.25}
                           color="#fb7185"
+                        />
+                      );
+                      iconCursorX += 10;
+                    } else if (accessCueKind === "accessible") {
+                      badgeIcons.push(
+                        <KeyRound
+                          key="accessible"
+                          size={8.5}
+                          x={iconCursorX}
+                          y={clipped.midY - 5.25}
+                          color="#fbbf24"
+                        />
+                      );
+                      iconCursorX += 10;
+                    } else if (accessCueKind === "branch_unlocked") {
+                      badgeIcons.push(
+                        <LockOpen
+                          key="branch-unlocked"
+                          size={8.5}
+                          x={iconCursorX}
+                          y={clipped.midY - 5.25}
+                          color="#34d399"
                         />
                       );
                       iconCursorX += 10;

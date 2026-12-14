@@ -121,6 +121,7 @@ from app.schemas.world.records import (
     CampaignLocationPropsUpdatePayload,
 )
 from app.schemas.world.save_from_campaign import (
+    CampaignSaveWorldBranchLockChange,
     CampaignSaveWorldBrokenArtifactLink,
     CampaignSaveWorldCounts,
     CampaignSaveWorldDelta,
@@ -248,6 +249,7 @@ __all__ = [
     "CampaignSaveWorldFutureHistoryCounts",
     "CampaignSaveWorldLinkedCharSummary",
     "CampaignSaveWorldBrokenArtifactLink",
+    "CampaignSaveWorldBranchLockChange",
     "CampaignSaveWorldUpdateImpact",
     "CampaignSaveWorldPreviewResponse",
     "CampaignSaveWorldRequest",

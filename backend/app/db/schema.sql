@@ -667,6 +667,7 @@ CREATE TABLE IF NOT EXISTS gm_chat_messages (
     proposals_json TEXT NOT NULL DEFAULT '[]',
     movement_proposals_json TEXT NOT NULL DEFAULT '[]',
     chapter_proposals_json TEXT NOT NULL DEFAULT '[]',
+    spatial_access_proposals_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign

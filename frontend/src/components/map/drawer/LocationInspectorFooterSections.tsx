@@ -34,6 +34,7 @@ export interface LocationInspectorFooterSectionsProps {
   unlockLore: boolean;
   revealedLoreIds: readonly string[];
   revealedPropIds: readonly string[];
+  revealedEdgeIds?: readonly string[];
   worldArtifactLore: LoreNode[];
   propTransferTargets?: PropTransferTarget[];
   parties: PartyRecord[];
@@ -81,6 +82,7 @@ export const LocationInspectorFooterSections: React.FC<
   unlockLore,
   revealedLoreIds,
   revealedPropIds,
+  revealedEdgeIds = [],
   worldArtifactLore,
   propTransferTargets,
   parties,
@@ -212,8 +214,11 @@ export const LocationInspectorFooterSections: React.FC<
         propsList={selectedLocation.props ?? []}
         savedInDb={isLocationSavedInDb}
         worldArtifactLore={worldArtifactLore}
+        allLocations={allLocations}
+        allEdges={allEdges}
         unlockLore={unlockLore}
         revealedPropIds={revealedPropIds}
+        revealedEdgeIds={revealedEdgeIds}
         onDraftUpdate={
           mode === "editor"
             ? (nextProps) =>

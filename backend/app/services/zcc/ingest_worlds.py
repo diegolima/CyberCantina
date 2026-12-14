@@ -33,6 +33,7 @@ from app.schemas.world import (
     remap_ghost_coords_dict,
 )
 from app.security.log_sanitize import sanitize_log_value
+from app.services.zcc.campaign_remap_core import _remap_link_overrides_list
 from app.services.zcc.ingest_media_prep import PreparedImportMedia, _resolve_conflict_strategy
 from app.services.zcc.staging import _resolve_zip_member
 
@@ -459,12 +460,13 @@ def _insert_world_lore_props_and_edges(
                 raw_flags.append("artifact")
             elif not mapped_lore_id:
                 raw_flags = [f for f in raw_flags if f != "artifact"]
+            remapped_unlocks = _remap_link_overrides_list(prop.get("unlocks_links"), id_remap)
             conn.execute(
                 """
                 INSERT INTO location_props (
-                    id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order
+                    id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_pid,
@@ -476,6 +478,7 @@ def _insert_world_lore_props_and_edges(
                     mapped_lore_id,
                     1 if prop.get("is_hidden") else 0,
                     p_idx,
+                    json.dumps(remapped_unlocks),
                 ),
             )
 

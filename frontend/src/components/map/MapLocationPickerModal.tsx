@@ -18,6 +18,10 @@ import {
   isMovementEdgeRevealed,
 } from "../../utils/movementHelpers";
 import { computeRouteLegEstimate, formatTravelMinutesCompact } from "../../utils/scheduleHelpers";
+import {
+  resolveUnitTraversableEdges,
+  type AccessCapableItem,
+} from "../../utils/spatialAccessHelpers";
 import { filterAndRankMapSearchResults } from "./mapSearch";
 import { CONTAINER_CARD_HALF_H, CONTAINER_CARD_HALF_W } from "./mapGeometry";
 import {
@@ -47,6 +51,8 @@ export interface MapLocationPickerModalProps {
   visitedLocationIds?: string[];
   knownSecretLinks?: MovementLinkOverride[];
   bypassBlockedLinks?: MovementLinkOverride[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unitKeyItems?: readonly AccessCapableItem[];
   onConfirmSingle?: (locationId: string) => void;
   onConfirmMulti?: (locationIds: string[]) => void;
   onCancel: () => void;
@@ -73,6 +79,8 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   visitedLocationIds = [],
   knownSecretLinks = [],
   bypassBlockedLinks = [],
+  edgeBlockOverrides = null,
+  unitKeyItems = [],
   onConfirmSingle,
   onConfirmMulti,
   onCancel,
@@ -265,6 +273,17 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     [searchQuery, filteredLocations, filteredContainers]
   );
 
+  const effectiveFilteredEdges = useMemo(
+    () =>
+      resolveUnitTraversableEdges({
+        edges: filteredEdges,
+        edgeBlockOverrides,
+        unitItems: unitKeyItems,
+        unitBypassLinks: bypassBlockedLinks,
+      }),
+    [filteredEdges, edgeBlockOverrides, unitKeyItems, bypassBlockedLinks]
+  );
+
   const selectedSingleLoc = selectedLocId ? (locById.get(selectedLocId) ?? null) : null;
   const activePreviewIds = pickerMode === "multi" ? pickedIds : selectedLocId ? [selectedLocId] : [];
   const legFromId =
@@ -276,14 +295,14 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
     return computeRouteLegEstimate({
       fromId: safeOriginLocationId,
       toId: selectedLocId,
-      edges: filteredEdges,
+      edges: effectiveFilteredEdges,
       unlockLore,
       revealedEdgeIds,
       knownSecretLinks,
       bypassBlockedLinks,
       unitSpeedModifier,
     });
-  }, [pickerMode, safeOriginLocationId, selectedLocId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+  }, [pickerMode, safeOriginLocationId, selectedLocId, effectiveFilteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
 
   const multiEstimate = useMemo(() => {
     if (pickerMode !== "multi" || pickedIds.length === 0) return null;
@@ -298,7 +317,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       const leg = computeRouteLegEstimate({
         fromId: chain[i],
         toId: chain[i + 1],
-        edges: filteredEdges,
+        edges: effectiveFilteredEdges,
         unlockLore,
         revealedEdgeIds,
         knownSecretLinks,
@@ -313,7 +332,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       }
     }
     return { totalMinutes, totalHops, allReachable };
-  }, [pickerMode, pickedIds, safeOriginLocationId, filteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+  }, [pickerMode, pickedIds, safeOriginLocationId, effectiveFilteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
 
   const handleSelectOrAppendLocation = (locationId: string) => {
     if (!locById.has(locationId)) return;
@@ -539,11 +558,13 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
               <CanvasPickerPreviewLayer
                 originLocationId={safeOriginLocationId}
                 pickedLocationIds={activePreviewIds}
-                edges={filteredEdges}
+                edges={effectiveFilteredEdges}
                 unlockLore={unlockLore}
                 revealedEdgeIds={revealedEdgeIds}
                 knownSecretLinks={knownSecretLinks}
                 bypassBlockedLinks={bypassBlockedLinks}
+                edgeBlockOverrides={edgeBlockOverrides}
+                unitKeyItems={unitKeyItems}
                 unitSpeedModifier={unitSpeedModifier}
                 projectedTopology={projectedTopology}
                 fullMapCoords={fullMapCoords}

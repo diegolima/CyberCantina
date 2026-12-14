@@ -1,6 +1,10 @@
 import React, { useCallback, useMemo } from "react";
 import type { LocationEdge, MovementLinkOverride } from "../../../types";
 import { computeRouteLegEstimate } from "../../../utils/scheduleHelpers";
+import {
+  resolveUnitTraversableEdges,
+  type AccessCapableItem,
+} from "../../../utils/spatialAccessHelpers";
 import type { ProjectedDepthTopology } from "../topologyProjection";
 
 export interface CanvasPickerPreviewLayerProps {
@@ -11,6 +15,8 @@ export interface CanvasPickerPreviewLayerProps {
   revealedEdgeIds?: string[];
   knownSecretLinks?: MovementLinkOverride[];
   bypassBlockedLinks?: MovementLinkOverride[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unitKeyItems?: readonly AccessCapableItem[];
   unitSpeedModifier?: number;
   projectedTopology: ProjectedDepthTopology;
   fullMapCoords: Record<string, { x: number; y: number }>;
@@ -25,6 +31,8 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
   revealedEdgeIds,
   knownSecretLinks,
   bypassBlockedLinks,
+  edgeBlockOverrides,
+  unitKeyItems,
   unitSpeedModifier = 1.0,
   projectedTopology,
   fullMapCoords,
@@ -39,6 +47,12 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
   );
 
   const segments = useMemo(() => {
+    const traversableEdges = resolveUnitTraversableEdges({
+      edges,
+      edgeBlockOverrides,
+      unitItems: unitKeyItems,
+      unitBypassLinks: bypassBlockedLinks,
+    });
     const chain = [
       ...(originLocationId ? [originLocationId] : []),
       ...pickedLocationIds,
@@ -58,7 +72,7 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
       const estimate = computeRouteLegEstimate({
         fromId,
         toId,
-        edges,
+        edges: traversableEdges,
         unlockLore,
         revealedEdgeIds,
         knownSecretLinks,
@@ -94,6 +108,8 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
     knownSecretLinks,
     bypassBlockedLinks,
     unitSpeedModifier,
+    edgeBlockOverrides,
+    unitKeyItems,
     resolvePoint,
   ]);
 

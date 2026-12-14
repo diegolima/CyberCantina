@@ -1,19 +1,10 @@
 import React, { useMemo } from "react";
 import { Users, X } from "lucide-react";
 import type {
-  CharacterRecord,
-  CharacterStateSnapshot,
-  CreateNpcPartyPayload,
-  LocationContainer,
-  LocationEdge,
-  LocationNode,
-  LocationOverrideOptions,
-  MechanicsTopicId,
-  MovementPlanSuggestPayload,
-  MovementPlanSuggestResponse,
-  MovementPlanUpdatePayload,
-  PartyActionSpec,
-  PartyRecord,
+  CharacterRecord, CharacterStateSnapshot, CreateNpcPartyPayload, LocationContainer,
+  LocationEdge, LocationNode, LocationOverrideOptions, MechanicsTopicId, MovementLinkOverride,
+  MovementPlanSuggestPayload, MovementPlanSuggestResponse, MovementPlanUpdatePayload,
+  PartyActionSpec, PartyRecord,
 } from "../../types";
 import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
@@ -58,6 +49,11 @@ export interface PartyManagementModalProps {
   focusNonce?: number;
   onOpenCharacterSchedule?: (characterId: string) => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  playerBypassBlockedLinks?: MovementLinkOverride[];
+  isUpdatingAccess?: boolean;
+  accessActionError?: string | null;
+  onUpdatePlayerAccess?: (next: MovementLinkOverride[]) => Promise<unknown> | void;
 }
 
 export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
@@ -91,6 +87,11 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   focusNonce = 0,
   onOpenCharacterSchedule,
   onOpenMechanicsHelp,
+  edgeBlockOverrides = null,
+  playerBypassBlockedLinks = [],
+  isUpdatingAccess = false,
+  accessActionError = null,
+  onUpdatePlayerAccess,
 }) => {
   const state = usePartyManagementState({
     isOpen,
@@ -215,6 +216,16 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             onOpenRelocateCharacter={state.openRelocateCharacterPicker}
             onOpenMovePlayerParty={state.openMovePlayerPartyPicker}
             submitInCharacterAction={state.submitInCharacterAction}
+            playerBypassBlockedLinks={playerBypassBlockedLinks}
+            edges={edges}
+            locations={locations}
+            revealedEdgeIds={revealedEdgeIds}
+            allowedLocationIds={state.playerReachableIds}
+            edgeBlockOverrides={edgeBlockOverrides}
+            unlockLore={unlockLore}
+            isUpdatingAccess={isUpdatingAccess}
+            accessActionError={accessActionError}
+            onUpdatePlayerAccess={onUpdatePlayerAccess}
           />
 
           <NpcPartiesSection
@@ -271,6 +282,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             participants={scheduleParticipants}
             allParties={parties}
             personaName={personaName}
+            characterStates={characterStates}
+            edgeBlockOverrides={edgeBlockOverrides}
             onPatchPartyMovementPlan={onPatchPartyMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
           />
@@ -303,6 +316,7 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             onPatchCharacterMovementPlan={onPatchCharacterMovementPlan}
             onSuggestMovementPlan={onSuggestMovementPlan}
             onOpenCharacterSchedule={onOpenCharacterSchedule}
+            edgeBlockOverrides={edgeBlockOverrides}
           />
         </div>
       </div>

@@ -30,6 +30,8 @@ import {
   type ReconciliationAdjustment,
 } from "./spatialConsistency";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
+import type { CampaignSpatialAccessContext } from "../../utils/spatialAccessHelpers";
+import { BranchAccessControl } from "./BranchAccessControl";
 import { DirectionalBlockControl } from "./DirectionalBlockControl";
 import { isImeComposing } from "../../utils/keyboard";
 import {
@@ -85,6 +87,7 @@ export interface MapLinkInspectorSectionProps {
   consistencyDiagnostic?: EdgeConsistencyDiagnostic | null;
   reconciliationAdjustment?: ReconciliationAdjustment | null;
   occupantsSection?: React.ReactNode;
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 
 export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = ({
@@ -94,6 +97,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
   onClose, onPatchEdgePair, onToggleEdgeReveal, onSelectEdgePair, onBackToBundle,
   onDeleteEdge, canDeleteEdge, onOpenMechanicsHelp,
   consistencyDiagnostic = null, reconciliationAdjustment = null, occupantsSection = null,
+  spatialAccessContext = null,
 }) => {
   const locationNodeMap = useMemo(
     () => new Map(allLocations.map((loc) => [loc.id, loc])),
@@ -1085,6 +1089,23 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
           onPatchEdgePair={onPatchEdgePair}
         />
 
+        {mode === "campaign" && (
+          <BranchAccessControl
+            primary={primary}
+            reciprocal={reciprocal}
+            fromName={fromName}
+            toName={toName}
+            unlockLore={unlockLore}
+            isMutatingLocked={isMutatingLocked}
+            edgeBlockOverrides={spatialAccessContext?.edgeBlockOverrides}
+            playerBypassBlockedLinks={spatialAccessContext?.playerBypassBlockedLinks}
+            playerItems={spatialAccessContext?.playerItems}
+            activePartyEscortItems={spatialAccessContext?.activePartyEscortItems}
+            activePartyEscortBypassLinks={spatialAccessContext?.activePartyEscortBypassLinks}
+            onUpdateEdgeBranchLock={spatialAccessContext?.onUpdateEdgeBranchLock}
+          />
+        )}
+
         {canEditSecret ? (
           <label
             className={`link-toggle-row ${
@@ -1120,46 +1141,20 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
 
         {mode === "campaign" && unlockLore && primary.is_secret && (
           <div className="link-secret-banner">
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 6,
-                flexWrap: "wrap",
-              }}
-            >
-              <span
-                className={`link-status-pill ${
-                  edgeRevealedOnBranch
-                    ? "link-status-pill--revealed"
-                    : "link-status-pill--secret"
-                }`}
-              >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <span className={`link-status-pill ${edgeRevealedOnBranch ? "link-status-pill--revealed" : "link-status-pill--secret"}`}>
                 {edgeRevealedOnBranch ? <Eye size={10} /> : <EyeOff size={10} />}
-                {edgeRevealedOnBranch
-                  ? "Discovered on this branch"
-                  : "Hidden from players"}
+                {edgeRevealedOnBranch ? "Discovered on this branch" : "Hidden from players"}
               </span>
               {onToggleEdgeReveal && (
                 <button
                   type="button"
                   className="btn"
-                  disabled={
-                    !isEdgeSavedSecretInDb || isMutatingLocked || isTogglingReveal
-                  }
+                  disabled={!isEdgeSavedSecretInDb || isMutatingLocked || isTogglingReveal}
                   style={{ fontSize: "0.7rem", padding: "3px 8px", gap: 4 }}
                   onClick={handleToggleRevealClick}
                 >
-                  {edgeRevealedOnBranch ? (
-                    <>
-                      <EyeOff size={11} /> Re-hide Secret Link
-                    </>
-                  ) : (
-                    <>
-                      <Eye size={11} /> Reveal to Players
-                    </>
-                  )}
+                  {edgeRevealedOnBranch ? <><EyeOff size={11} /> Re-hide Secret Link</> : <><Eye size={11} /> Reveal to Players</>}
                 </button>
               )}
             </div>
@@ -1169,9 +1164,7 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
               </div>
             )}
             {revealError && (
-              <div style={{ fontSize: "0.68rem", color: "var(--rose-fg)" }}>
-                {revealError}
-              </div>
+              <div style={{ fontSize: "0.68rem", color: "var(--rose-fg)" }}>{revealError}</div>
             )}
           </div>
         )}

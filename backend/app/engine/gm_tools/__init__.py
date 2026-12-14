@@ -26,6 +26,7 @@ from app.engine.gm_tools.loop import (
     run_gm_tool_loop,
 )
 from app.engine.gm_tools.movement_queries import mask_gm_movement_proposals_for_player
+from app.engine.gm_tools.spatial_access_tools import mask_gm_spatial_access_proposals_for_player
 from app.engine.llm_client import llm_client
 from app.schemas.llm_tools import LlmToolCall
 
@@ -49,5 +50,6 @@ __all__ = [
     "llm_client",
     "logger",
     "mask_gm_movement_proposals_for_player",
+    "mask_gm_spatial_access_proposals_for_player",
     "run_gm_tool_loop",
 ]

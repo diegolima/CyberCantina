@@ -341,8 +341,8 @@ export const CharacterInspectorModal: React.FC<
     setSaving(true);
     setError(null);
     try {
-      const cleanEquipped = sanitizeInspectorItemsForSave(equipped, selectedWorldArtifactIds);
-      const cleanInventory = sanitizeInspectorItemsForSave(inventory, selectedWorldArtifactIds);
+      const cleanEquipped = sanitizeInspectorItemsForSave(equipped, selectedWorldArtifactIds, selectedWorldObj ?? null);
+      const cleanInventory = sanitizeInspectorItemsForSave(inventory, selectedWorldArtifactIds, selectedWorldObj ?? null);
       const remainingUnsupported = filterRemainingUnsupportedFields(
         unsupportedFields,
         stagedUnsupportedDeletes
@@ -871,7 +871,6 @@ export const CharacterInspectorModal: React.FC<
           </div>
 
           {/* Memories Tab */}
-
           <CharacterMemoriesTab
             isActive={activeTab === "memories"}
             memoryShards={memoryShards}
@@ -879,7 +878,6 @@ export const CharacterInspectorModal: React.FC<
             markDirty={markDirty}
             setMemoryShards={setMemoryShards}
           />
-
           <CharacterInventoryTab
             isActive={activeTab === "inventory"}
             equipped={equipped}
@@ -887,6 +885,7 @@ export const CharacterInspectorModal: React.FC<
             inventory={inventory}
             setInventory={setInventory}
             worldId={worldId}
+            selectedWorld={selectedWorldObj ?? null}
             selectedWorldArtifacts={selectedWorldArtifacts}
             selectedWorldArtifactTitleMap={selectedWorldArtifactTitleMap}
             viewingHistory={viewingHistory}

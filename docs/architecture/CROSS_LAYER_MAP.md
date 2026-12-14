@@ -59,6 +59,7 @@
 | `POST` | `/api/campaigns/{campaign_id}/edges` | `app.routers.campaign_routes.spatial_routes.connect_campaign_locations` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `DELETE` | `/api/campaigns/{campaign_id}/edges/{edge_id}` | `app.routers.campaign_routes.spatial_routes.remove_campaign_edge` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/edges/{edge_id}` | `app.routers.campaign_routes.spatial_routes.update_campaign_edge_distance` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/edges/{edge_id}/branch-lock` | `app.routers.campaign_routes.spatial_routes.update_campaign_edge_branch_lock` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/edges/{edge_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_edge_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_chapter_routes.update_campaign_gm_chapter_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_chapter_routes.confirm_campaign_gm_chapter_proposal` | `GmChapterProposalConfirmResponse` | *(backend-only / test / SSE)* |
@@ -70,6 +71,8 @@
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_proposal_routes.update_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/gm/movement-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_proposal_routes.confirm_campaign_gm_movement_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/proposals/{proposal_id}` | `app.routers.campaign_routes.gm_routes.update_campaign_gm_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `PATCH` | `/api/campaigns/{campaign_id}/gm/spatial-access-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_spatial_access_routes.update_campaign_gm_spatial_access_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/gm/spatial-access-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_spatial_access_routes.confirm_campaign_gm_spatial_access_proposal` | `GmSpatialAccessProposalConfirmResponse` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/item-equip` | `app.routers.campaign_routes.crud_and_state.toggle_campaign_item_equip` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/location-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/locations` | `app.routers.campaign_routes.spatial_routes.create_campaign_linked_location` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -88,6 +91,7 @@
 | `PATCH` | `/api/campaigns/{campaign_id}/parties/{party_id}/movement-plan` | `app.routers.campaign_routes.crud_and_state.update_campaign_party_movement_plan` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/persona-items` | `app.routers.campaign_routes.persona_routes.mutate_campaign_persona_item` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/persona-state` | `app.routers.campaign_routes.crud_and_state.get_campaign_player_turn_state` | `Union` | `frontend/src/api/campaigns.ts` |
+| `PUT` | `/api/campaigns/{campaign_id}/player-access` | `app.routers.campaign_routes.spatial_routes.update_campaign_player_access` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/player-physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_player_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -439,6 +443,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0009_gm_chapter_proposals.py` | Add chapter_proposals_json column to gm_chat_messages. |
 | `backend/app/db/migrations/versions/m0010_world_bundled_characters.py` | Add world-bundled character scope, address aliases, met tracking, and nullable campaign character_id. |
 | `backend/app/db/migrations/versions/m0011_spatial_access_core.py` | Add unlocks_links_json, edge_block_overrides_json, and player_bypass_blocked_links_json columns. |
+| `backend/app/db/migrations/versions/m0012_gm_spatial_access_proposals.py` | Add spatial_access_proposals_json column to gm_chat_messages. |
 
 #### `app.db.repos`
 
@@ -459,6 +464,7 @@ erDiagram
 | `backend/app/db/repos/campaign_map_update.py` | Campaign full map bulk update and spatial synchronization. |
 | `backend/app/db/repos/campaign_routine_helpers.py` | Campaign creation and mid-campaign character routine validation/building helpers. |
 | `backend/app/db/repos/campaign_spatial/__init__.py` | Campaign spatial repository mixins compatibility facade. |
+| `backend/app/db/repos/campaign_spatial/access_overrides.py` | Branch-scoped spatial edge lock overrides and player standing access mixin. |
 | `backend/app/db/repos/campaign_spatial/appointment_groups.py` | Repository helpers for appointment runtime restoration, D2 locks, D3 group ops, and mirroring. |
 | `backend/app/db/repos/campaign_spatial/edges.py` | Campaign linked-location creation and branch-safe edge CRUD mixin. |
 | `backend/app/db/repos/campaign_spatial/hydration.py` | Campaign spatial overrides, Clerk location mutations, and SQLite row mappers. |
@@ -475,6 +481,7 @@ erDiagram
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
+| `backend/app/db/repos/spatial_access_helpers.py` | Branch-scoped spatial edge lock overrides and standing access SQLite helpers. |
 | `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
 | `backend/app/db/repos/turns/bundles.py` | Active branch state bundle assembly, turn deltas, and secret masking filters. |
 | `backend/app/db/repos/turns/episodes_and_rollback.py` | Episodic chunk vector persistence, last-turn deletion, and branch rollback. |
@@ -665,6 +672,7 @@ erDiagram
 | `backend/app/engine/gm_tools/loop.py` | Tool dispatch execution and bounded multi-round GM Talk tool orchestration loop. |
 | `backend/app/engine/gm_tools/movement_proposals.py` | Validation and draft generation for the `propose_movement_plan` GM tool. |
 | `backend/app/engine/gm_tools/movement_queries.py` | Spoiler-gated movement inspection, proposal player-masking, and unmasked leaf loading. |
+| `backend/app/engine/gm_tools/spatial_access_tools.py` | Spoiler-gated GM spatial access lookup, proposal staging, and player masking. |
 | `backend/app/engine/gm_tools/world_and_turns.py` | Codex, campaign turn, entity, game rules, and Codex proposal tool handlers. |
 
 #### `app.engine.llm`
@@ -932,6 +940,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/gm_chapter_routes.py` | Confirm and cancel REST endpoints for Campaign Neuromancer chapter update proposals. |
 | `backend/app/routers/campaign_routes/gm_proposal_routes.py` | Extracted GM movement proposal masking, confirm, and cancel endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
+| `backend/app/routers/campaign_routes/gm_spatial_access_routes.py` | Confirm, cancel, and player-masking routes for GM Talk spatial access proposals. |
 | `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
 | `backend/app/routers/campaign_routes/lazy_turns_routes.py` | Lazy turn loading, windowing, turn inspection detail, bond history, and chapter prose endpoints. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
@@ -967,6 +976,7 @@ erDiagram
 | `backend/app/schemas/character/wizard.py` | Character wizard pass outputs, extraction DTOs, and seed conversion. |
 | `backend/app/schemas/enrich.py` | Pydantic schemas for the AI Magic Wand text enrichment endpoint. |
 | `backend/app/schemas/gm.py` | Leaf Pydantic v2 schemas for GM Talk ('Neuromancer') out-of-character chat. |
+| `backend/app/schemas/gm_spatial_access.py` | Leaf Pydantic v2 schemas for Neuromancer GM Talk spatial access & lock proposals. |
 | `backend/app/schemas/housekeeping.py` | Pydantic v2 schemas for Chloromancer housekeeping scheduler and purge previews. |
 | `backend/app/schemas/import_export.py` | Schemas for native CyberCantina archive (.zcc) export and import. |
 | `backend/app/schemas/json_schema.py` | Shared typed helpers for Pydantic v2 constrained JSON schema generation. |
@@ -1120,12 +1130,14 @@ erDiagram
 | `frontend/src/components/HomeScreen.tsx` |
 | `frontend/src/components/ImportEntityCountsGrid.tsx` |
 | `frontend/src/components/ImportPreviewModal.tsx` |
+| `frontend/src/components/ItemUnlockLinksPicker.tsx` |
 | `frontend/src/components/LiveInspector.tsx` |
 | `frontend/src/components/MagicWandButton.tsx` |
 | `frontend/src/components/NewCampaignModal.tsx` |
 | `frontend/src/components/NotesDrawer.tsx` |
 | `frontend/src/components/PersonaEditorModal.tsx` |
 | `frontend/src/components/PersonaMediaTab.tsx` |
+| `frontend/src/components/PlayerAccessOverridesPanel.tsx` |
 | `frontend/src/components/PromptPresetsManager.tsx` |
 | `frontend/src/components/RelaySidebarBadge.tsx` |
 | `frontend/src/components/SaveWorldFromCampaignModal.tsx` |
@@ -1201,6 +1213,7 @@ erDiagram
 | `frontend/src/components/chat/GmMentionPopover.tsx` |
 | `frontend/src/components/chat/GmMovementProposalCard.tsx` |
 | `frontend/src/components/chat/GmProposalResolvedDetails.tsx` |
+| `frontend/src/components/chat/GmSpatialAccessProposalCard.tsx` |
 | `frontend/src/components/chat/GmTalkDrawer.tsx` |
 | `frontend/src/components/chat/LiveStreamingTurnCard.tsx` |
 | `frontend/src/components/chat/ProseGuidanceDrawer.tsx` |
@@ -1274,6 +1287,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/map/BranchAccessControl.tsx` |
 | `frontend/src/components/map/DirectionalBlockControl.tsx` |
 | `frontend/src/components/map/MapConsistencyPanel.tsx` |
 | `frontend/src/components/map/MapDetailsDrawer.tsx` |
@@ -1283,6 +1297,7 @@ erDiagram
 | `frontend/src/components/map/MapLoreFields.tsx` |
 | `frontend/src/components/map/MapLoreSection.tsx` |
 | `frontend/src/components/map/MapPaletteBar.tsx` |
+| `frontend/src/components/map/MapPropCampaignForm.tsx` |
 | `frontend/src/components/map/MapPropsSection.tsx` |
 | `frontend/src/components/map/PortalPromotionModal.tsx` |
 | `frontend/src/components/map/SpatialTopologyCanvas.tsx` |
@@ -1527,6 +1542,7 @@ erDiagram
 | `frontend/src/components/world/codex/useWorldCodexState.ts` |
 | `frontend/src/components/world/codexCastHelpers.ts` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
+| `frontend/src/components/world/codexCharacter/CampaignCharacterItemEditForm.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMemoriesTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterRelocateRow.tsx` |
@@ -1571,12 +1587,14 @@ erDiagram
 | `frontend/src/hooks/useGmChapterProposals.ts` |
 | `frontend/src/hooks/useGmCodexProposals.ts` |
 | `frontend/src/hooks/useGmMovementProposals.ts` |
+| `frontend/src/hooks/useGmSpatialAccessProposals.ts` |
 | `frontend/src/hooks/useGmTalk.ts` |
 | `frontend/src/hooks/useMagicWand.ts` |
 | `frontend/src/hooks/useModalDialog.ts` |
 | `frontend/src/hooks/useOverlayBackHandler.ts` |
 | `frontend/src/hooks/usePwaLifecycle.ts` |
 | `frontend/src/hooks/useResponsiveCampaignLayout.ts` |
+| `frontend/src/hooks/useSpatialAccessActions.ts` |
 | `frontend/src/hooks/useVisualViewport.ts` |
 | `frontend/src/hooks/useWorkspaceCatalogAndNotes.ts` |
 | `frontend/src/hooks/useWorkspaceGm.ts` |
@@ -1694,6 +1712,7 @@ erDiagram
 | `frontend/src/utils/scheduleImportHelpers.ts` |
 | `frontend/src/utils/serverReachability.ts` |
 | `frontend/src/utils/slashCommands.ts` |
+| `frontend/src/utils/spatialAccessHelpers.ts` |
 | `frontend/src/utils/spatialDistance.ts` |
 | `frontend/src/utils/themeContrast.ts` |
 | `frontend/src/utils/themeRuntime.ts` |

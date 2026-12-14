@@ -69,6 +69,19 @@ class CampaignSaveWorldFutureHistoryCounts(BaseModel):
     current_clock_with_major: int = 0
 
 
+class CampaignSaveWorldBranchLockChange(BaseModel):
+    """Single directed edge whose runtime branch lock differs from its base `is_blocked` state."""
+
+    edge_id: str
+    from_location_id: str
+    to_location_id: str
+    from_name: str
+    to_name: str
+    direction_label: str
+    base_is_blocked: bool
+    effective_is_blocked: bool
+
+
 class CampaignSaveWorldPreviewResponse(BaseModel):
     """Pre-flight preview for saving a running campaign's world to the library."""
 
@@ -89,6 +102,8 @@ class CampaignSaveWorldPreviewResponse(BaseModel):
     validation_errors: list[str] = Field(default_factory=list)
     update_impact: CampaignSaveWorldUpdateImpact | None = None
     bundled_cast_count: int = 0
+    branch_lock_override_count: int = 0
+    branch_lock_changes: list[CampaignSaveWorldBranchLockChange] = Field(default_factory=list)
 
 
 class CampaignSaveWorldRequest(BaseModel):
@@ -99,6 +114,7 @@ class CampaignSaveWorldRequest(BaseModel):
     include_major_events: bool = False
     use_current_clock: bool = False
     allow_future_history: bool = False
+    bake_branch_lock_overrides: bool = False
 
     @field_validator("name")
     @classmethod

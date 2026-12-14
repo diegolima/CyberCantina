@@ -14,11 +14,13 @@ import type {
   CreateCampaignPayload,
   CreateNpcPartyPayload,
   DiceMode,
+  EdgeBranchLockUpdatePayload,
   ItemEquipActionPayload,
   LocationLoreNodeDraft,
   LocationProp,
   LocationOverrideOptions,
   MemoryShard,
+  MovementLinkOverride,
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
   PersonaItemActionPayload,
@@ -428,6 +430,31 @@ export const campaignsApi = {
       `${API_BASE}/campaigns/${campaignId}/edges/${edgeId}`,
       {
         method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateCampaignPlayerAccess: (
+    campaignId: string,
+    playerBypassBlockedLinks: MovementLinkOverride[]
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/player-access`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ player_bypass_blocked_links: playerBypassBlockedLinks }),
+      }
+    ),
+
+  updateCampaignEdgeBranchLock: (
+    campaignId: string,
+    edgeId: string,
+    payload: EdgeBranchLockUpdatePayload
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/edges/${encodeURIComponent(edgeId)}/branch-lock`,
+      {
+        method: "POST",
         body: JSON.stringify(payload),
       }
     ),

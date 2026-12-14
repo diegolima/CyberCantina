@@ -294,3 +294,40 @@
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
 }
+
+.save-world-branch-locks-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.save-world-branch-locks-hint {
+  font-size: 0.71rem;
+  color: var(--text-muted);
+  padding-left: 22px;
+  line-height: 1.4;
+}
+
+.save-world-branch-locks-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 6px 8px 6px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 130px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-deep);
+}
+
+.save-world-branch-locks-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}

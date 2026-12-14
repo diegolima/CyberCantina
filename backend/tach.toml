@@ -476,6 +476,7 @@ depends_on = [
     "app.engine.llm_client",
     "app.engine.movement",
     "app.engine.parties",
+    "app.engine.spatial_access",
     "app.providers",
     "app.schemas",
     "app.security",

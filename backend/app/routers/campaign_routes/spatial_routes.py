@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from app.auth import get_current_user
+from app.db.repository import UNSET
 from app.dependencies import get_repo
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
@@ -22,11 +23,13 @@ from app.schemas.world import (
 )
 from fastapi import Depends
 from app.routers.campaign_routes.schemas_and_gate import (
+    CampaignEdgeBranchLockRequest,
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
     CampaignEdgeRevealRequest,
     CampaignLoreRevealRequest,
     CampaignMajorEventUpdateRequest,
+    CampaignPlayerAccessUpdateRequest,
     CampaignPropRevealRequest,
     CampaignPropTransferRequest,
     CampaignWorldLoreEntryUpsertRequest,
@@ -470,5 +473,66 @@ async def override_campaign_party_location(
                 campaign_id,
                 party_id,
                 req.location_id,
+                owner_id=current_user.id,
+            )
+
+
+@router.post(
+    "/api/campaigns/{campaign_id}/edges/{edge_id}/branch-lock",
+    response_model=CampaignStateBundle,
+)
+async def update_campaign_edge_branch_lock(
+    campaign_id: str,
+    edge_id: str,
+    req: CampaignEdgeBranchLockRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Set or reset branch-scoped edge lock overrides on the active leaf turn (requires GM Mode)."""
+    fields_set = req.model_fields_set
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign or link edge not found.",
+    ) as (repo, _campaign):
+        with campaign_error_boundary(
+            not_found_detail="Campaign or link edge not found.",
+            forbidden_detail="Branch lock overrides require GM Mode.",
+            bad_request_detail="Invalid branch lock override request.",
+        ):
+            return await asyncio.to_thread(
+                repo.set_campaign_edge_block_override,
+                campaign_id,
+                edge_id,
+                primary_override=req.primary_override if "primary_override" in fields_set else UNSET,
+                reciprocal_override=req.reciprocal_override if "reciprocal_override" in fields_set else UNSET,
+                apply_both=req.apply_both,
+                owner_id=current_user.id,
+            )
+
+
+@router.put(
+    "/api/campaigns/{campaign_id}/player-access",
+    response_model=CampaignStateBundle,
+)
+async def update_campaign_player_access(
+    campaign_id: str,
+    req: CampaignPlayerAccessUpdateRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Replace standing player `player_bypass_blocked_links` on the active leaf turn (requires GM Mode)."""
+    async with owned_campaign_turn_lock(
+        campaign_id,
+        current_user.id,
+        not_found_detail="Campaign not found.",
+    ) as (repo, _campaign):
+        with campaign_error_boundary(
+            not_found_detail="Campaign not found.",
+            forbidden_detail="Standing player access overrides require GM Mode.",
+            bad_request_detail="Invalid player access override request.",
+        ):
+            return await asyncio.to_thread(
+                repo.update_campaign_player_bypass_links,
+                campaign_id,
+                req.player_bypass_blocked_links,
                 owner_id=current_user.id,
             )

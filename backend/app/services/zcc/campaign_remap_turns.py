@@ -217,6 +217,26 @@ def _remap_post_turn_json(raw_json: Any, id_remap: dict[str, str]) -> Any:
     for visit_key in ("first_visit_cards", "first_visit_media"):
         if isinstance(out.get(visit_key), list):
             out[visit_key] = _remap_list_items_field(out[visit_key], "entity_id", id_remap)
+    if isinstance(out.get("spatial_access_changes"), list):
+        remapped_sac: list[Any] = []
+        for ch in out["spatial_access_changes"]:
+            if not isinstance(ch, dict):
+                remapped_sac.append(ch)
+                continue
+            ch_copy = dict(ch)
+            for loc_key in ("from_location_id", "to_location_id"):
+                if isinstance(ch_copy.get(loc_key), str) and ch_copy[loc_key]:
+                    ch_copy[loc_key] = _remap_id(ch_copy[loc_key], id_remap)
+            if (
+                isinstance(ch_copy.get("actor_id"), str)
+                and ch_copy["actor_id"]
+                and ch_copy["actor_id"] != "player"
+            ):
+                ch_copy["actor_id"] = _remap_id(ch_copy["actor_id"], id_remap)
+            if isinstance(ch_copy.get("item_id"), str) and ch_copy["item_id"]:
+                ch_copy["item_id"] = _remap_id(ch_copy["item_id"], id_remap)
+            remapped_sac.append(ch_copy)
+        out["spatial_access_changes"] = remapped_sac
 
     return raw_json if out == parsed else json.dumps(out)
 
@@ -456,6 +476,63 @@ def _remap_recalled_items_json(raw_json: Any, id_remap: dict[str, str]) -> str:
         else:
             out.append(item)
     return json.dumps(out)
+
+
+def _remap_gm_spatial_access_proposals_json(
+    raw_json: Any, id_remap: dict[str, str]
+) -> str:
+    """Remap GmSpatialAccessProposal entries across `.zcc` import."""
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return "[]"
+    remapped: list[Any] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        draft_obj = item.get("draft")
+        if not isinstance(draft_obj, dict):
+            continue
+        copy_item = dict(item)
+        copy_item["id"] = f"saprop_{uuid.uuid4().hex[:12]}"
+        draft_copy = dict(draft_obj)
+        raw_changes = draft_copy.get("changes")
+        new_changes: list[Any] = []
+        if isinstance(raw_changes, list):
+            for idx, ch in enumerate(raw_changes):
+                if not isinstance(ch, dict):
+                    continue
+                rf = str(ch.get("from_location_id") or "")
+                rt = str(ch.get("to_location_id") or "")
+                if rf not in id_remap or rt not in id_remap:
+                    continue
+                raw_aid = ch.get("actor_id")
+                mapped_aid = raw_aid
+                if isinstance(raw_aid, str) and raw_aid and raw_aid != "player":
+                    if raw_aid not in id_remap:
+                        continue
+                    mapped_aid = id_remap[raw_aid]
+                ch_copy = dict(ch)
+                ch_copy["id"] = f"sachg_{idx}_{uuid.uuid4().hex[:8]}"
+                ch_copy["from_location_id"] = id_remap[rf]
+                ch_copy["to_location_id"] = id_remap[rt]
+                ch_copy["actor_id"] = mapped_aid
+                if isinstance(ch_copy.get("item_id"), str) and ch_copy["item_id"]:
+                    ch_copy["item_id"] = _remap_id(ch_copy["item_id"], id_remap)
+                new_changes.append(ch_copy)
+        if isinstance(raw_changes, list) and len(raw_changes) > 0 and not new_changes and not copy_item.get("masked_secret"):
+            continue
+        draft_copy["changes"] = new_changes
+        copy_item["draft"] = draft_copy
+        remapped.append(copy_item)
+    return json.dumps(remapped)
 
 
 def _remap_cognitions_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:

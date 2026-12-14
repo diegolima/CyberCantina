@@ -103,7 +103,7 @@ class WorldsUpdateMixin:
                 reuse_ids=reuse_ids,
                 now=now,
             )
-            self._replace_world_edges_and_repoint_chars_conn(
+            valid_edge_pairs = self._replace_world_edges_and_repoint_chars_conn(
                 conn,
                 source_world_id=world_id,
                 target_world_id=target_world_id,
@@ -124,6 +124,8 @@ class WorldsUpdateMixin:
                 existing_lore_blobs=existing_lore_blobs,
                 lore_embeddings=lore_embeddings,
                 precomputed_embeddings=precomputed_embeddings,
+                loc_id_map=loc_id_map,
+                valid_edge_pairs=valid_edge_pairs,
             )
             self._replace_location_lore_conn(
                 conn,
@@ -137,6 +139,7 @@ class WorldsUpdateMixin:
                 existing_taken_lore_ids=existing_taken_lore_ids,
                 existing_lore_blobs=existing_lore_blobs,
                 precomputed_embeddings=precomputed_embeddings,
+                valid_edge_pairs=valid_edge_pairs,
             )
             self._replace_container_lore_conn(
                 conn,

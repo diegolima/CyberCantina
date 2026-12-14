@@ -24,6 +24,7 @@ import type {
   WorldRecord,
 } from "../types";
 import {
+  buildSaveWorldBranchLockPill,
   buildSaveWorldDeltaPills,
   formatSaveWorldDisabledReason,
   resolveDefaultNameForSaveMode,
@@ -54,6 +55,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   includeMajorEvents: boolean;
   useCurrentClock: boolean;
   allowFutureHistory?: boolean;
+  bakeBranchLockOverrides?: boolean;
   saving: boolean;
   submitError: string | null;
   onRetryLoad: () => void;
@@ -62,6 +64,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   onChangeIncludeMajorEvents: (checked: boolean) => void;
   onChangeUseCurrentClock: (checked: boolean) => void;
   onChangeAllowFutureHistory?: (checked: boolean) => void;
+  onChangeBakeBranchLockOverrides?: (checked: boolean) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
   onEditSavedWorld: (world: WorldRecord) => void;
@@ -82,6 +85,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   includeMajorEvents,
   useCurrentClock,
   allowFutureHistory = false,
+  bakeBranchLockOverrides = false,
   saving,
   submitError,
   onRetryLoad,
@@ -90,12 +94,18 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   onChangeIncludeMajorEvents,
   onChangeUseCurrentClock,
   onChangeAllowFutureHistory,
+  onChangeBakeBranchLockOverrides,
   onSubmit,
   onClose,
   onEditSavedWorld,
   onStartNewCampaignWithWorld,
 }) => {
-  const deltaPills = preview ? buildSaveWorldDeltaPills(preview.delta) : [];
+  const baseDeltaPills = preview ? buildSaveWorldDeltaPills(preview.delta) : [];
+  const lockPill = buildSaveWorldBranchLockPill(preview);
+  const deltaPills = lockPill ? [...baseDeltaPills, lockPill] : baseDeltaPills;
+  const branchLockChanges = preview?.branch_lock_changes ?? [];
+  const branchLockCount =
+    preview?.branch_lock_override_count ?? branchLockChanges.length;
   const excludedFutureHistoryCount = resolveExcludedFutureHistoryCount(
     preview,
     includeMajorEvents,
@@ -434,6 +444,49 @@ export const SaveWorldFromCampaignModalContent: React.FC<
                 </div>
               </div>
             )}
+            {branchLockCount > 0 && (
+              <div className="save-world-branch-locks-wrap">
+                <label className="save-world-checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(bakeBranchLockOverrides)}
+                    disabled={saving}
+                    onChange={(e) =>
+                      onChangeBakeBranchLockOverrides?.(e.target.checked)
+                    }
+                  />
+                  <span>
+                    Bake campaign branch lock overrides into saved world links (
+                    {branchLockCount})
+                  </span>
+                </label>
+                <div className="save-world-branch-locks-hint">
+                  Unchecked keeps base passage locks as originally authored. Enable
+                  to permanently apply this branch&apos;s unlocked/relocked doors in
+                  the saved world.
+                </div>
+                {branchLockChanges.length > 0 && (
+                  <ul className="save-world-branch-locks-list">
+                    {branchLockChanges.map((chg) => (
+                      <li key={chg.edge_id} className="save-world-branch-locks-item">
+                        <span>
+                          {chg.from_name} {chg.direction_label} {chg.to_name}
+                        </span>
+                        <span
+                          className={`save-world-delta-pill ${
+                            chg.effective_is_blocked ? "is-rose" : "is-emerald"
+                          }`}
+                        >
+                          {chg.effective_is_blocked
+                            ? "Relocked on branch"
+                            : "Unlocked on branch"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="save-world-exclusion-note">
@@ -505,6 +558,7 @@ export const SaveWorldFromCampaignModal: React.FC<
   const [includeMajorEvents, setIncludeMajorEvents] = useState(false);
   const [useCurrentClock, setUseCurrentClock] = useState(false);
   const [allowFutureHistory, setAllowFutureHistory] = useState(false);
+  const [bakeBranchLockOverrides, setBakeBranchLockOverrides] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -543,6 +597,7 @@ export const SaveWorldFromCampaignModal: React.FC<
     setIncludeMajorEvents(false);
     setUseCurrentClock(false);
     setAllowFutureHistory(false);
+    setBakeBranchLockOverrides(false);
 
     void api
       .getCampaignSaveWorldPreview(campaignId, ctrl.signal)
@@ -605,6 +660,7 @@ export const SaveWorldFromCampaignModal: React.FC<
         include_major_events: includeMajorEvents,
         use_current_clock: useCurrentClock,
         allow_future_history: allowFutureHistory,
+        bake_branch_lock_overrides: bakeBranchLockOverrides,
       });
       setSavedResult(res);
       try {
@@ -647,6 +703,7 @@ export const SaveWorldFromCampaignModal: React.FC<
           includeMajorEvents={includeMajorEvents}
           useCurrentClock={useCurrentClock}
           allowFutureHistory={allowFutureHistory}
+          bakeBranchLockOverrides={bakeBranchLockOverrides}
           saving={saving}
           submitError={submitError}
           onRetryLoad={() => setReloadNonce((n) => n + 1)}
@@ -655,6 +712,7 @@ export const SaveWorldFromCampaignModal: React.FC<
           onChangeIncludeMajorEvents={handleIncludeMajorEventsChange}
           onChangeUseCurrentClock={setUseCurrentClock}
           onChangeAllowFutureHistory={setAllowFutureHistory}
+          onChangeBakeBranchLockOverrides={setBakeBranchLockOverrides}
           onSubmit={handleSubmit}
           onClose={onClose}
           onEditSavedWorld={onEditSavedWorld}

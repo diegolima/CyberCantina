@@ -16,6 +16,7 @@ import {
   CharacterRecord,
   CharacterStateSnapshot,
   CompassDirection,
+  EdgeBranchLockUpdatePayload,
   LocationContainer,
   LocationEdge,
   LocationLoreNodeDraft,
@@ -36,6 +37,7 @@ import {
   computeVisibleMapPresence,
   resolveActiveCampaignCharacterStates,
 } from "../utils/mapPresence";
+import { extractActivePlayerPartyAccessContext } from "../utils/spatialAccessHelpers";
 import { USER_PARTY_MEMBER_ID } from "../types";
 import { isBundledCharacterVisibleOnMapOrElsewhere } from "../utils/bundledCastVisibility";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
@@ -140,6 +142,10 @@ interface LiveInspectorProps {
   dismissFullMapNonce?: number;
   defaultElsewhereOpen?: boolean;
   isMutatingLocked?: boolean;
+  onUpdateEdgeBranchLock?: (
+    edgeId: string,
+    payload: EdgeBranchLockUpdatePayload
+  ) => Promise<unknown> | void;
 }
 
 export const LiveInspector: React.FC<LiveInspectorProps> = ({
@@ -171,6 +177,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   dismissFullMapNonce = 0,
   defaultElsewhereOpen = false,
   isMutatingLocked = false,
+  onUpdateEdgeBranchLock,
 }) => {
   const activeLoc = bundle.active_location;
   const [miniMapSelection, setMiniMapSelection] =
@@ -689,6 +696,14 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 characterStates={bundle.character_states ?? {}}
                 characterRecords={bundle.character_records ?? {}}
                 worldTimestamp={bundle.current_world_snapshot.world_timestamp}
+                spatialAccessContext={extractActivePlayerPartyAccessContext({
+                  edgeBlockOverrides: bundle.current_world_snapshot.edge_block_overrides,
+                  parties: activeParties,
+                  characterStates: bundle.character_states ?? {},
+                  personaTurnState: bundle.current_persona_turn_state,
+                  personaSnapshot: bundle.campaign.persona_snapshot,
+                  onUpdateEdgeBranchLock,
+                })}
                 onOpenMechanicsHelp={
                   onOpenMechanicsHelp
                     ? (topicId) => {

@@ -7,6 +7,7 @@ import {
   type CharacterObjectiveOverridePayload,
   type CharacterRecord,
   type CharacterStateSnapshot,
+  type EdgeBranchLockUpdatePayload,
   type ItemEquipActionPayload,
   type LocationContainer,
   type LocationEdge,
@@ -16,6 +17,7 @@ import {
   type LocationProp,
   type LoreNode,
   type MemoryShard,
+  type MovementLinkOverride,
   type MovementPlanSuggestPayload,
   type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
@@ -178,6 +180,14 @@ export interface WorldInspectorModalProps {
   worldCastSyncRevision?: number;
   bundledCastSyncRevision?: number;
   lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>>;
+  onUpdateEdgeBranchLock?: (
+    edgeId: string,
+    payload: EdgeBranchLockUpdatePayload
+  ) => Promise<unknown> | void;
+  onUpdatePlayerAccess?: (next: MovementLinkOverride[]) => Promise<unknown> | void;
+  isUpdatingAccess?: boolean;
+  accessActionError?: string | null;
 }
 
 export function createInitialWorldGlobalRules(

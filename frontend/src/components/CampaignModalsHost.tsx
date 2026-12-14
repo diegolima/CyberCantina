@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { api } from "../api";
 import type { useAppAuthAndBootstrap } from "../hooks/useAppAuthAndBootstrap";
 import type { useCampaignShellModals } from "../hooks/useCampaignShellModals";
+import type { useSpatialAccessActions } from "../hooks/useSpatialAccessActions";
 import type { useCampaignTurnActions } from "../hooks/useCampaignTurnActions";
 import type { usePwaLifecycle } from "../hooks/usePwaLifecycle";
 import type { useWorkspaceCatalogAndNotes } from "../hooks/useWorkspaceCatalogAndNotes";
@@ -56,6 +57,7 @@ export interface CampaignModalsHostProps {
   pwa: ReturnType<typeof usePwaLifecycle>;
   workspaceGm?: UseWorkspaceGmReturn;
   modalSync?: WorkspaceModalSyncBindings;
+  spatialAccessActions?: ReturnType<typeof useSpatialAccessActions>;
   onOpenProviders?: () => void;
   onOpenGuidedSetup?: () => void;
 }
@@ -78,6 +80,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
   pwa,
   workspaceGm,
   modalSync,
+  spatialAccessActions,
   onOpenProviders,
   onOpenGuidedSetup,
 }) => {
@@ -349,6 +352,11 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             onSaveWorldToLibrary={() =>
               shellModals.setIsSaveWorldModalOpen(true)
             }
+            edgeBlockOverrides={bundle.current_world_snapshot.edge_block_overrides ?? undefined}
+            onUpdateEdgeBranchLock={spatialAccessActions?.handleUpdateEdgeBranchLock}
+            onUpdatePlayerAccess={spatialAccessActions?.handleUpdatePlayerAccess}
+            isUpdatingAccess={spatialAccessActions?.isUpdatingAccess}
+            accessActionError={spatialAccessActions?.accessActionError}
             onClose={() => {
               shellModals.setCampaignWorldSheetTab(null);
               shellModals.setCodexFocusRequest(null);
@@ -450,6 +458,11 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               focusNonce={shellModals.partyModalFocusNonce}
               onOpenCharacterSchedule={shellModals.handleOpenCharacterSchedule}
               onOpenMechanicsHelp={shellModals.handleOpenMechanicsGuide}
+              edgeBlockOverrides={bundle.current_world_snapshot.edge_block_overrides ?? undefined}
+              playerBypassBlockedLinks={bundle.current_persona_turn_state?.player_bypass_blocked_links ?? []}
+              onUpdatePlayerAccess={spatialAccessActions?.handleUpdatePlayerAccess}
+              isUpdatingAccess={spatialAccessActions?.isUpdatingAccess}
+              accessActionError={spatialAccessActions?.accessActionError}
             />
           );
         })()}

@@ -45,6 +45,7 @@ async def mutate_campaign_persona_item(
                 note=req.note if "note" in fields_set else UNSET,
                 flags=req.flags if "flags" in fields_set else UNSET,
                 lore_id=req.lore_id if "lore_id" in fields_set else UNSET,
+                unlocks_links=req.unlocks_links if "unlocks_links" in fields_set else UNSET,
                 is_secret=req.is_secret if "is_secret" in fields_set else UNSET,
                 trigger_keywords=(
                     req.trigger_keywords if "trigger_keywords" in fields_set else UNSET

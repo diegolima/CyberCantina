@@ -2,6 +2,7 @@ import React from "react";
 import { Crown, Loader2, MapPin, Plus, Route, Sparkles, Trash2, X } from "lucide-react";
 import type {
   CharacterRecord,
+  CharacterStateSnapshot,
   LocationContainer,
   LocationEdge,
   LocationNode,
@@ -82,6 +83,8 @@ export interface NpcPartiesSectionProps {
   onSuggestMovementPlan?: (
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
+  characterStates?: Record<string, CharacterStateSnapshot>;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
 }
 
 export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
@@ -140,6 +143,8 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
   personaName,
   onPatchPartyMovementPlan,
   onSuggestMovementPlan,
+  characterStates = {},
+  edgeBlockOverrides = null,
 }) => (
   <section className="party-modal-section" aria-label="NPC Parties">
     <div className="party-modal-section-header">
@@ -526,7 +531,12 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
               </div>
             </div>
 
-            {expandedRouteKey === `party:${party.id}` && onPatchPartyMovementPlan && (
+            {expandedRouteKey === `party:${party.id}` && onPatchPartyMovementPlan && (() => {
+              const unitKeyItems = (party.member_ids ?? []).flatMap((memberId) => {
+                const st = characterStates[memberId];
+                return st ? [...(st.equipped ?? []), ...(st.inventory ?? [])] : [];
+              });
+              return (
               <ScheduleEditor
                 unitKind="party"
                 unitId={party.id}
@@ -546,6 +556,8 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                 participants={participants}
                 parties={allParties ?? npcParties}
                 personaName={personaName}
+                edgeBlockOverrides={edgeBlockOverrides}
+                unitKeyItems={unitKeyItems}
                 onSuggest={
                   onSuggestMovementPlan
                     ? (preferredMode, preferredLayer) =>
@@ -576,7 +588,8 @@ export const NpcPartiesSection: React.FC<NpcPartiesSectionProps> = ({
                   }
                 }}
               />
-            )}
+              );
+            })()}
 
             <div className="party-member-list">
               {party.member_ids.map((mid) => {

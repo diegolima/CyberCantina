@@ -99,9 +99,13 @@ def _serialize_character_for_zcc(
         for it in char_data.get("equipped", []):
             if it.get("lore_id"):
                 it["lore_id"] = None
+            if it.get("unlocks_links"):
+                it["unlocks_links"] = []
         for it in char_data.get("inventory", []):
             if it.get("lore_id"):
                 it["lore_id"] = None
+            if it.get("unlocks_links"):
+                it["unlocks_links"] = []
 
     char_data["portraits"] = {
         emotion: _stage_entity_image_and_optional_video(

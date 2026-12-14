@@ -9,6 +9,9 @@ from typing import Any
 import uuid
 
 from app.db.repos.base import UNSET, _validate_world_artifact_lore_id
+from app.db.repos.spatial_access_helpers import (
+    validate_campaign_spatial_link_overrides_conn,
+)
 from app.errors import DomainConflictError
 from app.schemas.character import (
     ItemFlag,
@@ -16,6 +19,7 @@ from app.schemas.character import (
     normalize_item_key,
     strip_item_location_affixes,
 )
+from app.schemas.party import MovementLinkOverride
 from app.schemas.persona import (
     PersonaItemInstance,
     PersonaRecord,
@@ -258,6 +262,8 @@ class CampaignPersonaItemsMixin:
         *,
         campaign_id: str,
         world_id: str,
+        leaf_turn_id: str,
+        unlock_lore: bool,
         valid_turn_ids: set[str],
         equipped: list[PersonaItemInstance],
         inventory: list[PersonaItemInstance],
@@ -272,6 +278,7 @@ class CampaignPersonaItemsMixin:
         note: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
+        unlocks_links: list[MovementLinkOverride] | None | Any,
         is_secret: bool | None | Any,
         trigger_keywords: list[str] | None | Any,
     ) -> tuple[
@@ -280,6 +287,17 @@ class CampaignPersonaItemsMixin:
         tuple[PersonaItemInstance, PersonaItemInstance] | None,
     ]:
         parent_backfill_target: tuple[PersonaItemInstance, PersonaItemInstance] | None = None
+        validated_unlocks: list[MovementLinkOverride] | Any = UNSET
+        if action in ("add", "update") and unlocks_links is not UNSET:
+            validated_unlocks = validate_campaign_spatial_link_overrides_conn(
+                conn,
+                world_id=world_id,
+                valid_turn_ids=valid_turn_ids,
+                links=list(unlocks_links or ()),
+                unlock_lore=unlock_lore,
+                leaf_turn_id=leaf_turn_id,
+                max_items=32,
+            )
         if action == "equip":
             cls._persona_item_move_bucket(
                 inventory,
@@ -335,11 +353,13 @@ class CampaignPersonaItemsMixin:
                     or [clean_target[:160].lower()]
                 )
             )
+            next_links = [] if validated_unlocks is UNSET else list(validated_unlocks)
             new_inst = PersonaItemInstance(
                 name=clean_target[:160],
                 note=next_note,
                 flags=next_flags,
                 lore_id=next_lore,
+                unlocks_links=next_links,
                 is_secret=eff_secret,
                 trigger_keywords=eff_kws,
             )
@@ -373,6 +393,7 @@ class CampaignPersonaItemsMixin:
                 note=note,
                 flags=flags,
                 lore_id=lore_id,
+                unlocks_links=validated_unlocks,
                 is_secret=is_secret,
                 trigger_keywords=trigger_keywords,
             )
@@ -430,6 +451,7 @@ class CampaignPersonaItemsMixin:
         note: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
+        unlocks_links: list[MovementLinkOverride] | None | Any,
         is_secret: bool | None | Any,
         trigger_keywords: list[str] | None | Any,
     ) -> tuple[PersonaItemInstance, PersonaItemInstance]:
@@ -494,12 +516,18 @@ class CampaignPersonaItemsMixin:
             next_kws = cls._persona_item_normalize_keywords(
                 trigger_keywords, fallback_name=updated_label
             )
+        next_links = (
+            list(base_item.unlocks_links)
+            if unlocks_links is UNSET
+            else list(unlocks_links)
+        )
         updated_item = base_item.model_copy(
             update={
                 "name": updated_label,
                 "note": next_note,
                 "flags": next_flags,
                 "lore_id": next_lore,
+                "unlocks_links": next_links,
                 "is_secret": next_secret,
                 "trigger_keywords": next_kws,
             }
@@ -517,7 +545,13 @@ class CampaignPersonaItemsMixin:
         if parent_backfill_target is None or not parent_turn_id:
             return
         orig_it, upd_it = parent_backfill_target
-        if not (upd_it.note or upd_it.flags or upd_it.lore_id or upd_it.trigger_keywords != orig_it.trigger_keywords):
+        if not (
+            upd_it.note
+            or upd_it.flags
+            or upd_it.lore_id
+            or upd_it.unlocks_links
+            or upd_it.trigger_keywords != orig_it.trigger_keywords
+        ):
             return
         p_row = conn.execute(
             "SELECT equipped_json, inventory_json FROM persona_turn_states WHERE turn_id = ?",
@@ -538,7 +572,7 @@ class CampaignPersonaItemsMixin:
         for p_bucket in (p_eq, p_inv):
             for i, p_it in enumerate(p_bucket):
                 if p_it.id == orig_it.id or normalize_item_key(p_it.name) == orig_key:
-                    if not p_it.note and not p_it.flags and p_it.lore_id is None:
+                    if not p_it.note and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
                         p_defaults = {
                             p_it.name.strip().lower(),
                             normalize_persona_item_key(p_it.name),
@@ -555,6 +589,7 @@ class CampaignPersonaItemsMixin:
                                 "note": upd_it.note,
                                 "flags": list(upd_it.flags),
                                 "lore_id": upd_it.lore_id,
+                                "unlocks_links": [ov.model_copy() for ov in upd_it.unlocks_links],
                                 "trigger_keywords": next_p_kws,
                             }
                         )
@@ -596,6 +631,7 @@ class CampaignPersonaItemsMixin:
         note: str | None | Any = UNSET,
         flags: list[ItemFlag] | None | Any = UNSET,
         lore_id: str | None | Any = UNSET,
+        unlocks_links: list[MovementLinkOverride] | None | Any = UNSET,
         is_secret: bool | None | Any = UNSET,
         trigger_keywords: list[str] | None | Any = UNSET,
         owner_id: str | None = None,
@@ -675,6 +711,8 @@ class CampaignPersonaItemsMixin:
                     conn,
                     campaign_id=campaign_id,
                     world_id=campaign.world_id,
+                    leaf_turn_id=leaf_turn_id,
+                    unlock_lore=bool(campaign.world_settings.unlock_lore),
                     valid_turn_ids=valid_turn_ids,
                     equipped=equipped,
                     inventory=inventory,
@@ -689,6 +727,7 @@ class CampaignPersonaItemsMixin:
                     note=note,
                     flags=flags,
                     lore_id=lore_id,
+                    unlocks_links=unlocks_links,
                     is_secret=is_secret,
                     trigger_keywords=trigger_keywords,
                 )

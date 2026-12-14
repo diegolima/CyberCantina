@@ -7,9 +7,36 @@ import {
   type WorldRecord,
 } from "../../types";
 
+export function sanitizeItemUnlockLinksForWorld(
+  links: readonly MovementLinkOverride[] | undefined | null,
+  world?: WorldRecord | null
+): MovementLinkOverride[] {
+  if (!world || !links || links.length === 0) return [];
+  const validLocIds = new Set(world.locations.map((l) => l.id));
+  const checkEdges = (world.edges?.length ?? 0) > 0;
+  const validEdgePairs = checkEdges
+    ? new Set(world.edges.map((e) => `${e.from_location_id}=>${e.to_location_id}`))
+    : null;
+  return links.filter((ov) => {
+    if (
+      ov.from_location_id === ov.to_location_id ||
+      !validLocIds.has(ov.from_location_id) ||
+      !validLocIds.has(ov.to_location_id)
+    ) {
+      return false;
+    }
+    if (!validEdgePairs) return true;
+    return (
+      validEdgePairs.has(`${ov.from_location_id}=>${ov.to_location_id}`) ||
+      (ov.bidirectional !== false &&
+        validEdgePairs.has(`${ov.to_location_id}=>${ov.from_location_id}`))
+    );
+  });
+}
+
 /**
- * Strip world-bound artifact flags/lore links from items when switching to a world
- * that does not contain those artifacts.
+ * Strip world-bound artifact flags/lore links and `unlocks_links` from items when switching to a world
+ * that does not contain those artifacts or map passages.
  */
 export function unlinkForeignArtifactsForWorld(
   items: ItemInstance[],
@@ -21,11 +48,15 @@ export function unlinkForeignArtifactsForWorld(
       .map((ln) => ln.id)
   );
   return items.map((it) => {
-    if (it.lore_id && nextArtIds.has(it.lore_id)) return it;
+    const cleanUnlocks = sanitizeItemUnlockLinksForWorld(it.unlocks_links, nextWorld);
+    if (it.lore_id && nextArtIds.has(it.lore_id)) {
+      return { ...it, unlocks_links: cleanUnlocks };
+    }
     return {
       ...it,
       flags: it.flags.filter((f) => f !== "artifact"),
       lore_id: null,
+      unlocks_links: cleanUnlocks,
     };
   });
 }
@@ -35,7 +66,8 @@ export function unlinkForeignArtifactsForWorld(
  */
 export function sanitizeInspectorItemsForSave(
   list: ItemInstance[],
-  selectedWorldArtifactIds: ReadonlySet<string>
+  selectedWorldArtifactIds: ReadonlySet<string>,
+  selectedWorld?: WorldRecord | null
 ): ItemInstance[] {
   return list
     .map((it) => {
@@ -47,12 +79,17 @@ export function sanitizeInspectorItemsForSave(
       const cleanFlags: ItemFlag[] = [];
       if (hasItemFlag(it, "permanent")) cleanFlags.push("permanent");
       if (validArtifact) cleanFlags.push("artifact");
+      const cleanUnlocks =
+        selectedWorld !== undefined
+          ? sanitizeItemUnlockLinksForWorld(it.unlocks_links, selectedWorld)
+          : it.unlocks_links ?? [];
       return {
         ...it,
         name: cleanName,
         note: (it.note ?? "").trim().slice(0, 300),
         flags: cleanFlags,
         lore_id: validArtifact ? it.lore_id ?? null : null,
+        unlocks_links: cleanUnlocks,
       };
     })
     .filter((it) => it.name.length > 0);

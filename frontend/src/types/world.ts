@@ -343,6 +343,23 @@ export interface CampaignSaveWorldFutureHistoryCounts {
   current_clock_with_major: number;
 }
 
+export interface CampaignSaveWorldBranchLockChange {
+  edge_id: string;
+  from_location_id: string;
+  to_location_id: string;
+  from_name: string;
+  to_name: string;
+  direction_label: string;
+  base_is_blocked: boolean;
+  effective_is_blocked: boolean;
+}
+
+export interface EdgeBranchLockUpdatePayload {
+  primary_override?: boolean | null;
+  reciprocal_override?: boolean | null;
+  apply_both?: boolean;
+}
+
 export interface CampaignSaveWorldPreviewResponse {
   campaign_id: string;
   source_world_id: string;
@@ -359,6 +376,8 @@ export interface CampaignSaveWorldPreviewResponse {
   future_history_excluded_counts?: CampaignSaveWorldFutureHistoryCounts;
   validation_errors: string[];
   update_impact: CampaignSaveWorldUpdateImpact | null;
+  branch_lock_override_count?: number;
+  branch_lock_changes?: CampaignSaveWorldBranchLockChange[];
 }
 
 export interface CampaignSaveWorldRequest {
@@ -367,6 +386,7 @@ export interface CampaignSaveWorldRequest {
   include_major_events: boolean;
   use_current_clock: boolean;
   allow_future_history?: boolean;
+  bake_branch_lock_overrides?: boolean;
 }
 
 export interface CampaignSaveWorldResponse {

@@ -11,6 +11,7 @@ import type {
   GmModelRole,
   GmMovementPlanProposalDraft,
   GmSourceRef,
+  GmSpatialAccessProposalDraft,
   GmStreamChapterModelHintEvent,
   WorldLoreNodeDraft,
 } from "../types";
@@ -137,4 +138,10 @@ export interface UseGmTalkReturn {
     editedValues: Record<string, string>
   ) => Promise<void>;
   cancelChapterProposal: (messageId: string, proposalId: string) => Promise<void>;
+  confirmSpatialAccessProposal: (
+    messageId: string,
+    proposalId: string,
+    draft: GmSpatialAccessProposalDraft
+  ) => Promise<void>;
+  cancelSpatialAccessProposal: (messageId: string, proposalId: string) => Promise<void>;
 }

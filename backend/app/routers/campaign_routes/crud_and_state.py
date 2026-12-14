@@ -874,10 +874,10 @@ def toggle_campaign_item_equip(
             action=req.action,
             target=req.target,
             character_id=req.character_id,
-            new_name=req.new_name if "new_name" in fields_set else UNSET,
-            note=req.note if "note" in fields_set else UNSET,
-            flags=req.flags if "flags" in fields_set else UNSET,
-            lore_id=req.lore_id if "lore_id" in fields_set else UNSET,
+            **{
+                k: getattr(req, k) if k in fields_set else UNSET
+                for k in ("new_name", "note", "flags", "lore_id", "unlocks_links")
+            },
             owner_id=current_user.id,
         )
 

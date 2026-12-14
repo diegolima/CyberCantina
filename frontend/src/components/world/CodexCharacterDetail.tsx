@@ -97,10 +97,7 @@ interface CodexCharacterDetailProps {
   onOverridePlayerPhysicalState?: (
     payload: PhysicalStateOverridePayload
   ) => Promise<void> | void;
-  onOpenMechanicsHelp?: (
-    topicId: MechanicsTopicId,
-    returnTarget?: CodexReturnTarget
-  ) => void;
+  onOpenMechanicsHelp?: (topicId: MechanicsTopicId, returnTarget?: CodexReturnTarget) => void;
   canUndoRemove?: boolean;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   isCampaignMode?: boolean;
@@ -386,6 +383,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               isCampaignMode={isCampaignMode}
               isMutatingLocked={isMutatingLocked}
               isActive={activePersonaTab === "inventory"}
+              locations={locations} unlockLore={unlockLore} scheduleContext={scheduleContext}
               onPersonaItemAction={onPersonaItemAction}
               onJumpToLore={onJumpToLore}
             />
@@ -969,6 +967,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
             isMutatingLocked={isMutatingLocked}
             initialExpandedItemId={null}
             isActive={activeCharTab === "inventory"}
+            locations={locations} unlockLore={unlockLore} scheduleContext={scheduleContext}
             onItemAction={onItemAction}
             onJumpToLore={onJumpToLore}
           />

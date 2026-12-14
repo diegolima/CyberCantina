@@ -751,15 +751,28 @@ def _populate_green_lie_world_rows(
                     prop_copy["flags"] = [
                         f for f in (prop_copy.get("flags") or []) if f != "artifact"
                     ]
+            if isinstance(prop_copy.get("unlocks_links"), list):
+                remapped_links: list[dict[str, Any]] = []
+                for ov in prop_copy["unlocks_links"]:
+                    if not isinstance(ov, dict):
+                        continue
+                    rf = str(ov.get("from_location_id") or "").strip()
+                    rt = str(ov.get("to_location_id") or "").strip()
+                    if rf in id_remap and rt in id_remap and id_remap[rf] != id_remap[rt]:
+                        ov_copy = dict(ov)
+                        ov_copy["from_location_id"] = id_remap[rf]
+                        ov_copy["to_location_id"] = id_remap[rt]
+                        remapped_links.append(ov_copy)
+                prop_copy["unlocks_links"] = remapped_links
             prop_copy["id"] = f"prop_{uuid.uuid4().hex[:10]}"
             validated_prop = LocationProp.model_validate(prop_copy)
             conn.execute(
                 """
                 INSERT INTO location_props (
                     id, world_id, location_id, campaign_id,
-                    name, note, flags_json, lore_id, is_hidden, sort_order
+                    name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     validated_prop.id,
@@ -771,6 +784,7 @@ def _populate_green_lie_world_rows(
                     validated_prop.lore_id,
                     1 if validated_prop.is_hidden else 0,
                     p_idx,
+                    json.dumps([ov.model_dump() for ov in validated_prop.unlocks_links]),
                 ),
             )
 

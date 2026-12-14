@@ -29,6 +29,10 @@ import {
   routineEntriesOverlap,
   sortRoutineEntriesWithDays,
 } from "../../utils/scheduleHelpers";
+import {
+  resolveUnitTraversableEdges,
+  type AccessCapableItem,
+} from "../../utils/spatialAccessHelpers";
 
 export interface RoutineStopsEditorProps {
   unitKey?: string;
@@ -44,6 +48,8 @@ export interface RoutineStopsEditorProps {
   startLocationId?: string;
   bypassBlockedLinks?: MovementLinkOverride[];
   knownSecretLinks?: MovementLinkOverride[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unitKeyItems?: readonly AccessCapableItem[];
   disabled?: boolean;
   allowEmpty?: boolean;
   hasSecretRedactedStops?: boolean;
@@ -90,6 +96,8 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
   startLocationId,
   bypassBlockedLinks = [],
   knownSecretLinks = [],
+  edgeBlockOverrides = null,
+  unitKeyItems = [],
   disabled = false,
   allowEmpty = false,
   hasSecretRedactedStops = false,
@@ -163,20 +171,31 @@ export const RoutineStopsEditor: React.FC<RoutineStopsEditorProps> = ({
     return Math.max(0.25, Math.min(10, num));
   }, [speedInput]);
 
+  const effectiveEdges = useMemo(
+    () =>
+      resolveUnitTraversableEdges({
+        edges,
+        edgeBlockOverrides,
+        unitItems: unitKeyItems,
+        unitBypassLinks: bypassBlockedLinks,
+      }),
+    [edges, edgeBlockOverrides, unitKeyItems, bypassBlockedLinks]
+  );
+
   const overlapWarnings = useMemo(
     () =>
-      edges.length > 0 && !hasOverlaps
+      effectiveEdges.length > 0 && !hasOverlaps
         ? detectRoutineOverlapWarnings({
             entries,
             startLocationId,
-            edges,
+            edges: effectiveEdges,
             unitSpeedModifier: parsedSpeed,
             bypassBlockedLinks,
             knownSecretLinks,
             locNameById,
           })
         : [],
-    [edges, hasOverlaps, entries, startLocationId, parsedSpeed, bypassBlockedLinks, knownSecretLinks, locNameById]
+    [effectiveEdges, hasOverlaps, entries, startLocationId, parsedSpeed, bypassBlockedLinks, knownSecretLinks, locNameById]
   );
 
   const normalizedPendingTime = normalizeRoutineHhmm(pendingTime);

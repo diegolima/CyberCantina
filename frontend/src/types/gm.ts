@@ -180,6 +180,62 @@ export interface GmStreamChapterProposalEvent {
   proposal: GmChapterProposal;
 }
 
+export type GmSpatialAccessChangeKind =
+  | "world_unblocked"
+  | "world_relocked"
+  | "world_lock_reset"
+  | "actor_access_granted"
+  | "actor_access_revoked"
+  | "bind_item_key"
+  | "unbind_item_key";
+
+export type GmSpatialAccessProposalStatus = "pending" | "confirmed" | "cancelled";
+
+export interface GmSpatialAccessChangeItem {
+  id: string;
+  kind: GmSpatialAccessChangeKind;
+  from_location_id: string;
+  to_location_id: string;
+  from_location_name: string;
+  to_location_name: string;
+  bidirectional: boolean;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  item_id?: string | null;
+  item_name?: string | null;
+  include: boolean;
+}
+
+export interface GmSpatialAccessProposalDraft {
+  summary: string;
+  rationale: string;
+  changes: GmSpatialAccessChangeItem[];
+  source_turns: number[];
+}
+
+export interface GmSpatialAccessProposal {
+  id: string;
+  status: GmSpatialAccessProposalStatus;
+  draft: GmSpatialAccessProposalDraft;
+  masked_secret?: boolean;
+  created_at: string;
+}
+
+export interface GmSpatialAccessProposalConfirmPayload {
+  proposal_message_id?: string | null;
+  draft?: GmSpatialAccessProposalDraft | null;
+}
+
+export interface GmSpatialAccessProposalConfirmResponse {
+  bundle: CampaignStateBundle;
+  proposal: GmSpatialAccessProposal;
+}
+
+export interface GmStreamSpatialAccessProposalEvent {
+  message_id: string;
+  proposal: GmSpatialAccessProposal;
+}
+
 export interface GmStreamChapterModelHintEvent {
   message_id?: string;
   model_name: string;
@@ -210,6 +266,7 @@ export interface GmChatMessage {
   proposals?: GmCodexProposal[];
   movement_proposals?: GmMovementProposal[];
   chapter_proposals?: GmChapterProposal[];
+  spatial_access_proposals?: GmSpatialAccessProposal[];
   created_at: string;
 }
 

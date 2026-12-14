@@ -4,6 +4,7 @@ import type {
   CharacterRecord,
   CharacterStateSnapshot,
   CodexReturnTarget,
+  EdgeBranchLockUpdatePayload,
   LocationContainer,
   LocationEdge,
   LocationLoreNodeDraft,
@@ -13,10 +14,12 @@ import type {
   MechanicsTopicId,
   PartyRecord,
   PersonaRecord,
+  PersonaTurnStateSnapshot,
   WorldGlobalRules,
   WorldMediaItem,
 } from "../../../types";
 import type { MapExternalFocusRequest, WorldTab } from "../../../types/appShell";
+import { extractActivePlayerPartyAccessContext } from "../../../utils/spatialAccessHelpers";
 import { SpatialTopologyView } from "../../SpatialTopologyView";
 import { ClickToEditField } from "../../shared/ClickToEditField";
 import type { CodexCampaignCharacterEntry } from "../codexHelpers";
@@ -209,6 +212,12 @@ export interface WorldInspectorMapTabProps {
     returnTarget: CodexReturnTarget
   ) => void;
   onSaveWorldToLibrary?: () => void;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>>;
+  activePersonaTurnState?: PersonaTurnStateSnapshot | null;
+  onUpdateEdgeBranchLock?: (
+    edgeId: string,
+    payload: EdgeBranchLockUpdatePayload
+  ) => Promise<unknown> | void;
 }
 
 export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
@@ -258,6 +267,9 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   onTransferCampaignProp,
   onOpenInternalMechanicsHelp,
   onSaveWorldToLibrary,
+  edgeBlockOverrides,
+  activePersonaTurnState,
+  onUpdateEdgeBranchLock,
 }) => {
   const [mapDirty, setMapDirty] = useState(false);
   const mapSaveRef = useRef<(() => Promise<boolean>) | null>(null);
@@ -364,6 +376,18 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
           characterStates={characterStates}
           characterRecords={characterRecords}
           worldTimestamp={worldTimestamp}
+          spatialAccessContext={
+            isCampaignMode
+              ? extractActivePlayerPartyAccessContext({
+                  edgeBlockOverrides,
+                  parties,
+                  characterStates,
+                  personaTurnState: activePersonaTurnState,
+                  personaSnapshot: activePersona,
+                  onUpdateEdgeBranchLock,
+                })
+              : null
+          }
           worldArtifactLore={loreNodes.filter((ln) => ln.category === "artifact")}
           propTransferTargets={[
             {

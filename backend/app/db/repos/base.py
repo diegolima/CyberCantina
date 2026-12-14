@@ -28,7 +28,7 @@ from app.db.repos.character_clone_helpers import (  # noqa: F401
 from app.db.vector_store import VectorStore
 from app.errors import DomainConflictError, DomainForbiddenError
 from app.schemas.affective import AffectiveCareState
-from app.schemas.spatial_links import _dedupe_schema_link_overrides
+from app.schemas.spatial_links import MovementLinkOverride, _dedupe_schema_link_overrides
 from app.schemas.character import (
     CharacterJoinMetadata,
     CharacterObjective,
@@ -201,26 +201,140 @@ def _validate_world_artifact_lore_id(
         )
 
 
+def _load_valid_world_edge_pairs_conn(
+    conn: sqlite3.Connection,
+    world_id: str | None,
+) -> set[tuple[str, str]]:
+    """Return all active base `(from_location_id, to_location_id)` pairs for `world_id`."""
+    if not world_id:
+        return set()
+    rows = conn.execute(
+        """
+        SELECT from_location_id, to_location_id
+        FROM location_edges
+        WHERE world_id = ? AND created_at_turn_id IS NULL AND superseded_at_turn_id IS NULL
+        """,
+        (world_id,),
+    ).fetchall()
+    return {(str(r["from_location_id"]), str(r["to_location_id"])) for r in rows}
+
+
+def _remap_and_prune_unlocks_links(
+    links: list[MovementLinkOverride],
+    *,
+    loc_id_map: dict[str, str] | None = None,
+    valid_edge_pairs: set[tuple[str, str]] | None = None,
+) -> tuple[list[MovementLinkOverride], bool]:
+    """Remap optional location IDs and prune `unlocks_links` outside `valid_edge_pairs`."""
+    if not links:
+        return [], False
+    kept: list[MovementLinkOverride] = []
+    for ov in links:
+        u = loc_id_map.get(ov.from_location_id) if loc_id_map is not None else ov.from_location_id
+        v = loc_id_map.get(ov.to_location_id) if loc_id_map is not None else ov.to_location_id
+        if not u or not v or u == v:
+            continue
+        if valid_edge_pairs is not None:
+            edge_exists = (u, v) in valid_edge_pairs or (
+                bool(ov.bidirectional) and (v, u) in valid_edge_pairs
+            )
+            if not edge_exists:
+                continue
+        kept.append(
+            MovementLinkOverride(
+                from_location_id=u,
+                to_location_id=v,
+                bidirectional=bool(ov.bidirectional),
+            )
+        )
+    deduped = _dedupe_schema_link_overrides(kept)
+    changed = [ov.model_dump() for ov in deduped] != [ov.model_dump() for ov in links]
+    return deduped, changed
+
+
+def _sanitize_world_character_items_conn(
+    conn: sqlite3.Connection,
+    items: list[ItemInstance],
+    *,
+    target_world_id: str | None,
+    orig_world_id: str | None = None,
+    orig_lore_ids: set[str] | None = None,
+    valid_edge_pairs: set[tuple[str, str]] | None = None,
+) -> list[ItemInstance]:
+    """Validate/prune `lore_id` and `unlocks_links` for character items under `target_world_id`."""
+    if not items:
+        return []
+    resolved_edges = (
+        valid_edge_pairs
+        if valid_edge_pairs is not None
+        else _load_valid_world_edge_pairs_conn(conn, target_world_id)
+    )
+    switched_world = orig_world_id is not None and target_world_id != orig_world_id
+    prior_lore = orig_lore_ids or set()
+    cleaned_list: list[ItemInstance] = []
+    for it in items:
+        updates: dict[str, Any] = {}
+        if it.lore_id:
+            if switched_world and it.lore_id in prior_lore:
+                try:
+                    _validate_world_artifact_lore_id(conn, target_world_id or "", it.lore_id)
+                except ValueError:
+                    updates["lore_id"] = None
+                    updates["flags"] = [f for f in it.flags if f != "artifact"]
+            else:
+                _validate_world_artifact_lore_id(conn, target_world_id or "", it.lore_id)
+        if it.unlocks_links:
+            if not target_world_id:
+                updates["unlocks_links"] = []
+            else:
+                kept_links, links_changed = _remap_and_prune_unlocks_links(
+                    list(it.unlocks_links),
+                    valid_edge_pairs=resolved_edges,
+                )
+                if links_changed:
+                    updates["unlocks_links"] = kept_links
+        if updates:
+            it = it.model_copy(update=updates)
+        cleaned_list.append(it)
+    return cleaned_list
+
+
 def _remap_character_items_for_world_update(
     raw_json: str,
     artifact_id_map: dict[str, str],
     valid_artifact_ids: set[str],
+    *,
+    loc_id_map: dict[str, str] | None = None,
+    valid_edge_pairs: set[tuple[str, str]] | None = None,
+    remap_lore: bool = True,
 ) -> tuple[str, bool]:
-    """Remap or clear ItemInstance.lore_id after an in-place world edit or Copy-on-Write world fork."""
+    """Remap or clear ItemInstance `lore_id` and `unlocks_links` on world edit or CoW fork."""
     items = coerce_item_list(json.loads(raw_json or "[]"))
     changed = False
     updated: list[ItemInstance] = []
     for it in items:
-        if it.lore_id:
+        updates: dict[str, Any] = {}
+        if remap_lore and it.lore_id:
             if it.lore_id in artifact_id_map:
                 mapped = artifact_id_map[it.lore_id]
                 if mapped != it.lore_id:
-                    it = it.model_copy(update={"lore_id": mapped})
+                    updates["lore_id"] = mapped
                     changed = True
             elif it.lore_id not in valid_artifact_ids:
-                next_flags = [f for f in it.flags if f != "artifact"]
-                it = it.model_copy(update={"lore_id": None, "flags": next_flags})
+                updates["lore_id"] = None
+                updates["flags"] = [f for f in it.flags if f != "artifact"]
                 changed = True
+        if it.unlocks_links and (loc_id_map is not None or valid_edge_pairs is not None):
+            kept_links, links_changed = _remap_and_prune_unlocks_links(
+                list(it.unlocks_links),
+                loc_id_map=loc_id_map,
+                valid_edge_pairs=valid_edge_pairs,
+            )
+            if links_changed:
+                updates["unlocks_links"] = kept_links
+                changed = True
+        if updates:
+            it = it.model_copy(update=updates)
         updated.append(it)
     return dump_items_json(updated), changed
 

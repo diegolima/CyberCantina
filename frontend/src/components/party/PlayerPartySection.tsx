@@ -2,9 +2,13 @@ import React from "react";
 import { Crown, LogOut, MapPin, Trash2, UserMinus, UserPlus } from "lucide-react";
 import type {
   CharacterRecord,
+  LocationEdge,
+  LocationNode,
+  MovementLinkOverride,
   PartyActionSpec,
   PartyRecord,
 } from "../../types";
+import { PlayerAccessOverridesPanel } from "../PlayerAccessOverridesPanel";
 
 export interface PlayerPartySectionProps {
   playerParty: PartyRecord | null;
@@ -25,6 +29,16 @@ export interface PlayerPartySectionProps {
   onOpenRelocateCharacter: (charId: string, partyName: string | null) => void;
   onOpenMovePlayerParty?: () => void;
   submitInCharacterAction: (action: PartyActionSpec) => void;
+  playerBypassBlockedLinks?: MovementLinkOverride[];
+  edges?: LocationEdge[];
+  locations?: LocationNode[];
+  revealedEdgeIds?: string[];
+  allowedLocationIds?: Set<string>;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unlockLore?: boolean;
+  isUpdatingAccess?: boolean;
+  accessActionError?: string | null;
+  onUpdatePlayerAccess?: (next: MovementLinkOverride[]) => Promise<unknown> | void;
 }
 
 export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
@@ -46,6 +60,16 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
   onOpenRelocateCharacter,
   onOpenMovePlayerParty,
   submitInCharacterAction,
+  playerBypassBlockedLinks,
+  edges,
+  locations,
+  revealedEdgeIds,
+  allowedLocationIds,
+  edgeBlockOverrides,
+  unlockLore = false,
+  isUpdatingAccess = false,
+  accessActionError = null,
+  onUpdatePlayerAccess,
 }) => (
   <section className="party-modal-section" aria-label="Your Party">
     <div className="party-modal-section-header">
@@ -375,6 +399,23 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
             </div>
           </>
         )}
+      </div>
+    )}
+    {onUpdatePlayerAccess && edges && locations && (
+      <div style={{ marginTop: 10 }}>
+        <PlayerAccessOverridesPanel
+          value={playerBypassBlockedLinks ?? []}
+          edges={edges}
+          locations={locations}
+          unlockLore={unlockLore}
+          revealedEdgeIds={revealedEdgeIds}
+          allowedLocationIds={allowedLocationIds}
+          edgeBlockOverrides={edgeBlockOverrides}
+          disabled={isLocked}
+          saving={isUpdatingAccess}
+          error={accessActionError}
+          onSave={onUpdatePlayerAccess}
+        />
       </div>
     )}
   </section>

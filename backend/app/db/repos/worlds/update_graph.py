@@ -296,7 +296,7 @@ class WorldsUpdateGraphMixin:
         reuse_ids: bool,
         char_default_locs: list[sqlite3.Row] = (),  # type: ignore[assignment]
         char_default_routines: list[sqlite3.Row] = (),  # type: ignore[assignment]
-    ) -> None:
+    ) -> set[tuple[str, str]]:
         """Insert remapped location edges and repoint active template characters & default spawns."""
         existing_taken_edge_ids = {r["id"] for r in conn.execute("SELECT id FROM location_edges").fetchall()}
         occupied_from: dict[str, set[str]] = {}
@@ -412,6 +412,7 @@ class WorldsUpdateGraphMixin:
                     "UPDATE characters SET default_routine_json = ? WHERE id = ?",
                     (next_routine_json, str(cr["id"])),
                 )
+        return valid_edge_pairs
 
     def _replace_world_level_lore_and_remap_items_conn(
         self,
@@ -424,8 +425,10 @@ class WorldsUpdateGraphMixin:
         existing_lore_blobs: dict[tuple[str, str, str], bytes],
         lore_embeddings: dict[int, np.ndarray] | None,
         precomputed_embeddings: dict[tuple[str, str, str], np.ndarray] | None,
+        loc_id_map: dict[str, str] | None = None,
+        valid_edge_pairs: set[tuple[str, str]] | None = None,
     ) -> tuple[dict[str, str], set[str]]:
-        """Insert world-level lore nodes/vectors and remap ItemInstance.lore_id on active characters."""
+        """Insert world-level lore nodes/vectors and remap ItemInstance `lore_id`/`unlocks_links`."""
         artifact_id_map: dict[str, str] = {}
         valid_new_artifact_ids: set[str] = set()
         for idx, lore in enumerate(payload.lore_nodes):
@@ -504,10 +507,18 @@ class WorldsUpdateGraphMixin:
         ).fetchall()
         for wc in world_char_rows:
             remapped_eq, eq_changed = _remap_character_items_for_world_update(
-                wc["equipped_json"] or "[]", artifact_id_map, valid_new_artifact_ids
+                wc["equipped_json"] or "[]",
+                artifact_id_map,
+                valid_new_artifact_ids,
+                loc_id_map=loc_id_map,
+                valid_edge_pairs=valid_edge_pairs,
             )
             remapped_inv, inv_changed = _remap_character_items_for_world_update(
-                wc["inventory_json"] or "[]", artifact_id_map, valid_new_artifact_ids
+                wc["inventory_json"] or "[]",
+                artifact_id_map,
+                valid_new_artifact_ids,
+                loc_id_map=loc_id_map,
+                valid_edge_pairs=valid_edge_pairs,
             )
             if eq_changed or inv_changed:
                 conn.execute(
@@ -530,9 +541,11 @@ class WorldsUpdateGraphMixin:
         existing_taken_lore_ids: set[str],
         existing_lore_blobs: dict[tuple[str, str, str], bytes],
         precomputed_embeddings: dict[tuple[str, str, str], np.ndarray] | None,
+        valid_edge_pairs: set[tuple[str, str]] | None = None,
     ) -> None:
         """Insert base location props and location-level lore nodes with non-secret vectors."""
         existing_taken_prop_ids = {r["id"] for r in conn.execute("SELECT id FROM location_props").fetchall()}
+        valid_loc_ids = set(loc_id_map.values())
         for loc in base_locations:
             mapped_loc_id = loc_id_map.get(loc.id)
             if not mapped_loc_id:
@@ -551,16 +564,25 @@ class WorldsUpdateGraphMixin:
                 prop_flags = [f for f in prop.flags if f != "artifact"]
                 if mapped_lore_id:
                     prop_flags.append("artifact")
-                prop_links = [
-                    {
-                        "from_location_id": loc_id_map.get(ov.from_location_id, ov.from_location_id),
-                        "to_location_id": loc_id_map.get(ov.to_location_id, ov.to_location_id),
-                        "bidirectional": bool(ov.bidirectional),
-                    }
-                    for ov in (getattr(prop, "unlocks_links", None) or [])
-                    if loc_id_map.get(ov.from_location_id, ov.from_location_id)
-                    and loc_id_map.get(ov.to_location_id, ov.to_location_id)
-                ]
+                prop_links: list[dict[str, object]] = []
+                for ov in (getattr(prop, "unlocks_links", None) or []):
+                    m_src = loc_id_map.get(ov.from_location_id, ov.from_location_id)
+                    m_dst = loc_id_map.get(ov.to_location_id, ov.to_location_id)
+                    if not m_src or not m_dst or m_src == m_dst:
+                        continue
+                    if m_src not in valid_loc_ids or m_dst not in valid_loc_ids:
+                        continue
+                    if valid_edge_pairs is not None and (m_src, m_dst) not in valid_edge_pairs and (
+                        not ov.bidirectional or (m_dst, m_src) not in valid_edge_pairs
+                    ):
+                        continue
+                    prop_links.append(
+                        {
+                            "from_location_id": m_src,
+                            "to_location_id": m_dst,
+                            "bidirectional": bool(ov.bidirectional),
+                        }
+                    )
                 conn.execute(
                     """
                     INSERT INTO location_props (

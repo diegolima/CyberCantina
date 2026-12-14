@@ -98,6 +98,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   onPickerLocationClick,
   onPickerLocationDoubleClick,
   pickerPreviewOverlay,
+  spatialAccessContext = null,
 }) => {
   const {
     isPanning,
@@ -206,6 +207,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
         previewTimePairKeys,
         consistencyReport,
         reconcilePreview,
+        spatialAccessContext,
       }),
     [
       projectedTopology,
@@ -222,6 +224,7 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
       previewTimePairKeys,
       consistencyReport,
       reconcilePreview,
+      spatialAccessContext,
     ]
   );
 

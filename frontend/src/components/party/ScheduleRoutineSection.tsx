@@ -7,6 +7,7 @@ import type {
   RoutineEntry,
 } from "../../types";
 import type { EligibleRoutineSource } from "../../utils/scheduleImportHelpers";
+import type { AccessCapableItem } from "../../utils/spatialAccessHelpers";
 import { RoutineStopsEditor } from "./RoutineStopsEditor";
 import { ScheduleImportPopover } from "./ScheduleImportPopover";
 
@@ -21,6 +22,8 @@ export interface ScheduleRoutineSectionProps {
   currentLocationId: string;
   bypassBlockedLinks: MovementLinkOverride[];
   knownSecretLinks: MovementLinkOverride[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unitKeyItems?: readonly AccessCapableItem[];
   isLocked: boolean;
   suggesting: boolean;
   hasSecretRedactedStops: boolean;
@@ -44,6 +47,8 @@ export const ScheduleRoutineSection: React.FC<ScheduleRoutineSectionProps> = ({
   currentLocationId,
   bypassBlockedLinks,
   knownSecretLinks,
+  edgeBlockOverrides,
+  unitKeyItems,
   isLocked,
   suggesting,
   hasSecretRedactedStops,
@@ -130,6 +135,8 @@ export const ScheduleRoutineSection: React.FC<ScheduleRoutineSectionProps> = ({
           startLocationId={currentLocationId}
           bypassBlockedLinks={bypassBlockedLinks}
           knownSecretLinks={knownSecretLinks}
+          edgeBlockOverrides={edgeBlockOverrides}
+          unitKeyItems={unitKeyItems}
           disabled={isLocked}
           allowEmpty={true}
           hideSpeedControl={true}

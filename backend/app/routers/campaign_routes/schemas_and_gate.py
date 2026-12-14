@@ -189,6 +189,7 @@ class ItemEquipToggleRequest(BaseModel):
     note: str | None = None
     flags: list[ItemFlag] | None = None
     lore_id: str | None = None
+    unlocks_links: list[MovementLinkOverride] | None = Field(default=None, max_length=32)
 
 
 class PersonaItemActionRequest(BaseModel):
@@ -200,6 +201,7 @@ class PersonaItemActionRequest(BaseModel):
     note: str | None = None
     flags: list[ItemFlag] | None = None
     lore_id: str | None = None
+    unlocks_links: list[MovementLinkOverride] | None = Field(default=None, max_length=32)
     is_secret: bool | None = None
     trigger_keywords: list[str] | None = None
 
@@ -300,6 +302,18 @@ CampaignEdgeUpdateRequest = CampaignEdgeDistanceUpdateRequest
 
 class CampaignEdgeRevealRequest(BaseModel):
     revealed: bool
+
+
+class CampaignEdgeBranchLockRequest(BaseModel):
+    primary_override: bool | None = None
+    reciprocal_override: bool | None = None
+    apply_both: bool = False
+
+
+class CampaignPlayerAccessUpdateRequest(BaseModel):
+    player_bypass_blocked_links: list[MovementLinkOverride] = Field(
+        default_factory=list, max_length=64
+    )
 
 
 class CampaignWorldSettingsPatchRequest(BaseModel):

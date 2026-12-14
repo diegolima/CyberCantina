@@ -7,6 +7,7 @@ import {
   type LocationContainer,
   type LocationEdge,
   type LocationNode,
+  type MovementLinkOverride,
   type MovementPlanSuggestPayload,
   type MovementPlanSuggestResponse,
   type MovementPlanUpdatePayload,
@@ -36,6 +37,11 @@ export interface CodexCharacterScheduleContext {
     payload: MovementPlanSuggestPayload
   ) => Promise<MovementPlanSuggestResponse>;
   onOpenPartyModal?: (focusPartyId?: string) => void;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>>;
+  playerBypassBlockedLinks?: MovementLinkOverride[];
+  onUpdatePlayerAccess?: (next: MovementLinkOverride[]) => Promise<unknown> | void;
+  isUpdatingAccess?: boolean;
+  accessActionError?: string | null;
 }
 
 export interface CampaignCharacterScheduleTabProps {
@@ -168,6 +174,8 @@ export const CampaignCharacterScheduleTab: React.FC<CampaignCharacterScheduleTab
         edges={scheduleContext?.edges ?? []}
         revealedEdgeIds={scheduleContext?.revealedEdgeIds ?? []}
         visitedLocationIds={scheduleContext?.visitedLocationIds ?? []}
+        edgeBlockOverrides={scheduleContext?.edgeBlockOverrides ?? null}
+        unitKeyItems={[...(state.equipped ?? []), ...(state.inventory ?? [])]}
         unlockLore={unlockLore}
         isLocked={isMutatingLocked}
         worldTimestamp={scheduleContext?.worldTimestamp ?? null}

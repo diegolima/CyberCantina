@@ -29,6 +29,7 @@ from app.schemas.character import VALID_EMOTIONS, CharacterWizardDraft, GalleryI
 from app.schemas.import_export import ImportCommitRequest
 from app.schemas.persona import PersonaCreatePayload
 from app.security.log_sanitize import sanitize_log_value
+from app.services.zcc.campaign_remap_core import _remap_link_overrides_list
 from app.services.zcc.ingest_media_prep import PreparedImportMedia, _resolve_conflict_strategy
 from app.services.zcc.media_and_serialization import (
     _extract_character_unsupported_fields,
@@ -404,12 +405,20 @@ def _resolve_imported_default_routine(
 def _remap_imported_character_items(
     raw_items: Any,
     id_remap: dict[str, str],
+    *,
+    has_target_world: bool = False,
 ) -> list[dict[str, Any]]:
     cleaned: list[dict[str, Any]] = []
     for it in raw_items or []:
         it_copy = dict(it) if isinstance(it, dict) else {"name": str(it)}
         if it_copy.get("lore_id"):
             it_copy["lore_id"] = id_remap.get(it_copy["lore_id"])
+        if has_target_world:
+            it_copy["unlocks_links"] = _remap_link_overrides_list(
+                it_copy.get("unlocks_links"), id_remap
+            )
+        else:
+            it_copy["unlocks_links"] = []
         cleaned.append(it_copy)
     return cleaned
 
@@ -503,8 +512,9 @@ def _ingest_single_character(
             elif rel_path.startswith(("http://", "https://")):
                 new_gallery.append(GalleryImage.model_validate(g_item))
 
-    clean_equipped = _remap_imported_character_items(c.get("equipped", []), id_remap)
-    clean_inventory = _remap_imported_character_items(c.get("inventory", []), id_remap)
+    has_world = bool(new_world_id)
+    clean_equipped = _remap_imported_character_items(c.get("equipped", []), id_remap, has_target_world=has_world)
+    clean_inventory = _remap_imported_character_items(c.get("inventory", []), id_remap, has_target_world=has_world)
 
     try:
         unsupported_fields = _extract_character_unsupported_fields(c, strict=True)

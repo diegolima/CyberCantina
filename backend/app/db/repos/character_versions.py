@@ -15,7 +15,6 @@ from app.schemas.character import (
     CharacterRecord,
     CharacterUpdatePayload,
     CharacterVersionSummary,
-    ItemInstance,
     MemoryShard,
     canonicalize_legacy_fields_into_unsupported,
     dump_items_json,
@@ -31,9 +30,10 @@ from app.db.repos.character_routine_helpers import (
 )
 from app.db.repos.base import (
     _build_character_version_snapshot,
+    _load_valid_world_edge_pairs_conn,
     _resolve_character_update_world_and_default_loc,
+    _sanitize_world_character_items_conn,
     _sanitize_world_character_starting_location_id,
-    _validate_world_artifact_lore_id,
     _sanitize_character_media,
     slugify_tag,
     utc_now_iso,
@@ -390,28 +390,23 @@ class CharacterVersionsMixin:
                 for it in [*orig.equipped, *orig.inventory]
                 if it.lore_id
             }
-
-            def _sanitize_world_character_items(items: list[ItemInstance]) -> list[ItemInstance]:
-                cleaned_list: list[ItemInstance] = []
-                for it in items:
-                    if it.lore_id:
-                        if target_world_id != orig.world_id and it.lore_id in orig_lore_ids:
-                            try:
-                                _validate_world_artifact_lore_id(conn, target_world_id, it.lore_id)
-                            except ValueError:
-                                it = it.model_copy(
-                                    update={
-                                        "lore_id": None,
-                                        "flags": [f for f in it.flags if f != "artifact"],
-                                    }
-                                )
-                        else:
-                            _validate_world_artifact_lore_id(conn, target_world_id, it.lore_id)
-                    cleaned_list.append(it)
-                return cleaned_list
-
-            clean_equipped_items = _sanitize_world_character_items(payload.equipped)
-            clean_inventory_items = _sanitize_world_character_items(payload.inventory)
+            valid_edge_pairs = _load_valid_world_edge_pairs_conn(conn, target_world_id)
+            clean_equipped_items = _sanitize_world_character_items_conn(
+                conn,
+                list(payload.equipped),
+                target_world_id=target_world_id,
+                orig_world_id=orig.world_id,
+                orig_lore_ids=orig_lore_ids,
+                valid_edge_pairs=valid_edge_pairs,
+            )
+            clean_inventory_items = _sanitize_world_character_items_conn(
+                conn,
+                list(payload.inventory),
+                target_world_id=target_world_id,
+                orig_world_id=orig.world_id,
+                orig_lore_ids=orig_lore_ids,
+                valid_edge_pairs=valid_edge_pairs,
+            )
 
             equipped_json = dump_items_json(clean_equipped_items)
             inventory_json = dump_items_json(clean_inventory_items)

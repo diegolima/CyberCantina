@@ -31,6 +31,8 @@ from app.routers.campaign_routes.schemas_and_gate import (
     LinkedLocationCreateRequest,
     CampaignEdgeCreateRequest,
     CampaignEdgeDistanceUpdateRequest,
+    CampaignEdgeBranchLockRequest,
+    CampaignPlayerAccessUpdateRequest,
     CampaignWorldSettingsPatchRequest,
     CampaignWorldLoreUpdateRequest,
     CampaignLoreRevealRequest,
@@ -61,6 +63,8 @@ from app.routers.campaign_routes.spatial_routes import (
     create_campaign_linked_location,
     connect_campaign_locations,
     update_campaign_edge_distance,
+    update_campaign_edge_branch_lock,
+    update_campaign_player_access,
     remove_campaign_edge,
     update_campaign_map,
     update_campaign_world_lore,
@@ -97,6 +101,10 @@ from app.routers.campaign_routes.gm_proposal_routes import (
 from app.routers.campaign_routes.gm_chapter_routes import (
     confirm_campaign_gm_chapter_proposal,
     update_campaign_gm_chapter_proposal,
+)
+from app.routers.campaign_routes.gm_spatial_access_routes import (
+    confirm_campaign_gm_spatial_access_proposal,
+    update_campaign_gm_spatial_access_proposal,
 )
 from app.routers.campaign_routes.chapter_routes import (
     ChapterCreateResponse,
@@ -147,6 +155,8 @@ __all__ = [
     "LinkedLocationCreateRequest",
     "CampaignEdgeCreateRequest",
     "CampaignEdgeDistanceUpdateRequest",
+    "CampaignEdgeBranchLockRequest",
+    "CampaignPlayerAccessUpdateRequest",
     "CampaignWorldSettingsPatchRequest",
     "CampaignWorldLoreUpdateRequest",
     "CampaignLoreRevealRequest",
@@ -178,6 +188,8 @@ __all__ = [
     "create_campaign_linked_location",
     "connect_campaign_locations",
     "update_campaign_edge_distance",
+    "update_campaign_edge_branch_lock",
+    "update_campaign_player_access",
     "remove_campaign_edge",
     "update_campaign_map",
     "update_campaign_world_lore",
@@ -206,6 +218,8 @@ __all__ = [
     "update_campaign_gm_movement_proposal",
     "confirm_campaign_gm_chapter_proposal",
     "update_campaign_gm_chapter_proposal",
+    "confirm_campaign_gm_spatial_access_proposal",
+    "update_campaign_gm_spatial_access_proposal",
     "ChapterCreateResponse",
     "estimate_campaign_chapter",
     "create_campaign_chapter",

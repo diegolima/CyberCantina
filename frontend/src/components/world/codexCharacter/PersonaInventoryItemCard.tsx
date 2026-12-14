@@ -15,10 +15,14 @@ import {
 } from "lucide-react";
 import {
   ItemFlag,
+  LocationEdge,
+  LocationNode,
   LoreNode,
+  MovementLinkOverride,
   PersonaItemActionPayload,
   PersonaItemInstance,
 } from "../../../types";
+import { ItemUnlockLinksPicker } from "../../ItemUnlockLinksPicker";
 import { TagChipsInput } from "../../TagChipsInput";
 
 export function hasPersonaItemFlag(
@@ -64,6 +68,7 @@ export function buildPersonaItemUpdatePayload(args: {
   editLoreId: string;
   isSecret: boolean;
   editTriggerKeywords: string[];
+  editUnlocksLinks?: MovementLinkOverride[];
 }): PersonaItemActionPayload {
   const {
     item,
@@ -75,6 +80,7 @@ export function buildPersonaItemUpdatePayload(args: {
     editLoreId,
     isSecret,
     editTriggerKeywords,
+    editUnlocksLinks,
   } = args;
   const origKeywords = normalizeTriggerKeywordsList(item.trigger_keywords);
   const nextKeywords = normalizeTriggerKeywordsList(editTriggerKeywords);
@@ -96,6 +102,9 @@ export function buildPersonaItemUpdatePayload(args: {
   if (!keywordsUnchanged) {
     payload.trigger_keywords = nextKeywords;
   }
+  if (editUnlocksLinks !== undefined) {
+    payload.unlocks_links = editUnlocksLinks;
+  }
   return payload;
 }
 
@@ -116,6 +125,12 @@ export interface PersonaInventoryItemCardProps {
   editIsPermanent: boolean;
   editIsArtifact: boolean;
   editLoreId: string;
+  editUnlocksLinks?: MovementLinkOverride[];
+  edges?: readonly LocationEdge[];
+  locations?: readonly LocationNode[];
+  revealedEdgeIds?: readonly string[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unlockLore?: boolean;
   onChangeEditName: (value: string) => void;
   onChangeEditNote: (value: string) => void;
   onToggleEditSecret: () => void;
@@ -123,6 +138,7 @@ export interface PersonaInventoryItemCardProps {
   onChangeEditPermanent: (checked: boolean) => void;
   onChangeEditArtifact: (checked: boolean) => void;
   onChangeEditLoreId: (loreId: string) => void;
+  onChangeEditUnlocksLinks?: (next: MovementLinkOverride[]) => void;
   onToggleExpand: () => void;
   onMoveBucket: (action: "equip" | "unequip") => void;
   onRemove: () => void;
@@ -150,6 +166,12 @@ export const PersonaInventoryItemCard: React.FC<
   editIsPermanent,
   editIsArtifact,
   editLoreId,
+  editUnlocksLinks = [],
+  edges = [],
+  locations = [],
+  revealedEdgeIds = [],
+  edgeBlockOverrides,
+  unlockLore = true,
   onChangeEditName,
   onChangeEditNote,
   onToggleEditSecret,
@@ -157,6 +179,7 @@ export const PersonaInventoryItemCard: React.FC<
   onChangeEditPermanent,
   onChangeEditArtifact,
   onChangeEditLoreId,
+  onChangeEditUnlocksLinks,
   onToggleExpand,
   onMoveBucket,
   onRemove,
@@ -620,6 +643,20 @@ export const PersonaInventoryItemCard: React.FC<
                 </select>
               )}
             </div>
+          )}
+
+          {edges.length > 0 && onChangeEditUnlocksLinks && (
+            <ItemUnlockLinksPicker
+              value={editUnlocksLinks}
+              onChange={onChangeEditUnlocksLinks}
+              edges={[...edges]}
+              locations={[...locations]}
+              unlockLore={unlockLore}
+              revealedEdgeIds={[...revealedEdgeIds]}
+              edgeBlockOverrides={edgeBlockOverrides}
+              disabled={isSavingItemEdit || effectiveLocked || !canEdit}
+              compact
+            />
           )}
 
           <div

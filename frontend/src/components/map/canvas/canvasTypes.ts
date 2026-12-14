@@ -10,6 +10,10 @@ import type {
   PartyRecord,
 } from "../../../types";
 import type { ProjectedMapPresenceModel } from "../../../utils/mapPresence";
+import {
+  resolvePlayerMapEdgeAccess,
+  type CampaignSpatialAccessContext,
+} from "../../../utils/spatialAccessHelpers";
 import type { MapContextMenuState } from "../MapDialogs";
 import type { PaletteItemKind } from "../MapPaletteBar";
 import type {
@@ -135,6 +139,7 @@ export interface SpatialTopologyCanvasProps {
   onPickerLocationClick?: (locationId: string) => void;
   onPickerLocationDoubleClick?: (locationId: string) => void;
   pickerPreviewOverlay?: React.ReactNode;
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 
 export type CanvasPendingTapTarget =
@@ -185,6 +190,7 @@ export interface RenderedEdgeModel {
   isDirect: boolean;
   isSelected: boolean;
   blockedCue: boolean;
+  accessCueKind?: "none" | "blocked" | "accessible" | "branch_unlocked";
   secretCue: boolean;
   hasLockedCue: boolean;
   hasNonEuclideanCue: boolean;
@@ -218,6 +224,7 @@ export function buildRenderedEdgeModels(params: {
   previewTimePairKeys: ReadonlySet<string>;
   consistencyReport: ConsistencyReport | null;
   reconcilePreview: SpatialTopologyCanvasProps["reconcilePreview"];
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }): RenderedEdgeModel[] {
   const {
     projectedTopology,
@@ -234,6 +241,7 @@ export function buildRenderedEdgeModels(params: {
     previewTimePairKeys,
     consistencyReport,
     reconcilePreview,
+    spatialAccessContext = null,
   } = params;
   const focusedId = selectedContainerId || selectedLocationId;
 
@@ -256,12 +264,58 @@ export function buildRenderedEdgeModels(params: {
         edge.passagePairCount ?? (edge.groupedEdges?.length ?? 0);
       const aggSuffix =
         edge.isAggregated && passagePairCount > 1 ? ` · ${passagePairCount}` : "";
-      const blockedCue = edge.containsBlockedEdge;
-      const secretCue = edge.containsUndiscoveredSecretEdge;
       const edgesInGroup =
         edge.isAggregated && edge.groupedEdges?.length
           ? edge.groupedEdges
           : [edge.rawEdge];
+      const secretCue = edge.containsUndiscoveredSecretEdge;
+      let blockedCue = edge.containsBlockedEdge;
+      let accessCueKind: "none" | "blocked" | "accessible" | "branch_unlocked" = blockedCue
+        ? "blocked"
+        : "none";
+      let accessCueLabel: string | null = blockedCue ? "Blocked" : null;
+      if (spatialAccessContext) {
+        const resolutions = edgesInGroup.map((ge) =>
+          resolvePlayerMapEdgeAccess({
+            fromLocationId: ge.from_location_id,
+            toLocationId: ge.to_location_id,
+            baseIsBlocked: Boolean(ge.is_blocked),
+            edgeBlockOverrides: spatialAccessContext.edgeBlockOverrides,
+            playerItems: spatialAccessContext.playerItems,
+            playerBypassLinks: spatialAccessContext.playerBypassBlockedLinks,
+            activePartyEscortItems: spatialAccessContext.activePartyEscortItems,
+            activePartyEscortBypassLinks:
+              spatialAccessContext.activePartyEscortBypassLinks,
+          })
+        );
+        const hasAnyBlocked = resolutions.some((r) => r.status === "blocked");
+        const firstAccessible = resolutions.find(
+          (r) =>
+            r.status === "accessible_item" ||
+            r.status === "accessible_clearance" ||
+            r.status === "accessible_escort"
+        );
+        const hasBranchUnlocked = resolutions.some(
+          (r) => r.status === "branch_unlocked"
+        );
+        if (!hasAnyBlocked && firstAccessible) {
+          blockedCue = false;
+          accessCueKind = "accessible";
+          accessCueLabel = firstAccessible.tooltipLabel;
+        } else if (!hasAnyBlocked && hasBranchUnlocked) {
+          blockedCue = false;
+          accessCueKind = "branch_unlocked";
+          accessCueLabel = "Branch-Unlocked";
+        } else if (hasAnyBlocked) {
+          blockedCue = true;
+          accessCueKind = "blocked";
+          accessCueLabel = "Blocked";
+        } else {
+          blockedCue = false;
+          accessCueKind = "none";
+          accessCueLabel = null;
+        }
+      }
       const hasLockedCue = edgesInGroup.some(
         (ge) => (ge.distance_mode ?? "flexible") === "locked"
       );
@@ -278,7 +332,7 @@ export function buildRenderedEdgeModels(params: {
           .map((ge) => reconcilePreview?.byEdgeId[ge.id])
           .find(Boolean) ?? null;
       const iconCount =
-        (blockedCue ? 1 : 0) +
+        (blockedCue || accessCueKind === "accessible" || accessCueKind === "branch_unlocked" ? 1 : 0) +
         (secretCue ? 1 : 0) +
         (hasNonEuclideanCue ? 1 : 0) +
         (hasLockedCue ? 1 : 0) +
@@ -345,7 +399,7 @@ export function buildRenderedEdgeModels(params: {
       if (hasLockedCue) statusCues.push("Locked Distance");
       if (hasNonEuclideanCue) statusCues.push("Non-Euclidean");
       if (hasVerticalCue) statusCues.push("Vertical");
-      if (blockedCue) statusCues.push("Blocked");
+      if (accessCueLabel) statusCues.push(accessCueLabel);
       if (secretCue) statusCues.push("Secret · Hidden");
       else if (edge.is_secret) statusCues.push("Secret · Discovered");
       if (edgeDiag) statusCues.push(edgeDiag.message);
@@ -372,6 +426,7 @@ export function buildRenderedEdgeModels(params: {
         isDirect,
         isSelected,
         blockedCue,
+        accessCueKind,
         secretCue,
         hasLockedCue,
         hasNonEuclideanCue,

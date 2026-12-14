@@ -33,6 +33,9 @@ from app.schemas.gm import (
     GmMovementPlanProposalDraft,
     GmMovementProposal,
     GmSourceRef,
+    GmSpatialAccessChangeItem,
+    GmSpatialAccessProposal,
+    GmSpatialAccessProposalStatus,
 )
 from app.schemas.note import UserNoteRecord
 from app.schemas.prompt import PromptPresetRecord, SystemPromptOverrideRecord
@@ -270,6 +273,7 @@ class ComposedRepoFacade:
         assistant_proposals: list[GmCodexProposal] | None = None,
         assistant_movement_proposals: list[GmMovementProposal] | None = None,
         assistant_chapter_proposals: list[GmChapterProposal] | None = None,
+        assistant_spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
     ) -> tuple[GmChatMessage, GmChatMessage]:
         return self.gm_chat.append_gm_message_pair(
             campaign_id,
@@ -281,6 +285,7 @@ class ComposedRepoFacade:
             assistant_proposals=assistant_proposals,
             assistant_movement_proposals=assistant_movement_proposals,
             assistant_chapter_proposals=assistant_chapter_proposals,
+            assistant_spatial_access_proposals=assistant_spatial_access_proposals,
         )
 
     def attach_gm_message_proposal(
@@ -370,6 +375,38 @@ class ComposedRepoFacade:
             valid_turn_ids=valid_turn_ids,
             final_changes=final_changes,
             expected_status=expected_status,
+        )
+
+    def get_gm_spatial_access_proposal(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+    ) -> tuple[str, GmSpatialAccessProposal] | None:
+        return self.gm_chat.get_gm_spatial_access_proposal(
+            campaign_id, proposal_id, valid_turn_ids=valid_turn_ids
+        )
+
+    def update_gm_spatial_access_proposal_status(
+        self,
+        campaign_id: str,
+        proposal_id: str,
+        status: GmSpatialAccessProposalStatus,
+        *,
+        valid_turn_ids: set[str] | list[str] | None = None,
+        final_changes: list[GmSpatialAccessChangeItem] | None = None,
+        expected_status: GmSpatialAccessProposalStatus | None = None,
+        conn: sqlite3.Connection | None = None,
+    ) -> GmSpatialAccessProposal | None:
+        return self.gm_chat.update_gm_spatial_access_proposal_status(
+            campaign_id,
+            proposal_id,
+            status,
+            valid_turn_ids=valid_turn_ids,
+            final_changes=final_changes,
+            expected_status=expected_status,
+            conn=conn,
         )
 
     def list_all_gm_messages(self, campaign_id: str) -> list[dict[str, Any]]:

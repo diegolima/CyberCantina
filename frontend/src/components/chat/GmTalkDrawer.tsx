@@ -18,8 +18,9 @@ import {
 } from "lucide-react";
 import type {
   CharacterRecord, CharacterStateSnapshot, GmChapterProposal, GmChatMessage,
-  GmModelOverride, GmMovementPlanProposalDraft, GmSourceRef, GmStreamChapterModelHintEvent,
-  LocationContainer, LocationEdge, LocationNode, MechanicsTopicId, PartyRecord, WorldLoreNodeDraft,
+  GmModelOverride, GmMovementPlanProposalDraft, GmSourceRef, GmSpatialAccessProposalDraft,
+  GmStreamChapterModelHintEvent, LocationContainer, LocationEdge, LocationNode,
+  MechanicsTopicId, PartyRecord, WorldLoreNodeDraft,
 } from "../../types";
 import type {
   GmModelMeta,
@@ -31,6 +32,7 @@ import { getMechanicsArticle } from "../world/mechanics/mechanicsHelpers";
 import { GmChapterProposalCard } from "./GmChapterProposalCard";
 import { GmCodexProposalCard } from "./GmCodexProposalCard";
 import { GmMovementProposalCard } from "./GmMovementProposalCard";
+import { GmSpatialAccessProposalCard } from "./GmSpatialAccessProposalCard";
 import { GmMarkdown } from "./GmMarkdown";
 
 export interface GmTalkDrawerProps {
@@ -93,6 +95,12 @@ export interface GmTalkDrawerProps {
     editedValues: Record<string, string>
   ) => void;
   onCancelChapterProposal?: (messageId: string, proposalId: string) => void;
+  onConfirmSpatialAccessProposal?: (
+    messageId: string,
+    proposalId: string,
+    draft: GmSpatialAccessProposalDraft
+  ) => void;
+  onCancelSpatialAccessProposal?: (messageId: string, proposalId: string) => void;
   onOpenChapter?: (chapterId: string) => void;
   modelOverride?: GmModelOverride;
   showChapterSwitchPrompt?: boolean;
@@ -162,6 +170,8 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   onCancelMovementProposal,
   onConfirmChapterProposal,
   onCancelChapterProposal,
+  onConfirmSpatialAccessProposal,
+  onCancelSpatialAccessProposal,
   onOpenChapter,
   modelOverride = "default",
   showChapterSwitchPrompt = false,
@@ -495,93 +505,65 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                     <div className="gm-codex-proposals-stack">
                       {msg.proposals.map((prop) => (
                         <GmCodexProposalCard
-                          key={prop.id}
-                          proposal={prop}
-                          unlockLore={unlockLore}
-                          worldTimestamp={worldTimestamp}
-                          isBusy={savingProposalId === prop.id}
-                          error={proposalErrors[prop.id] ?? null}
+                          key={prop.id} proposal={prop} unlockLore={unlockLore} worldTimestamp={worldTimestamp}
+                          isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
                           onConfirm={(draft, replaceLoreId) =>
-                            onConfirmCodexProposal?.(
-                              msg.id,
-                              prop.id,
-                              draft,
-                              replaceLoreId
-                            )
+                            onConfirmCodexProposal?.(msg.id, prop.id, draft, replaceLoreId)
                           }
-                          onCancel={() =>
-                            onCancelCodexProposal?.(msg.id, prop.id)
-                          }
+                          onCancel={() => onCancelCodexProposal?.(msg.id, prop.id)}
                           onOpenCodex={onOpenCodex}
                         />
                       ))}
                     </div>
                   )}
 
-                  {!isUser &&
-                    msg.movement_proposals &&
-                    msg.movement_proposals.length > 0 && (
-                      <div className="gm-codex-proposals-stack">
-                        {msg.movement_proposals.map((prop) => (
-                          <GmMovementProposalCard
-                            key={prop.id}
-                            proposal={prop}
-                            unlockLore={unlockLore}
-                            visibleLocations={visibleLocations}
-                            visibleContainers={visibleContainers}
-                            visibleEdges={visibleEdges}
-                            revealedEdgeIds={revealedEdgeIds}
-                            visitedLocationIds={visitedLocationIds}
-                            activeLocationId={activeLocationId}
-                            worldTimestamp={worldTimestamp}
-                            parties={parties}
-                            characterStates={characterStates}
-                            participants={participants}
-                            personaName={personaName}
-                            isBusy={savingProposalId === prop.id}
-                            error={proposalErrors[prop.id] ?? null}
-                            onConfirm={(draft) =>
-                              onConfirmMovementProposal?.(
-                                msg.id,
-                                prop.id,
-                                draft
-                              )
-                            }
-                            onCancel={() =>
-                              onCancelMovementProposal?.(msg.id, prop.id)
-                            }
-                            onOpenPartyModal={onOpenPartyModal}
-                          />
-                        ))}
-                      </div>
-                    )}
+                  {!isUser && msg.movement_proposals && msg.movement_proposals.length > 0 && (
+                    <div className="gm-codex-proposals-stack">
+                      {msg.movement_proposals.map((prop) => (
+                        <GmMovementProposalCard
+                          key={prop.id} proposal={prop} unlockLore={unlockLore}
+                          visibleLocations={visibleLocations} visibleContainers={visibleContainers}
+                          visibleEdges={visibleEdges} revealedEdgeIds={revealedEdgeIds}
+                          visitedLocationIds={visitedLocationIds} activeLocationId={activeLocationId}
+                          worldTimestamp={worldTimestamp} parties={parties} characterStates={characterStates}
+                          participants={participants} personaName={personaName}
+                          isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
+                          onConfirm={(draft) => onConfirmMovementProposal?.(msg.id, prop.id, draft)}
+                          onCancel={() => onCancelMovementProposal?.(msg.id, prop.id)}
+                          onOpenPartyModal={onOpenPartyModal}
+                        />
+                      ))}
+                    </div>
+                  )}
 
-                  {!isUser &&
-                    msg.chapter_proposals &&
-                    msg.chapter_proposals.length > 0 && (
-                      <div className="gm-codex-proposals-stack">
-                        {msg.chapter_proposals.map((prop) => (
-                          <GmChapterProposalCard
-                            key={prop.id}
-                            proposal={prop}
-                            isBusy={savingProposalId === prop.id}
-                            error={proposalErrors[prop.id] ?? null}
-                            onConfirm={(selectedIds, editedMap) =>
-                              onConfirmChapterProposal?.(
-                                msg.id,
-                                prop,
-                                selectedIds,
-                                editedMap
-                              )
-                            }
-                            onCancel={() =>
-                              onCancelChapterProposal?.(msg.id, prop.id)
-                            }
-                            onOpenChapter={onOpenChapter}
-                          />
-                        ))}
-                      </div>
-                    )}
+                  {!isUser && msg.chapter_proposals && msg.chapter_proposals.length > 0 && (
+                    <div className="gm-codex-proposals-stack">
+                      {msg.chapter_proposals.map((prop) => (
+                        <GmChapterProposalCard
+                          key={prop.id} proposal={prop}
+                          isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
+                          onConfirm={(selectedIds, editedMap) =>
+                            onConfirmChapterProposal?.(msg.id, prop, selectedIds, editedMap)
+                          }
+                          onCancel={() => onCancelChapterProposal?.(msg.id, prop.id)}
+                          onOpenChapter={onOpenChapter}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {!isUser && msg.spatial_access_proposals && msg.spatial_access_proposals.length > 0 && (
+                    <div className="gm-codex-proposals-stack">
+                      {msg.spatial_access_proposals.map((prop) => (
+                        <GmSpatialAccessProposalCard
+                          key={prop.id} proposal={prop} unlockLore={unlockLore}
+                          isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
+                          onConfirm={(draft) => onConfirmSpatialAccessProposal?.(msg.id, prop.id, draft)}
+                          onCancel={() => onCancelSpatialAccessProposal?.(msg.id, prop.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}

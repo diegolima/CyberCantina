@@ -24,6 +24,7 @@ import type {
   ProjectedMapPresenceModel,
   VisibleMapPresenceModel,
 } from "../../../utils/mapPresence";
+import type { CampaignSpatialAccessContext } from "../../../utils/spatialAccessHelpers";
 import {
   CONTAINER_DEPTH_LABELS,
   isEdgeRevealed,
@@ -130,6 +131,7 @@ export interface TopologyDetailsRegionProps {
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
   mapPresence?: VisibleMapPresenceModel;
   projectedPresence?: ProjectedMapPresenceModel;
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 
 export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
@@ -209,6 +211,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
   onOpenMechanicsHelp,
   mapPresence,
   projectedPresence,
+  spatialAccessContext = null,
 }) => {
   const selectedExternalPortals = useMemo(() => {
     if (!selectedLocation) return [];
@@ -384,6 +387,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               consistencyReport={consistencyReport}
               mapPresence={mapPresence}
               projectedPresence={projectedPresence}
+              spatialAccessContext={spatialAccessContext}
             />
           ) : null;
 

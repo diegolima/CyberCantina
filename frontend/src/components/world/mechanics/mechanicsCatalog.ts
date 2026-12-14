@@ -1399,6 +1399,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "travel time",
       "blocked",
       "obstacle",
+      "unlocks_links",
+      "key item",
+      "branch lock",
+      "standing clearance",
       "secret passage",
       "secret link",
       "distance rule",
@@ -1435,10 +1439,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "emerald",
       },
       {
-        label: "Blocked & Obstacles",
-        rangeOrTag: "Auto-Check",
+        label: "Blocked, Keys & Branch Access",
+        rangeOrTag: "Blocked / Accessible / Unlocked",
         meaning:
-          "Exits marked Blocked or carrying Obstacles automatically trigger Auto dice checks (unless Forced) when traversed.",
+          "Blocked passages display live effective status on the map: rose Blocked, emerald Accessible (Key/Pass item in equipped/carried inventory, active Party escort item/clearance, or standing clearance), or amber Branch-Unlocked (unlocked on this timeline branch).",
         accent: "amber",
       },
       {
@@ -1455,6 +1459,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Shift+Click any map distance badge to toggle an instant speed-adjusted duration preview; double-click a link badge (when editing is unlocked) to edit metric distance inline.",
       "Containerized Level 0 locations can pin an External Spatial Anchor so upper/outer container distances constrain underground/interior links; open Consistency in the map toolbar to inspect diagnostics, Preview Reconciliation, or enable Auto-Sync Unlocked Links.",
       "During live play, improvising a new room aligns stated walk duration/distance to 70 m/min and enforces the travel-time clock floor, retracing known rooms steps along existing visible routes without spawning duplicates, and improvising a direct shortcut back to a known location clamps to 2D geometry unless described as a vertical shaft or Non-Euclidean portal.",
+      "Props and inventory items (on library Characters, Campaign NPCs, or your Persona) can carry `unlocks_links` bindings to specific blocked passages (one-way or bidirectional), enabling NPC/party schedule planning and player passage without manually clearing the edge lock for everyone.",
       "In play, succeeding on a discovery roll or searching when dice are Disabled reveals both directions of a Secret Link on the active timeline branch.",
       "Visible non-secret passages display mid-link emerald in-transit pins for traveling solo NPCs and NPC parties during live campaigns (without exposing GM-only route lines), while unrevealed secret passages and secret-only rooms omit occupant badges, Elsewhere names, and Codex map-jump targets until discovered or unlocked in GM Mode.",
     ],
@@ -2017,6 +2022,9 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "routine",
       "get_movement_plans",
       "propose_movement_plan",
+      "get_spatial_access",
+      "propose_spatial_access_change",
+      "branch lock",
       "get_campaign_chapter",
       "propose_chapter_update",
       "@chapter",
@@ -2058,7 +2066,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         label: "GM Agentic Tools (Opt-In)",
         rangeOrTag: "Primary or Clerk Role",
         meaning:
-          "Read-only lookups across Codex, turns, chapters (`get_campaign_chapter`), cast, visited rooms, and NPC movement schedules (`get_movement_plans`)—plus confirmation-gated `propose_world_lore_entry`, `propose_movement_plan`, and `propose_chapter_update` cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (`propose_asset_changes`, `propose_note_change`, `propose_config_changes`) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
+          "Read-only lookups across Codex, turns, chapters (`get_campaign_chapter`), cast, visited rooms, spatial locks/keys (`get_spatial_access`), and NPC movement schedules (`get_movement_plans`)—plus confirmation-gated `propose_world_lore_entry`, `propose_movement_plan`, `propose_spatial_access_change`, and `propose_chapter_update` cards inside campaigns, and role-scoped Workspace read/explain & batched change-proposal tools (`propose_asset_changes`, `propose_note_change`, `propose_config_changes`) across Worlds, Characters, Personas, Notes, permitted Settings, and Game Mechanics outside campaigns (with a Read-Only Advisory fallback when disabled or unsupported).",
         accent: "cyan",
       },
     ],
@@ -2067,6 +2075,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "With GM Agentic Tools enabled, Neuromancer can paginate chapter prose (`get_campaign_chapter`), inspect 1–2 source turns verbatim (`get_campaign_turns`), and stage targeted hunk diffs (`propose_chapter_update`) for title, summary, or prose on a Batched Checklist Diff Card—without altering chapter boundaries or reopening/splitting/merging chapters; non-tool models still receive read-only chapter titles, summaries, and turn spans. When a distinct Chapter Novelization Model is configured, your first `@chapter` prompt offers a session-only switch (with a 1-click Switch Back pill in the header and automatic read-only fallback if the chapter model lacks tool support).",
       "Reference @mechanics (or pin an article with @mechanics:) whenever you want Neuromancer to inspect CyberCantina rules—leaving normal campaign turns uncluttered; inside campaigns, mechanic context carries over for 1 follow-up turn if a mechanic source was cited.",
       "Ask Neuromancer to inspect active routes, routines, appointments, and paused in-party schedules (get_movement_plans) or stage a new Route with per-stop linger (and optional one-shot 'Depart next turn' flag), a weekday-aware Routine, dated Appointments, or targeted clearing (clear / clear_route / clear_routine / clear_appointments via propose_movement_plan); every proposal stays pending on an editable card until you click Confirm & Apply (with GM-Mode enforcement when secret venues are redacted).",
+      "Ask Neuromancer to audit doors, keys, and standing clearances (`get_spatial_access`) or stage world unlock/relock, actor clearance, or item key-binding changes (`propose_spatial_access_change`) on a per-change checklist card with include and Both Ways / One-Way toggles; confirming requires GM Mode (`Unlock Lore`) and rejects hidden secret links until revealed.",
       "Click any mechanic chip in Sources used to jump directly to its Game Mechanics Codex article, or click Draft Codex on a story reply to prepare an editable World Codex card.",
       "Outside campaigns (or from Notes, Profile, or Admin during a session), click the Neuromancer compass button or press Alt+Shift+N to open Workspace Neuromancer with separate persistent history, active-modal context pinning, and @worlds:, @characters:, @personas:, @notes:, @settings:, and @mechanics: mentions. Inside a World Sheet's Cast tab, existing World-Bundled Characters also expose an Ask Neuromancer trigger in their Full Sheet and Quick Edit headers (`World Cast · <World>` context pinning and world-badged `@characters` mentions with `address_aliases` search), allowing field edits across all active world rooms as starting locations while keeping new bundled-cast creation in Quick Add / Character Wizard. On desktop, drag the left border to resize (persisted across sessions; double-click the border to reset or snap wide) and retract the drawer with the header chevron (`Esc` or `Alt+Shift+N`) without losing your draft or active response.",
       "Ask Workspace Neuromancer to propose refinements for saved Worlds (including `get_asset(kind=\"world\", section=\"cast\")` lookups), Library or existing World-Bundled Characters, Personas (`propose_asset_changes`), personal Notes (`propose_note_change`), or permitted Profile and Server Settings (`propose_config_changes`). Every suggestion arrives on an interactive Batched Checklist card showing Before -> After diffs, per-item checkboxes, inline text/number/enum/tag-chip editing, Copy-on-Write campaign safety notices, coupled `{provider_id, model}` & BYOP validation, optimistic concurrency checks (`settings_revision` / `updated_at`), and dirty-modal conflict guards across World/Bundled Cast/Character/Persona/Notes/Profile/Admin modals before Apply Selected writes changes.",
@@ -2152,6 +2161,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "artifact",
       "inventory",
       "memory shards",
+      "branch lock",
+      "player access",
+      "unlocks_links",
+      "bake lock overrides",
     ],
     inOneLine:
       "Manual overrides let you correct room placement, relocate individual NPCs, edit campaign memory shards, and lock pivotal equipment without breaking turn lineage.",
@@ -2171,10 +2184,17 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "emerald",
       },
       {
-        label: "Inventory Locks",
-        rangeOrTag: "permanent · artifact",
+        label: "Branch Locks & Player Access",
+        rangeOrTag: "GM Mode · Map / Persona / Party",
         meaning:
-          "permanent guards essential items against accidental deletion or Phase 5 drops; artifact links an item (on NPCs or your Persona) to a World Codex Artifact entry.",
+          "Use Branch Lock & Access in the Map Link Inspector to Unlock, Lock, or Reset a passage (one direction or Both Ways) strictly on the active branch, or manage standing Player Access clearances in Codex -> Persona Inventory and Party Management.",
+        accent: "emerald",
+      },
+      {
+        label: "Inventory Locks & Keys",
+        rangeOrTag: "permanent · artifact · unlocks_links",
+        meaning:
+          "permanent guards essential items against accidental deletion or Phase 5 drops; artifact links an item to World Codex lore; Key/Pass unlocks_links bind passages a prop or item lets its holder (and active Player Party) traverse.",
         accent: "amber",
       },
       {
@@ -2186,7 +2206,8 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
     ],
     howItChanges: [
-      "Inventory changes, Memory Shard edits, Arc Objective overrides, and Location overrides apply directly on the active leaf turn.",
+      "Inventory changes, Memory Shard edits, Arc Objective overrides, Branch Lock overrides, Standing Player Access clearances, and Location overrides apply directly on the active leaf turn without mutating the base World template.",
+      "When running Save World from Campaign, branch lock differences appear in the preview and an explicit Bake campaign branch lock overrides toggle (unchecked by default) lets you choose whether base world passages retain their original locks or bake the branch overrides.",
     ],
     effectOnPlay: [
       "Gives you clean surgical control whenever an LLM makes a spatial or inventory slip—preserving smooth play across future turns and swipes.",

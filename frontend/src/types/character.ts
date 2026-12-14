@@ -138,6 +138,7 @@ export interface ItemEquipActionPayload {
   note?: string | null;
   flags?: ItemFlag[] | null;
   lore_id?: string | null;
+  unlocks_links?: MovementLinkOverride[] | null;
 }
 
 export function normalizeItemInstance(
@@ -167,6 +168,7 @@ export function normalizeItemInstance(
     note: raw.note ?? "",
     flags: cleanFlags,
     lore_id: raw.lore_id ?? null,
+    ...(raw.unlocks_links ? { unlocks_links: raw.unlocks_links } : {}),
   };
 }
 

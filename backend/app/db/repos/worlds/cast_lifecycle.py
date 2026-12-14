@@ -24,7 +24,7 @@ from app.db.repos.character_routine_helpers import (
     sanitize_character_default_routine,
     serialize_character_default_routine,
 )
-from app.schemas.character import MemoryShard, normalize_address_aliases
+from app.schemas.character import MemoryShard, coerce_item_list, normalize_address_aliases
 
 
 def count_active_bundled_cast_conn(conn: sqlite3.Connection, world_id: str) -> int:
@@ -199,16 +199,29 @@ def _clone_single_bundled_member_conn(
 
     raw_eq_json = (row["equipped_json"] if "equipped_json" in row_keys else "[]") or "[]"
     raw_inv_json = (row["inventory_json"] if "inventory_json" in row_keys else "[]") or "[]"
-    if remap_artifacts:
+    loc_map_dict = dict(loc_id_map) if loc_id_map is not None else None
+    if remap_artifacts or loc_map_dict is not None or valid_edge_pairs:
         remapped_eq_json, _ = _remap_character_items_for_world_update(
-            raw_eq_json, art_map, valid_arts
+            raw_eq_json,
+            art_map,
+            valid_arts,
+            loc_id_map=loc_map_dict,
+            valid_edge_pairs=valid_edge_pairs,
+            remap_lore=remap_artifacts,
         )
         remapped_inv_json, _ = _remap_character_items_for_world_update(
-            raw_inv_json, art_map, valid_arts
+            raw_inv_json,
+            art_map,
+            valid_arts,
+            loc_id_map=loc_map_dict,
+            valid_edge_pairs=valid_edge_pairs,
+            remap_lore=remap_artifacts,
         )
     else:
         remapped_eq_json = raw_eq_json
         remapped_inv_json = raw_inv_json
+    remapped_eq_items = coerce_item_list(json.loads(remapped_eq_json))
+    remapped_inv_items = coerce_item_list(json.loads(remapped_inv_json))
 
     clean_p, clean_g = _sanitize_character_media(src_rec.portraits, src_rec.gallery)
     rec_p, rec_g = repo._reconcile_character_media_for_id(old_id, new_id, clean_p, clean_g)
@@ -219,6 +232,8 @@ def _clone_single_bundled_member_conn(
         update={
             "default_starting_location_id": next_default_loc,
             "default_routine": next_routine,
+            "equipped": remapped_eq_items,
+            "inventory": remapped_inv_items,
             "portraits": rec_p,
             "gallery": rec_g,
             "tags": clean_tags,

@@ -34,6 +34,10 @@ from app.engine.gm_tools.definitions import (
 )
 from app.engine.gm_tools.movement_proposals import _tool_propose_movement_plan
 from app.engine.gm_tools.movement_queries import _tool_get_movement_plans
+from app.engine.gm_tools.spatial_access_tools import (
+    _tool_get_spatial_access,
+    _tool_propose_spatial_access_change,
+)
 from app.engine.gm_tools.world_and_turns import (
     _tool_get_campaign_entity,
     _tool_get_campaign_turns,
@@ -50,6 +54,7 @@ from app.schemas.gm import (
     GmCodexProposal,
     GmMovementProposal,
     GmSourceRef,
+    GmSpatialAccessProposal,
 )
 from app.schemas.llm_tools import LlmToolCall
 from app.schemas.turn import CampaignStateBundle
@@ -65,8 +70,14 @@ async def execute_gm_tool(
     vis: _BranchVisibility,
     base_world_ids: set[str],
     call: LlmToolCall,
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal | GmChapterProposal],
-) -> tuple[dict[str, Any], list[GmSourceRef], GmCodexProposal | GmMovementProposal | GmChapterProposal | None]:
+    emitted_proposals: list[
+        GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal
+    ],
+) -> tuple[
+    dict[str, Any],
+    list[GmSourceRef],
+    GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal | None,
+]:
     """Execute one GM tool strictly against the active branch and `unlock_lore` spoiler rules."""
     name = call.name
     args = call.arguments or {}
@@ -121,7 +132,37 @@ async def execute_gm_tool(
             args=args,
             emitted_proposals=emitted_proposals,
         )
+    if name == "get_spatial_access":
+        return _tool_get_spatial_access(repo, bundle=bundle, vis=vis, args=args)
+    if name == "propose_spatial_access_change":
+        return _tool_propose_spatial_access_change(
+            repo,
+            bundle=bundle,
+            vis=vis,
+            args=args,
+            emitted_proposals=emitted_proposals,
+        )
     return {"error": f"Unknown tool '{name}'."}, [], None
+
+
+def _build_loop_completion_events(
+    emitted_proposals: list[
+        GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal
+    ],
+    extra_sources: list[GmSourceRef],
+    chapter_tool_used: bool,
+) -> list[tuple[str, Any]]:
+    return [
+        ("extra_sources", _dedupe_sources(extra_sources)),
+        ("proposals", [p for p in emitted_proposals if isinstance(p, GmCodexProposal)]),
+        ("movement_proposals", [p for p in emitted_proposals if isinstance(p, GmMovementProposal)]),
+        ("chapter_proposals", [p for p in emitted_proposals if isinstance(p, GmChapterProposal)]),
+        (
+            "spatial_access_proposals",
+            [p for p in emitted_proposals if isinstance(p, GmSpatialAccessProposal)],
+        ),
+        ("chapter_tool_used", chapter_tool_used),
+    ]
 
 
 def compute_gm_tool_round_max_tokens(
@@ -157,7 +198,7 @@ def _build_synthesis_messages(
         "=== RETRIEVED TOOL FINDINGS FOR FINAL REPLY ===",
         "Summarize these findings directly in plain prose for the player. "
         "Do NOT output raw tool-call JSON. "
-        "If `propose_world_lore_entry`, `propose_movement_plan`, or `propose_chapter_update` succeeded, tell the player the draft/diff card is ready for review and confirmation (never claim it is already saved).",
+        "If `propose_world_lore_entry`, `propose_movement_plan`, `propose_chapter_update`, or `propose_spatial_access_change` succeeded, tell the player the draft/diff card is ready for review and confirmation (never claim it is already saved).",
     ]
     total_chars = sum(len(line) for line in lines) + 2
     has_dense_chapter_or_turn = any(
@@ -227,7 +268,9 @@ async def run_gm_tool_loop(
             "content": f"{convo_messages[0]['content']}\n\n{addendum}",
         }
 
-    emitted_proposals: list[GmCodexProposal | GmMovementProposal | GmChapterProposal] = []
+    emitted_proposals: list[
+        GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal
+    ] = []
     extra_sources: list[GmSourceRef] = []
     tool_trace: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
     total_tool_calls = 0
@@ -257,17 +300,10 @@ async def run_gm_tool_loop(
 
         if not result.tool_calls:
             clean_text = strip_reasoning_blocks(result.content or "")
-            yield ("extra_sources", _dedupe_sources(extra_sources))
-            yield ("proposals", [p for p in emitted_proposals if isinstance(p, GmCodexProposal)])
-            yield (
-                "movement_proposals",
-                [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
-            )
-            yield (
-                "chapter_proposals",
-                [p for p in emitted_proposals if isinstance(p, GmChapterProposal)],
-            )
-            yield ("chapter_tool_used", chapter_tool_used)
+            for ev in _build_loop_completion_events(
+                emitted_proposals, extra_sources, chapter_tool_used
+            ):
+                yield ev
             yield ("final_text", clean_text)
             return
 
@@ -328,15 +364,8 @@ async def run_gm_tool_loop(
             )
             yield ("tool_status", {"tool_name": tc.name, "label": label, "phase": "done"})
 
-    yield ("extra_sources", _dedupe_sources(extra_sources))
-    yield ("proposals", [p for p in emitted_proposals if isinstance(p, GmCodexProposal)])
-    yield (
-        "movement_proposals",
-        [p for p in emitted_proposals if isinstance(p, GmMovementProposal)],
-    )
-    yield (
-        "chapter_proposals",
-        [p for p in emitted_proposals if isinstance(p, GmChapterProposal)],
-    )
-    yield ("chapter_tool_used", chapter_tool_used)
+    for ev in _build_loop_completion_events(
+        emitted_proposals, extra_sources, chapter_tool_used
+    ):
+        yield ev
     yield ("fallback_stream", _build_synthesis_messages(prep.messages, tool_trace))

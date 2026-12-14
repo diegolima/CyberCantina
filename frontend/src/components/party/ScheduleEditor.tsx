@@ -34,6 +34,10 @@ import {
   toggleMovementLinkOverride,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
+import {
+  resolveUnitTraversableEdges,
+  type AccessCapableItem,
+} from "../../utils/spatialAccessHelpers";
 import { AppointmentsSection } from "./AppointmentsSection";
 import { RouteStopsTable } from "./RouteStopsTable";
 import { ScheduleRoutineSection } from "./ScheduleRoutineSection";
@@ -72,6 +76,8 @@ export interface ScheduleEditorProps {
   participants?: readonly CharacterRecord[];
   parties?: readonly PartyRecord[];
   personaName?: string | null;
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+  unitKeyItems?: readonly AccessCapableItem[];
   saveHandleRef?: React.MutableRefObject<(() => Promise<ScheduleSaveResult>) | null>;
   onClickCurrentLocation?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -113,6 +119,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   participants,
   parties,
   personaName,
+  edgeBlockOverrides = null,
+  unitKeyItems = [],
   saveHandleRef,
   onClickCurrentLocation,
   onDirtyChange,
@@ -124,6 +132,15 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
   const clockParseable = useMemo(
     () => (draftMode ? true : isWorldClockParseable(worldTimestamp)),
     [draftMode, worldTimestamp]
+  );
+  const effectiveTraversalEdges = useMemo(
+    () =>
+      resolveUnitTraversableEdges({
+        edges,
+        edgeBlockOverrides,
+        unitItems: unitKeyItems,
+      }),
+    [edges, edgeBlockOverrides, unitKeyItems]
   );
 
   const hydrateState = (plan: MovementPlan | null | undefined) => ({
@@ -631,10 +648,12 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         speedInput={speedInput}
         clockParseable={clockParseable}
         locations={allowedLocations}
-        edges={edges}
+        edges={effectiveTraversalEdges}
         currentLocationId={currentLocationId}
         bypassBlockedLinks={bypassBlockedLinks}
         knownSecretLinks={knownSecretLinks}
+        edgeBlockOverrides={edgeBlockOverrides}
+        unitKeyItems={unitKeyItems}
         isLocked={isLocked}
         suggesting={suggestingLayer === "routine"}
         hasSecretRedactedStops={hasSecretRoutine}
@@ -654,7 +673,7 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         existingPlan={existingPlan}
         currentLocationId={currentLocationId}
         locations={allowedLocations}
-        edges={edges}
+        edges={effectiveTraversalEdges}
         revealedEdgeIds={revealedEdgeIds}
         unlockLore={unlockLore}
         knownSecretLinks={knownSecretLinks}
@@ -686,6 +705,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         locations={locations}
         allowedLocationIds={playerReachableIds}
         revealedEdgeIds={revealedEdgeIds}
+        edgeBlockOverrides={edgeBlockOverrides}
+        unitKeyItems={unitKeyItems}
         unlockLore={unlockLore}
         knownSecretLinks={knownSecretLinks}
         bypassBlockedLinks={bypassBlockedLinks}
@@ -744,14 +765,10 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
             : []
         }
         unitSpeedModifier={parsedSpeed}
-        locations={locations}
-        containers={containers}
-        edges={edges}
-        unlockLore={unlockLore}
-        revealedEdgeIds={revealedEdgeIds}
-        visitedLocationIds={visitedLocationIds}
-        knownSecretLinks={knownSecretLinks}
-        bypassBlockedLinks={bypassBlockedLinks}
+        locations={locations} containers={containers} edges={effectiveTraversalEdges}
+        unlockLore={unlockLore} revealedEdgeIds={revealedEdgeIds} visitedLocationIds={visitedLocationIds}
+        knownSecretLinks={knownSecretLinks} bypassBlockedLinks={bypassBlockedLinks}
+        edgeBlockOverrides={edgeBlockOverrides} unitKeyItems={unitKeyItems}
         onCancel={() => setPickerState(null)}
         onConfirmSingle={(locId) => {
           if (pickerState?.kind === "routine" || pickerState?.kind === "appointment") {

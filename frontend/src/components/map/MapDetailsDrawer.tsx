@@ -101,6 +101,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   worldTimestamp = null,
   mapPresence,
   projectedPresence,
+  spatialAccessContext = null,
 }) => {
   const containerDepthOptions = useMemo(
     () =>
@@ -211,6 +212,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         onDeleteEdge={onDeleteEdge}
         canDeleteEdge={canDeleteEdge}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
+        spatialAccessContext={spatialAccessContext}
         occupantsSection={
           mode === "campaign" && linkTransitUnits.length > 0 ? (
             <MapOccupantsSection
@@ -374,6 +376,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
             unlockLore={unlockLore}
             revealedLoreIds={revealedLoreIds}
             revealedPropIds={revealedPropIds}
+            revealedEdgeIds={revealedEdgeIds}
             worldArtifactLore={worldArtifactLore}
             propTransferTargets={propTransferTargets}
             parties={parties}

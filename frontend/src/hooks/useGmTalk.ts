@@ -1,24 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gmApi } from "../api/gm";
 import type {
-  GmChapterProposal,
-  GmChatMessage,
-  GmMentionCandidate,
-  GmMentionCategory,
-  GmMentionRef,
-  GmModelOverride,
-  GmMovementProposal,
-  GmSourceRef,
+  GmChapterProposal, GmChatMessage, GmMentionCandidate, GmMentionCategory,
+  GmMentionRef, GmModelOverride, GmMovementProposal, GmSourceRef, GmSpatialAccessProposal,
 } from "../types";
-import type {
-  GmModelMeta,
-  UseGmTalkOptions,
-  UseGmTalkReturn,
-} from "./gmTalkTypes";
+import type { GmModelMeta, UseGmTalkOptions, UseGmTalkReturn } from "./gmTalkTypes";
 import { useGmChapterModelSwitch } from "./useGmChapterModelSwitch";
 import { useGmChapterProposals } from "./useGmChapterProposals";
 import { useGmCodexProposals } from "./useGmCodexProposals";
 import { useGmMovementProposals } from "./useGmMovementProposals";
+import { useGmSpatialAccessProposals } from "./useGmSpatialAccessProposals";
 import { formatGmStreamError } from "../utils/gmErrorHelpers";
 import {
   applyCategoryDrilldown,
@@ -395,6 +386,7 @@ export function useGmTalk({
       streamAbortRef.current = controller;
       const streamedMovementProposals: GmMovementProposal[] = [];
       const streamedChapterProposals: GmChapterProposal[] = [];
+      const streamedSpatialAccessProposals: GmSpatialAccessProposal[] = [];
 
       try {
         let receivedDone = false;
@@ -460,6 +452,10 @@ export function useGmTalk({
                 streamedChapterProposals.push(ev.proposal);
               }
             },
+            onSpatialAccessProposal: (ev) => {
+              if (!isMountedRef.current) return;
+              if (ev?.proposal) streamedSpatialAccessProposals.push(ev.proposal);
+            },
             onChapterModelHint: (ev) => {
               if (!isMountedRef.current) return;
               if (ev?.model_name) {
@@ -488,23 +484,17 @@ export function useGmTalk({
         if (!receivedDone && !controller.signal.aborted && isMountedRef.current) {
           const partial = streamingTextRef.current.trim();
           if (
-            partial ||
-            streamedMovementProposals.length > 0 ||
-            streamedChapterProposals.length > 0
+            partial || streamedMovementProposals.length > 0 ||
+            streamedChapterProposals.length > 0 || streamedSpatialAccessProposals.length > 0
           ) {
             setMessages((prev) => [
               ...prev,
               {
-                id: `gm-partial-${Date.now()}`,
-                campaign_id: campaignId,
-                anchor_turn_id: activeLeafTurnId,
-                role: "assistant",
-                content: partial,
-                mentions: [],
-                sources: [],
-                proposals: [],
-                movement_proposals: streamedMovementProposals,
+                id: `gm-partial-${Date.now()}`, campaign_id: campaignId, anchor_turn_id: activeLeafTurnId,
+                role: "assistant", content: partial, mentions: [], sources: [],
+                proposals: [], movement_proposals: streamedMovementProposals,
                 chapter_proposals: streamedChapterProposals,
+                spatial_access_proposals: streamedSpatialAccessProposals,
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -830,19 +820,15 @@ export function useGmTalk({
       onCampaignBundleChange,
     });
 
-  const { confirmChapterProposal, cancelChapterProposal } =
-    useGmChapterProposals({
-      campaignId,
-      prevCampaignIdRef,
-      isMountedRef,
-      savingProposalId,
-      setSavingProposalId,
-      setProposalErrors,
-      setMessages,
-      dirtyChapterId,
-      onCampaignBundleChange,
-      onChapterUpdated,
-    });
+  const { confirmChapterProposal, cancelChapterProposal } = useGmChapterProposals({
+    campaignId, prevCampaignIdRef, isMountedRef, savingProposalId, setSavingProposalId,
+    setProposalErrors, setMessages, dirtyChapterId, onCampaignBundleChange, onChapterUpdated,
+  });
+
+  const { confirmSpatialAccessProposal, cancelSpatialAccessProposal } = useGmSpatialAccessProposals({
+    campaignId, prevCampaignIdRef, isMountedRef, savingProposalId, setSavingProposalId,
+    setProposalErrors, setMessages, onCampaignBundleChange,
+  });
 
   const showChapterSwitchPrompt =
     Boolean(pendingSwitchPrompt) ||
@@ -922,11 +908,7 @@ export function useGmTalk({
     copyMessage,
     toggleSources,
     draftCodexEntry,
-    confirmCodexProposal,
-    cancelCodexProposal,
-    confirmMovementProposal,
-    cancelMovementProposal,
-    confirmChapterProposal,
-    cancelChapterProposal,
+    confirmCodexProposal, cancelCodexProposal, confirmMovementProposal, cancelMovementProposal,
+    confirmChapterProposal, cancelChapterProposal, confirmSpatialAccessProposal, cancelSpatialAccessProposal,
   };
 }

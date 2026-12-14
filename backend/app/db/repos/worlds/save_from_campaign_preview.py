@@ -22,9 +22,11 @@ from app.db.repos.worlds.save_from_campaign_materialize import (
     compute_base_world_delta,
 )
 from app.engine.movement import compute_non_secret_reachable_location_ids
+from app.engine.spatial_access import resolve_effective_edge_blocked
 from app.errors import DomainBadRequestError
 from app.schemas.character import coerce_item_list
 from app.schemas.world import (
+    CampaignSaveWorldBranchLockChange,
     CampaignSaveWorldBrokenArtifactLink,
     CampaignSaveWorldCounts,
     CampaignSaveWorldDelta,
@@ -116,6 +118,7 @@ class WorldsSaveFromCampaignPreviewMixin:
         include_major_events: bool,
         use_current_clock: bool,
         allow_future_history: bool = False,
+        bake_branch_lock_overrides: bool = False,
     ) -> _MaterializedWorldData:
         """Flatten active branch topology, lore, and props into clean base-world models."""
         return build_materialized_world_data(
@@ -123,6 +126,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             include_major_events=include_major_events,
             use_current_clock=use_current_clock,
             allow_future_history=allow_future_history,
+            bake_branch_lock_overrides=bake_branch_lock_overrides,
         )
 
     def _project_player_visible_preview(
@@ -225,7 +229,12 @@ class WorldsSaveFromCampaignPreviewMixin:
         self,
         ctx: _CampaignBranchContext,
         materialized: _MaterializedWorldData,
-    ) -> tuple[CampaignSaveWorldCounts, CampaignSaveWorldDelta, Any]:
+    ) -> tuple[
+        CampaignSaveWorldCounts,
+        CampaignSaveWorldDelta,
+        Any,
+        list[CampaignSaveWorldBranchLockChange],
+    ]:
         """Compute spoiler-safe counts and base-world diffs for the preview modal."""
         unlock_lore = bool(ctx.campaign.world_settings.unlock_lore)
         leaf_snap = ctx.leaf_turn.world_snapshot
@@ -300,7 +309,31 @@ class WorldsSaveFromCampaignPreviewMixin:
             vis_cont_lore_ids=vis_cont_lore_ids,
             vis_props_by_loc=vis_props_by_loc,
         )
-        return counts, delta, future_history_counts
+        loc_names = {loc.id: loc.name for loc in vis_locs}
+        overrides = leaf_snap.edge_block_overrides or {}
+        branch_lock_changes: list[CampaignSaveWorldBranchLockChange] = []
+        if overrides:
+            for e in vis_edges:
+                eff = resolve_effective_edge_blocked(
+                    e.from_location_id,
+                    e.to_location_id,
+                    bool(e.is_blocked),
+                    overrides,
+                )
+                if eff != bool(e.is_blocked):
+                    branch_lock_changes.append(
+                        CampaignSaveWorldBranchLockChange(
+                            edge_id=e.id,
+                            from_location_id=e.from_location_id,
+                            to_location_id=e.to_location_id,
+                            from_name=loc_names.get(e.from_location_id, e.from_location_id),
+                            to_name=loc_names.get(e.to_location_id, e.to_location_id),
+                            direction_label=e.direction_label,
+                            base_is_blocked=bool(e.is_blocked),
+                            effective_is_blocked=eff,
+                        )
+                    )
+        return counts, delta, future_history_counts, branch_lock_changes
 
     def _compute_update_impact(
         self,
@@ -377,7 +410,9 @@ class WorldsSaveFromCampaignPreviewMixin:
             use_current_clock=False,
             allow_future_history=False,
         )
-        counts, delta, future_history_counts = self._compute_save_world_preview_metrics(ctx, materialized)
+        counts, delta, future_history_counts, branch_lock_changes = self._compute_save_world_preview_metrics(
+            ctx, materialized
+        )
         can_update, disabled_reason = self._check_update_existing_eligibility(ctx, owner_id)
 
         conn = self._connect()
@@ -411,6 +446,8 @@ class WorldsSaveFromCampaignPreviewMixin:
             validation_errors=materialized.validation_errors,
             update_impact=update_impact,
             bundled_cast_count=bundled_cast_count,
+            branch_lock_override_count=len(branch_lock_changes),
+            branch_lock_changes=branch_lock_changes,
         )
 
 

@@ -12,8 +12,10 @@ import {
   ItemFlag,
   ItemInstance,
   LoreNode,
+  WorldRecord,
   hasItemFlag,
 } from "../../types";
+import { ItemUnlockLinksPicker } from "../ItemUnlockLinksPicker";
 import { ClickToEditField } from "../shared/ClickToEditField";
 
 export interface CharacterInventoryTabProps {
@@ -23,6 +25,7 @@ export interface CharacterInventoryTabProps {
   inventory: ItemInstance[];
   setInventory: React.Dispatch<React.SetStateAction<ItemInstance[]>>;
   worldId: string;
+  selectedWorld?: WorldRecord | null;
   selectedWorldArtifacts: LoreNode[];
   selectedWorldArtifactTitleMap: Map<string, string>;
   viewingHistory: boolean;
@@ -36,6 +39,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
   inventory,
   setInventory,
   worldId,
+  selectedWorld = null,
   selectedWorldArtifacts,
   selectedWorldArtifactTitleMap,
   viewingHistory,
@@ -293,6 +297,22 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 </select>
                               )}
                             </div>
+                            {worldId && selectedWorld && selectedWorld.edges.length > 0 && (
+                              <ItemUnlockLinksPicker
+                                value={item.unlocks_links ?? []}
+                                onChange={(nextLinks) => {
+                                  const next = [...equipped];
+                                  next[idx] = { ...next[idx], unlocks_links: nextLinks };
+                                  setEquipped(next);
+                                  markDirty();
+                                }}
+                                edges={selectedWorld.edges}
+                                locations={selectedWorld.locations}
+                                unlockLore={true}
+                                disabled={viewingHistory}
+                                compact
+                              />
+                            )}
                           </div>
                         )}
                       </div>
@@ -544,6 +564,22 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 </select>
                               )}
                             </div>
+                            {worldId && selectedWorld && selectedWorld.edges.length > 0 && (
+                              <ItemUnlockLinksPicker
+                                value={item.unlocks_links ?? []}
+                                onChange={(nextLinks) => {
+                                  const next = [...inventory];
+                                  next[idx] = { ...next[idx], unlocks_links: nextLinks };
+                                  setInventory(next);
+                                  markDirty();
+                                }}
+                                edges={selectedWorld.edges}
+                                locations={selectedWorld.locations}
+                                unlockLore={true}
+                                disabled={viewingHistory}
+                                compact
+                              />
+                            )}
                           </div>
                         )}
                       </div>

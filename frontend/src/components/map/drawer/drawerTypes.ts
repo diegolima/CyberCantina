@@ -25,6 +25,7 @@ import type {
   ProjectedMapPresenceModel,
   VisibleMapPresenceModel,
 } from "../../../utils/mapPresence";
+import type { CampaignSpatialAccessContext } from "../../../utils/spatialAccessHelpers";
 
 export type { WorldPromptContext };
 
@@ -160,5 +161,6 @@ export interface MapDetailsDrawerProps {
   worldTimestamp?: string | null;
   mapPresence?: VisibleMapPresenceModel;
   projectedPresence?: ProjectedMapPresenceModel;
+  spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 

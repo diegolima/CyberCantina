@@ -29,6 +29,7 @@ from app.db.repos.campaign_lore_items import (
 )
 from app.db.repos.campaign_map_update import CampaignMapUpdateMixin
 from app.db.repos.campaign_spatial import (
+    CampaignAccessOverridesMixin,
     CampaignEdgesMixin,
     CampaignMapOpsMixin,
     CampaignOverridesMixin,
@@ -65,7 +66,7 @@ from app.db.repos.worlds import (
 )
 
 __all__ = [
-    "AppointmentHistoryMixin", "AuthUsersMixin", "CampaignEdgesMixin", "CampaignItemsMixin",
+    "AppointmentHistoryMixin", "AuthUsersMixin", "CampaignAccessOverridesMixin", "CampaignEdgesMixin", "CampaignItemsMixin",
     "CampaignLoreEntriesMixin", "CampaignLoreItemsMixin", "CampaignLoreMixin",
     "CampaignMapOpsMixin", "CampaignMapUpdateMixin", "CampaignOverridesMixin",
     "CampaignPartiesMixin", "CampaignPersonaItemsMixin", "CampaignPropsMixin", "CampaignSpatialHydrationMixin",

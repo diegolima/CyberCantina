@@ -332,8 +332,8 @@ def test_cantina_repository_mro_parity_and_no_method_collisions() -> None:
     }
     mro = CantinaRepository.__mro__
     assert len(mro) == len(set(mro))
-    assert len(CantinaRepository.__bases__) == 33
-    assert len(mro) == 39  # 37 + WorldCastMixin & _CastRepoHost
+    assert len(CantinaRepository.__bases__) == 34  # 33 + CampaignAccessOverridesMixin
+    assert len(mro) == 40  # 39 + CampaignAccessOverridesMixin
     assert ComposedRepoFacade in CantinaRepository.__bases__
     assert not hasattr(ComposedRepoFacade, "__getattr__")
     assert not hasattr(CantinaRepository, "__getattr__")

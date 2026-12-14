@@ -347,14 +347,17 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             personaTurnState={effectivePersonaTurnState}
             loreNodes={loreNodes}
             onJumpToLore={onJumpToLoreId}
+            locations={locations}
             activeWorldName={activeWorldName}
             isCampaignMode={isCampaignMode}
             isMutatingLocked={isMutatingLocked}
+            unlockLore={unlockLore}
             onPersonaItemAction={onPersonaItemAction}
             onOverridePlayerPhysicalState={onOverridePlayerPhysicalState}
             onOpenMechanicsHelp={(topicId, returnTarget) =>
               onOpenMechanicsTopic(topicId, returnTarget ?? null)
             }
+            scheduleContext={scheduleContext}
           />
         );
       }

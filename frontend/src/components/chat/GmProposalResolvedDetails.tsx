@@ -6,7 +6,11 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import type { GmCodexProposal, GmMovementProposal } from "../../types";
+import type {
+  GmCodexProposal,
+  GmMovementProposal,
+  GmSpatialAccessProposal,
+} from "../../types";
 import { isSecretRoutineLocationId } from "../../utils/movementHelpers";
 import {
   formatLingerMinutes,
@@ -135,6 +139,91 @@ export const GmCodexResolvedBanner: React.FC<GmCodexResolvedBannerProps> = ({
           )}
 
           <p className="gm-proposal-resolved-body">{proposal.draft.content}</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export interface GmSpatialAccessResolvedBannerProps {
+  proposal: GmSpatialAccessProposal;
+  unlockLore: boolean;
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+}
+
+export const GmSpatialAccessResolvedBanner: React.FC<
+  GmSpatialAccessResolvedBannerProps
+> = ({ proposal, unlockLore, isExpanded, onToggleExpanded }) => {
+  const isConfirmed = proposal.status === "confirmed";
+  const isHiddenRedacted = Boolean(!unlockLore && proposal.masked_secret);
+  const includedChanges = (proposal.draft.changes ?? []).filter((c) => c.include);
+  const cardClasses = [
+    "gm-codex-proposal-card",
+    isConfirmed
+      ? "gm-codex-proposal-card--confirmed"
+      : "gm-codex-proposal-card--cancelled",
+    isExpanded ? "gm-codex-proposal-card--expanded" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div className={cardClasses}>
+      <div className="gm-codex-proposal-status-row">
+        {isConfirmed ? (
+          <CheckCircle2 size={14} color="var(--accent-emerald)" />
+        ) : (
+          <XCircle size={13} color="var(--rose-fg)" />
+        )}
+        <span className="gm-codex-proposal-status-text">
+          {isConfirmed ? (
+            <>
+              Applied <strong>{proposal.draft.summary}</strong> ({includedChanges.length} change
+              {includedChanges.length === 1 ? "" : "s"})
+            </>
+          ) : (
+            <>Spatial access proposal dismissed ({proposal.draft.summary})</>
+          )}
+        </span>
+        <div className="gm-proposal-resolved-actions">
+          <button
+            type="button"
+            className="gm-proposal-expand-btn"
+            aria-expanded={isExpanded}
+            onClick={onToggleExpanded}
+          >
+            <ChevronDown
+              size={12}
+              className={`gm-proposal-expand-chevron${
+                isExpanded ? " gm-proposal-expand-chevron--open" : ""
+              }`}
+              aria-hidden="true"
+            />
+            <span>{isExpanded ? "Hide" : "Details"}</span>
+          </button>
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="gm-proposal-resolved-details">
+          {proposal.draft.rationale && !isHiddenRedacted && (
+            <p className="gm-proposal-resolved-body">{proposal.draft.rationale}</p>
+          )}
+          {!isHiddenRedacted && includedChanges.length > 0 && (
+            <ul className="gm-proposal-resolved-list">
+              {includedChanges.map((chg) => (
+                <li key={chg.id} className="gm-proposal-resolved-item">
+                  <strong>{chg.kind.replace(/_/g, " ")}</strong>:{" "}
+                  {chg.from_location_name || chg.from_location_id}{" "}
+                  {chg.bidirectional ? "↔" : "→"}{" "}
+                  {chg.to_location_name || chg.to_location_id}
+                  {chg.actor_name ? ` · ${chg.actor_name}` : ""}
+                  {chg.item_name ? ` · ${chg.item_name}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

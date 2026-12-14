@@ -639,3 +639,140 @@
   font-size: 0.69rem;
   color: var(--text-muted);
 }
+
+/* Spatial Access Proposal Card */
+.gm-spatial-access-proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-spatial-access-turns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.gm-spatial-access-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+
+.gm-spatial-access-rationale {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.gm-spatial-access-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-spatial-access-change-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-deep);
+}
+
+.gm-spatial-access-change-row.is-excluded {
+  opacity: 0.52;
+}
+
+.gm-spatial-access-change-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gm-spatial-access-kind-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.gm-spatial-access-kind-badge.is-emerald {
+  background: var(--emerald-bg-subtle);
+  border-color: var(--emerald-border);
+  color: var(--emerald-fg);
+}
+
+.gm-spatial-access-kind-badge.is-rose {
+  background: var(--rose-bg-subtle);
+  border-color: var(--rose-border);
+  color: var(--rose-fg);
+}
+
+.gm-spatial-access-kind-badge.is-amber {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber-fg-soft);
+}
+
+.gm-spatial-access-change-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.gm-spatial-access-route {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.gm-spatial-access-meta-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gm-spatial-access-tag {
+  font-size: 0.66rem;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.gm-spatial-access-tag.is-item {
+  border-color: var(--amber-border);
+  color: var(--amber-fg-soft);
+}
+
+.gm-spatial-access-dir-btn {
+  flex-shrink: 0;
+  font-size: 0.67rem;
+  padding: 2px 7px;
+}
+
+.gm-spatial-access-dir-btn.is-bidirectional {
+  border-color: var(--cyan-border);
+  color: var(--cyan-fg);
+}

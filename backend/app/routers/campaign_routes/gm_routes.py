@@ -39,7 +39,11 @@ from app.providers.local_relay import (
     relay_tab_context,
     relay_user_context,
 )
-from app.routers.campaign_routes.gm_proposal_routes import _mask_proposals_for_bundle
+from app.routers.campaign_routes.gm_spatial_access_routes import (
+    _GmTurnProposalBundle,
+    mask_gm_messages_for_bundle,
+    mask_gm_spatial_access_proposals_for_bundle,
+)
 from app.routers.campaign_routes.guards import require_owned_campaign
 from app.routers.campaign_routes.schemas_and_gate import (
     _resolve_facade_attr,
@@ -65,6 +69,7 @@ from app.schemas.gm import (
     GmMovementProposal,
     GmProposalActionRequest,
     GmSourceRef,
+    GmSpatialAccessProposal,
 )
 from app.security.log_sanitize import sanitize_log_value
 
@@ -146,25 +151,12 @@ def get_campaign_gm_messages(
         raise HTTPException(status_code=404, detail=f"Campaign '{campaign_id}' not found.") from None
 
     valid_turn_ids = {t.id for t in bundle.active_branch_turns}
-    messages = repo.list_gm_messages_for_branch(campaign_id, valid_turn_ids)
-    if not bundle.campaign.world_settings.unlock_lore and any(
-        m.movement_proposals for m in messages
-    ):
-        messages = [
-            m.model_copy(
-                update={
-                    "movement_proposals": _mask_proposals_for_bundle(
-                        repo,
-                        bundle,
-                        m.movement_proposals,
-                        owner_id=current_user.id,
-                    )
-                }
-            )
-            if m.movement_proposals
-            else m
-            for m in messages
-        ]
+    messages = mask_gm_messages_for_bundle(
+        repo,
+        bundle,
+        repo.list_gm_messages_for_branch(campaign_id, valid_turn_ids),
+        owner_id=current_user.id,
+    )
     eff = _resolve_facade_attr("resolve_effective_models", resolve_effective_models)(current_user.id)
     gm_profile, gm_role = resolve_gm_profile(eff)
     chap_opt = describe_gm_chapter_model_option(eff)
@@ -277,6 +269,7 @@ def _build_proposal_summary_text(
     proposals: list[GmCodexProposal],
     movement_proposals: list[GmMovementProposal],
     chapter_proposals: list[GmChapterProposal],
+    spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
 ) -> str:
     """Build deterministic assistant fallback prose when tools staged proposals without text."""
     if proposals:
@@ -296,6 +289,12 @@ def _build_proposal_summary_text(
             f"I've staged proposed updates for **Chapter {first_cp.chapter_number}: {first_cp.chapter_title}**. "
             "Review the diff below and apply when ready."
         )
+    if spatial_access_proposals:
+        first_sp = spatial_access_proposals[0].draft
+        return (
+            f"I've prepared a spatial access update for **{first_sp.summary}**. "
+            "Review the changes below and confirm in GM Mode when ready."
+        )
     return ""
 
 
@@ -306,6 +305,7 @@ def _build_gm_terminal_sse_packets(
     proposals: list[GmCodexProposal],
     movement_proposals: list[GmMovementProposal],
     chapter_proposals: list[GmChapterProposal],
+    spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
     chapter_tool_used: bool,
     effective_override: str,
     chap_opt: object,
@@ -321,6 +321,10 @@ def _build_gm_terminal_sse_packets(
     for cprop in chapter_proposals:
         packets.append(
             _sse_packet("chapter_proposal", {"message_id": asst_msg.id, "proposal": cprop.model_dump()})
+        )
+    for sprop in spatial_access_proposals or []:
+        packets.append(
+            _sse_packet("spatial_access_proposal", {"message_id": asst_msg.id, "proposal": sprop.model_dump()})
         )
     if effective_override == "default" and chapter_tool_used and getattr(chap_opt, "available", False):
         packets.append(
@@ -343,6 +347,58 @@ def _build_gm_terminal_sse_packets(
         )
     )
     return packets
+
+
+def _persist_and_build_terminal_gm_packets(
+    *,
+    repo: object,
+    campaign_id: str,
+    anchor_turn_id: str | None,
+    user_content: str,
+    pinned_refs: list,
+    assistant_text: str,
+    merged_sources: list[GmSourceRef],
+    staged: _GmTurnProposalBundle,
+    bundle: object | None,
+    owner_id: str,
+    effective_override: str,
+    chap_opt: object,
+) -> list[str]:
+    user_msg, asst_msg = repo.append_gm_message_pair(  # type: ignore[attr-defined]
+        campaign_id=campaign_id,
+        anchor_turn_id=anchor_turn_id,
+        user_content=user_content,
+        user_mentions=pinned_refs,
+        assistant_content=assistant_text,
+        sources=merged_sources,
+        assistant_proposals=staged.proposals,
+        assistant_movement_proposals=staged.movement_proposals,
+        assistant_chapter_proposals=staged.chapter_proposals,
+        assistant_spatial_access_proposals=staged.spatial_access_proposals,
+    )
+    emit_spatial = (
+        mask_gm_spatial_access_proposals_for_bundle(
+            repo, bundle, asst_msg.spatial_access_proposals, owner_id=owner_id
+        )
+        if bundle is not None and asst_msg.spatial_access_proposals
+        else asst_msg.spatial_access_proposals
+    )
+    emit_asst_msg = (
+        asst_msg.model_copy(update={"spatial_access_proposals": emit_spatial})
+        if emit_spatial != asst_msg.spatial_access_proposals
+        else asst_msg
+    )
+    return _build_gm_terminal_sse_packets(
+        user_msg=user_msg,
+        asst_msg=emit_asst_msg,
+        proposals=staged.proposals,
+        movement_proposals=staged.movement_proposals,
+        chapter_proposals=staged.chapter_proposals,
+        spatial_access_proposals=emit_spatial,
+        chapter_tool_used=staged.chapter_tool_used,
+        effective_override=effective_override,
+        chap_opt=chap_opt,
+    )
 
 
 @router.post("/api/campaigns/{campaign_id}/gm/chat")
@@ -407,10 +463,7 @@ async def stream_campaign_gm_chat(
             active_llm = _resolve_facade_attr("llm_client", llm_client)
             tag_filter = ReasoningTagStreamFilter()
             chunks: list[str] = []
-            proposals: list[GmCodexProposal] = []
-            movement_proposals: list[GmMovementProposal] = []
-            chapter_proposals: list[GmChapterProposal] = []
-            chapter_tool_used = False
+            staged = _GmTurnProposalBundle()
             merged_sources = list(prep.all_sources)
             run_phase1_flow = not gm_tools_enabled
             stream_messages: list[dict[str, object]] = list(prep.messages)
@@ -428,14 +481,8 @@ async def stream_campaign_gm_chat(
                             yield _sse_packet("tool_status", ev_val)
                         elif ev_kind == "extra_sources":
                             _append_unique_sources(merged_sources, list(ev_val))
-                        elif ev_kind == "proposals":
-                            proposals = list(ev_val)
-                        elif ev_kind == "movement_proposals":
-                            movement_proposals = list(ev_val)
-                        elif ev_kind == "chapter_proposals":
-                            chapter_proposals = list(ev_val)
-                        elif ev_kind == "chapter_tool_used":
-                            chapter_tool_used = bool(ev_val)
+                        elif staged.apply_event(ev_kind, ev_val):
+                            continue
                         elif ev_kind == "final_text":
                             if ev_val:
                                 chunks.append(ev_val)
@@ -518,7 +565,7 @@ async def stream_campaign_gm_chat(
                         return
 
             assistant_text = "".join(chunks).strip()
-            if not assistant_text and not proposals and not movement_proposals and not chapter_proposals:
+            if not assistant_text and not staged.has_any():
                 if is_offline_fallback_enabled():
                     assistant_text = build_offline_gm_reply(req.message, prep)
                     yield _sse_packet("token", {"text": assistant_text})
@@ -531,7 +578,10 @@ async def stream_campaign_gm_chat(
 
             if not assistant_text:
                 staged_text = _build_proposal_summary_text(
-                    proposals, movement_proposals, chapter_proposals
+                    staged.proposals,
+                    staged.movement_proposals,
+                    staged.chapter_proposals,
+                    staged.spatial_access_proposals,
                 )
                 if staged_text:
                     assistant_text = staged_text
@@ -556,7 +606,7 @@ async def stream_campaign_gm_chat(
                         recent_exchange=(req.message, assistant_text),
                         llm_client_override=active_llm,
                     )
-                    proposals.append(proposal)
+                    staged.proposals.append(proposal)
                 except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as draft_exc:
@@ -566,24 +616,17 @@ async def stream_campaign_gm_chat(
                         sanitize_log_value(type(draft_exc).__name__),
                     )
 
-            user_msg, asst_msg = repo.append_gm_message_pair(
+            for pkt in _persist_and_build_terminal_gm_packets(
+                repo=repo,
                 campaign_id=campaign_id,
                 anchor_turn_id=anchor_turn_id,
                 user_content=req.message,
-                user_mentions=pinned_refs,
-                assistant_content=assistant_text,
-                sources=merged_sources,
-                assistant_proposals=proposals,
-                assistant_movement_proposals=movement_proposals,
-                assistant_chapter_proposals=chapter_proposals,
-            )
-            for pkt in _build_gm_terminal_sse_packets(
-                user_msg=user_msg,
-                asst_msg=asst_msg,
-                proposals=proposals,
-                movement_proposals=movement_proposals,
-                chapter_proposals=chapter_proposals,
-                chapter_tool_used=chapter_tool_used,
+                pinned_refs=pinned_refs,
+                assistant_text=assistant_text,
+                merged_sources=merged_sources,
+                staged=staged,
+                bundle=prep.bundle,
+                owner_id=current_user.id,
                 effective_override=effective_override,
                 chap_opt=chap_opt,
             ):

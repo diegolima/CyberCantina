@@ -28,62 +28,28 @@ export type { WorldInspectorModalProps, WorldTab };
 
 export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) => {
   const {
-    world,
-    mode = "inspector",
-    campaignWorldSettings,
-    onSaveCampaignLocationLore,
-    onSaveCampaignContainerLore,
-    onToggleCampaignLoreReveal,
-    onToggleCampaignEdgeReveal,
-    onSaveCampaignLocationProps,
-    onToggleCampaignPropReveal,
-    onTransferCampaignProp,
-    onSaveCampaignMap,
-    revealedLoreIds = [],
-    revealedEdgeIds = [],
-    revealedPropIds = [],
-    visitedLocationIds = [],
-    parties = [],
-    characterStates = {},
-    characterRecords = {},
-    worldTimestamp = null,
-    isMutatingLocked = false,
-    onBackToSeed,
-    activePersona,
-    activePersonaTurnState,
-    campaignId,
-    isSlimBundle = false,
-    campaignCharacters = [],
-    activeLocationId,
-    visitedContainerIds = [],
-    appSettings = null,
-    isAdmin = false,
-    activeBranchTurns = [],
-    onToggleItemEquip,
-    onMutatePersonaItem,
-    onUpdateCampaignMemories,
-    onOverrideCharacterLocation,
-    onOverrideCharacterPhysicalState,
-    onOverrideCharacterObjective,
-    onOverridePlayerPhysicalState,
-    onRequestSeedUpdate,
-    campaignPrimaryCharacterId,
-    leafTurn,
-    onOpenAddCharacterModal,
-    onRemoveLeafAddedCharacter,
-    onPatchCharacterMovementPlan,
-    onSuggestMovementPlan,
-    onOpenPartyModal,
-    onSaveWorldToLibrary,
-    onReturnToStoryMajorEvents,
-    workspaceGmTrigger,
-    renderBundledCharWorkspaceGmTrigger,
-    onRestoreWorldWorkspaceGmContext,
-    onRemapBundledCharWorkspaceGmContext,
-    onBundledCharModalStateChange,
-    worldCastSyncRevision = 0,
-    bundledCastSyncRevision = 0,
-    lastBundledCharacterSync = null,
+    world, mode = "inspector", campaignWorldSettings,
+    onSaveCampaignLocationLore, onSaveCampaignContainerLore,
+    onToggleCampaignLoreReveal, onToggleCampaignEdgeReveal,
+    onSaveCampaignLocationProps, onToggleCampaignPropReveal,
+    onTransferCampaignProp, onSaveCampaignMap,
+    revealedLoreIds = [], revealedEdgeIds = [], revealedPropIds = [], visitedLocationIds = [],
+    parties = [], characterStates = {}, characterRecords = {}, worldTimestamp = null,
+    isMutatingLocked = false, onBackToSeed, activePersona, activePersonaTurnState,
+    campaignId, isSlimBundle = false, campaignCharacters = [], activeLocationId,
+    visitedContainerIds = [], appSettings = null, isAdmin = false, activeBranchTurns = [],
+    onToggleItemEquip, onMutatePersonaItem, onUpdateCampaignMemories,
+    onOverrideCharacterLocation, onOverrideCharacterPhysicalState,
+    onOverrideCharacterObjective, onOverridePlayerPhysicalState,
+    onRequestSeedUpdate, campaignPrimaryCharacterId, leafTurn,
+    onOpenAddCharacterModal, onRemoveLeafAddedCharacter,
+    onPatchCharacterMovementPlan, onSuggestMovementPlan, onOpenPartyModal,
+    onSaveWorldToLibrary, onReturnToStoryMajorEvents, workspaceGmTrigger,
+    renderBundledCharWorkspaceGmTrigger, onRestoreWorldWorkspaceGmContext,
+    onRemapBundledCharWorkspaceGmContext, onBundledCharModalStateChange,
+    worldCastSyncRevision = 0, bundledCastSyncRevision = 0, lastBundledCharacterSync = null,
+    edgeBlockOverrides, onUpdateEdgeBranchLock, onUpdatePlayerAccess,
+    isUpdatingAccess, accessActionError,
   } = props;
 
   const s = useWorldInspectorState(props);
@@ -249,6 +215,9 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onTransferCampaignProp={onTransferCampaignProp}
             onOpenInternalMechanicsHelp={s.handleOpenInternalMechanicsHelp}
             onSaveWorldToLibrary={onSaveWorldToLibrary}
+            edgeBlockOverrides={edgeBlockOverrides}
+            activePersonaTurnState={activePersonaTurnState}
+            onUpdateEdgeBranchLock={onUpdateEdgeBranchLock}
           />
 
           <WorldCodexTab
@@ -309,6 +278,12 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
                     onPatchCharacterMovementPlan,
                     onSuggestMovementPlan,
                     onOpenPartyModal,
+                    edgeBlockOverrides,
+                    playerBypassBlockedLinks:
+                      activePersonaTurnState?.player_bypass_blocked_links ?? [],
+                    onUpdatePlayerAccess,
+                    isUpdatingAccess,
+                    accessActionError,
                   }
                 : undefined
             }

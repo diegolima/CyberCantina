@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from app.db.vector_math import combine_entry_text, embed_text_sync
+from app.schemas.spatial_links import directed_edge_key, parse_directed_edge_key
 
 SPECIAL_ACTOR_IDS = frozenset({"__solo__", "__narrator__", "__arrival__", "user"})
 
@@ -273,22 +274,7 @@ def _remap_movement_plan_dict(
             mp_copy["leg_elapsed_minutes"] = 0.0
     for ov_key in ("known_secret_links", "bypass_blocked_links"):
         if isinstance(mp_copy.get(ov_key), list):
-            new_ov_list: list[Any] = []
-            for ov in mp_copy[ov_key]:
-                if isinstance(ov, dict):
-                    raw_from = str(ov.get("from_location_id") or "").strip()
-                    raw_to = str(ov.get("to_location_id") or "").strip()
-                    if raw_from not in id_remap or raw_to not in id_remap:
-                        continue
-                    mapped_from = id_remap[raw_from]
-                    mapped_to = id_remap[raw_to]
-                    if mapped_from == mapped_to:
-                        continue
-                    ov_c = dict(ov)
-                    ov_c["from_location_id"] = mapped_from
-                    ov_c["to_location_id"] = mapped_to
-                    new_ov_list.append(ov_c)
-            mp_copy[ov_key] = new_ov_list
+            mp_copy[ov_key] = _remap_link_overrides_list(mp_copy.get(ov_key), id_remap)
     return mp_copy
 
 
@@ -446,6 +432,88 @@ def _remap_parties_json(raw_json: Any, id_remap: dict[str, str]) -> str:
     return json.dumps(out)
 
 
+def _remap_link_overrides_list(
+    raw_links: Any, id_remap: dict[str, str]
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_links, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen_idx: dict[tuple[str, str], int] = {}
+    for ov in raw_links:
+        if not isinstance(ov, dict):
+            continue
+        raw_from = str(ov.get("from_location_id") or "").strip()
+        raw_to = str(ov.get("to_location_id") or "").strip()
+        if not raw_from or not raw_to or raw_from not in id_remap or raw_to not in id_remap:
+            continue
+        mapped_from = id_remap[raw_from]
+        mapped_to = id_remap[raw_to]
+        if mapped_from == mapped_to:
+            continue
+        ov_c = dict(ov)
+        ov_c["from_location_id"] = mapped_from
+        ov_c["to_location_id"] = mapped_to
+        bidi = bool(ov_c.get("bidirectional", True))
+        ov_c["bidirectional"] = bidi
+        pair = (mapped_from, mapped_to)
+        if pair in seen_idx:
+            if bidi:
+                out[seen_idx[pair]]["bidirectional"] = True
+            continue
+        seen_idx[pair] = len(out)
+        out.append(ov_c)
+    return out
+
+
+def _remap_link_overrides_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        stripped = raw_json.strip()
+        if not stripped:
+            return "[]"
+        try:
+            parsed = json.loads(stripped)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    return json.dumps(_remap_link_overrides_list(parsed, id_remap))
+
+
+def _remap_edge_block_overrides_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    if isinstance(raw_json, str):
+        stripped = raw_json.strip()
+        if not stripped:
+            return "{}"
+        try:
+            parsed = json.loads(stripped)
+        except Exception:
+            return "{}"
+    elif isinstance(raw_json, dict):
+        parsed = raw_json
+    else:
+        return "{}"
+    if not isinstance(parsed, dict):
+        return "{}"
+    out: dict[str, bool] = {}
+    for key, val in parsed.items():
+        if not isinstance(key, str):
+            continue
+        try:
+            src, dst = parse_directed_edge_key(key)
+        except ValueError:
+            continue
+        if src not in id_remap or dst not in id_remap:
+            continue
+        mapped_src = id_remap[src]
+        mapped_dst = id_remap[dst]
+        if mapped_src == mapped_dst:
+            continue
+        out[directed_edge_key(mapped_src, mapped_dst)] = bool(val)
+    return json.dumps(out)
+
+
 def _remap_items_json(raw_json: Any, id_remap: dict[str, str]) -> str:
     if isinstance(raw_json, str):
         try:
@@ -464,6 +532,10 @@ def _remap_items_json(raw_json: Any, id_remap: dict[str, str]) -> str:
             it_copy = dict(item)
             if it_copy.get("lore_id"):
                 it_copy["lore_id"] = id_remap.get(str(it_copy["lore_id"]), it_copy["lore_id"])
+            if "unlocks_links" in it_copy or it_copy.get("unlocks_links"):
+                it_copy["unlocks_links"] = _remap_link_overrides_list(
+                    it_copy.get("unlocks_links"), id_remap
+                )
             out.append(it_copy)
         else:
             out.append(item)

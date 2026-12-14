@@ -32,10 +32,13 @@ from app.services.zcc.campaign_remap_core import (
     _remap_appointment_json_str,
     _remap_attendance_keys_json,
     _remap_dict_keys_json,
+    _remap_edge_block_overrides_json,
     _remap_id,
     _remap_id_list_json,
     _remap_items_json,
     _remap_join_meta_json,
+    _remap_link_overrides_json,
+    _remap_link_overrides_list,
     _remap_movement_plan_json,
     _remap_parties_json,
     _resolve_embedding_blob,
@@ -46,6 +49,7 @@ from app.services.zcc.campaign_remap_turns import (
     _remap_gm_movement_proposals_json,
     _remap_gm_proposals_json,
     _remap_gm_refs_json,
+    _remap_gm_spatial_access_proposals_json,
 )
 
 logger = logging.getLogger("cybercantina.import_export.campaign")
@@ -79,6 +83,10 @@ def _insert_world_state_snapshots(
                     sp_copy["location_id"] = _remap_id(sp_copy.get("location_id"), id_remap)
                     if sp_copy.get("lore_id"):
                         sp_copy["lore_id"] = id_remap.get(str(sp_copy["lore_id"]))
+                    if isinstance(sp_copy.get("unlocks_links"), list):
+                        sp_copy["unlocks_links"] = _remap_link_overrides_list(
+                            sp_copy.get("unlocks_links"), id_remap
+                        )
                     remapped_spawned_props.append(sp_copy)
         except Exception:
             remapped_spawned_props = []
@@ -101,9 +109,9 @@ def _insert_world_state_snapshots(
                 revealed_edge_ids_json, revealed_prop_ids_json,
                 claimed_prop_ids_json, spawned_props_json,
                 location_search_last_turn_depth_json, auto_spawned_prop_location_ids_json,
-                parties_json, met_character_ids_json
+                parties_json, met_character_ids_json, edge_block_overrides_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mapped_tid,
@@ -122,6 +130,7 @@ def _insert_world_state_snapshots(
                 _remap_id_list_json(snap.get("auto_spawned_prop_location_ids_json") or "[]", id_remap),
                 _remap_parties_json(snap.get("parties_json"), id_remap),
                 _remap_id_list_json(snap.get("met_character_ids_json") or "[]", id_remap),
+                _remap_edge_block_overrides_json(snap.get("edge_block_overrides_json"), id_remap),
             ),
         )
 
@@ -183,9 +192,10 @@ def _insert_character_and_persona_states(
         conn.execute(
             """
             INSERT INTO persona_turn_states (
-                turn_id, equipped_json, inventory_json, physical_stance, physical_context
+                turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                player_bypass_blocked_links_json
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 mapped_tid,
@@ -193,6 +203,7 @@ def _insert_character_and_persona_states(
                 _remap_items_json(pts.get("inventory_json"), id_remap),
                 normalize_physical_stance(pts.get("physical_stance")),
                 sanitize_physical_context(pts.get("physical_context")),
+                _remap_link_overrides_json(pts.get("player_bypass_blocked_links_json"), id_remap),
             ),
         )
 
@@ -463,9 +474,9 @@ def _insert_gm_chat_messages(
         conn.execute(
             """
             INSERT INTO gm_chat_messages (
-                id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, created_at
+                id, campaign_id, anchor_turn_id, role, content, mentions_json, sources_json, proposals_json, movement_proposals_json, chapter_proposals_json, spatial_access_proposals_json, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 f"gm_{uuid.uuid4().hex[:12]}",
@@ -478,6 +489,7 @@ def _insert_gm_chat_messages(
                 _remap_gm_proposals_json(gm_row.get("proposals_json"), id_remap),
                 _remap_gm_movement_proposals_json(gm_row.get("movement_proposals_json"), id_remap),
                 _remap_gm_chapter_proposals_json(gm_row.get("chapter_proposals_json"), id_remap),
+                _remap_gm_spatial_access_proposals_json(gm_row.get("spatial_access_proposals_json"), id_remap),
                 str(gm_row.get("created_at") or now),
             ),
         )

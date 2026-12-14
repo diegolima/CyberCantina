@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.db.repos import (
     AppointmentHistoryMixin,
     AuthUsersMixin,
+    CampaignAccessOverridesMixin,
     CampaignEdgesMixin,
     CampaignItemsMixin,
     CampaignLoreEntriesMixin,
@@ -69,6 +70,7 @@ from app.db.vector_store import embed_text, embed_texts
 class CantinaRepository(
     ComposedRepoFacade,
     AppointmentHistoryMixin,
+    CampaignAccessOverridesMixin,
     CampaignOverridesMixin,
     CampaignPartiesMixin,
     CampaignEdgesMixin,
