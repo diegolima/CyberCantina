@@ -81,6 +81,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onRestoreWorldWorkspaceGmContext,
     onRemapBundledCharWorkspaceGmContext,
     onBundledCharModalStateChange,
+    worldCastSyncRevision = 0,
     bundledCastSyncRevision = 0,
     lastBundledCharacterSync = null,
   } = props;
@@ -187,6 +188,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
               onRestoreWorldWorkspaceGmContext={onRestoreWorldWorkspaceGmContext}
               onRemapBundledCharWorkspaceGmContext={onRemapBundledCharWorkspaceGmContext}
               onBundledCharModalStateChange={onBundledCharModalStateChange}
+              worldCastSyncRevision={worldCastSyncRevision}
               bundledCastSyncRevision={bundledCastSyncRevision}
               lastBundledCharacterSync={lastBundledCharacterSync}
             />

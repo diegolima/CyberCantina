@@ -21,7 +21,7 @@ from app.schemas.gm import (
     GmMovementProposalConfirmRequest,
     GmProposalActionRequest,
 )
-from app.schemas.party import SECRET_ROUTINE_LOCATION_SENTINEL
+from app.schemas.party import SECRET_ROUTINE_LOCATION_SENTINEL, USER_PARTY_MEMBER_ID
 from app.schemas.world import resolve_revealed_edge_pairs
 
 from app.engine.gm_tools import mask_gm_movement_proposals_for_player
@@ -136,6 +136,26 @@ async def confirm_campaign_gm_movement_proposal(
                         status_code=403,
                         detail="This NPC party is hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
                     )
+            if eff_draft.action == "set":
+                parties_by_id = {p.id: p for p in (bundle.current_world_snapshot.parties or ())}
+                for appt in eff_draft.appointments:
+                    for att in appt.meeting_with:
+                        if att.kind == "character" and att.id not in vis.visible_character_ids:
+                            raise HTTPException(
+                                status_code=403,
+                                detail="One or more appointment attendees are hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
+                            )
+                        if att.kind == "party":
+                            att_party = parties_by_id.get(att.id)
+                            if (
+                                att_party is not None
+                                and USER_PARTY_MEMBER_ID not in att_party.member_ids
+                                and not is_party_visible_to_gm(att_party, vis)
+                            ):
+                                raise HTTPException(
+                                    status_code=403,
+                                    detail="One or more appointment attendee parties are hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
+                                )
         if eff_draft.action == "set" and (
             any(e.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for e in eff_draft.routine_entries)
             or any(a.location_id == SECRET_ROUTINE_LOCATION_SENTINEL for a in eff_draft.appointments)

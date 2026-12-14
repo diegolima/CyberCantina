@@ -37,6 +37,7 @@ from app.schemas.world import (
 )
 from app.schemas.workspace_gm import (
     WorkspaceGmActiveContext,
+    WorkspaceGmMentionRef,
     WorkspaceGmMessage,
     WorkspaceGmProposal,
 )
@@ -233,6 +234,23 @@ def test_discovery_catalog_mentions_and_archived_world_exclusion(tmp_path: Path)
     alias_mentions = search_workspace_gm_mentions(repo, user=user, category="characters", q="noodle guy")
     assert [m.id for m in alias_mentions] == [local_a.id]
 
+    # Pinned context / mention on archived-world orphan excludes orphan_local (Defect #1 fix)
+    orphan_ctx_prep = build_workspace_gm_context(
+        repo,
+        user=user,
+        eff=None,
+        app_settings=AppSettings(),
+        user_message="Check this orphaned local",
+        active_context=WorkspaceGmActiveContext(kind="world", id=archived_world.id, label=archived_world.name),
+        mentions=[WorkspaceGmMentionRef(kind="character", id=orphan_local.id, label=orphan_local.name)],
+        context_size=8192,
+        gm_max_tokens=1024,
+        gm_tools_enabled=True,
+    )
+    assert orphan_local.name not in orphan_ctx_prep.messages[0]["content"]
+    assert archived_world.name not in orphan_ctx_prep.messages[0]["content"]
+    assert all(src.id not in (orphan_local.id, archived_world.id) for src in orphan_ctx_prep.all_sources)
+
     # Context builder with pinned world includes bundled cast summary
     prep = build_workspace_gm_context(
         repo,
@@ -295,6 +313,19 @@ def test_ambiguous_name_disambiguation_and_router_mentions_active_world_id(tmp_p
         ),
     )
     assert "Grumpy." in ok_w["fenced_asset"]
+
+    # Library + world_bundled same-name collision also disambiguates cleanly with both scopes
+    lib_bartender = seed_character(repo, owner_id=user.id, name="Bartender")
+    mixed_err, _ = execute_workspace_gm_tool(
+        repo,
+        user=user,
+        eff=None,
+        app_settings=AppSettings(),
+        call=LlmToolCall(id="4", name="get_asset", arguments={"kind": "character", "id_or_name": "Bartender"}),
+    )
+    assert "Multiple characters matched" in mixed_err["error"]
+    assert {c["scope"] for c in mixed_err["candidates"]} == {"library", "world_bundled"}
+    assert any(c["id"] == lib_bartender.id and c["world_name"] is None for c in mixed_err["candidates"])
 
     # Ambiguous proposal rejects cleanly
     with pytest.raises(ProposalValidationError, match="Multiple characters matched"):
@@ -390,16 +421,39 @@ async def test_bundled_character_proposal_aliases_start_location_cow_and_world_f
     assert updated.default_routine is not None and updated.default_routine.routine_entries[0].location_id == cantina_id
     assert updated.character_scope == "world_bundled"
 
-    # Library character still rejects is_starting_location=True
-    with pytest.raises(ProposalValidationError, match="Player Starting Location"):
-        build_asset_proposal(
-            repo,
-            user,
-            kind="character",
-            id_or_name=lib_char.id,
-            summary="Bad start",
-            patches=[{"field": "default_starting_location_id", "op": "set", "value": gate_id, "rationale": "bad"}],
-        )
+    # Library character rejects both is_starting_location=True and ordinary unflagged room (cantina_id)
+    for bad_lib_loc in (gate_id, cantina_id):
+        with pytest.raises(ProposalValidationError, match="Starting Location"):
+            build_asset_proposal(
+                repo,
+                user,
+                kind="character",
+                id_or_name=lib_char.id,
+                summary="Bad start",
+                patches=[{"field": "default_starting_location_id", "op": "set", "value": bad_lib_loc, "rationale": "bad"}],
+            )
+
+    # Bundled character allows setting ordinary unflagged room (cantina_id) and rejects immutable fields
+    prop_ordinary_loc, _ = build_asset_proposal(
+        repo,
+        user,
+        kind="character",
+        id_or_name=local.id,
+        summary="Move back to cantina",
+        patches=[{"field": "default_starting_location_id", "op": "set", "value": cantina_id, "rationale": "post"}],
+    )
+    assert prop_ordinary_loc.changes[0].after == {"id": cantina_id, "name": "Dockside Cantina"}
+
+    for immutable_field in ("world_id", "character_scope", "default_routine"):
+        with pytest.raises(ProposalValidationError):
+            build_asset_proposal(
+                repo,
+                user,
+                kind="character",
+                id_or_name=local.id,
+                summary="Try immutable",
+                patches=[{"field": immutable_field, "op": "set", "value": "x", "rationale": "invalid"}],
+            )
 
     # 2. Editing address_aliases + CoW fork + portrait reconciliation when campaign uses the world
     buf = BytesIO()
@@ -514,3 +568,33 @@ async def test_bundled_character_proposal_aliases_start_location_cow_and_world_f
     )
     assert legacy_msg.active_context is not None and legacy_msg.active_context.world_id is None
     assert legacy_msg.proposals[0].target_scope is None
+
+    # 5. Router HTTP POST /apply after parent-World CoW fork returns curated 409 Conflict with zero traceback leak
+    _, asst_msg = repo.append_workspace_gm_message_pair(
+        user.id,
+        "Apply stale bundled proposal",
+        WorkspaceGmActiveContext(kind="character", id=forked_id, label="Old Jin", world_id=world.id, world_name="Dockside"),
+        [],
+        "Staged.",
+        [],
+        assistant_proposals=[stale_prop],
+    )
+    old_override2 = main_module.app.dependency_overrides.get(main_module.get_current_user)
+    old_get_repo2 = workspace_gm_router.get_repo
+    workspace_gm_router.get_repo = lambda: repo  # type: ignore[assignment]
+    main_module.app.dependency_overrides[main_module.get_current_user] = lambda: user
+    try:
+        res_apply_409 = TestClient(main_module.app).post(
+            f"/api/workspace/gm/proposals/{asst_msg.id}/{stale_prop.proposal_id}/apply",
+            json={"selected_change_ids": [stale_prop.changes[0].change_id], "edited_values": {}},
+        )
+        assert res_apply_409.status_code == 409
+        detail = res_apply_409.json()["detail"]
+        assert "archived" in detail.lower()
+        assert "traceback" not in detail.lower()
+    finally:
+        workspace_gm_router.get_repo = old_get_repo2
+        if old_override2 is not None:
+            main_module.app.dependency_overrides[main_module.get_current_user] = old_override2
+        else:
+            main_module.app.dependency_overrides.pop(main_module.get_current_user, None)

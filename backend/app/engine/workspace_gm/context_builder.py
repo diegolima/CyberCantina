@@ -232,9 +232,12 @@ def _load_linked_world_for_character(
     if not char.world_id:
         return None
     try:
-        return repo.get_world(char.world_id, base_only=True, owner_id=user_id)
+        world = repo.get_world(char.world_id, base_only=True, owner_id=user_id)
     except KeyError:
         return None
+    if getattr(world, "pending_deletion", False):
+        return None
+    return world
 
 
 def serialize_character_detail(
@@ -423,6 +426,8 @@ def _resolve_reference_block(
     try:
         if kind == "world":
             world = repo.get_world(ref_id, owner_id=user.id)
+            if getattr(world, "pending_deletion", False):
+                return None, None
             bundled_cast = repo.list_world_cast(world.id, owner_id=user.id)
             block = fence_untrusted_asset(
                 "world",

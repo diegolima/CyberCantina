@@ -8,10 +8,16 @@ import type {
   WorkspaceGmStatusResponse,
   WorldRecord,
 } from "../../types";
+import type { UseWorkspaceGmReturn } from "../../hooks/useWorkspaceGm";
+import type { WorkspaceModalSyncBindings } from "../../hooks/useWorkspaceModalSync";
 import { WorkspaceGmDrawer } from "../workspaceGm/WorkspaceGmDrawer";
 import { WorkspaceGmMentionPopover } from "../workspaceGm/WorkspaceGmMentionPopover";
 import { WorldCastQuickEditor } from "../world/WorldCastQuickEditor";
 import { WorldCastTab } from "../world/WorldCastTab";
+import {
+  buildBundledCastWorkspaceGmProps,
+  clearWorldAndBundledActiveContext,
+} from "../world/inspector/worldCastWorkspaceGmProps";
 
 function makeWorld(bundled_cast_count = 2): WorldRecord {
   return {
@@ -278,5 +284,102 @@ describe("World Cast Neuromancer UI & CSS regressions", () => {
       ".app-shell--workspace-gm-open .modal-backdrop .modal-backdrop"
     );
     expect(css).toContain("padding-right: 0;");
+  });
+
+  it("guards context restoration, clears child bundled pins on world close, and forwards worldCastSyncRevision", () => {
+    const setActiveContext = vi.fn();
+    const clearActiveContextIfMatch = vi.fn();
+    const remapActiveContextId = vi.fn();
+
+    const makeGmStub = (
+      activeContext: UseWorkspaceGmReturn["activeContext"]
+    ): UseWorkspaceGmReturn =>
+      ({
+        activeContext,
+        setActiveContext,
+        clearActiveContextIfMatch,
+        remapActiveContextId,
+      }) as unknown as UseWorkspaceGmReturn;
+
+    const modalSync = {
+      syncRevisions: {
+        world: 1,
+        worldCast: 4,
+        character: 0,
+        bundledCharacter: 2,
+        persona: 0,
+        note: 0,
+        profile: 0,
+        admin: 0,
+      },
+      lastBundledCharacterSync: null,
+      onBundledCharModalStateChange: vi.fn(),
+    } as unknown as WorkspaceModalSyncBindings;
+
+    // 1. Restores parent World ONLY when pinned to matching bundled character of that world
+    const propsMatching = buildBundledCastWorkspaceGmProps(
+      makeGmStub({
+        kind: "character",
+        id: "char_b1",
+        label: "Old Man Chen",
+        world_id: "w_1",
+        world_name: "Kowloon Pier",
+      }),
+      modalSync,
+      () => null
+    );
+    expect(propsMatching.worldCastSyncRevision).toBe(4);
+    expect(propsMatching.bundledCastSyncRevision).toBe(2);
+    propsMatching.onRestoreWorldWorkspaceGmContext?.(
+      { id: "w_1", name: "Kowloon Pier" },
+      "char_b1"
+    );
+    expect(setActiveContext).toHaveBeenCalledWith({
+      kind: "world",
+      id: "w_1",
+      label: "Kowloon Pier",
+    });
+
+    // 2. Does NOT clobber an unrelated Note pin or wrong character ID
+    setActiveContext.mockClear();
+    const propsUnrelated = buildBundledCastWorkspaceGmProps(
+      makeGmStub({ kind: "note", id: "note_1", label: "Session Notes" }),
+      modalSync,
+      () => null
+    );
+    propsUnrelated.onRestoreWorldWorkspaceGmContext?.(
+      { id: "w_1", name: "Kowloon Pier" },
+      "char_b1"
+    );
+    expect(setActiveContext).not.toHaveBeenCalled();
+
+    // 3. clearWorldAndBundledActiveContext clears child bundled character pin when closing WorldInspectorModal
+    clearWorldAndBundledActiveContext(
+      makeGmStub({
+        kind: "character",
+        id: "char_b1",
+        label: "Old Man Chen",
+        world_id: "w_1",
+        world_name: "Kowloon Pier",
+      }),
+      "w_1"
+    );
+    expect(clearActiveContextIfMatch).toHaveBeenCalledWith("world", "w_1");
+    expect(clearActiveContextIfMatch).toHaveBeenCalledWith("character", "char_b1");
+
+    // 4. clearWorldAndBundledActiveContext leaves other-world character pins untouched
+    clearActiveContextIfMatch.mockClear();
+    clearWorldAndBundledActiveContext(
+      makeGmStub({
+        kind: "character",
+        id: "char_other",
+        label: "Other NPC",
+        world_id: "w_other",
+        world_name: "Other World",
+      }),
+      "w_1"
+    );
+    expect(clearActiveContextIfMatch).toHaveBeenCalledWith("world", "w_1");
+    expect(clearActiveContextIfMatch).not.toHaveBeenCalledWith("character", "char_other");
   });
 });

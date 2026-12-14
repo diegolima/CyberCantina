@@ -8,7 +8,11 @@ import uuid
 
 from app.db.repos.base import utc_now_iso
 from app.db.repository import CantinaRepository
-from app.engine.gm_talk import _BranchVisibility, is_party_visible_to_gm
+from app.engine.gm_talk import (
+    _BranchVisibility,
+    is_party_visible_to_gm,
+    visible_party_member_ids,
+)
 from app.engine.gm_tools.definitions import MAX_GM_PROPOSALS_PER_TURN, _facade_attr
 from app.engine.gm_tools.movement_queries import (
     _load_unmasked_world_and_leaf,
@@ -94,6 +98,7 @@ def _resolve_movement_unit(
     *,
     unit_kind: str,
     unit_q: str,
+    vis: _BranchVisibility,
     raw_parties: list[PartyRecord],
     npc_parties: list[PartyRecord],
     char_records: dict[str, CharacterRecord],
@@ -109,10 +114,16 @@ def _resolve_movement_unit(
         ) or next((p for p in npc_parties if p.name and ql in p.name.lower()), None)
         if matched_party is None:
             return "", "", None, None, None, False, {"status": "validation_error", "error": f"NPC party '{unit_q}' not found on current turn."}
+        vis_member_ids = visible_party_member_ids(matched_party, vis)
         u_name = matched_party.name or default_party_name(
-            matched_party.member_ids, {cid: c.name for cid, c in char_records.items()}
+            vis_member_ids, {cid: c.name for cid, c in char_records.items()}
         )
-        sources.append(GmSourceRef(kind="character", id=matched_party.leader_id, label=u_name))
+        eff_leader_id = (
+            matched_party.leader_id
+            if matched_party.leader_id in vis_member_ids
+            else (vis_member_ids[0] if vis_member_ids else matched_party.leader_id)
+        )
+        sources.append(GmSourceRef(kind="character", id=eff_leader_id, label=u_name))
         return matched_party.id, u_name, matched_party.movement_plan, None, matched_party.location_id, False, None
 
     ql = unit_q.lower()
@@ -669,6 +680,7 @@ def _tool_propose_movement_plan(
     unit_id, unit_name, existing_raw_plan, party_warning, unit_location_id, is_in_party, unit_err = _resolve_movement_unit(
         unit_kind=unit_kind,
         unit_q=unit_q,
+        vis=vis,
         raw_parties=visible_raw_parties,
         npc_parties=npc_parties,
         char_records=visible_char_records,

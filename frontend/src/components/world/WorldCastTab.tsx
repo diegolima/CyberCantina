@@ -35,13 +35,17 @@ export interface WorldCastTabProps {
     char: CharacterRecord,
     world: { id: string; name: string }
   ) => React.ReactNode;
-  onRestoreWorldWorkspaceGmContext?: (world: { id: string; name: string }) => void;
+  onRestoreWorldWorkspaceGmContext?: (
+    world: { id: string; name: string },
+    expectedCharId?: string
+  ) => void;
   onRemapBundledCharWorkspaceGmContext?: (
     oldId: string,
     newId: string,
     newLabel: string
   ) => void;
   onBundledCharModalStateChange?: (state: BundledCharacterModalState) => void;
+  worldCastSyncRevision?: number;
   bundledCastSyncRevision?: number;
   lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
 }
@@ -58,6 +62,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
   onRestoreWorldWorkspaceGmContext,
   onRemapBundledCharWorkspaceGmContext,
   onBundledCharModalStateChange,
+  worldCastSyncRevision = 0,
   bundledCastSyncRevision = 0,
   lastBundledCharacterSync = null,
 }) => {
@@ -107,7 +112,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     if (isActive && mode === "inspector") {
       loadCast();
     }
-  }, [isActive, mode, loadCast]);
+  }, [isActive, mode, loadCast, worldCastSyncRevision]);
 
   const onBundledStateRef = useRef(onBundledCharModalStateChange);
   onBundledStateRef.current = onBundledCharModalStateChange;
@@ -202,9 +207,9 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const wasEditing = editorMode === "edit";
+      const wasEditingId = editorMode === "edit" ? editingChar?.id : undefined;
       let saved =
-        wasEditing && editingChar
+        wasEditingId && editingChar
           ? await api.updateWorldCastMember(world.id, editingChar.id, payload)
           : await api.createWorldCastMember(world.id, payload);
       if (pendingPortraitBlob) {
@@ -219,8 +224,11 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
       setEditorMode("closed");
       setEditingChar(null);
       setQuickEditDirty(false);
-      if (wasEditing) {
-        onRestoreWorldWorkspaceGmContext?.({ id: world.id, name: world.name });
+      if (wasEditingId) {
+        onRestoreWorldWorkspaceGmContext?.(
+          { id: world.id, name: world.name },
+          wasEditingId
+        );
       }
       setNotice(`Saved "${saved.name}" to world cast.`);
     } catch (err) {
@@ -293,7 +301,16 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
       if (editingChar?.id === char.id) {
         setEditorMode("closed");
         setEditingChar(null);
+        setQuickEditDirty(false);
       }
+      if (fullSheetChar?.id === char.id) {
+        setFullSheetChar(null);
+        setFullSheetDirty(false);
+      }
+      onRestoreWorldWorkspaceGmContext?.(
+        { id: world.id, name: world.name },
+        char.id
+      );
       setNotice(`Removed "${char.name}" from world cast.`);
     } catch (err) {
       setError(String(err));
@@ -434,16 +451,16 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
           }
           onDirtyChange={setQuickEditDirty}
           onCancel={() => {
-            const wasEditing = editorMode === "edit";
+            const prevEditId = editorMode === "edit" ? editingChar?.id : undefined;
             setEditorMode("closed");
             setEditingChar(null);
             setQuickEditDirty(false);
             setError(null);
-            if (wasEditing) {
-              onRestoreWorldWorkspaceGmContext?.({
-                id: world.id,
-                name: world.name,
-              });
+            if (prevEditId) {
+              onRestoreWorldWorkspaceGmContext?.(
+                { id: world.id, name: world.name },
+                prevEditId
+              );
             }
           }}
           onSubmit={handleSaveQuickEditor}
@@ -631,12 +648,16 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
             { id: world.id, name: world.name }
           )}
           onClose={() => {
+            const closingId = fullSheetChar.id;
             setFullSheetChar(null);
             setFullSheetDirty(false);
-            onRestoreWorldWorkspaceGmContext?.({
-              id: world.id,
-              name: world.name,
-            });
+            onRestoreWorldWorkspaceGmContext?.(
+              {
+                id: world.id,
+                name: world.name,
+              },
+              closingId
+            );
           }}
           onSaved={async (updatedChar, closeModal = true) => {
             const prevId = fullSheetChar.id;
@@ -645,10 +666,13 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
             if (closeModal) {
               setFullSheetChar(null);
               setFullSheetDirty(false);
-              onRestoreWorldWorkspaceGmContext?.({
-                id: world.id,
-                name: world.name,
-              });
+              onRestoreWorldWorkspaceGmContext?.(
+                {
+                  id: world.id,
+                  name: world.name,
+                },
+                prevId
+              );
             } else {
               setFullSheetChar(updatedChar);
               setFullSheetDirty(false);

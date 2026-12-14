@@ -1,15 +1,15 @@
 ---
 feature: neuromancer-world-cast
-target_version: TBD
+target_version: 0.129.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 
 # Feature Requirements Document (FRD)
 ## Neuromancer Access to World-Bundled Characters (`world_bundled`)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`0.129.0`)  
 **Worktree:** `.worktrees/neuromancer-world-cast` (`feat/neuromancer-world-cast`)  
 **Scope:**
 - **Backend:** `backend/app/schemas/workspace_gm.py`, `backend/app/engine/workspace_gm/{character_lookup,mentions,context_builder,tool_schemas,tools,proposals_common,asset_proposals,character_proposals}.py`, `backend/app/routers/workspace_gm.py`, `backend/app/engine/gm_talk/{filtering_and_visibility,mentions,serialization,context_builder}.py`, `backend/app/engine/gm_tools/{world_and_turns,movement_queries,movement_proposals}.py`, `backend/app/routers/campaign_routes/gm_proposal_routes.py`, `backend/app/reference/game_mechanics_catalog.json`

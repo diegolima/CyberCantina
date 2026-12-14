@@ -21,7 +21,7 @@ from app.routers import campaigns as campaigns_facade
 from app.schemas.character import WorldCastCreatePayload
 from app.schemas.gm import GmMentionRef
 from app.schemas.llm_tools import LlmToolCall
-from app.schemas.party import RouteStop
+from app.schemas.party import AppointmentEntry, RouteStop
 from app.schemas.turn import CampaignWorldSettings
 from app.schemas.world import LocationEdgeDraft, LocationNodeDraft, WorldGlobalRules, WorldWizardDraft
 from tests.factories import seed_character, seed_user
@@ -122,7 +122,7 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
     local_unmet_3 = repo.create_world_bundled_character(
         world.id,
         WorldCastCreatePayload(
-            name="Night Runner",
+            name="Alpha Night Runner",
             tagline="Hidden courier",
             address_aliases=["runner"],
             core_persona="Fast.",
@@ -137,6 +137,17 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
             tagline="Grease-stained wrench",
             address_aliases=["wrench"],
             core_persona="Helpful.",
+            default_starting_location_id=dock_id,
+        ),
+        owner_id=user.id,
+    )
+    local_promoted = repo.create_world_bundled_character(
+        world.id,
+        WorldCastCreatePayload(
+            name="Promoted Courier",
+            tagline="Off-site appointee",
+            address_aliases=["courier"],
+            core_persona="Punctual.",
             default_starting_location_id=dock_id,
         ),
         owner_id=user.id,
@@ -163,6 +174,19 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
 
     repo.update_character_movement_plan(
         camp.id,
+        local_promoted.id,
+        mode="routine",
+        appointments=[
+            AppointmentEntry(
+                scheduled_arrival_at="2094-11-15 12:00",
+                location_id=gate_id,
+                label="Player Briefing",
+            )
+        ],
+        owner_id=user.id,
+    )
+    repo.update_character_movement_plan(
+        camp.id,
         local_unmet.id,
         mode="manual",
         target_location_ids=[alley_id],
@@ -175,10 +199,20 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
         name="Shadow Cell",
         owner_id=user.id,
     )
+    # Mixed party led deterministically by an unmet local (local_unmet_3) alongside met local (local_met)
+    repo.update_character_movement_plan(
+        camp.id,
+        local_unmet_3.id,
+        mode="manual",
+        target_location_ids=[alley_id],
+        route_stops=[RouteStop(location_id=alley_id, label="Scout")],
+        owner_id=user.id,
+    )
     bundle_after_mixed = repo.create_npc_party(
         camp.id,
-        [local_met.id, local_unmet_3.id],
+        [local_unmet_3.id, local_met.id],
         name="Mixed Escort",
+        inherit_leader_movement_plan=True,
         owner_id=user.id,
     )
     hidden_party = next(
@@ -187,6 +221,7 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
     mixed_party = next(
         p for p in (bundle_after_mixed.current_world_snapshot.parties or ()) if p.name == "Mixed Escort"
     )
+    assert mixed_party.leader_id == local_unmet_3.id
     return {
         "user": user,
         "world": world,
@@ -199,6 +234,7 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
         "local_unmet": local_unmet,
         "local_unmet_3": local_unmet_3,
         "local_met": local_met,
+        "local_promoted": local_promoted,
         "hidden_party": hidden_party,
         "mixed_party": mixed_party,
     }
@@ -221,6 +257,7 @@ async def test_gm_talk_hides_unmet_bundled_cast_when_gm_mode_off_and_unlocks_in_
     mention_ids_off = {m.id for m in mentions_off}
     assert local_present.id in mention_ids_off
     assert local_met.id in mention_ids_off
+    assert s["local_promoted"].id in mention_ids_off
     assert local_unmet.id not in mention_ids_off
     met_cand = next(m for m in mentions_off if m.id == local_met.id)
     assert "World Cast" in met_cand.badge
@@ -342,6 +379,31 @@ async def test_gm_talk_hides_unmet_bundled_cast_when_gm_mode_off_and_unlocks_in_
     )
     assert prop_att_err["status"] == "validation_error"
 
+    # Mixed visible NPC party led by hidden unmet_3 never leaks unmet_3 in sources or unnamed label (Defect #3 fix)
+    mixed_prop_ok, mixed_srcs, _ = await execute_gm_tool(
+        repo,
+        bundle=bundle_off,
+        vis=vis_off,
+        call=LlmToolCall(
+            id="5b",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "party",
+                "unit_id_or_name": mixed_party.id,
+                "action": "set",
+                "mode": "manual",
+                "route_stops": [{"location_id": s["gate_id"]}],
+            },
+        ),
+        emitted_proposals=[],
+        base_world_ids=set(),
+    )
+    assert mixed_prop_ok["status"] == "proposal_ready"
+    assert mixed_prop_ok["unit_name"] == "Mixed Escort"
+    assert s["local_unmet_3"].name not in mixed_prop_ok["unit_name"]
+    assert all(src.id != s["local_unmet_3"].id for src in mixed_srcs)
+    assert any(src.id == local_met.id for src in mixed_srcs)
+
     # --- 2. GM Mode ON (unlock_lore=True): stage movement proposal for unmet local, then toggle OFF & confirm ---
     repo.update_campaign_world_settings(
         camp_id,
@@ -375,7 +437,54 @@ async def test_gm_talk_hides_unmet_bundled_cast_when_gm_mode_off_and_unlocks_in_
     assert prop_ok["status"] == "proposal_ready"
     assert mprop is not None
 
-    # Persist proposal under GM Mode ON, then switch GM Mode OFF and confirm -> 403
+    # Also stage a hidden-party proposal and an appointment referencing unmet attendee under GM Mode ON, then toggle OFF -> both 403 (Defect #2 fix)
+    prop_party_ok, _, mprop_party = await execute_gm_tool(
+        repo,
+        bundle=bundle_on,
+        vis=vis_on,
+        call=LlmToolCall(
+            id="7",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "party",
+                "unit_id_or_name": hidden_party.id,
+                "action": "set",
+                "mode": "manual",
+                "route_stops": [{"location_id": s["gate_id"]}],
+            },
+        ),
+        emitted_proposals=[],
+        base_world_ids=set(),
+    )
+    assert prop_party_ok["status"] == "proposal_ready" and mprop_party is not None
+
+    prop_att_ok, _, mprop_att = await execute_gm_tool(
+        repo,
+        bundle=bundle_on,
+        vis=vis_on,
+        call=LlmToolCall(
+            id="8",
+            name="propose_movement_plan",
+            arguments={
+                "unit_kind": "character",
+                "unit_id_or_name": local_met.id,
+                "action": "set",
+                "mode": "routine",
+                "appointments": [
+                    {
+                        "scheduled_arrival_at": "2094-11-16 10:00",
+                        "location_id": s["dock_id"],
+                        "meeting_with": [local_unmet.id],
+                    }
+                ],
+            },
+        ),
+        emitted_proposals=[],
+        base_world_ids=set(),
+    )
+    assert prop_att_ok["status"] == "proposal_ready" and mprop_att is not None
+
+    # Persist proposals under GM Mode ON, then switch GM Mode OFF and confirm -> 403
     repo.append_gm_message_pair(
         camp_id,
         bundle_on.active_branch_turns[-1].id,
@@ -383,7 +492,7 @@ async def test_gm_talk_hides_unmet_bundled_cast_when_gm_mode_off_and_unlocks_in_
         [],
         "Staged route.",
         [],
-        assistant_movement_proposals=[mprop],
+        assistant_movement_proposals=[mprop, mprop_party, mprop_att],
     )
     repo.update_campaign_world_settings(
         camp_id,
@@ -396,12 +505,13 @@ async def test_gm_talk_hides_unmet_bundled_cast_when_gm_mode_off_and_unlocks_in_
     campaigns_facade.get_repo = lambda: repo  # type: ignore[assignment]
     main_module.app.dependency_overrides[main_module.get_current_user] = lambda: user
     try:
-        res_confirm = TestClient(main_module.app).post(
-            f"/api/campaigns/{camp_id}/gm/movement-proposals/{mprop.id}/confirm",
-            json={},
-        )
-        assert res_confirm.status_code == 403
-        assert "GM Mode" in res_confirm.json()["detail"]
+        for pid in (mprop.id, mprop_party.id, mprop_att.id):
+            res_confirm = TestClient(main_module.app).post(
+                f"/api/campaigns/{camp_id}/gm/movement-proposals/{pid}/confirm",
+                json={},
+            )
+            assert res_confirm.status_code == 403
+            assert "GM Mode" in res_confirm.json()["detail"]
     finally:
         campaigns_facade.get_repo = old_get_repo
         if old_override is not None:

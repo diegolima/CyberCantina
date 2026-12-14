@@ -5,7 +5,10 @@ import type { UseWorkspaceGmReturn } from "../hooks/useWorkspaceGm";
 import type { WorkspaceModalSyncBindings } from "../hooks/useWorkspaceModalSync";
 import { useTheme } from "../providers/ThemeContext";
 import { buildDefaultStartingCharsByLocationId } from "../utils/characterWorldFilter";
-import { buildBundledCastWorkspaceGmProps } from "./world/inspector/worldCastWorkspaceGmProps";
+import {
+  buildBundledCastWorkspaceGmProps,
+  clearWorldAndBundledActiveContext,
+} from "./world/inspector/worldCastWorkspaceGmProps";
 import type { ProfileInitialTab } from "../utils/profilePreferences";
 import { buildSettingsSectionActiveContext } from "../utils/workspaceGmHelpers";
 import { WorkspaceGmTriggerButton } from "./workspaceGm";
@@ -466,13 +469,13 @@ export const AppModals: React.FC<AppModalsProps> = ({
             renderModalWorkspaceGmTrigger
           )}
           onClose={() => {
-            workspaceGm?.clearActiveContextIfMatch("world", inspectingWorld.id);
+            clearWorldAndBundledActiveContext(workspaceGm, inspectingWorld.id);
             setInspectingWorld(null);
           }}
           onRequestSeedUpdate={(w) => setSeedUpdateTarget({ kind: "world", world: w })}
           onSaved={async (updatedWorld, closeModal = true) => {
             if (closeModal) {
-              workspaceGm?.clearActiveContextIfMatch("world", inspectingWorld.id);
+              clearWorldAndBundledActiveContext(workspaceGm, inspectingWorld.id);
               setInspectingWorld(null);
             } else {
               setInspectingWorld(updatedWorld);

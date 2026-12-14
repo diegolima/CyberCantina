@@ -1,8 +1,8 @@
 ---
 feature: neuromancer-world-cast
-target_version: TBD
+target_version: 0.129.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-14
 ---
 

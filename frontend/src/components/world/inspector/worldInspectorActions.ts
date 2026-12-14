@@ -165,13 +165,17 @@ export interface WorldInspectorModalProps {
     char: CharacterRecord,
     world: { id: string; name: string }
   ) => React.ReactNode;
-  onRestoreWorldWorkspaceGmContext?: (world: { id: string; name: string }) => void;
+  onRestoreWorldWorkspaceGmContext?: (
+    world: { id: string; name: string },
+    expectedCharId?: string
+  ) => void;
   onRemapBundledCharWorkspaceGmContext?: (
     oldId: string,
     newId: string,
     newLabel: string
   ) => void;
   onBundledCharModalStateChange?: (state: BundledCharacterModalState) => void;
+  worldCastSyncRevision?: number;
   bundledCastSyncRevision?: number;
   lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
 }

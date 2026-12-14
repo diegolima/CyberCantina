@@ -12,15 +12,31 @@ export interface BundledCastWorkspaceGmInspectorProps {
     char: CharacterRecord,
     world: { id: string; name: string }
   ) => React.ReactNode;
-  onRestoreWorldWorkspaceGmContext?: (world: { id: string; name: string }) => void;
+  onRestoreWorldWorkspaceGmContext?: (
+    world: { id: string; name: string },
+    expectedCharId?: string
+  ) => void;
   onRemapBundledCharWorkspaceGmContext?: (
     oldId: string,
     newId: string,
     newLabel: string
   ) => void;
   onBundledCharModalStateChange?: (state: BundledCharacterModalState) => void;
+  worldCastSyncRevision?: number;
   bundledCastSyncRevision?: number;
   lastBundledCharacterSync?: BundledCharacterSyncEvent | null;
+}
+
+export function clearWorldAndBundledActiveContext(
+  workspaceGm: UseWorkspaceGmReturn | undefined,
+  worldId: string
+): void {
+  if (!workspaceGm) return;
+  workspaceGm.clearActiveContextIfMatch("world", worldId);
+  const cur = workspaceGm.activeContext;
+  if (cur && cur.kind === "character" && cur.world_id === worldId) {
+    workspaceGm.clearActiveContextIfMatch("character", cur.id);
+  }
 }
 
 export function buildBundledCastWorkspaceGmProps(
@@ -40,18 +56,28 @@ export function buildBundledCastWorkspaceGmProps(
           })
       : undefined,
     onRestoreWorldWorkspaceGmContext: workspaceGm
-      ? (world) =>
-          workspaceGm.setActiveContext({
-            kind: "world",
-            id: world.id,
-            label: world.name,
-          })
+      ? (world, expectedCharId) => {
+          const cur = workspaceGm.activeContext;
+          if (
+            cur &&
+            cur.kind === "character" &&
+            cur.world_id === world.id &&
+            (!expectedCharId || cur.id === expectedCharId)
+          ) {
+            workspaceGm.setActiveContext({
+              kind: "world",
+              id: world.id,
+              label: world.name,
+            });
+          }
+        }
       : undefined,
     onRemapBundledCharWorkspaceGmContext: workspaceGm
       ? (oldId, newId, newLabel) =>
           workspaceGm.remapActiveContextId("character", oldId, newId, newLabel)
       : undefined,
     onBundledCharModalStateChange: modalSync?.onBundledCharModalStateChange,
+    worldCastSyncRevision: modalSync?.syncRevisions.worldCast ?? 0,
     bundledCastSyncRevision: modalSync?.syncRevisions.bundledCharacter ?? 0,
     lastBundledCharacterSync: modalSync?.lastBundledCharacterSync ?? null,
   };
