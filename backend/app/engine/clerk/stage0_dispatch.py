@@ -17,6 +17,10 @@ from app.engine.clerk.context import (
     should_fast_path_passive_bystander,
 )
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
+from app.engine.clerk.item_transfers import (
+    build_previous_turn_disambiguation_block,
+    build_transferable_items_prompt_block,
+)
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.remote_comms import (
     hydrate_remote_comms_context,
@@ -288,6 +292,17 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
             f"Locked Elapsed Time (deterministic /wait): {int(locked_wait)} minutes"
             f"{end_clock_note}. Do NOT alter elapsed time; evaluate only scene_flags and notable_event_summary.\n"
         )
+    transferable_items_block = build_transferable_items_prompt_block(
+        persona_name=ctx.eff_persona_name,
+        current_player_state=ctx.current_player_state,
+        persona_snapshot=ctx.persona_snapshot,
+        scene_characters=ctx.scene_characters,
+        prev_states_by_char=ctx.prev_states_by_char,
+        dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+        is_narrator_turn=ctx.is_narrator_turn,
+        is_describe_turn=ctx.completed_turn.user_message.strip().lower().startswith("[describe"),
+    )
+    prev_turn_block = build_previous_turn_disambiguation_block(ctx.prior_branch_turns)
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
         character_name=(ctx.character.name if ctx.character is not None else "Narrator"),
@@ -305,7 +320,9 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"{other_known_block}"
         f"{pre_spatial_line}"
         f"{candidate_secrets_block}"
-        f"{visible_props_block}\n"
+        f"{visible_props_block}"
+        f"{transferable_items_block}"
+        f"{prev_turn_block}\n"
         f"User Message: {ctx.completed_turn.user_message}\n"
         f"{speaker_label} Response:\n{ctx.completed_turn.raw_prose}"
     )
@@ -513,6 +530,10 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
             visible_location_props=ctx.visible_room_props,
             present_characters=ctx.scene_characters,
             other_known_locations=ctx.candidate_known_locations,
+            current_player_state=ctx.current_player_state,
+            persona_snapshot=ctx.persona_snapshot,
+            prev_states_by_char=ctx.prev_states_by_char,
+            dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
         )
     if used_live_llm:
         w_delta = await resolve_spatial_improvisation_step2(ctx, w_delta)

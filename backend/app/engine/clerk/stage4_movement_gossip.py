@@ -29,6 +29,7 @@ from app.engine.movement import (
 )
 from app.engine.parties import find_member_party
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
+from app.schemas.persona import PersonaKnowledgeProvenance
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
@@ -650,3 +651,23 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
                 persona_snapshot=ctx.persona_snapshot,
             )
         )
+    if ctx.whisper_secret_player_unlocks:
+        for donor_id, item_id, item_name in ctx.whisper_secret_player_unlocks:
+            st = ctx.updated_states_by_char.get(donor_id)
+            if st is None:
+                continue
+            keys = list(st.unlocked_persona_keys)
+            prov = dict(st.persona_knowledge_provenance)
+            if item_id not in keys:
+                keys.append(item_id)
+                prov[item_id] = PersonaKnowledgeProvenance(
+                    unlocked_at_turn_id=ctx.completed_turn.id,
+                    learned_from="player",
+                    display_label=f"Item: {item_name.strip()}"[:200],
+                )
+                ctx.updated_states_by_char[donor_id] = st.model_copy(
+                    update={
+                        "unlocked_persona_keys": keys,
+                        "persona_knowledge_provenance": prov,
+                    }
+                )

@@ -183,6 +183,7 @@ def _apply_uncovered_remote_whisper_fallback(
                 "items_unequipped": [],
                 "items_obtained": [],
                 "items_removed": [],
+                "items_consumed": [],
                 "location_transition": "stay_here",
                 "target_location_id": None,
             }
@@ -246,6 +247,7 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
                 "items_unequipped": [],
                 "items_obtained": [],
                 "items_removed": [],
+                "items_consumed": [],
                 "location_transition": "stay_here",
                 "target_location_id": None,
                 "physical_stance": prev_st.physical_stance,

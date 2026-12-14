@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.engine.clerk.item_transfers import PendingLocationDrop
 
 from app.config import AgentDispatchMode, ModelProfile
 from app.db.repository import CantinaRepository
@@ -17,13 +20,14 @@ from app.engine.mentions import DecomposedUserMessage
 from app.engine.parties import find_member_party
 from app.engine.routine_extractor import extract_party_routine_from_turn
 from app.engine.spatial_geometry import CandidateKnownLocation
-from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, ItemInstance, MemoryShard
 from app.schemas.party import MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
-from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.persona import PersonaItemInstance, PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.physical import PhysicalStateResetReason
 from app.schemas.turn import (
     ArbitrationRulingRecord,
     CharacterAgentDelta,
+    DroppedItemPropRecord,
     EpisodicChunkLLMOutput,
     EpisodicChunkRecord,
     ObjectiveTransitionRecord,
@@ -32,6 +36,7 @@ from app.schemas.turn import (
     Phase4ProgressEvent,
     Phase5ProgressCallback,
     PropClaim,
+    ResolvedItemTransfer,
     TurnNodeRecord,
     WorldPostTurnDelta,
     WorldStateSnapshot,
@@ -247,6 +252,12 @@ class ClerkTurnContext:
     newly_revealed_ids: list[str] = field(default_factory=list)
     validated_claimed_props: list[PropClaim] = field(default_factory=list)
     claimed_props_by_holder: dict[str, list[LocationProp]] = field(default_factory=dict)
+    validated_item_transfers: list[ResolvedItemTransfer] = field(default_factory=list)
+    transferred_out_ids_by_holder: dict[str, set[str]] = field(default_factory=dict)
+    transferred_in_items_by_holder: dict[str, list[ItemInstance | PersonaItemInstance]] = field(default_factory=dict)
+    pending_location_drops: list[PendingLocationDrop] = field(default_factory=list)
+    whisper_secret_player_unlocks: list[tuple[str, str, str]] = field(default_factory=list)
+    dropped_item_props: list[DroppedItemPropRecord] = field(default_factory=list)
     updated_world_snapshot: WorldStateSnapshot = None  # type: ignore[assignment]
 
     # Stage 3 arbitration & party reconciliation outputs

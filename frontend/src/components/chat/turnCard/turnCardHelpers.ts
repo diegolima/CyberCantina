@@ -121,6 +121,10 @@ export function computeAgentPillSpecs(
         mutations += pt.scene_flags_updated?.length || 0;
         mutations += pt.scene_flags_removed?.length || 0;
         if (pt.notable_event_summary) mutations += 1;
+        mutations += pt.item_transfers?.length || 0;
+        if ("dropped_item_props" in pt) {
+          mutations += pt.dropped_item_props?.length || 0;
+        }
         const ped = "party_event_delta" in pt ? pt.party_event_delta : null;
         if (
           ped &&
@@ -148,6 +152,7 @@ export function computeAgentPillSpecs(
         mutations += cd.items_unequipped?.length || 0;
         mutations += cd.items_obtained?.length || 0;
         mutations += cd.items_removed?.length || 0;
+        mutations += cd.items_consumed?.length || 0;
         if (cd.location_transition && cd.location_transition !== "stay_here") {
           mutations += 1;
         }

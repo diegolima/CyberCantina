@@ -585,6 +585,7 @@ erDiagram
 | `backend/app/engine/clerk/gossip.py` | Scene-flag merging, prose-verified persona gossip exchange, and persona unlock tracking. |
 | `backend/app/engine/clerk/heuristics.py` | Offline heuristic post-turn world and spatial/inventory delta extraction. |
 | `backend/app/engine/clerk/inventory.py` | Inventory item normalization, removal matching, merging, and heuristic item deltas. |
+| `backend/app/engine/clerk/item_transfers.py` | Phase 5 post-turn tracked item transfers, validation, and room-prop drop spawning. |
 | `backend/app/engine/clerk/memories.py` | Heuristic character memory extraction, deduplication, resolution, and compaction. |
 | `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
@@ -1634,6 +1635,7 @@ erDiagram
 | `frontend/src/types/theme.ts` |
 | `frontend/src/types/turn.ts` |
 | `frontend/src/types/turnDelete.ts` |
+| `frontend/src/types/turnInventory.ts` |
 | `frontend/src/types/workspaceGm.ts` |
 | `frontend/src/types/world.ts` |
 

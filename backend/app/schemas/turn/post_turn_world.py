@@ -355,6 +355,55 @@ class MajorEventRecord(BaseModel):
     deleted: bool = False
 
 
+class ItemTransferSpec(BaseModel):
+    """Explicit tracked-item handover or room-drop proposal emitted by Phase 5 World Clerk."""
+
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
+
+    item_id: str = Field(
+        ...,
+        min_length=1,
+        description="Exact ID of a non-permanent tracked item listed under Transferable Held Items.",
+    )
+    from_holder_id: str = Field(
+        ...,
+        min_length=1,
+        description="Exact donor ID: 'player' or a co-present character_id currently holding the item.",
+    )
+    to_holder_id: str = Field(
+        ...,
+        min_length=1,
+        description=(
+            "Exact recipient ID: 'player', a co-present character_id, or 'location' when setting down/dropping "
+            "the item into the active room."
+        ),
+    )
+
+
+class ResolvedItemTransfer(BaseModel):
+    """Validated post-turn item transfer or room drop persisted for Clerk audit & UI display."""
+
+    item_id: str
+    item_name: str
+    from_holder_id: str
+    from_holder_name: str
+    to_holder_id: str
+    to_holder_name: str
+    spawned_prop_id: str | None = None
+
+
+class DroppedItemPropRecord(BaseModel):
+    """Visible room prop spawned from a tracked holder drop or unclaimed NPC removal."""
+
+    prop_id: str
+    item_id: str
+    item_name: str
+    from_character_id: str
+    from_character_name: str
+    location_id: str
+    location_name: str
+
+
 class WorldPostTurnDelta(BaseModel):
     """Global world-state output produced by the Post-Turn World Clerk (clock, space, flags, macro events)."""
 
@@ -412,6 +461,13 @@ class WorldPostTurnDelta(BaseModel):
         description=(
             "Explicit room prop pickups matching visible, unclaimed props at the active location "
             "with holder_id set to 'player' or a co-present character_id. Empty list if none picked up."
+        ),
+    )
+    item_transfers: list[ItemTransferSpec] = Field(
+        default_factory=list,
+        description=(
+            "Validated tracked-item transfers between 'player' and co-present NPCs, or drops to 'location'. "
+            "Empty list if no held item changed custody."
         ),
     )
     major_event: MajorEventSpec | None = Field(

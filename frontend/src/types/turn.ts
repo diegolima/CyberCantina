@@ -41,6 +41,16 @@ import type {
 import type { CampaignRoutingMode, TurnRoutingDecision } from "./routing";
 import type { TurnTelemetry } from "./telemetry";
 import type {
+  DroppedItemPropRecord,
+  ItemTransferRecord,
+  ItemTransferSpec,
+} from "./turnInventory";
+export type {
+  DroppedItemPropRecord,
+  ItemTransferRecord,
+  ItemTransferSpec,
+} from "./turnInventory";
+import type {
   CompassDirection,
   EdgeDistanceMode,
   LocationContainer,
@@ -214,6 +224,7 @@ export interface CharacterAgentDelta {
   items_unequipped: string[];
   items_obtained: string[];
   items_removed: string[];
+  items_consumed?: string[];
   location_transition: "stay_here" | "follow_player" | "move_to_neighbor";
   target_location_id?: string | null;
   new_memories: ExtractedCharacterMemory[];
@@ -262,6 +273,7 @@ export interface WorldPostTurnDelta {
   scene_flags_updated: string[];
   scene_flags_removed: string[];
   claimed_props?: PropClaim[];
+  item_transfers?: ItemTransferSpec[];
   player_physical_stance?: PhysicalStance;
   player_physical_context?: string;
 }
@@ -302,6 +314,8 @@ export interface PostTurnStateDelta {
   party_event_delta?: PartyEventDelta | null;
   revealed_secret_lore_ids?: string[];
   claimed_props?: PropClaim[];
+  item_transfers?: ItemTransferRecord[];
+  dropped_item_props?: DroppedItemPropRecord[];
   major_event?: MajorEventRecord | null;
   player_physical_stance?: PhysicalStance | null;
   player_physical_context?: string | null;

@@ -209,6 +209,87 @@ def _extract_scoped_heuristic_inventory(
     return items_equipped, items_unequipped, items_obtained, items_removed
 
 
+_HEURISTIC_CONSUME_RE = re.compile(
+    r"\b(?:drink|drinks|drank|eat|eats|ate|swallow|swallows|swallowed|"
+    r"burn|burns|burned|burnt|tear\s+up|tears\s+up|tore\s+up|shatter|shatters|shattered|"
+    r"expend|expends|expended|consume|consumes|consumed|finish\s+off|finishes\s+off)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_scoped_heuristic_consumed_items(
+    *,
+    user_message: str,
+    raw_prose: str,
+    prev_state: CharacterStateSnapshot,
+) -> list[str]:
+    """Identify held items consumed or destroyed in prose for offline heuristic deltas."""
+    consumed: list[str] = []
+    combined = f"{user_message}\n{raw_prose}"
+    for seg in re.split(r"(?<=[.!?])\s+|\n+", combined):
+        seg_clean = seg.strip()
+        if not seg_clean or not _HEURISTIC_CONSUME_RE.search(seg_clean):
+            continue
+        seg_low = seg_clean.lower()
+        for item in [*prev_state.equipped, *prev_state.inventory]:
+            if isinstance(item, ItemInstance) and "permanent" in item.flags:
+                continue
+            norm = normalize_inventory_item(item)
+            if not norm:
+                continue
+            label = item.name if isinstance(item, ItemInstance) else str(item)
+            if norm in seg_low or any(
+                re.search(rf"\b{re.escape(tok)}\b", seg_low)
+                for tok in re.findall(r"[a-z0-9]{4,}", norm)
+                if tok not in _GENERIC_ITEM_ADJECTIVES
+            ):
+                if label not in consumed:
+                    consumed.append(label)
+    return consumed
+
+
+def _split_consumed_from_removed(
+    *,
+    user_message: str,
+    raw_prose: str,
+    prev_state: CharacterStateSnapshot,
+    inv_rem: list[str],
+) -> tuple[list[str], list[str]]:
+    inv_consumed = _extract_scoped_heuristic_consumed_items(
+        user_message=user_message, raw_prose=raw_prose, prev_state=prev_state
+    )
+    if not inv_consumed:
+        return inv_rem, []
+    consumed_norms = {normalize_inventory_item(x) for x in inv_consumed}
+    return [r for r in inv_rem if normalize_inventory_item(r) not in consumed_norms], inv_consumed
+
+
+def _extract_scoped_char_physical_state(
+    *,
+    character_name: str,
+    is_speaker: bool,
+    raw_prose: str,
+    prev_state: CharacterStateSnapshot,
+) -> tuple[str, str]:
+    char_first_low = character_name.split()[0].lower() if character_name.split() else character_name.lower()
+    char_prose_segments: list[str] = []
+    for seg in re.split(r"(?<=[.!?])\s+|\n+", raw_prose):
+        s_clean = seg.strip()
+        if not s_clean:
+            continue
+        s_low = s_clean.lower()
+        mentions_self = character_name.lower() in s_low or (
+            len(char_first_low) >= 3 and bool(re.search(rf"\b{re.escape(char_first_low)}\b", s_low))
+        )
+        if mentions_self or is_speaker:
+            char_prose_segments.append(s_clean)
+    return extract_heuristic_physical_state(
+        "\n".join(char_prose_segments),
+        prev_stance=prev_state.physical_stance,
+        prev_context=prev_state.physical_context,
+    )
+
+
 def heuristic_character_agent_delta(
     *,
     character: CharacterRecord,
@@ -486,6 +567,9 @@ def heuristic_character_agent_delta(
         raw_prose=raw_prose,
         prev_state=prev_state,
     )
+    inv_rem, inv_consumed = _split_consumed_from_removed(
+        user_message=user_msg, raw_prose=raw_prose, prev_state=prev_state, inv_rem=inv_rem
+    )
 
     # 4. Independent Character Location Transition (respecting party allegiance & Phase 3 travel_intent)
     loc_transition: Literal["stay_here", "follow_player", "move_to_neighbor"] = "stay_here"
@@ -531,22 +615,11 @@ def heuristic_character_agent_delta(
         memories = [m for m in all_candidates if m.character_id == character.id]
 
     # 6. Physical Stance & Context Heuristic (scoped to segments involving this character)
-    char_first_low = character.name.split()[0].lower() if character.name.split() else character.name.lower()
-    char_prose_segments: list[str] = []
-    for seg in re.split(r"(?<=[.!?])\s+|\n+", raw_prose):
-        s_clean = seg.strip()
-        if not s_clean:
-            continue
-        s_low = s_clean.lower()
-        mentions_self = character.name.lower() in s_low or (
-            len(char_first_low) >= 3 and bool(re.search(rf"\b{re.escape(char_first_low)}\b", s_low))
-        )
-        if mentions_self or is_speaker:
-            char_prose_segments.append(s_clean)
-    heur_stance, heur_ctx = extract_heuristic_physical_state(
-        "\n".join(char_prose_segments),
-        prev_stance=prev_state.physical_stance,
-        prev_context=prev_state.physical_context,
+    heur_stance, heur_ctx = _extract_scoped_char_physical_state(
+        character_name=character.name,
+        is_speaker=is_speaker,
+        raw_prose=raw_prose,
+        prev_state=prev_state,
     )
 
     return CharacterAgentDelta(
@@ -570,6 +643,7 @@ def heuristic_character_agent_delta(
         items_unequipped=eq_unequip,
         items_obtained=inv_obtain,
         items_removed=inv_rem,
+        items_consumed=inv_consumed,
         location_transition=loc_transition,
         target_location_id=target_loc_id,
         new_memories=memories,

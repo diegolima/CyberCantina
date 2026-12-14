@@ -1762,6 +1762,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
     howItChanges: [
       "Phase 5 Clerk detects when the substance of a secret location/container lore entry is spoken or uncovered in public prose and reveals it on that branch.",
       "When a Player or co-present NPC explicitly picks up a visible room prop, Phase 5 Clerk transfers it into their inventory and removes it from the room on that branch.",
+      "When an NPC or the Player hands over or drops a tracked non-permanent item, Phase 5 Clerk transfers it cleanly between inventories (including immediate uncontested offers) or spawns it as a visible room prop.",
       "Scene Flags append on turn resolution and automatically evict oldest flags once the active cap (default 10) is reached.",
     ],
     effectOnPlay: [

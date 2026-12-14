@@ -7,6 +7,7 @@ from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.engine.character_agent import item_names_match_word_bounded
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.gossip import merge_scene_flags
+from app.engine.clerk.item_transfers import reconcile_validated_item_transfers
 from app.engine.world_clock import (
     advance_world_timestamp,
     parse_world_timestamp,
@@ -289,6 +290,7 @@ def resolve_clock_reveals_and_props(ctx: ClerkTurnContext) -> None:
         ctx
     )
     merged_claimed_prop_ids = _reconcile_claimed_props(ctx)
+    reconcile_validated_item_transfers(ctx)
 
     snap = ctx.completed_turn.world_snapshot
     ctx.updated_world_snapshot = WorldStateSnapshot(

@@ -270,7 +270,7 @@ async def _persist_major_event(ctx: ClerkTurnContext) -> MajorEventRecord | None
 
 def _update_player_post_turn_state(
     ctx: ClerkTurnContext,
-) -> tuple[str, str, list[PersonaItemInstance]]:
+) -> tuple[str, str, list[PersonaItemInstance], set[str] | None]:
     if ctx.is_static_describe:
         resolved_player_stance = ctx.prev_player_stance
         resolved_player_context = ctx.prev_player_context
@@ -315,12 +315,34 @@ def _update_player_post_turn_state(
             physical_context=resolved_player_context,
         )
 
-    claimed_player_items: list[PersonaItemInstance] = []
+    added_player_items: list[PersonaItemInstance] = []
+    removed_player_item_ids: set[str] = set()
+    if not ctx.is_narrator_turn and not ctx.is_static_describe:
+        out_ids = ctx.transferred_out_ids_by_holder.get("player", set())
+        if out_ids:
+            removed_player_item_ids = set(out_ids)
+            next_eq = [
+                it
+                for it in ctx.current_player_state.equipped
+                if "permanent" in it.flags or it.id not in out_ids
+            ]
+            next_inv = [
+                it
+                for it in ctx.current_player_state.inventory
+                if "permanent" in it.flags or it.id not in out_ids
+            ]
+            ctx.current_player_state = ctx.current_player_state.model_copy(
+                update={"equipped": next_eq, "inventory": next_inv}
+            )
+
+        for raw_transferred in ctx.transferred_in_items_by_holder.get("player", []):
+            if isinstance(raw_transferred, PersonaItemInstance):
+                added_player_items.append(raw_transferred)
+
     player_claimed_props = ctx.claimed_props_by_holder.get("player", [])
-    if player_claimed_props:
-        next_player_inv = list(ctx.current_player_state.inventory)
-        for claimed_prop in player_claimed_props:
-            claimed_inst = PersonaItemInstance(
+    for claimed_prop in player_claimed_props:
+        added_player_items.append(
+            PersonaItemInstance(
                 id=claimed_prop.id,
                 name=claimed_prop.name,
                 note=claimed_prop.note,
@@ -329,18 +351,27 @@ def _update_player_post_turn_state(
                 is_secret=False,
                 trigger_keywords=[claimed_prop.name.lower()],
             )
-            claimed_player_items.append(claimed_inst)
-            claimed_key = normalize_item_key(claimed_prop.name)
+        )
+
+    if added_player_items:
+        next_player_inv = list(ctx.current_player_state.inventory)
+        for added_inst in added_player_items:
+            added_key = normalize_item_key(added_inst.name)
             if all(
-                it.id != claimed_prop.id and normalize_item_key(it.name) != claimed_key
+                it.id != added_inst.id and normalize_item_key(it.name) != added_key
                 for it in [*ctx.current_player_state.equipped, *next_player_inv]
             ):
-                next_player_inv.append(claimed_inst)
+                next_player_inv.append(added_inst)
         ctx.current_player_state = ctx.current_player_state.model_copy(
             update={"inventory": next_player_inv}
         )
 
-    return resolved_player_stance, resolved_player_context, claimed_player_items
+    return (
+        resolved_player_stance,
+        resolved_player_context,
+        added_player_items,
+        removed_player_item_ids or None,
+    )
 
 
 async def _index_turn_vectors_and_chunks(
@@ -477,9 +508,12 @@ async def persist_and_index_turn_post_clerk(
         )
 
     persisted_major_event = await _persist_major_event(ctx)
-    resolved_player_stance, resolved_player_context, claimed_player_items = (
-        _update_player_post_turn_state(ctx)
-    )
+    (
+        resolved_player_stance,
+        resolved_player_context,
+        claimed_player_items,
+        removed_player_item_ids,
+    ) = _update_player_post_turn_state(ctx)
     world_delta = ctx.world_delta
     moved_or_traveled = ctx.min_travel_minutes > 0 or ctx.moved_neighbor is not None
 
@@ -505,7 +539,9 @@ async def persist_and_index_turn_post_clerk(
             else []
         ),
         inventory_removed=(
-            list(speaker_delta.items_removed) if speaker_delta is not None else []
+            [*speaker_delta.items_removed, *speaker_delta.items_consumed]
+            if speaker_delta is not None
+            else []
         ),
         relationship_shift_note=speaker_user_rel_note,
         character_memories=all_extracted_memories,
@@ -522,6 +558,8 @@ async def persist_and_index_turn_post_clerk(
         party_event_delta=ctx.party_event_delta,
         revealed_secret_lore_ids=ctx.newly_revealed_ids,
         claimed_props=ctx.validated_claimed_props,
+        item_transfers=ctx.validated_item_transfers,
+        dropped_item_props=ctx.dropped_item_props,
         major_event=persisted_major_event,
         player_physical_stance=resolved_player_stance,
         player_physical_context=resolved_player_context,
@@ -571,6 +609,7 @@ async def persist_and_index_turn_post_clerk(
         extra_character_states=extra_char_states,
         updated_persona_turn_state=ctx.current_player_state,
         claimed_player_items=claimed_player_items,
+        removed_player_item_ids=removed_player_item_ids,
         appointment_history_rows=ctx.appointment_history_rows or None,
     )
 

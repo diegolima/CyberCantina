@@ -32,10 +32,12 @@ from app.schemas.physical import (
     sanitize_physical_context,
 )
 from app.schemas.turn.post_turn_world import (
+    DroppedItemPropRecord,
     ExtractedCharacterMemory,
     ImprovisedLinkSpec,
     ImprovisedLocationSpec,
     MajorEventRecord,
+    ResolvedItemTransfer,
 )
 from app.schemas.turn.pre_turn import (
     FirstVisitDescriptionCard,
@@ -160,7 +162,11 @@ class CharacterAgentDelta(BaseModel):
     )
     items_removed: list[str] = Field(
         default_factory=list,
-        description="Items dropped, handed over to someone else, stripped off and left behind, or consumed.",
+        description="Items dropped, handed over to someone else, or stripped off and left behind.",
+    )
+    items_consumed: list[str] = Field(
+        default_factory=list,
+        description="Items eaten, drunk, burned, expended, or destroyed by this character this turn (do NOT spawn room props).",
     )
     location_transition: CharacterLocationTransition = Field(
         default="stay_here",
@@ -500,6 +506,14 @@ class PostTurnStateDelta(BaseModel):
         default_factory=list,
         description="Room props picked up and transferred into Player or NPC inventory during this turn.",
     )
+    item_transfers: list[ResolvedItemTransfer] = Field(
+        default_factory=list,
+        description="Validated held-item transfers between player, co-present NPCs, and room drops resolved in Phase 5.",
+    )
+    dropped_item_props: list[DroppedItemPropRecord] = Field(
+        default_factory=list,
+        description="Visible room props spawned from holder drops or unclaimed NPC item removals in Phase 5.",
+    )
     major_event: MajorEventRecord | None = Field(
         default=None,
         description="Structured world-changing or location-changing Major Event logged during Phase 5.",
@@ -541,6 +555,7 @@ _REMOTE_AGENT_EXCLUDED_FIELDS: tuple[str, ...] = (
     "items_unequipped",
     "items_obtained",
     "items_removed",
+    "items_consumed",
     "location_transition",
     "target_location_id",
     "persona_secrets_disclosed_to",

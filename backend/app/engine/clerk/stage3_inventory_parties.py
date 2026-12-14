@@ -86,7 +86,7 @@ def _compute_prose_engaged_char_ids(ctx: ClerkTurnContext) -> set[str]:
 
 async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> None:
     """Enforce permanent item locks, arbitrate disputes, and reconcile parties/co-location."""
-    ctx.arbitration_notes = []
+    ctx.arbitration_notes = list(ctx.arbitration_notes)
     ctx.arbitration_rulings = []
     if not ctx.is_narrator_turn and ctx.char_deltas:
         perm_notes = enforce_permanent_item_locks(

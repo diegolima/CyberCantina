@@ -70,15 +70,21 @@ def enforce_permanent_item_locks(
             perm_queries = {perm.name.strip().lower(), normalize_inventory_item(perm.name)}
             holder_delta = character_deltas.get(ch.id)
             if holder_delta is not None:
-                kept_rem: list[str] = []
-                vetoed_rem = False
-                for r in holder_delta.items_removed:
-                    rc = r.strip().lstrip("-").strip()
-                    if rc and matches_inventory_query(rc, perm_queries):
-                        vetoed_rem = True
-                    else:
-                        kept_rem.append(r)
-                holder_delta.items_removed = kept_rem
+                def _filter_perm_removals(
+                    entries: list[str], queries: set[str] = perm_queries
+                ) -> tuple[list[str], bool]:
+                    kept: list[str] = []
+                    vetoed = False
+                    for r in entries:
+                        rc = r.strip().lstrip("-").strip()
+                        if rc and matches_inventory_query(rc, queries):
+                            vetoed = True
+                        else:
+                            kept.append(r)
+                    return kept, vetoed
+
+                holder_delta.items_removed, vetoed_rem = _filter_perm_removals(holder_delta.items_removed)
+                holder_delta.items_consumed, vetoed_cons = _filter_perm_removals(holder_delta.items_consumed)
 
                 # Also strip "-item" prefixed removal shorthands on items_equipped / items_obtained
                 def _filter_neg_shorthand(
@@ -96,7 +102,7 @@ def enforce_permanent_item_locks(
 
                 holder_delta.items_equipped, hit_eq = _filter_neg_shorthand(holder_delta.items_equipped)
                 holder_delta.items_obtained, hit_ob = _filter_neg_shorthand(holder_delta.items_obtained)
-                if vetoed_rem or hit_eq or hit_ob:
+                if vetoed_rem or vetoed_cons or hit_eq or hit_ob:
                     audit_notes.append(
                         f"[{perm.name}] Permanent flag protected custody on {ch.name} (Clerk removal vetoed)."
                     )
@@ -196,6 +202,18 @@ def _consume_donated_instance(
     return matched_inst
 
 
+def _collect_remove_queries(delta: CharacterAgentDelta) -> set[str]:
+    queries: set[str] = set()
+    for raw in [*delta.items_removed, *delta.items_consumed]:
+        c = raw.strip().lstrip("-").strip()
+        if c:
+            queries.add(c.lower())
+            norm = normalize_inventory_item(c)
+            if norm:
+                queries.add(norm)
+    return queries
+
+
 def apply_character_inventory_delta(
     *,
     existing_equipped: Sequence[ItemInstance | str],
@@ -208,14 +226,7 @@ def apply_character_inventory_delta(
     eq_pool = coerce_item_list(list(existing_equipped))
     inv_pool = coerce_item_list(list(existing_inventory))
 
-    remove_queries: set[str] = set()
-    for raw in delta.items_removed:
-        c = raw.strip().lstrip("-").strip()
-        if c:
-            remove_queries.add(c.lower())
-            norm = normalize_inventory_item(c)
-            if norm:
-                remove_queries.add(norm)
+    remove_queries = _collect_remove_queries(delta)
 
     unequip_queries: set[str] = set()
     for raw in delta.items_unequipped:

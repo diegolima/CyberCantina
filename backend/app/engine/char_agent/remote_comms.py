@@ -211,6 +211,7 @@ def _lock_remote_delta(
             "items_unequipped": [],
             "items_obtained": [],
             "items_removed": [],
+            "items_consumed": [],
             "location_transition": "stay_here",
             "target_location_id": None,
             "physical_stance": prev_state.physical_stance,

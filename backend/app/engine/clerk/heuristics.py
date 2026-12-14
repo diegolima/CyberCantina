@@ -16,7 +16,8 @@ from app.engine.world_clock import (
     parse_world_timestamp,
 )
 from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
-from app.schemas.character import CharacterRecord
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot
+from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.physical import (
     PhysicalStance,
     extract_heuristic_physical_state,
@@ -43,6 +44,7 @@ from app.schemas.world import (
 )
 
 from app.engine.clerk.inventory import _extract_heuristic_inventory_delta
+from app.engine.clerk.item_transfers import extract_heuristic_item_transfers
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 
 def heuristic_post_turn_delta(
@@ -399,6 +401,10 @@ def heuristic_world_post_turn_delta(
     visible_location_props: list[LocationProp] | None = None,
     present_characters: list[CharacterRecord] | None = None,
     other_known_locations: list[CandidateKnownLocation] | None = None,
+    current_player_state: PersonaTurnStateSnapshot | None = None,
+    persona_snapshot: PersonaRecord | None = None,
+    prev_states_by_char: dict[str, CharacterStateSnapshot] | None = None,
+    dormant_bundled_character_ids: set[str] | None = None,
 ) -> WorldPostTurnDelta:
     """Deterministic fallback global world state extractor (clock, spatial graph, scene flags)."""
     legacy = _heuristic_spatial_and_inventory_delta(
@@ -461,6 +467,16 @@ def heuristic_world_post_turn_delta(
         visible_location_props=visible_location_props,
         present_characters=present_characters,
     )
+    item_transfers = extract_heuristic_item_transfers(
+        user_message=user_message,
+        raw_prose=raw_prose,
+        pre_turn=pre_turn,
+        present_characters=present_characters,
+        prev_states_by_char=prev_states_by_char,
+        current_player_state=current_player_state,
+        persona_snapshot=persona_snapshot,
+        dormant_bundled_character_ids=dormant_bundled_character_ids,
+    )
 
     entered_name: str | None = None
     if legacy.transition_type == "improvise_new" and legacy.improvised_location is not None:
@@ -502,6 +518,7 @@ def heuristic_world_post_turn_delta(
         scene_flags_removed=legacy.scene_flags_removed,
         revealed_secret_lore_ids=revealed_ids,
         claimed_props=claimed_props,
+        item_transfers=item_transfers,
         major_event=None,
         player_physical_stance=player_stance,
         player_physical_context=player_ctx,

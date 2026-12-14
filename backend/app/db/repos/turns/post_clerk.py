@@ -151,14 +151,24 @@ class TurnsPostClerkMixin:
         live_inventory: list[PersonaItemInstance],
         *,
         claimed_player_items: list[PersonaItemInstance] | None,
+        removed_player_item_ids: set[str] | None = None,
     ) -> tuple[list[PersonaItemInstance], list[PersonaItemInstance]]:
-        """Preserve authoritative live persona inventory edits while appending Phase 5 claimed props."""
-        if claimed_player_items is not None:
-            merged_eq = list(live_equipped)
-            merged_inv = list(live_inventory)
+        """Preserve authoritative live persona inventory edits while applying Phase 5 claims/transfers."""
+        if claimed_player_items is not None or removed_player_item_ids is not None:
+            rem_ids = removed_player_item_ids or set()
+            merged_eq = [
+                it
+                for it in live_equipped
+                if "permanent" in it.flags or it.id not in rem_ids
+            ]
+            merged_inv = [
+                it
+                for it in live_inventory
+                if "permanent" in it.flags or it.id not in rem_ids
+            ]
             present_ids = {it.id for it in [*merged_eq, *merged_inv]}
             present_keys = {normalize_item_key(it.name) for it in [*merged_eq, *merged_inv]}
-            for claimed in claimed_player_items:
+            for claimed in (claimed_player_items or ()):
                 ck = normalize_item_key(claimed.name)
                 if claimed.id not in present_ids and ck not in present_keys:
                     merged_inv.append(claimed)
@@ -204,6 +214,7 @@ class TurnsPostClerkMixin:
         extra_character_states: list[CharacterStateSnapshot] | None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
+        removed_player_item_ids: set[str] | None = None,
     ) -> None:
         """Upsert updated persona_turn_states and live-merged character_states rows."""
         if updated_persona_turn_state is not None:
@@ -226,6 +237,7 @@ class TurnsPostClerkMixin:
                     live_eq,
                     live_inv,
                     claimed_player_items=claimed_player_items,
+                    removed_player_item_ids=removed_player_item_ids,
                 )
             else:
                 merged_p_eq = list(updated_persona_turn_state.equipped)
@@ -339,6 +351,7 @@ class TurnsPostClerkMixin:
         extra_character_states: list[CharacterStateSnapshot] | None = None,
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
+        removed_player_item_ids: set[str] | None = None,
         appointment_history_rows: Sequence[Mapping[str, Any]] | None = None,
     ) -> TurnNodeRecord:
         """Commit Phase 4 Post-Turn Clerk mutations (clock advance, spatial move, affect notes)."""
@@ -367,6 +380,7 @@ class TurnsPostClerkMixin:
                 extra_character_states=extra_character_states,
                 updated_persona_turn_state=updated_persona_turn_state,
                 claimed_player_items=claimed_player_items,
+                removed_player_item_ids=removed_player_item_ids,
             )
             if appointment_history_rows:
                 AppointmentHistoryMixin.upsert_appointment_history_rows_conn(

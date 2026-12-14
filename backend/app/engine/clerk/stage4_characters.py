@@ -17,6 +17,10 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
 )
 from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.item_transfers import (
+    apply_npc_validated_transfers,
+    materialize_location_drops_and_unclaimed_props,
+)
 from app.engine.clerk.objectives import (
     is_character_objective_disrupted,
     resolve_post_turn_arc_objective,
@@ -24,7 +28,12 @@ from app.engine.clerk.objectives import (
 from app.engine.clerk.remote_comms import reconcile_remote_comms_characters
 from app.engine.mentions import MentionTargetScope
 from app.schemas.affective import AffectiveCareState, VisibilityScope
-from app.schemas.character import CharacterRecord, CharacterStateSnapshot, normalize_item_key
+from app.schemas.character import (
+    CharacterRecord,
+    CharacterStateSnapshot,
+    ItemInstance,
+    normalize_item_key,
+)
 from app.schemas.physical import resolve_post_turn_physical_state
 
 
@@ -105,7 +114,7 @@ def _prepare_single_char_snapshot(
     ctx: ClerkTurnContext,
     ch: CharacterRecord,
     *,
-    donor_pool: dict[str, list],
+    donor_pool: list[tuple[str, ItemInstance]],
 ) -> tuple[CharacterStateSnapshot, str]:
     prev_st = ctx.prev_states_by_char[ch.id]
     c_delta = ctx.char_deltas[ch.id]
@@ -152,6 +161,9 @@ def _prepare_single_char_snapshot(
         delta=c_delta,
         donor_pool=donor_pool,
         recipient_id=ch.id,
+    )
+    new_equipped, new_inventory = apply_npc_validated_transfers(
+        ctx, ch.id, new_equipped, new_inventory
     )
     for claimed_prop in ctx.claimed_props_by_holder.get(ch.id, ()):
         claimed_item = claimed_prop.to_item_instance()
@@ -236,7 +248,7 @@ def _reconcile_single_scene_character(
     ctx: ClerkTurnContext,
     ch: CharacterRecord,
     *,
-    donor_pool: dict[str, list],
+    donor_pool: list[tuple[str, ItemInstance]],
     scene_ids: set[str],
 ) -> tuple[CharacterStateSnapshot, AffectiveCareState, str, list[ResolvedWitnessEvent]]:
     prev_st = ctx.prev_states_by_char[ch.id]
@@ -346,3 +358,4 @@ def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
         )
 
     reconcile_remote_comms_characters(ctx)
+    materialize_location_drops_and_unclaimed_props(ctx, donor_pool)
