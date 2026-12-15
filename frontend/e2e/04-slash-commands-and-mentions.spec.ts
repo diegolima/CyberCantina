@@ -34,6 +34,7 @@ test.describe("04 - Composer Slash Command Autocomplete, Inline Pills & @Mention
       "/event",
       "/gm",
       "/help",
+      "/knock",
       "/look",
       "/narrate",
       "/party",
