@@ -18,6 +18,7 @@ import type {
   TurnNodeRecord,
 } from "../../../types";
 import {
+  hasFastMoveClientBypass,
   isExitFastTravelCueEligible,
   loadFastMoveExitsPreference,
   saveFastMoveExitsPreference,
@@ -168,13 +169,16 @@ export function useTurnSubmission({
       return next;
     });
   };
-  const hasQuickExitBypass =
-    cleanEffectiveRawInput.trim().length > 0 ||
-    Boolean(getMergedProseGuidanceForSend(decomposedInput.prose_guidance)) ||
-    diceMode === "forced" ||
-    totalStagedOptionsCount > 0 ||
-    decomposedInput.whispers.length > 0 ||
-    activeSlash !== null;
+  const hasQuickExitBypass = hasFastMoveClientBypass({
+    cleanDraftText: cleanEffectiveRawInput,
+    mergedProseGuidance: getMergedProseGuidanceForSend(
+      decomposedInput.prose_guidance
+    ),
+    diceMode,
+    stagedChoicesCount: totalStagedOptionsCount,
+    whispersCount: decomposedInput.whispers.length,
+    hasActiveSlash: activeSlash !== null,
+  });
 
   const eligibleFastMoveEdgeIds = useMemo<ReadonlySet<string>>(() => {
     const ids = new Set<string>();

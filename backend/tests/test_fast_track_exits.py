@@ -11,6 +11,7 @@ import zipfile
 from fastapi.testclient import TestClient
 import pytest
 
+from app.config import settings
 from app.db.repository import CantinaRepository
 from app.engine.context.assembler import assemble_four_zone_messages
 from app.engine.context.zone2_episodic import build_cognition_recent_turns_tail
@@ -638,6 +639,7 @@ def test_fast_track_seamless_sse_fallbacks_for_all_ineligible_cases(
             },
         ),
         TurnSubmitRequest(user_message="[Narrator: Dramatic lightning]", fast_travel_edge_id=e_lh.id),
+        TurnSubmitRequest(user_message="Head east.", fast_travel_edge_id=e_lh.id, prose_guidance="Tense prose."),
     ]:
         r = simulate_fast_travel_turn(
             req=req_override,
@@ -653,6 +655,64 @@ def test_fast_track_seamless_sse_fallbacks_for_all_ineligible_cases(
             gm_unlocked_spatial=False,
         )
         assert not r.eligible and r.fallback_reason == "request_ineligible"
+
+    # Blocked edge without access falls back with edge_blocked
+    pt_blocked = pt.model_copy(
+        update={
+            "world_snapshot": pt.world_snapshot.model_copy(
+                update={
+                    "edge_block_overrides": {f"{lobby.id}->{hallway.id}": True}
+                }
+            )
+        }
+    )
+    r_blocked = simulate_fast_travel_turn(
+        req=TurnSubmitRequest(user_message="Try locked corridor.", fast_travel_edge_id=e_lh.id),
+        effective_prose_guidance=None,
+        turn_id="t_blk",
+        next_depth=5,
+        parent_turn=pt_blocked,
+        world=ctx["world"],
+        active_location=lobby,
+        participants=parts,
+        persona_snapshot=b_clean.campaign.persona_snapshot,
+        player_state=ps,
+        gm_unlocked_spatial=False,
+    )
+    assert not r_blocked.eligible and r_blocked.fallback_reason == "edge_blocked"
+
+    # Stationary non-player NPC party at origin blocks with origin_occupied
+    pt_npc_party = pt.model_copy(
+        update={
+            "world_snapshot": pt.world_snapshot.model_copy(
+                update={
+                    "parties": [
+                        *pt.world_snapshot.parties,
+                        PartyRecord(
+                            id="party_npc",
+                            name="Guards",
+                            member_ids=[ctx["comp"].id, ctx["bystander"].id],
+                            location_id=lobby.id,
+                        ),
+                    ]
+                }
+            )
+        }
+    )
+    r_npc_party = simulate_fast_travel_turn(
+        req=TurnSubmitRequest(user_message="Leave origin.", fast_travel_edge_id=e_lh.id),
+        effective_prose_guidance=None,
+        turn_id="t_npcp",
+        next_depth=5,
+        parent_turn=pt_npc_party,
+        world=ctx["world"],
+        active_location=lobby,
+        participants=parts,
+        persona_snapshot=b_clean.campaign.persona_snapshot,
+        player_state=ps,
+        gm_unlocked_spatial=False,
+    )
+    assert not r_npc_party.eligible and r_npc_party.fallback_reason == "origin_occupied"
 
     # Origin ongoing appointment blocks
     pt_appt = pt.model_copy(
@@ -785,6 +845,53 @@ def test_fast_track_toctou_arrival_and_world_bundled_activation(
     )
     assert res_dormant.eligible and res_dormant.plan is not None
 
+    # 3b) Sticky world_bundled character at origin (parent_turn.actor_id == bundled.id) blocks at origin!
+    with empty_repo._connect() as conn:
+        conn.execute(
+            "UPDATE world_state_snapshots SET active_location_id = ? WHERE turn_id = ?",
+            (ctx_b["hallway"].id, b_bund.active_branch_turns[-1].id),
+        )
+        conn.commit()
+    pt_sticky_bundled = b_bund.active_branch_turns[-1].model_copy(
+        update={
+            "actor_id": ctx_b["bystander"].id,
+            "world_snapshot": b_bund.current_world_snapshot.model_copy(
+                update={
+                    "active_location_id": ctx_b["hallway"].id,
+                    "parties": [
+                        PartyRecord(
+                            id="party_user",
+                            name="Player Party",
+                            member_ids=[USER_PARTY_MEMBER_ID, ctx_b["comp"].id],
+                            location_id=ctx_b["hallway"].id,
+                        )
+                    ],
+                }
+            ),
+            "character_states": {
+                **b_bund.active_branch_turns[-1].character_states,
+                ctx_b["comp"].id: b_bund.active_branch_turns[-1].character_states[ctx_b["comp"].id].model_copy(
+                    update={"current_location_id": ctx_b["hallway"].id}
+                ),
+            },
+        }
+    )
+    edge_hl_b = ctx_b["edges"][(ctx_b["hallway"].id, ctx_b["lobby"].id)]
+    res_sticky_bundled = simulate_fast_travel_turn(
+        req=TurnSubmitRequest(user_message="Head west.", fast_travel_edge_id=edge_hl_b.id),
+        effective_prose_guidance=None,
+        turn_id="t_sticky_origin",
+        next_depth=1,
+        parent_turn=pt_sticky_bundled,
+        world=ctx_b["world"],
+        active_location=ctx_b["hallway"],
+        participants=[ctx_b["comp"], ctx_b["bystander"]],
+        persona_snapshot=b_bund.campaign.persona_snapshot,
+        player_state=b_bund.current_persona_turn_state,
+        gm_unlocked_spatial=False,
+    )
+    assert not res_sticky_bundled.eligible and res_sticky_bundled.fallback_reason == "origin_occupied"
+
     # 3) Move companion away so solo player travels into hallway containing only world_bundled -> no_library_safety_net blocks at destination!
     pt_solo = b_bund.active_branch_turns[-1].model_copy(
         update={
@@ -827,7 +934,7 @@ def test_fast_track_missed_appointment_secret_masking_and_zcc_roundtrip(
     comp, bystander = ctx["comp"], ctx["bystander"]
     edge_hs = ctx["edges"][(hallway.id, study.id)]
 
-    # Start player at Hallway with 0 companions so bystander is alone in unrevealed Vault with a player appointment expiring during 3m travel (14:00 -> 14:03)
+    # Start player + co-located companion Iris at Hallway while bystander is alone in unrevealed Vault with a player appointment expiring during 3m travel (14:00 -> 14:03)
     _set_root_posture_and_snapshot(
         repo,
         camp.id,
@@ -835,12 +942,19 @@ def test_fast_track_missed_appointment_secret_masking_and_zcc_roundtrip(
         mutate_snap=lambda s: s.model_copy(
             update={
                 "active_location_id": hallway.id,
-                "parties": [],
+                "parties": [
+                    PartyRecord(
+                        id="party_user",
+                        name="Player Party",
+                        member_ids=[USER_PARTY_MEMBER_ID, comp.id],
+                        location_id=hallway.id,
+                    )
+                ],
             }
         ),
         mutate_char_states=lambda cs: {
             **cs,
-            comp.id: cs[comp.id].model_copy(update={"current_location_id": vault.id}),
+            comp.id: cs[comp.id].model_copy(update={"current_location_id": hallway.id}),
             bystander.id: cs[bystander.id].model_copy(
                 update={
                     "current_location_id": vault.id,
@@ -879,13 +993,17 @@ def test_fast_track_missed_appointment_secret_masking_and_zcc_roundtrip(
     assert all(vault.name not in n for n in notes)
     assert any("a private venue" in n for n in notes)
 
-    # Check appointment_history persisted & memory shard indexed for bystander
+    # Check appointment_history persisted, bystander CARE shift applied, & memory shard indexed
     persisted_hist = repo.list_campaign_appointment_history(camp.id)
     assert len(persisted_hist) >= 1
     shards = repo.get_raw_campaign_character_memories(camp.id, bystander.id)
     assert len(shards) >= 1
+    bystander_care = bundle.character_states[bystander.id].care_state
+    assert bystander_care is not None
+    user_rel = bystander_care.relations.get("user")
+    assert user_rel is not None and (user_rel.grievance > 0 or user_rel.trust < 0)
 
-    # Verify .zcc campaign export/import remaps post_turn.fast_travel IDs
+    # Verify .zcc campaign export/import remaps post_turn.fast_travel IDs incl. companion_ids
     exp = client.post(
         f"/api/export/campaign/{camp.id}",
         headers=headers_u1,
@@ -916,6 +1034,9 @@ def test_fast_track_missed_appointment_secret_masking_and_zcc_roundtrip(
     assert imp_ft.post_turn.fast_travel.from_location_id != hallway.id
     assert imp_ft.post_turn.fast_travel.to_location_id != study.id
     assert imp_ft.post_turn.fast_travel.edge_id != edge_hs.id
+    assert len(imp_ft.post_turn.fast_travel.companion_ids) == 1
+    assert imp_ft.post_turn.fast_travel.companion_ids[0] != comp.id
+    assert imp_ft.post_turn.fast_travel.companion_ids[0] in imp_bundle.character_states
 
 
 async def test_fast_track_context_cues_and_zone_exclusions(
@@ -984,3 +1105,129 @@ async def test_fast_track_context_cues_and_zone_exclusions(
         present_characters=[ctx["comp"]],
     )
     assert "Fast-track movement" not in cognition_tail
+
+
+def test_fast_track_real_sse_toctou_inline_triggers_and_secret_masking(
+    api_env: tuple[TestClient, CantinaRepository, Any],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real SSE pipeline falls back on inline whispers / search / TOCTOU arrival and masks turn_saved."""
+    client, repo, _ = api_env
+    headers, uid, _ = api_user_factory("ft_real_sse")
+    monkeypatch.setattr(settings, "allow_offline_fallback", True)
+    ctx = _seed_ft_campaign(repo, uid, with_secret_edge=True, char_at_hallway=False)
+    camp = ctx["campaign"]
+    lobby, hallway, study, vault = ctx["lobby"], ctx["hallway"], ctx["study"], ctx["vault"]
+    comp, bystander = ctx["comp"], ctx["bystander"]
+    e_lh = ctx["edges"][(lobby.id, hallway.id)]
+    e_sh = ctx["edges"][(study.id, hallway.id)]
+
+    # 1) Player-Mode SSE turn_saved masking: secret-route bystander route/vault must not leak on turn_saved
+    _set_root_posture_and_snapshot(
+        repo,
+        camp.id,
+        uid,
+        mutate_char_states=lambda cs: {
+            **cs,
+            bystander.id: cs[bystander.id].model_copy(
+                update={
+                    "current_location_id": study.id,
+                    "movement_plan": MovementPlan(
+                        mode="manual",
+                        status="moving",
+                        in_transit=False,
+                        target_location_ids=[vault.id],
+                        route_stops=[RouteStop(location_id=vault.id)],
+                        waypoints=[study.id, vault.id],
+                    ),
+                }
+            ),
+        },
+    )
+    res_mask = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=headers,
+        json={"user_message": "Head east to hallway.", "fast_travel_edge_id": e_lh.id},
+    )
+    assert res_mask.status_code == 200
+    ev_mask = _parse_sse_events(res_mask.text)
+    assert [n for n, _ in ev_mask] == ["turn_saved", "phase5_complete"]
+    saved_ev_data = next(d for n, d in ev_mask if n == "turn_saved")
+    saved_plan = saved_ev_data["character_states"][bystander.id]["movement_plan"]
+    assert vault.id not in json.dumps(saved_plan)
+    assert vault.name not in json.dumps(saved_ev_data)
+
+    # 2) Inline @Character: whisper on real SSE falls back to normal Phase 1-5 turn (zero __fast_travel__)
+    res_wh = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=headers,
+        json={"user_message": "@Iris Vale: Stay close.", "fast_travel_edge_id": e_lh.id},
+    )
+    assert res_wh.status_code == 200
+    ev_wh = _parse_sse_events(res_wh.text)
+    saved_wh = next(d for n, d in ev_wh if n == "turn_saved")
+    assert saved_wh["actor_id"] != "__fast_travel__"
+
+    # 3) Inline /search room slash command with fast_travel_edge_id falls back on real SSE
+    res_search = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=headers,
+        json={"user_message": "/search sconces", "fast_travel_edge_id": e_lh.id},
+    )
+    assert res_search.status_code == 200
+    ev_search = _parse_sse_events(res_search.text)
+    saved_search = next(d for n, d in ev_search if n == "turn_saved")
+    assert saved_search["actor_id"] != "__fast_travel__"
+
+    # 4) Real SSE TOCTOU mid-travel arrival: place player at Study -> Hallway (3m) while bystander
+    # arrives at Hallway (1m remaining) -> fast-track aborts seamlessly and executes Phase 1-5!
+    _set_root_posture_and_snapshot(
+        repo,
+        camp.id,
+        uid,
+        mutate_snap=lambda s: s.model_copy(
+            update={
+                "active_location_id": study.id,
+                "parties": [
+                    PartyRecord(
+                        id="party_user",
+                        name="Player Party",
+                        member_ids=[USER_PARTY_MEMBER_ID, comp.id],
+                        location_id=study.id,
+                    )
+                ],
+            }
+        ),
+        mutate_char_states=lambda cs: {
+            **cs,
+            comp.id: cs[comp.id].model_copy(update={"current_location_id": study.id}),
+            bystander.id: cs[bystander.id].model_copy(
+                update={
+                    "current_location_id": lobby.id,
+                    "movement_plan": MovementPlan(
+                        mode="manual",
+                        status="moving",
+                        in_transit=True,
+                        target_location_ids=[hallway.id],
+                        route_stops=[RouteStop(location_id=hallway.id)],
+                        waypoints=[lobby.id, hallway.id],
+                        leg_elapsed_minutes=0.0,
+                    ),
+                }
+            ),
+        },
+    )
+    res_toctou = client.post(
+        f"/api/campaigns/{camp.id}/turns/stream",
+        headers=headers,
+        json={"user_message": "Head into the East Hallway.", "fast_travel_edge_id": e_sh.id},
+    )
+    assert res_toctou.status_code == 200
+    ev_toctou = _parse_sse_events(res_toctou.text)
+    saved_toctou = next(d for n, d in ev_toctou if n == "turn_saved")
+    assert saved_toctou["actor_id"] != "__fast_travel__"
+    b_after = repo.get_campaign_state_bundle(camp.id, owner_id=uid)
+    assert b_after is not None
+    # Verify no stray __fast_travel__ turn was written for that aborted step
+    assert b_after.active_branch_turns[-1].id == saved_toctou["id"]

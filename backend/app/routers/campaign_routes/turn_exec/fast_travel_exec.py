@@ -42,6 +42,9 @@ async def try_execute_fast_travel_stage(
         persona_snapshot=ctx.persona_snapshot,
         player_state=ctx.current_player_state,
         gm_unlocked_spatial=bool(ctx.campaign.world_settings.unlock_lore),
+        has_whispers=bool(ctx.req.whispers or (ctx.decomposed_msg and ctx.decomposed_msg.whispers)),
+        is_search_action=bool(ctx.req.search_action or ctx.is_search_action),
+        is_narrator=bool(ctx.req.narrative_mode != "standard" or ctx.is_narrator),
         load_raw_shards_fn=lambda cid: ctx.repo.get_raw_campaign_character_memories(
             ctx.campaign.id, cid
         ),
@@ -77,16 +80,23 @@ async def try_execute_fast_travel_stage(
                 owner_id=ctx.owner_id,
             )
 
-    state_delta = ctx.repo.get_campaign_turn_delta(ctx.campaign.id)
+    state_delta = ctx.repo.get_campaign_turn_delta(
+        ctx.campaign.id, owner_id=ctx.owner_id
+    )
     state_delta = attach_delta_prose_variety_summary(
         state_delta,
         branch_turns=[*ctx.branch_turns, state_delta.turn],
     )
     state_delta = project_turn_delta_for_slim(state_delta)
+    masked_saved_turn = ctx.repo.mask_turn_node_for_player(
+        ctx.campaign,
+        saved_turn,
+        branch_turns=[*ctx.branch_turns, saved_turn],
+    )
 
-    ctx.saved_turn = saved_turn
+    ctx.saved_turn = masked_saved_turn
     ctx.fast_travel_completed = True
-    yield {"event": "turn_saved", "data": saved_turn.model_dump()}
+    yield {"event": "turn_saved", "data": masked_saved_turn.model_dump()}
     yield {
         "event": "phase5_complete",
         "data": {

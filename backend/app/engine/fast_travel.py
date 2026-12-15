@@ -139,17 +139,24 @@ def is_fast_travel_request_eligible(
     req: TurnSubmitRequest,
     *,
     effective_prose_guidance: str | None = None,
+    has_whispers: bool | None = None,
+    is_search_action: bool | None = None,
+    is_narrator: bool | None = None,
 ) -> bool:
     """Return True iff the request payload has no narration/override/mechanics flags blocking fast-track."""
     if not (req.fast_travel_edge_id and req.fast_travel_edge_id.strip()):
         return False
-    if req.narrative_mode != "standard":
+    if is_narrator or req.narrative_mode != "standard":
         return False
-    if req.whispers or req.character_choices or req.party_action is not None:
+    if has_whispers or req.whispers or req.character_choices or req.party_action is not None:
         return False
-    if req.search_action or req.dice_mode == "forced":
+    if is_search_action or req.search_action or req.dice_mode == "forced":
         return False
-    if effective_prose_guidance or (req.narrator_directive and req.narrator_directive.strip()):
+    if (
+        effective_prose_guidance
+        or (req.prose_guidance and req.prose_guidance.strip())
+        or (req.narrator_directive and req.narrator_directive.strip())
+    ):
         return False
     return not req.override_location_id
 
@@ -572,11 +579,20 @@ def simulate_fast_travel_turn(
     persona_snapshot: PersonaRecord | None,
     player_state: PersonaTurnStateSnapshot,
     gm_unlocked_spatial: bool,
+    has_whispers: bool | None = None,
+    is_search_action: bool | None = None,
+    is_narrator: bool | None = None,
     load_raw_shards_fn: Callable[[str], Sequence[MemoryShard]] | None = None,
     load_char_fn: Callable[[str], CharacterRecord | None] | None = None,
 ) -> FastTravelAttemptResult:
     """Evaluate fast-track eligibility and simulate full deterministic state purely in memory."""
-    if not is_fast_travel_request_eligible(req, effective_prose_guidance=effective_prose_guidance):
+    if not is_fast_travel_request_eligible(
+        req,
+        effective_prose_guidance=effective_prose_guidance,
+        has_whispers=has_whispers,
+        is_search_action=is_search_action,
+        is_narrator=is_narrator,
+    ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="request_ineligible")
 
     world_snapshot = parent_turn.world_snapshot

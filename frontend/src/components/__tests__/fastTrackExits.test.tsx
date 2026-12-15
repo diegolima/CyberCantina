@@ -24,6 +24,7 @@ import {
   FAST_MOVE_EXITS_STORAGE_KEY,
   coalesceFeedSegments,
   groupTurnsWithFastTravelRuns,
+  hasFastMoveClientBypass,
   isExitFastTravelCueEligible,
   isFastTravelTurn,
   isSyntheticWaypointTurn,
@@ -439,7 +440,7 @@ describe("Fast-Track Exits UI & Helpers", () => {
     saveFastMoveExitsPreference(true);
     expect(loadFastMoveExitsPreference()).toBe(true);
 
-    const { bundle, nbHallway, nbStudy, bystander } = makeBundleFixture();
+    const { bundle, nbHallway, nbStudy, iris, bystander } = makeBundleFixture();
     // nbHallway destination IS occupied by Julian Cross in character_states, yet cue stays TRUE (spoiler-safe!)
     const eligibleOccupiedDest = isExitFastTravelCueEligible({
       nb: nbHallway,
@@ -521,6 +522,255 @@ describe("Fast-Track Exits UI & Helpers", () => {
         hasClientBypass: false,
       })
     ).toBe(false);
+
+    // Stationary NPC party at origin -> false; ongoing appointment on player party or companion -> false
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbHallway,
+        bundle: {
+          ...bundle,
+          current_world_snapshot: {
+            ...bundle.current_world_snapshot,
+            parties: [
+              ...(bundle.current_world_snapshot.parties ?? []),
+              {
+                id: "party_npc",
+                name: "Guards",
+                member_ids: [bystander.id, "c_extra"],
+                leader_id: bystander.id,
+                location_id: bundle.active_location.id,
+              },
+            ],
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(false);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbHallway,
+        bundle: {
+          ...bundle,
+          current_world_snapshot: {
+            ...bundle.current_world_snapshot,
+            parties: [
+              {
+                id: "party_user",
+                name: "Player Party",
+                member_ids: ["user", iris.id],
+                leader_id: "user",
+                location_id: bundle.active_location.id,
+                movement_plan: {
+                  mode: "manual",
+                  target_location_ids: [],
+                  route_stops: [],
+                  loop: false,
+                  dwell_minutes: 0,
+                  unit_speed_modifier: 1,
+                  known_secret_links: [],
+                  bypass_blocked_links: [],
+                  status: "dwelling",
+                  target_index: 0,
+                  waypoints: [],
+                  leg_elapsed_minutes: 0,
+                  dwell_remaining_minutes: 0,
+                  in_transit: false,
+                  appointments: [
+                    {
+                      id: "appt_p",
+                      location_id: bundle.active_location.id,
+                      scheduled_arrival_at: "2026-06-15 14:00",
+                      status: "ongoing",
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(false);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbHallway,
+        bundle: {
+          ...bundle,
+          character_states: {
+            ...baseStates,
+            [iris.id]: {
+              ...baseStates[iris.id],
+              movement_plan: {
+                mode: "manual",
+                target_location_ids: [],
+                route_stops: [],
+                loop: false,
+                dwell_minutes: 0,
+                unit_speed_modifier: 1,
+                known_secret_links: [],
+                bypass_blocked_links: [],
+                status: "dwelling",
+                target_index: 0,
+                waypoints: [],
+                leg_elapsed_minutes: 0,
+                dwell_remaining_minutes: 0,
+                in_transit: false,
+                appointments: [
+                  {
+                    id: "appt_comp",
+                    location_id: bundle.active_location.id,
+                    scheduled_arrival_at: "2026-06-15 14:00",
+                    status: "ongoing_partial",
+                  },
+                ],
+              },
+            },
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(false);
+
+    // Dormant world_bundled at origin with library companion -> true; sticky world_bundled -> false
+    const bundledLocal = makeCharacter("c_local", "Dormant Clerk", "world_bundled");
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbHallway,
+        bundle: {
+          ...bundle,
+          present_character_ids: [iris.id, bundledLocal.id],
+          character_records: { ...bundle.character_records, [bundledLocal.id]: bundledLocal },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(true);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbHallway,
+        bundle: {
+          ...bundle,
+          present_character_ids: [iris.id, bundledLocal.id],
+          character_records: { ...bundle.character_records, [bundledLocal.id]: bundledLocal },
+          active_branch_turns: [
+            ...bundle.active_branch_turns,
+            { ...makeFtTurn({ id: "t_sticky", parentId: "t2", depth: 3, fromId: "loc_lobby", fromName: "Lobby", toId: "loc_study", toName: "Private Study", edgeId: "edge_hs", mins: 1, newTs: "2026-06-15 14:05" }), actor_id: bundledLocal.id },
+          ],
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(false);
+
+    // Blocked exit unlocks via standing clearance, player item, branch override, and companion escort item
+    expect(
+      isExitFastTravelCueEligible({
+        nb: { ...nbHallway, is_blocked: true },
+        bundle: {
+          ...bundle,
+          current_persona_turn_state: {
+            turn_id: "t2",
+            equipped: [],
+            inventory: [
+              {
+                id: "item_master_pass",
+                name: "Master Pass",
+                note: "",
+                is_secret: false,
+                trigger_keywords: [],
+                flags: [],
+                unlocks_links: [
+                  {
+                    from_location_id: bundle.active_location.id,
+                    to_location_id: nbHallway.destination.id,
+                    bidirectional: false,
+                  },
+                ],
+              },
+            ],
+            physical_stance: "standing",
+            physical_context: "",
+            player_bypass_blocked_links: [],
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(true);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: { ...nbHallway, is_blocked: true },
+        bundle: {
+          ...bundle,
+          current_world_snapshot: {
+            ...bundle.current_world_snapshot,
+            edge_block_overrides: { [`${bundle.active_location.id}->${nbHallway.destination.id}`]: false },
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(true);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: { ...nbHallway, is_blocked: true },
+        bundle: {
+          ...bundle,
+          character_states: {
+            ...baseStates,
+            [iris.id]: {
+              ...baseStates[iris.id],
+              inventory: [
+                {
+                  id: "item_escort_card",
+                  name: "Escort Card",
+                  note: "",
+                  flags: [],
+                  unlocks_links: [
+                    {
+                      from_location_id: bundle.active_location.id,
+                      to_location_id: nbHallway.destination.id,
+                      bidirectional: false,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(true);
+
+    // Client bypass predicate checks all 6 triggers
+    expect(
+      hasFastMoveClientBypass({
+        cleanDraftText: "",
+        mergedProseGuidance: null,
+        diceMode: "auto",
+        stagedChoicesCount: 0,
+        whispersCount: 0,
+        hasActiveSlash: false,
+      })
+    ).toBe(false);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "Hello", mergedProseGuidance: null, diceMode: "auto", stagedChoicesCount: 0, whispersCount: 0, hasActiveSlash: false })).toBe(true);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "", mergedProseGuidance: "Tense", diceMode: "auto", stagedChoicesCount: 0, whispersCount: 0, hasActiveSlash: false })).toBe(true);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "", mergedProseGuidance: null, diceMode: "forced", stagedChoicesCount: 0, whispersCount: 0, hasActiveSlash: false })).toBe(true);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "", mergedProseGuidance: null, diceMode: "auto", stagedChoicesCount: 1, whispersCount: 0, hasActiveSlash: false })).toBe(true);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "", mergedProseGuidance: null, diceMode: "auto", stagedChoicesCount: 0, whispersCount: 1, hasActiveSlash: false })).toBe(true);
+    expect(hasFastMoveClientBypass({ cleanDraftText: "", mergedProseGuidance: null, diceMode: "auto", stagedChoicesCount: 0, whispersCount: 0, hasActiveSlash: true })).toBe(true);
 
     // Blocked exit with standing clearance unlocks cue
     expect(
@@ -803,6 +1053,127 @@ describe("Fast-Track Exits UI & Helpers", () => {
       />
     );
     expect(cardHtml).toContain("fast-travel-banner");
+
+    // Standalone TurnCard honors isChapterBoundaryLocked and FastTravelBannerCard honors lastHopHasDescendants
+    const cardLockedHtml = renderToStaticMarkup(
+      <TurnCard
+        turn={t2}
+        turnIdx={2}
+        lastTurnId={t2.id}
+        bundle={bundle}
+        character={iris}
+        allCampaignCharacters={[iris]}
+        presentCharacterIds={[iris.id]}
+        siblings={[]}
+        isBusy={false}
+        isDeletingTurn={false}
+        isEditingThisTurn={false}
+        hasActiveEditingTurn={false}
+        hasDeleteLastHandler={true}
+        isChapterBoundaryLocked={true}
+        cogOpen={false}
+        memOpen={false}
+        phase4ProgressByTurn={{}}
+        onToggleCognition={() => {}}
+        onToggleMemories={() => {}}
+        onCheckoutTurn={() => {}}
+        onStartEdit={() => {}}
+        onCancelEdit={() => {}}
+        onSwipeRegenerate={() => {}}
+        onDeleteLast={() => {}}
+        onOpenAgentModal={() => {}}
+      />
+    );
+    expect(cardLockedHtml).toContain('title="Protected inside a closed chapter"');
+
+    const descLockedHtml = renderToStaticMarkup(
+      <FastTravelBannerCard
+        turns={[t2]}
+        lastTurnId={t2.id}
+        hasDeleteLastHandler={true}
+        lastHopHasDescendants={true}
+        onDeleteLast={() => {}}
+      />
+    );
+    expect(descLockedHtml).toContain('title="Cannot undo a fast move that has descendant branches"');
+
+    // Expanded chapter coalesces adjacent __fast_travel__ hops inside ChapterCard
+    const chFeedHtml = renderToStaticMarkup(
+      <ChatTurnFeed
+        turnFeedRef={{ current: null }}
+        gmDrawerRef={{ current: null }}
+        bundle={{
+          ...bundle,
+          chapters: [
+            {
+              id: "ch_1",
+              campaign_id: "camp_1",
+              chapter_number: 1,
+              title: "Corridors",
+              summary: "Moving through halls.",
+              start_turn_id: t0.id,
+              end_turn_id: t2.id,
+              start_turn_depth: 0,
+              end_turn_depth: 2,
+              turn_count: 3,
+              is_latest_on_branch: true,
+              novel_prose: "",
+              status: "ready",
+              user_edited: false,
+              pov_mode: "third_person",
+              length_preset: "standard",
+              steering_note: "",
+              created_at: "2026-06-15T14:05:00Z",
+              updated_at: "2026-06-15T14:05:00Z",
+            },
+          ],
+        }}
+        character={iris}
+        allCampaignCharacters={[iris]}
+        presentCharacterIds={[iris.id]}
+        siblingsByParent={{}}
+        childCountByParent={{}}
+        activeLeafContinuationCount={0}
+        lastBranchTurn={t2}
+        lastTurnId={t2.id}
+        isBusy={false}
+        isDeletingTurn={false}
+        isMobileLayout={false}
+        editingTurn={null}
+        hasDeleteLastHandler={true}
+        highlightedTurnId={null}
+        openCognitionIds={{}}
+        openMemoryIds={{}}
+        arrivalManualOverrides={{}}
+        expandedChapterIds={{ ch_1: true }}
+        setExpandedChapterIds={() => {}}
+        phase3Progress={null}
+        phase4ProgressByTurn={{}}
+        liveStream={null}
+        routingConfig={null}
+        openTurnPopover={null}
+        setOpenTurnPopover={() => {}}
+        showJumpToLatest={false}
+        setShowJumpToLatest={() => {}}
+        onToggleArrivalCard={() => {}}
+        onToggleCognition={() => {}}
+        onToggleMemories={() => {}}
+        onCheckoutTurn={() => {}}
+        onBranchFromTurn={() => {}}
+        onStartEdit={() => {}}
+        onCancelEdit={() => {}}
+        onSwipeRegenerate={() => {}}
+        onRetryWithRoute={() => {}}
+        onDeleteLast={() => {}}
+        setActiveAgentModal={() => {}}
+        onOpenContextHealthTurn={() => {}}
+        onSendTurn={() => {}}
+        gmTalk={{} as never}
+        gmUnlockLore={false}
+      />
+    );
+    expect(chFeedHtml).toContain("Moved: Main Lobby → East Hallway → Private Study");
+    expect(chFeedHtml).toContain("4 min (2 hops)");
   });
 
   it("absorbs __fast_travel__ waypoints identically to __arrival__ across story graph, bookmarks, stays, and relational history", () => {

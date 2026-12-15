@@ -1,8 +1,8 @@
 ---
 feature: fast-track-exits
-target_version: TBD
+target_version: 0.135.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-15
 ---
 
@@ -109,7 +109,7 @@ last_updated: 2026-12-15
 
 - [x] **In-App Codex (`frontend/src/components/world/mechanics/mechanicsCatalog.ts`):**
   - Document **Fast Move via Connected Exits** (toggle, spoiler-safe cues, automatic narration fallback on encounters/obstacles/drafts, clock & off-screen parity, coalesced banners) under `Parties, Map & Travel`.
-- [ ] **Planned `../cybercantina-wiki` Updates (deferred until merge time per parallel worktree protocol):**
+- [x] **Planned `../cybercantina-wiki` Updates (applied at merge time):**
   - `Playing-Directing-and-Mechanics.md`: Document Fast Move in the composer `Exits` section (toggle behavior, automatic fallback when encountering NPCs or hazards, clock/off-screen continuity, Undo).
   - `Live-Inspector-Map-and-Timeline.md`: Note `__fast_travel__` coalesced banners in chat and waypoint absorption in the Branch Graph & Bookmarks.
   - `First-Campaign-and-Interface-Tour.md`: Mention Fast Move toggle in the `Exits` popover tour.

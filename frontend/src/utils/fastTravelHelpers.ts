@@ -1,6 +1,7 @@
 import type {
   CampaignChapterRecord,
   CampaignStateBundle,
+  DiceMode,
   NeighborLocationView,
   TurnNodeRecord,
   TurnTreeNodeSummary,
@@ -69,20 +70,20 @@ export function isOriginClearForFastTravelCue(
   );
 
   for (const cid of presentIds) {
-    if (companionSet.has(cid)) continue;
-    const rec = charRecords[cid];
-    if (!rec || rec.character_scope !== "world_bundled" || !hasLibraryPresent) {
-      return false;
-    }
-    if (stickyParentActor === cid) {
-      return false;
-    }
     const st = bundle.character_states?.[cid];
     if (
       st?.movement_plan?.appointments?.some(
         (a) => a.status === "ongoing" || a.status === "ongoing_partial"
       )
     ) {
+      return false;
+    }
+    if (companionSet.has(cid)) continue;
+    const rec = charRecords[cid];
+    if (!rec || rec.character_scope !== "world_bundled" || !hasLibraryPresent) {
+      return false;
+    }
+    if (stickyParentActor === cid) {
       return false;
     }
   }
@@ -105,6 +106,32 @@ export function isOriginClearForFastTravelCue(
   }
 
   return true;
+}
+
+export function hasFastMoveClientBypass(params: {
+  cleanDraftText: string;
+  mergedProseGuidance: string | null | undefined;
+  diceMode: DiceMode;
+  stagedChoicesCount: number;
+  whispersCount: number;
+  hasActiveSlash: boolean;
+}): boolean {
+  const {
+    cleanDraftText,
+    mergedProseGuidance,
+    diceMode,
+    stagedChoicesCount,
+    whispersCount,
+    hasActiveSlash,
+  } = params;
+  return (
+    cleanDraftText.trim().length > 0 ||
+    Boolean(mergedProseGuidance) ||
+    diceMode === "forced" ||
+    stagedChoicesCount > 0 ||
+    whispersCount > 0 ||
+    hasActiveSlash
+  );
 }
 
 /**

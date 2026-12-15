@@ -262,7 +262,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
         isBusy={isBusy}
         isDeletingTurn={isDeletingTurn}
         lastHopHasDescendants={hasDescendants}
-        lastHopChapterLocked={isInsideClosedChapter}
+        lastHopChapterLocked={Boolean(isInsideClosedChapter || isChapterBoundaryLocked)}
         onDeleteLast={onDeleteLast}
       />
     );

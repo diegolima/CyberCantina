@@ -1,15 +1,15 @@
 ---
 feature: fast-track-exits
-target_version: TBD
+target_version: 0.135.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-15
 ---
 
 # Feature Requirements Document (FRD)
 ## Fast-Track Movement via Connected Exits
 
-**Status:** Draft (Pending Feature Package Approval)
+**Status:** Completed (`0.135.0`)
 
 ---
 
