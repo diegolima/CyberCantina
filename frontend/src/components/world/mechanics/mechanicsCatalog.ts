@@ -90,6 +90,7 @@ const NARRATE_SPEC = getSlashCommandSpec("narrate");
 const CHOICE_SPEC = getSlashCommandSpec("choice");
 const PARTY_SPEC = getSlashCommandSpec("party");
 const GM_SPEC = getSlashCommandSpec("gm");
+const KNOCK_SPEC = getSlashCommandSpec("knock");
 
 function formatAliases(aliases: readonly string[]): string {
   return aliases.length > 0
@@ -957,6 +958,12 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "emerald",
       },
       {
+        label: "Threshold Contact (Locked Doors)",
+        rangeOrTag: `${KNOCK_SPEC.syntax} · @Name:`,
+        meaning: `${KNOCK_SPEC.description} Triggers via prose ('I knock on the office door'), ${KNOCK_SPEC.syntax} (${formatAliases(KNOCK_SPEC.aliases)}), the Live Inspector Blocked-Exit Knock button, or proximity @Name: whispers to occupants behind adjacent visible locked doors or visitors waiting outside yours—even when Remote Comms are disabled.`,
+        accent: "amber",
+      },
+      {
         label: "Ephemeral Prose Guidance",
         rangeOrTag: "@narrator: <note>",
         meaning:
@@ -970,10 +977,12 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "World & Campaign Settings include a Remote Comms toggle (enabled by default; disable for pre-radio/unwired worlds) and an optional Comms Medium label (up to 60 characters). When disabled, off-site targets are hidden from the @ picker and off-site @Name: text flows into normal public room action.",
       "World-Bundled Locals can be addressed naturally in the room using @Name:, their name, or configured Address Aliases (such as role or nickname tags) with lightweight 1-turn conversational continuity—without cluttering off-site remote @mentions until you have met them, invited them into your party or an appointment, or enabled GM Mode.",
       "Characters only retain Zone 3 verbatim turns from scenes where they were physically present, plus isolated remote comms exchanges (using a sanitized [Remote Comms Recap] on mixed-room turns so co-present room prose never leaks across rooms).",
+      "Proximity-aware @Name: lets you speak through an adjacent visible locked door (or to visitors waiting at your threshold) even when Remote Comms are turned off—without bypassing spoiler locks on undiscovered secret rooms.",
       "Staged Prose Guidance applies and clears on your next turn across actions, /commands, Narrator actions, Search, and Quick Exits; standalone guidance requires an action or choice (use /narrate for Narrator-only turns).",
     ],
     effectOnPlay: [
       "Co-present characters never see private whispers or unquoted cues directed at someone else—preventing accidental omniscient AI leaks.",
+      "Threshold NPCs behind a locked door evaluate what comes through the door with isolated room context and pick one of 5 <door_decision> outcomes: admit_once (lets you in while keeping the door locked), unlock_door, step_out, talk_through_door, or ignore_silent (narrating outward silence without leaking their thoughts); NPCs trapped inside without key or bypass access clamp to talk_through_door or ignore_silent.",
       "On mixed turns (local bystanders + up to 3 remote comms targets), bystanders only hear your spoken quoted words on the call (not remote NPC thoughts or unquoted cues), while remote targets see only their own @Name: transmission and personal memories.",
       "Committed turns remember @narrator guidance in a collapsible pill for Edit and Swipe without injecting it back into future LLM prompts, and Edit Last Turn restores it into the collapsed bar.",
     ],
@@ -1007,6 +1016,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Trigger via the Narrator menu in the composer footer or type /look, /wait, /event, or /narrate directly.",
       `/${LOOK_SPEC.name} stays strictly neutral and highlights visible tracked Location Props without rolling; use ${SEARCH_SPEC.syntax} (DC ${DEFAULT_GATE_DC}, ${SEARCH_COOLDOWN_TURNS}-turn room cooldown) for an active character inspection roll.`,
       "On normal dialogue/action turns, Phase 5 Clerk estimates elapsed minutes; on /wait or map travel, explicit intervals (and the Pass Time tray presets or Custom Until time / Duration selector) lock the World Clock deterministically before Phase 4 while unparseable narrative cues (/wait until Yulia arrives) fall back to the Clerk.",
+      "Wait visitor interruption: if an NPC reaches and knocks at your locked door during a long /wait interval, /wait clamps to the knock minute (minimum 1m) so you can respond instead of missing their knock.",
     ],
     effectOnPlay: [
       "Narrator turns never trigger d20 checks and use a neutral narrator prefix rather than adopting an NPC persona.",
@@ -1469,6 +1479,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Visible non-secret passages display mid-link emerald in-transit pins for traveling solo NPCs and NPC parties during live campaigns (without exposing GM-only route lines), while unrevealed secret passages and secret-only rooms omit occupant badges, Elsewhere names, and Codex map-jump targets until discovered or unlocked in GM Mode.",
       "Fast Move via Connected Exits (toggle in the Exits popover header, on by default) moves you directly into visited, effectively accessible exits (open, key/pass, standing clearance, escort, or branch-unlocked) without calling an LLM when the origin room is clear, the destination has no awake non-party NPCs or NPC parties (and nobody arrives mid-transit), and no draft text, prose guidance, forced dice, /choice, /whisper, or slash command is active. Spoiler-safe exit cues rely solely on visited state, effective passage access, and origin occupancy—never destination occupancy—while any encounter, blocked passage, or override falls back seamlessly to full prose narration while preserving World Clock, CARE decay, off-screen movement, and appointment outcomes across coalesced chat banners (with Undo on the latest hop).",
       `Multi-hop travel (${TRAVEL_SPEC.syntax}${TRAVEL_SPEC.aliases.length > 0 ? `, alias /${TRAVEL_SPEC.aliases[0]}` : ""}, or Travel to… in the Exits menu) lets you pick any visited location reachable strictly through effectively accessible corridors (up to 32 hops, even when the single-exit Fast Move toggle is OFF; obstacle tags add a soft routing weight preference without blocking fast travel) while preserving staged @narrator, Forced dice, and /choice modifiers; if a mid-route room holds an active NPC, arriving traveler, or starting appointment, prior clean hops remain committed and the same stream narrates stepping into that encounter.`,
+      `Bidirectional threshold interactions: NPCs on appointments, routines, or routes whose destination is a locked room you occupy stage outside the adjacent visible hallway ('Waiting at threshold') and emit a knock event across turns—appointments hold through their linger window before resolving missed_locked_out—until you admit them one-time (keeping the door locked) or unlock the passage. Conversely, you can knock on any blocked visible adjacent room via ${KNOCK_SPEC.syntax}, natural prose, proximity @Name:, or the Live Inspector Blocked-Exit Knock button even while alone in a hallway.`,
     ],
     effectOnPlay: [
       "Travel time derived from a link prevents instant cross-city teleports from passing 0 minutes—long transit visibly advances the clock and decays CARE states.",

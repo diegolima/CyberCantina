@@ -14,6 +14,7 @@ export type MovementPlanStatus =
   | "paused_on_scene"
   | "paused_in_player_party"
   | "paused_in_npc_party"
+  | "waiting_at_threshold"
   | "blocked";
 
 export const PAUSED_IN_PARTY_STATUSES: readonly MovementPlanStatus[] = [
@@ -42,6 +43,7 @@ export type MovementEventKind =
   | "auto_extracted_routine"
   | "auto_extracted_appointment"
   | "rerouted"
+  | "knocked_at_threshold"
   | "blocked";
 
 export interface MovementLinkOverride {
@@ -123,6 +125,7 @@ export interface MovementPlan {
   route_suspended_by_appointment_id?: string | null;
   status: MovementPlanStatus;
   status_reason?: string | null;
+  blocked_target_location_id?: string | null;
   target_index: number;
   waypoints: string[];
   leg_elapsed_minutes: number;

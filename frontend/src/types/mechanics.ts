@@ -138,6 +138,9 @@ export interface PreTurnAnalysis {
   locked_elapsed_minutes?: number | null;
   remote_comms_character_ids?: string[];
   remote_comms_overflow_names?: string[];
+  threshold_target_location_id?: string | null;
+  threshold_contact_mode?: "none" | "knock" | "mention" | "waiting_visitor_reply";
+  threshold_target_character_ids?: string[];
 }
 
 export type MechanicsSubcategoryId =

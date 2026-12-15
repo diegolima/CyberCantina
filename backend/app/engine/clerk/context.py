@@ -278,6 +278,10 @@ class ClerkTurnContext:
     # Stage 4 character states, movement & gossip outputs
     updated_states_by_char: dict[str, CharacterStateSnapshot] = field(default_factory=dict)
     remote_comms_recaps: dict[str, str] = field(default_factory=dict)
+    threshold_characters: list[CharacterRecord] = field(default_factory=list)
+    threshold_recaps: dict[str, str] = field(default_factory=dict)
+    threshold_skip_party_ids: set[str] = field(default_factory=set)
+    threshold_skip_char_ids: set[str] = field(default_factory=set)
     physical_reset_reasons: dict[str, PhysicalStateResetReason] = field(default_factory=dict)
     player_state_settled: bool = False
     resolved_player_stance: str = "unspecified"

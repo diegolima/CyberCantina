@@ -146,6 +146,7 @@ interface LiveInspectorProps {
     edgeId: string,
     payload: EdgeBranchLockUpdatePayload
   ) => Promise<unknown> | void;
+  onKnockExit?: (locationName: string, locationId: string) => void;
 }
 
 export const LiveInspector: React.FC<LiveInspectorProps> = ({
@@ -178,6 +179,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   defaultElsewhereOpen = false,
   isMutatingLocked = false,
   onUpdateEdgeBranchLock,
+  onKnockExit,
 }) => {
   const activeLoc = bundle.active_location;
   const [miniMapSelection, setMiniMapSelection] =
@@ -628,6 +630,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         onClose={onClose}
         mapPresence={mapPresence}
         hoverHighlight={minimapHoverHighlight}
+        onKnockExit={onKnockExit}
       />
 
       {/* Full Zoomable Map Modal (portaled to document.body to escape .inspector--overlay stacking context) */}

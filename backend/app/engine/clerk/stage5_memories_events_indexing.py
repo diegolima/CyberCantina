@@ -108,7 +108,7 @@ async def _run_and_apply_compaction_jobs(
 async def _process_character_memories_and_compaction(
     ctx: ClerkTurnContext,
 ) -> tuple[list[ExtractedCharacterMemory], set[str], list[str]]:
-    target_chars = [*ctx.scene_characters, *ctx.remote_comms_characters]
+    target_chars = [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
     all_extracted_memories = [
         mem
         for ch in target_chars
@@ -314,8 +314,10 @@ async def _index_turn_vectors_and_chunks(
         raw_prose=ctx.completed_turn.raw_prose,
         participant_names_by_id=participant_name_lookup,
         mentioned_entities=ctx.completed_turn.pre_turn.mentioned_entities,
-        remote_comms_character_ids=[ch.id for ch in ctx.remote_comms_characters],
-        remote_comms_recaps=ctx.remote_comms_recaps,
+        remote_comms_character_ids=[
+            ch.id for ch in [*ctx.remote_comms_characters, *ctx.threshold_characters]
+        ],
+        remote_comms_recaps={**ctx.remote_comms_recaps, **ctx.threshold_recaps},
         remote_cognitions=ctx.completed_turn.cognitions,
     )
     for tv_spec in verbatim_specs:
@@ -442,7 +444,7 @@ async def persist_and_index_turn_post_clerk(
         character_deltas=ctx.char_deltas,
         arbitration_notes=ctx.arbitration_notes,
         character_names={
-            ch.id: ch.name for ch in [*ctx.scene_characters, *ctx.remote_comms_characters]
+            ch.id: ch.name for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
         },
         remote_comms_recaps=dict(ctx.remote_comms_recaps),
         arbitration_rulings=ctx.arbitration_rulings,

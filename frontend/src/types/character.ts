@@ -321,6 +321,13 @@ export interface CharacterVersionSummary {
   created_at: string;
 }
 
+export type DoorDecision =
+  | "admit_once"
+  | "unlock_door"
+  | "step_out"
+  | "talk_through_door"
+  | "ignore_silent";
+
 export interface CognitionBlock {
   recall: string;
   feeling: string;
@@ -339,6 +346,7 @@ export interface CognitionBlock {
   choice_compliance_note?: string | null;
   travel_intent?: TravelIntent;
   party_invite_decision?: PartyInviteDecision | null;
+  door_decision?: DoorDecision | null;
 }
 
 export type CharacterJoinEntryMode = "arrived" | "present_for_stay";

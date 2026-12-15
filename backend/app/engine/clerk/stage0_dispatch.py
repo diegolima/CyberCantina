@@ -32,6 +32,14 @@ from app.engine.clerk.spatial_access_mutations import (
     build_spatial_access_candidates_prompt_block,
 )
 from app.engine.clerk.spatial_improviser import resolve_spatial_improvisation_step2
+from app.engine.clerk.threshold import (
+    append_threshold_roster_entries,
+    build_clerk_threshold_visitors_block,
+    build_threshold_agent_tasks,
+    hydrate_threshold_context,
+    resolve_clerk_threshold_characters,
+    run_threshold_agents_sequential,
+)
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
 from app.engine.phase2_context import resolve_character_previous_state
@@ -276,13 +284,10 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
     )
     neighbor_options = "\n".join(
         _format_clerk_neighbor_line(
-            n,
-            active_location_id=ctx.active_location.id,
+            n, active_location_id=ctx.active_location.id,
             edge_block_overrides=ws_dispatch.edge_block_overrides,
-            player_items=p_items,
-            player_bypass_links=p_bypass,
-            escort_items=e_items,
-            escort_bypass_links=e_bypass,
+            player_items=p_items, player_bypass_links=p_bypass,
+            escort_items=e_items, escort_bypass_links=e_bypass,
         )
         for n in ctx.neighbors
     ) or "None"
@@ -360,6 +365,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         visible_props=visible_props,
     )
     prev_turn_block = build_previous_turn_disambiguation_block(ctx.prior_branch_turns)
+    threshold_visitors_block = build_clerk_threshold_visitors_block(ctx)
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
         character_name=(ctx.character.name if ctx.character is not None else "Narrator"),
@@ -380,6 +386,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"{visible_props_block}"
         f"{transferable_items_block}"
         f"{spatial_access_candidates_block}"
+        f"{threshold_visitors_block}"
         f"{prev_turn_block}\n"
         f"User Message: {ctx.completed_turn.user_message}\n"
         f"{speaker_label} Response:\n{ctx.completed_turn.raw_prose}"
@@ -405,28 +412,20 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
                 ctx.appointment_extractor_prompt_template = ae_ov.template
     _resolve_scene_and_participants(ctx)
     resolve_clerk_remote_comms_characters(ctx)
+    resolve_clerk_threshold_characters(ctx)
 
     roster = [Phase4RosterEntry(agent_key="clerk", kind="world_clerk", label="clerk")]
     if not ctx.is_narrator_turn:
         if not ctx.is_solo_turn:
-            for ch in ctx.scene_characters:
-                roster.append(
-                    Phase4RosterEntry(
-                        agent_key=ch.id,
-                        kind="character",
-                        label=ch.name,
-                        channel="local",
-                    )
-                )
-        for rc in ctx.remote_comms_characters:
-            roster.append(
-                Phase4RosterEntry(
-                    agent_key=rc.id,
-                    kind="character",
-                    label=rc.name,
-                    channel="remote_comms",
-                )
+            roster.extend(
+                Phase4RosterEntry(agent_key=ch.id, kind="character", label=ch.name, channel="local")
+                for ch in ctx.scene_characters
             )
+        roster.extend(
+            Phase4RosterEntry(agent_key=rc.id, kind="character", label=rc.name, channel="remote_comms")
+            for rc in ctx.remote_comms_characters
+        )
+        append_threshold_roster_entries(ctx, roster)
     await ctx.emit_progress(
         Phase4ProgressEvent(
             event="phase4_start",
@@ -471,6 +470,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
 
     parent_snap = prior_turns[-1].world_snapshot if prior_turns else ctx.completed_turn.world_snapshot
     parent_states = prior_turns[-1].character_states if prior_turns else ctx.completed_turn.character_states
+    threshold_allow_ids = {c.id for c in ctx.threshold_characters}
     eligible_mention_chars = filter_eligible_mention_characters(
         ctx.known_participants,
         present_character_ids={c.id for c in ctx.scene_characters},
@@ -478,12 +478,14 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         parties=parent_snap.parties,
         character_states=parent_states,
         unlock_lore=unlock_lore,
+        always_allow_character_ids=threshold_allow_ids,
     )
     ctx.decomposed_msg = decompose_user_message(
         ctx.completed_turn.user_message,
         campaign_characters=eligible_mention_chars,
         present_character_ids={c.id for c in ctx.scene_characters},
         allow_remote_mentions=remote_enabled,
+        always_allow_character_ids=threshold_allow_ids,
     )
     ctx.player_moved_intent = ctx.completed_turn.pre_turn.spatial_intent != "stay"
     ctx.prev_states_by_char = {
@@ -497,6 +499,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
             s for s in raw_shards if ctx.repo._is_shard_active_on_branch(s, valid_turn_ids)
         ]
     hydrate_remote_comms_context(ctx, prior_turns, valid_turn_ids)
+    hydrate_threshold_context(ctx, prior_turns, valid_turn_ids)
 
     ctx.current_timestamp = ctx.completed_turn.world_snapshot.world_timestamp
     ctx.current_time_str = describe_world_timestamp(ctx.current_timestamp)
@@ -737,6 +740,7 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
         char_tasks = [
             *[_run_single_char_agent(ctx, ch) for ch in ctx.scene_characters],
             *[run_remote_char_agent_entry(ctx, rc) for rc in ctx.remote_comms_characters],
+            *build_threshold_agent_tasks(ctx),
         ]
         if ctx.needs_chunk_summary:
             gathered = await asyncio.gather(
@@ -788,5 +792,6 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
     for rc in ctx.remote_comms_characters:
         rcid, rc_delta = await run_remote_char_agent_entry(ctx, rc)
         ctx.char_deltas[rcid] = rc_delta
+    await run_threshold_agents_sequential(ctx)
     if ctx.needs_chunk_summary:
         ctx.summary_output = await _summarize_coro()

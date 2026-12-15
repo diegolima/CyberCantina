@@ -8,7 +8,15 @@ import {
   Eye,
   ListChecks,
 } from "lucide-react";
-import type { CampaignStateBundle, CharacterRecord, TurnNodeRecord } from "../../../types";
+import type { CampaignStateBundle, CharacterRecord, DoorDecision, TurnNodeRecord } from "../../../types";
+
+const DOOR_DECISION_LABELS: Record<DoorDecision, string> = {
+  admit_once: "Door: Admit Once",
+  unlock_door: "Door: Unlocked",
+  step_out: "Door: Stepped Out",
+  talk_through_door: "Door: Through Door",
+  ignore_silent: "Door: Silent",
+};
 import {
   isNarratorTurnNode,
   isTurnCognitionSkipped,
@@ -48,6 +56,7 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
   }
   const isNarratorTurn = isNarratorTurnNode(turn);
   const remoteIdSet = new Set(turn.pre_turn?.remote_comms_character_ids ?? []);
+  const thresholdIdSet = new Set(turn.pre_turn?.threshold_target_character_ids ?? []);
   const charIds = hasMultiCognition
     ? Object.keys(turn.cognitions!)
     : character
@@ -60,6 +69,7 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
       ? character.id
       : charIds[0] ?? "";
   const isSelectedRemote = remoteIdSet.has(selectedCharId);
+  const isSelectedThreshold = thresholdIdSet.has(selectedCharId);
   const activeCognition =
     (turn.cognitions && turn.cognitions[selectedCharId]) || turn.cognition;
   const activeCharName =
@@ -110,12 +120,24 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
             <>
               {activeCharName} Inner Cognition
               <span className="cognition-header-detail">
-                {isSelectedRemote ? " (Remote Comms)" : " (Recall → Feel → Want → Plan)"}
+                {isSelectedRemote
+                  ? " (Remote Comms)"
+                  : isSelectedThreshold
+                  ? " (Threshold)"
+                  : " (Recall → Feel → Want → Plan)"}
               </span>
             </>
           )}
           {isSelectedRemote && !isNarratorTurn && (
             <span className="mention-badge-remote">Remote</span>
+          )}
+          {isSelectedThreshold && !isNarratorTurn && (
+            <span className="mention-badge-threshold">Threshold</span>
+          )}
+          {activeCognition.door_decision && !isNarratorTurn && (
+            <span className="mention-badge-threshold">
+              {DOOR_DECISION_LABELS[activeCognition.door_decision]}
+            </span>
           )}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -149,7 +171,10 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                   (character && cid === character.id ? character.name : cid);
                 const cBlock = turn.cognitions?.[cid];
                 const isRemoteTab = remoteIdSet.has(cid);
-                const isPrimary = Boolean(character && cid === character.id && !isRemoteTab);
+                const isThresholdTab = thresholdIdSet.has(cid);
+                const isPrimary = Boolean(
+                  character && cid === character.id && !isRemoteTab && !isThresholdTab
+                );
                 return (
                   <button
                     key={cid}
@@ -159,7 +184,7 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                       e.stopPropagation();
                       onSelectCognitionChar(turn.id, cid);
                     }}
-                    title={`View cognition for ${cName}${isPrimary ? " (Primary Speaker)" : isRemoteTab ? " (Remote Comms)" : ""}`}
+                    title={`View cognition for ${cName}${isPrimary ? " (Primary Speaker)" : isRemoteTab ? " (Remote Comms)" : isThresholdTab ? " (Threshold)" : ""}`}
                   >
                     <Brain size={11} />
                     <span>{cName}</span>
@@ -168,6 +193,9 @@ export const TurnCognitionDrawer: React.FC<TurnCognitionDrawerProps> = ({
                     )}
                     {isRemoteTab && (
                       <span className="mention-badge-remote">Remote</span>
+                    )}
+                    {isThresholdTab && (
+                      <span className="mention-badge-threshold">Threshold</span>
                     )}
                     {cBlock && (
                       <span style={{ fontSize: "0.65rem", opacity: 0.65, marginLeft: 2 }}>

@@ -139,6 +139,9 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
           const isRemoteRoll = Boolean(
             turn.pre_turn.remote_comms_character_ids?.includes(id)
           );
+          const isThresholdRoll = Boolean(
+            turn.pre_turn.threshold_target_character_ids?.includes(id)
+          );
           return (
             <span
               key={id}
@@ -153,6 +156,11 @@ export const TurnPreTurnBadges: React.FC<TurnPreTurnBadgesProps> = ({
               {isRemoteRoll && (
                 <span className="mention-badge-remote" style={{ marginLeft: 4 }}>
                   Remote
+                </span>
+              )}
+              {isThresholdRoll && (
+                <span className="mention-badge-threshold" style={{ marginLeft: 4 }}>
+                  Threshold
                 </span>
               )}
             </span>

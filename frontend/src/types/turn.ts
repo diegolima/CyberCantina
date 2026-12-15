@@ -282,6 +282,7 @@ export interface WorldPostTurnDelta {
   scene_flags_removed: string[];
   claimed_props?: PropClaim[];
   item_transfers?: ItemTransferSpec[];
+  admit_waiting_character_ids?: string[];
   player_physical_stance?: PhysicalStance;
   player_physical_context?: string;
 }
@@ -337,7 +338,7 @@ export interface PostTurnStateDelta {
 
 export type Phase5AgentKind = "world_clerk" | "character";
 export type Phase4AgentKind = Phase5AgentKind;
-export type Phase5AgentChannel = "local" | "remote_comms";
+export type Phase5AgentChannel = "local" | "remote_comms" | "threshold";
 
 export type Phase4PillStatus =
   | "queued"
@@ -386,7 +387,8 @@ export type Phase4ProgressEventPayload = Phase5ProgressEventPayload;
 export type CharacterSpotlightRole =
   | "primary_speaker"
   | "co_present"
-  | "remote_comms";
+  | "remote_comms"
+  | "threshold";
 
 export interface Phase3RosterEntry {
   character_id: string;
@@ -490,6 +492,7 @@ export type SlashCommandId =
   | "event"
   | "gm"
   | "help"
+  | "knock"
   | "look"
   | "narrate"
   | "party"
@@ -500,16 +503,8 @@ export type SlashCommandId =
 export type PartySubcommandId = "disband" | "invite" | "kick" | "leave";
 
 export type SlashCommandIconKey =
-  | "list_checks"
-  | "zap"
-  | "compass"
-  | "help_circle"
-  | "eye"
-  | "sparkles"
-  | "users"
-  | "search"
-  | "signpost"
-  | "clock";
+  | "list_checks" | "zap" | "compass" | "help_circle" | "door_closed"
+  | "eye" | "sparkles" | "users" | "search" | "signpost" | "clock";
 
 export type SlashCommandAccent = "emerald" | "amber" | "cyan" | "violet";
 
@@ -553,6 +548,7 @@ export interface TurnSubmitOptions {
   applied_prose_hints?: AppliedProseHintRecord[];
   fast_travel_edge_id?: string | null;
   fast_travel_target_location_id?: string | null;
+  threshold_target_location_id?: string | null;
 }
 
 export type MentionTargetScope = "local" | "remote";
@@ -747,16 +743,10 @@ export interface LiveStreamState {
   isFastTravelPending?: boolean;
 }
 
-export type CampaignStreamErrorKind =
-  | "turn_pre_save"
-  | "turn_post_save"
-  | "action";
+export type CampaignStreamErrorKind = "turn_pre_save" | "turn_post_save" | "action";
 
 export type CampaignTurnSendOutcome =
-  | "completed"
-  | "aborted"
-  | "failed_pre_save"
-  | "failed_post_save";
+  | "completed" | "aborted" | "failed_pre_save" | "failed_post_save";
 
 export interface CampaignTurnSendOptions {
   userMessage: string;
@@ -777,6 +767,7 @@ export interface CampaignTurnSendOptions {
   appliedProseHints?: AppliedProseHintRecord[];
   fastTravelEdgeId?: string | null;
   fastTravelTargetLocationId?: string | null;
+  thresholdTargetLocationId?: string | null;
 }
 
 export interface AddCampaignCharacterPayload {

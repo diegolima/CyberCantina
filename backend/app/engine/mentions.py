@@ -77,6 +77,9 @@ class MentionParserProtocol(Protocol):
         raw_text: str,
         campaign_characters: list[CharacterRecord],
         present_character_ids: set[str] | None = None,
+        *,
+        allow_remote_mentions: bool = True,
+        always_allow_character_ids: set[str] | None = None,
     ) -> DecomposedUserMessage:
         """Decompose raw user message into public text and character-directed whispers."""
         ...
@@ -239,6 +242,7 @@ def decompose_user_message(
     present_character_ids: set[str] | None = None,
     *,
     allow_remote_mentions: bool = True,
+    always_allow_character_ids: set[str] | None = None,
 ) -> DecomposedUserMessage:
     """Decompose raw user message into public text and character-directed whispers.
 
@@ -246,10 +250,12 @@ def decompose_user_message(
     character named 'Narrator') and `@Character Name: <content>` against campaign roster.
     Merges multiple mention lines for the same character.
     Categorizes targets as LOCAL vs REMOTE based on present_character_ids.
-    When allow_remote_mentions is False, off-site @Name: lines stay in public_text.
+    When allow_remote_mentions is False, off-site @Name: lines stay in public_text unless in always_allow_character_ids.
     """
     if not raw_text or not raw_text.strip():
         return DecomposedUserMessage(raw_message=raw_text or "", public_text="")
+
+    always_allow = always_allow_character_ids or set()
 
     char_lookup: dict[str, CharacterRecord] = {}
     for c in campaign_characters:
@@ -292,7 +298,7 @@ def decompose_user_message(
             target_char = char_lookup.get(candidate_name)
             if target_char:
                 is_local = target_char.id in present_ids
-                if not is_local and not allow_remote_mentions:
+                if not is_local and not allow_remote_mentions and target_char.id not in always_allow:
                     public_lines.append(raw_line)
                     continue
                 content = match.group("content").lstrip()

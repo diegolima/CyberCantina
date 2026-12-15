@@ -1,15 +1,7 @@
 import React, { useId, useRef, useState } from "react";
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Compass,
-  DoorOpen,
-  Globe,
-  Lock,
-  Maximize2,
-  PanelRightClose,
-  X,
+  CheckCircle2, ChevronDown, ChevronRight, Compass, DoorClosed, DoorOpen,
+  Globe, Lock, Maximize2, PanelRightClose, X,
 } from "lucide-react";
 import type { RightPanelMode } from "../../utils/campaignLayout";
 import type {
@@ -39,6 +31,7 @@ import {
   formatDistanceCompact,
   formatExitTravelPhrase,
 } from "../../utils/spatialDistance";
+import { isNeighborVisibleAndBlocked } from "../../utils/knockSlashHelpers";
 import {
   beginMiniMapTouchTap,
   cancelMiniMapTouchTap,
@@ -108,6 +101,7 @@ export interface InspectorLocationCardProps {
   onClose?: () => void;
   mapPresence?: VisibleMapPresenceModel;
   hoverHighlight?: MinimapHoverHighlight | null;
+  onKnockExit?: (locationName: string, locationId: string) => void;
 }
 
 export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
@@ -117,7 +111,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
   miniDynamicPortalIds, containerMap, activeBreadcrumbChain, showExits, setShowExits,
   isOverriding, coLocatedPartyNpcs = [], onOverrideLocation, handleOverrideClick,
   handleOpenFullMap, onOpenWorldSheet, panelId, mode = "expanded", onClose,
-  mapPresence, hoverHighlight = null,
+  mapPresence, hoverHighlight = null, onKnockExit,
 }) => {
   const [internalClusterSlot, setInternalClusterSlot] = useState<CompassDirection | null>(null);
   const activeClusterSlot =
@@ -620,20 +614,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
         </svg>
 
         {pendingLocationOverrideId === activeLoc.id && (
-          <div
-            style={{
-              fontSize: "0.72rem",
-              color: "#6ee7b7",
-              background: "rgba(16, 185, 129, 0.12)",
-              border: "1px solid rgba(16, 185, 129, 0.35)",
-              borderRadius: 6,
-              padding: "5px 9px",
-              marginBottom: 8,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
+          <div style={{ fontSize: "0.72rem", color: "#6ee7b7", background: "rgba(16, 185, 129, 0.12)", border: "1px solid rgba(16, 185, 129, 0.35)", borderRadius: 6, padding: "5px 9px", marginBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
             <CheckCircle2 size={12} />
             Location overridden to <strong>{activeLoc.name}</strong> for next turn / swipe.
           </div>
@@ -720,6 +701,11 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                   )}
                 </div>
                 <div className="inspector-preview-actions">
+                  {selectedNeighbor && onKnockExit && !isOverriding && isNeighborVisibleAndBlocked(selectedNeighbor, bundle) && (
+                    <button type="button" className="btn btn-ghost inspector-preview-knock-btn" onClick={() => onKnockExit(selectedNeighbor.destination.name, selectedNeighbor.destination.id)} title={`Knock on ${selectedNeighbor.destination.name}`} aria-label={`Knock on ${selectedNeighbor.destination.name}`} style={{ fontSize: "0.66rem", padding: "2px 6px", color: "var(--accent-amber)", display: "inline-flex", alignItems: "center", gap: 3 }}>
+                      <DoorClosed size={11} /> Knock
+                    </button>
+                  )}
                   {selectedLocation.id === activeLoc.id ? (
                     <span className="badge" style={{ fontSize: "0.64rem", padding: "1px 6px", borderColor: "rgba(245, 158, 11, 0.4)", color: "var(--accent-amber)" }}>
                       Current
@@ -756,13 +742,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                 <div className="selected-exit-meta">
                   <span>[{selectedNeighbor.slot}]</span>
                   <span>
-                    {formatDistanceCompact(selectedNeighbor.distance_meters)} (
-                    {formatExitTravelPhrase(
-                      selectedNeighbor.distance_meters,
-                      selectedNeighbor.speed_modifier,
-                      selectedNeighbor.travel_mode
-                    )}
-                    )
+                    {formatDistanceCompact(selectedNeighbor.distance_meters)} ({formatExitTravelPhrase(selectedNeighbor.distance_meters, selectedNeighbor.speed_modifier, selectedNeighbor.travel_mode)})
                   </span>
                   <span>via {selectedNeighbor.direction_label}</span>
                   {selectedNeighbor.is_blocked && (

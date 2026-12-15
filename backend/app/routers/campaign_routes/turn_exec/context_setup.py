@@ -28,6 +28,7 @@ from app.engine.movement import (
     format_recent_arrivals_cue,
     get_in_transit_character_ids,
     mask_movement_events_for_player,
+    preview_wait_interruption,
 )
 from app.engine.parties import (
     is_party_slash_command,
@@ -51,7 +52,9 @@ from app.engine.world_clock import (
     resolve_target_timestamp_minutes,
 )
 from app.routers.campaign_routes.turn_exec.context_helpers import (
+    apply_knock_or_threshold_targeting,
     collect_scene_and_world_entities,
+    partition_adjacent_threshold_mentions,
 )
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
@@ -486,6 +489,12 @@ def _validate_and_finalize_user_message(
         )
         message_is_synthetic = True
 
+    effective_user_message, knock_synth = apply_knock_or_threshold_targeting(
+        ctx, effective_user_message
+    )
+    if knock_synth:
+        message_is_synthetic = True
+
     if not effective_user_message:
         if ctx.applied_choices:
             effective_user_message = DIRECTOR_CONTINUE_MESSAGE
@@ -614,20 +623,46 @@ def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
                 ctx.locked_wait_minutes = res.minutes
                 ctx.locked_wait_target_timestamp = res.target_timestamp
 
+    ctx.wait_interruption_notes = []
+    if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
+        clamp_preview = preview_wait_interruption(
+            parties=ctx.parent_turn.world_snapshot.parties,
+            character_states=ctx.parent_turn.character_states,
+            character_names={c.id: c.name for c in ctx.participants},
+            edges=ctx.world.edges,
+            locations=ctx.world.locations,
+            active_location_id=ctx.active_location.id,
+            prev_world_timestamp=parent_ts,
+            locked_wait_minutes=ctx.locked_wait_minutes,
+            edge_block_overrides=ctx.parent_turn.world_snapshot.edge_block_overrides,
+        )
+        if clamp_preview is not None:
+            ctx.locked_wait_minutes = clamp_preview.clamped_minutes
+            if clamp_preview.clamped_timestamp:
+                ctx.locked_wait_target_timestamp = clamp_preview.clamped_timestamp
+            ctx.wait_interruption_notes = list(clamp_preview.interruption_notes)
+
     ctx.effective_narrator_directive = ctx.req.narrator_directive
     if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
         span_lbl = format_wait_duration_label(ctx.locked_wait_minutes)
+        interruption_tail = (
+            f" Wait was interrupted after {span_lbl}: " + "; ".join(ctx.wait_interruption_notes)
+            if ctx.wait_interruption_notes
+            else ""
+        )
         if ctx.locked_wait_target_timestamp and parse_world_timestamp(parent_ts) is not None:
             ctx.effective_narrator_directive = (
                 f"Depict the passage of time ({span_lbl}): clock advances from "
                 f"{describe_world_timestamp(parent_ts)} to "
                 f"{describe_world_timestamp(ctx.locked_wait_target_timestamp)}. "
                 "Detail environmental shifts, ambient sounds, lighting cycles, weather, or routine ambience across this exact span without player character actions."
+                + interruption_tail
             )
         else:
             ctx.effective_narrator_directive = (
                 f"Depict the passage of time ({span_lbl}). "
                 "Detail environmental shifts, ambient sounds, lighting cycles, weather, or routine ambience without player character actions."
+                + interruption_tail
             )
 
 
@@ -713,6 +748,8 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
     else:
         ctx.primary_true_loc_id = ctx.active_location.id
     remote_enabled = bool(getattr(ctx.campaign.world_settings, "remote_comms_enabled", True))
+    adj_threshold_map = partition_adjacent_threshold_mentions(ctx, ctx.participants)
+    adj_allow_ids = set(adj_threshold_map.keys())
     eligible_mention_chars = filter_eligible_mention_characters(
         ctx.participants,
         present_character_ids=ctx.present_char_ids,
@@ -720,17 +757,20 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
         parties=ctx.active_parties,
         character_states=ctx.parent_turn.character_states,
         unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),
+        always_allow_character_ids=adj_allow_ids,
     )
     ctx.decomposed_msg = decompose_user_message(
         ctx.effective_user_message,
         campaign_characters=eligible_mention_chars,
         present_character_ids=ctx.present_char_ids,
         allow_remote_mentions=remote_enabled,
+        always_allow_character_ids=adj_allow_ids,
     )
     if not ctx.is_narrator and remote_enabled:
+        remote_pool = [c for c in eligible_mention_chars if c.id not in adj_threshold_map]
         ctx.remote_comms_characters, ctx.remote_comms_overflow_names = resolve_remote_comms_targets(
             ctx.decomposed_msg,
-            eligible_mention_chars,
+            remote_pool,
             ctx.present_char_ids,
         )
     else:

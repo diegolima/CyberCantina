@@ -451,9 +451,13 @@ def normalize_plan_after_archive(plan: MovementPlan, archived_ids: set[str]) -> 
 
     eff_status = plan.status
     eff_reason = plan.status_reason
-    if not remaining and not plan.route_stops and plan.routine_entries and eff_status == "blocked":
+    eff_blocked_target = plan.blocked_target_location_id
+    if not remaining and not plan.route_stops and plan.routine_entries and eff_status in ("blocked", "waiting_at_threshold"):
         eff_status = "dwelling"
         eff_reason = None
+        eff_blocked_target = None
+    elif eff_status != "waiting_at_threshold":
+        eff_blocked_target = None
     return plan.model_copy(
         update={
             "appointments": remaining,
@@ -461,8 +465,61 @@ def normalize_plan_after_archive(plan: MovementPlan, archived_ids: set[str]) -> 
             "route_suspended_by_appointment_id": susp_id,
             "status": eff_status,
             "status_reason": eff_reason,
+            "blocked_target_location_id": eff_blocked_target,
         }
     )
+
+
+def eval_waiting_threshold_pending_appt(
+    *,
+    cur_appt: AppointmentEntry,
+    ctx: LifecycleContext,
+    meta: AppointmentUnitMeta,
+    owner_trace: Sequence[TraceSegment],
+    is_route_active: bool,
+    was_paused_in_party: bool,
+    is_waiting_outside: bool,
+    events: list[MovementEvent],
+) -> tuple[bool, AppointmentEntry | None, str | None, datetime | None, datetime | None]:
+    """Evaluate unstarted pending appointment expiry/hold across threshold-wait vs standard miss."""
+    miss_dt = appointment_miss_dt(cur_appt)
+    end_dt = appointment_end_dt(cur_appt)
+    if is_waiting_outside:
+        if ctx.new_dt <= end_dt:
+            return False, cur_appt, None, None, None
+        desc = format_appt_desc(cur_appt, ctx.location_names)
+        cur_loc = location_at(owner_trace, min(end_dt, ctx.new_dt)) or cur_appt.location_id
+        emit_appt_event(
+            events,
+            meta,
+            "appointment_missed",
+            cur_loc,
+            cur_appt.location_id,
+            f"{meta.unit_name} missed appointment {desc}: door stayed locked / nobody answered.",
+        )
+        held_past_end = not is_route_active and not was_paused_in_party and end_dt < ctx.new_dt
+        return True, None, "missed_locked_out", end_dt, (end_dt if held_past_end else None)
+
+    if ctx.new_dt <= miss_dt:
+        return False, cur_appt, None, None, None
+    subtype = "missed_stood_up" if cur_appt.arrived_at is not None else "missed_no_arrival"
+    desc = format_appt_desc(cur_appt, ctx.location_names)
+    cur_loc = location_at(owner_trace, min(miss_dt, ctx.new_dt)) or cur_appt.location_id
+    emit_appt_event(
+        events,
+        meta,
+        "appointment_missed",
+        cur_loc,
+        cur_appt.location_id,
+        f"{meta.unit_name} missed appointment {desc}.",
+    )
+    held_past_miss = (
+        not is_route_active
+        and not was_paused_in_party
+        and cur_appt.arrived_at is not None
+        and miss_dt < min(ctx.new_dt, end_dt)
+    )
+    return True, None, subtype, miss_dt, (miss_dt if held_past_miss else None)
 
 
 def resolve_character_trace(ctx: LifecycleContext, cid: str) -> Sequence[TraceSegment]:

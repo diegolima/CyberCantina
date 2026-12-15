@@ -125,11 +125,16 @@ def mask_movement_plan_for_player(
             plan.delayed_target_location_id
             and plan.delayed_target_location_id not in non_secret_reachable_ids
         )
+        blocked_target_is_secret = bool(
+            plan.blocked_target_location_id
+            and plan.blocked_target_location_id not in non_secret_reachable_ids
+        )
         masked_reason = plan.status_reason
         if masked_reason and (
             has_secret_routine
             or has_secret_route
             or has_secret_appts
+            or blocked_target_is_secret
             or "Target location '" in masked_reason
         ):
             masked_reason = "Route currently blocked."
@@ -146,6 +151,10 @@ def mask_movement_plan_for_player(
         update_fields["target_index"] = min(plan.target_index, active_len - 1) if active_len else 0
         update_fields["bypass_blocked_links"] = filtered_bypass
         update_fields["status_reason"] = masked_reason
+        if blocked_target_is_secret:
+            update_fields["blocked_target_location_id"] = None
+            if plan.status == "waiting_at_threshold":
+                update_fields["status"] = "blocked"
         if delayed_is_secret:
             update_fields["delayed_target_location_id"] = None
             update_fields["delayed_label"] = None
@@ -230,6 +239,8 @@ def mask_movement_events_for_player(
                 masked_note = f"{ev.unit_name} ended a scheduled appointment early."
             elif ev.kind == "appointment_completed":
                 masked_note = f"{ev.unit_name} completed a scheduled appointment."
+            elif ev.kind == "knocked_at_threshold":
+                masked_note = f"{ev.unit_name} is waiting off-screen."
             elif ev.kind == "appointment_missed":
                 masked_note = f"{ev.unit_name} missed a scheduled appointment."
             else:

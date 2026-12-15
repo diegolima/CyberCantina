@@ -21,9 +21,15 @@ from app.engine.movement.routine_advancement import (
 )
 from app.engine.movement.routing import (
     MAX_TICK_STEPS,
+    _compute_cycle_duration_without_player,
     _select_best_traversable_edge,
     compute_leg_duration_minutes,
     compute_shortest_path,
+)
+from app.engine.movement.threshold import (
+    compute_path_or_threshold_approach,
+    format_waiting_threshold_reason,
+    resolve_threshold_arrival_at_node,
 )
 from app.schemas.party import (
     MovementEvent,
@@ -40,6 +46,7 @@ DirectEventKind = Literal[
     "arrived_destination",
     "arrived_at_player_location",
     "rerouted",
+    "knocked_at_threshold",
     "blocked",
 ]
 
@@ -66,6 +73,7 @@ class _DirectTickState:
     remaining: float
     did_cycle_fast_forward: bool = False
     completed_route: bool = False
+    blocked_target_location_id: str | None = None
     trace_sink: TraceSink | None = None
     prev_dt: datetime | None = None
     elapsed_minutes: float = 0.0
@@ -118,48 +126,6 @@ def _emit_direct_event(
     )
 
 
-def _compute_cycle_duration_without_player(
-    plan: MovementPlan,
-    edges: Sequence[LocationEdge],
-    valid_location_ids: set[str],
-    new_player_location_id: str | None,
-) -> float | None:
-    targets = plan.target_location_ids
-    unique_count = len(dict.fromkeys(targets))
-    if not plan.loop or unique_count < 2:
-        return None
-
-    total_cycle = 0.0
-    n = len(targets)
-    for idx in range(n):
-        src = targets[idx]
-        dst = targets[(idx + 1) % n]
-        if src not in valid_location_ids or dst not in valid_location_ids:
-            return None
-        if new_player_location_id and (src == new_player_location_id or dst == new_player_location_id):
-            return None
-        path_res = compute_shortest_path(
-            src,
-            dst,
-            edges,
-            known_secret_links=plan.known_secret_links,
-            bypass_blocked_links=plan.bypass_blocked_links,
-            unit_speed_modifier=plan.unit_speed_modifier,
-        )
-        if path_res is None:
-            return None
-        path, leg_minutes = path_res
-        if new_player_location_id and new_player_location_id in path:
-            return None
-        linger = (
-            plan.route_stops[idx].linger_minutes
-            if idx < len(plan.route_stops)
-            else plan.dwell_minutes
-        )
-        total_cycle += leg_minutes + float(linger)
-    return total_cycle if total_cycle > 0 else None
-
-
 def _step_direct_dwell(
     state: _DirectTickState,
     plan: MovementPlan,
@@ -174,8 +140,10 @@ def _step_direct_dwell(
     if state.dwell_remaining > 1e-9:
         return "continue"
     state.dwell_remaining = 0.0
-    if not state.eff_loop and state.target_index >= len(state.targets) - 1 and state.loc == goal:
+    if not state.eff_loop and state.target_index >= len(state.targets) - 1 and (state.loc == goal or state.status == "waiting_at_threshold"):
         state.status = "arrived"
+        state.blocked_target_location_id = None
+        state.status_reason = None
         state.waypoints = [state.loc]
         state.completed_route = True
         return "break"
@@ -209,12 +177,46 @@ def _step_direct_dwell(
     return "continue"
 
 
+def _enter_direct_threshold_wait(
+    state: _DirectTickState, plan: MovementPlan, goal: str, edges: Sequence[LocationEdge],
+    new_player_location_id: str | None, location_names: Mapping[str, str] | None,
+) -> Literal["continue", "break"]:
+    was_waiting = state.status == "waiting_at_threshold" and state.blocked_target_location_id == goal
+    goal_name = (location_names or {}).get(goal, goal)
+    state.status, state.blocked_target_location_id = "waiting_at_threshold", goal
+    state.status_reason = format_waiting_threshold_reason(goal_name)
+    state.waypoints, state.in_transit, state.leg_elapsed = [state.loc], False, 0.0
+    if not was_waiting and new_player_location_id and goal == new_player_location_id:
+        _emit_direct_event(state, "knocked_at_threshold", from_loc=state.loc, to_loc=goal, note=f"{state.unit_name} knocked at the locked door to {goal_name}.")
+    linger = _stop_linger_minutes(state, state.target_index)
+    if linger > 0:
+        if not was_waiting and state.dwell_remaining <= 1e-9:
+            state.dwell_remaining = float(linger)
+        consume = min(state.remaining, state.dwell_remaining)
+        state.dwell_remaining = max(0.0, state.dwell_remaining - consume)
+        state.remaining = max(0.0, state.remaining - consume)
+        _record_direct_span(state, state.loc, state.remaining + consume, state.remaining)
+        if state.dwell_remaining > 1e-9:
+            return "break"
+        state.blocked_target_location_id, state.status_reason = None, None
+        if not state.eff_loop and state.target_index >= len(state.targets) - 1:
+            state.status, state.waypoints, state.completed_route = "arrived", [state.loc], True
+            return "break"
+        state.target_index = (state.target_index + 1) % len(state.targets) if state.eff_loop else state.target_index + 1
+        state.status = "moving"
+        return "continue"
+    _record_direct_span(state, state.loc, state.remaining, 0.0)
+    state.remaining = 0.0
+    return "break"
+
+
 def _resolve_active_direct_edge(
     state: _DirectTickState,
     plan: MovementPlan,
     goal: str,
     edges: Sequence[LocationEdge],
     new_player_location_id: str | None,
+    location_names: Mapping[str, str] | None = None,
 ) -> tuple[Literal["ready", "continue", "break"], LocationEdge | None]:
     active_edge: LocationEdge | None = None
     if len(state.waypoints) >= 2 and state.waypoints[0] == state.loc:
@@ -227,19 +229,20 @@ def _resolve_active_direct_edge(
             unit_speed_modifier=plan.unit_speed_modifier,
         )
     if active_edge is not None and (state.in_transit or state.waypoints[-1] == goal):
+        state.blocked_target_location_id = None
         return "ready", active_edge
 
     was_in_transit = state.in_transit
     if was_in_transit:
-        # Mid-transit link was deleted/blocked -> roll back cleanly to waypoints[0]
         state.in_transit = False
         state.leg_elapsed = 0.0
         if new_player_location_id and state.loc == new_player_location_id:
             state.status = "paused_on_scene"
+            state.blocked_target_location_id = None
             state.dwell_remaining = 0.0
             state.waypoints = [state.loc]
             return "break", None
-    path_res = compute_shortest_path(
+    path_res = compute_path_or_threshold_approach(
         state.loc,
         goal,
         edges,
@@ -249,36 +252,25 @@ def _resolve_active_direct_edge(
     )
     if path_res is None:
         state.status = "blocked"
+        state.blocked_target_location_id = None
         state.status_reason = "No passable route to destination."
         state.waypoints = [state.loc]
         state.in_transit = False
         state.leg_elapsed = 0.0
-        _emit_direct_event(
-            state,
-            "blocked",
-            from_loc=state.loc,
-            to_loc=goal,
-            note=f"{state.unit_name} blocked: no passable route.",
-        )
+        _emit_direct_event(state, "blocked", from_loc=state.loc, to_loc=goal, note=f"{state.unit_name} blocked: no passable route.")
         return "break", None
+    path, _, staging_id = path_res
+    if staging_id is not None and staging_id == state.loc:
+        return _enter_direct_threshold_wait(state, plan, goal, edges, new_player_location_id, location_names), None
+    state.blocked_target_location_id = None
     if was_in_transit:
-        _emit_direct_event(
-            state,
-            "rerouted",
-            from_loc=state.loc,
-            to_loc=goal,
-            note=f"{state.unit_name} rerouted around a disrupted path.",
-        )
-    state.waypoints = path_res[0]
+        _emit_direct_event(state, "rerouted", from_loc=state.loc, to_loc=goal, note=f"{state.unit_name} rerouted around a disrupted path.")
+    state.waypoints = path
     if len(state.waypoints) < 2:
         return "continue", None
     active_edge = _select_best_traversable_edge(
-        state.waypoints[0],
-        state.waypoints[1],
-        edges,
-        known_secret_links=plan.known_secret_links,
-        bypass_blocked_links=plan.bypass_blocked_links,
-        unit_speed_modifier=plan.unit_speed_modifier,
+        state.waypoints[0], state.waypoints[1], edges,
+        known_secret_links=plan.known_secret_links, bypass_blocked_links=plan.bypass_blocked_links, unit_speed_modifier=plan.unit_speed_modifier,
     )
     if active_edge is None:
         state.status = "blocked"
@@ -297,6 +289,7 @@ def _complete_direct_leg(
     needed: float,
     location_names: Mapping[str, str],
     new_player_location_id: str | None,
+    edges: Sequence[LocationEdge] = (),
 ) -> bool:
     """Complete edge u -> v for Mode 1 unit; return True to keep stepping."""
     rem_before = state.remaining
@@ -367,6 +360,12 @@ def _complete_direct_leg(
         state.status = "moving"
         return True
 
+    is_thr, _ = resolve_threshold_arrival_at_node(
+        state.loc, goal, edges, known_secret_links=plan.known_secret_links,
+        bypass_blocked_links=plan.bypass_blocked_links, unit_speed_modifier=plan.unit_speed_modifier, location_names=location_names,
+    )
+    if is_thr:
+        return _enter_direct_threshold_wait(state, plan, goal, edges, new_player_location_id, location_names) == "continue"
     state.status = "moving"
     return True
 
@@ -413,7 +412,7 @@ def _step_direct_tick(
             if state.remaining <= 1e-9:
                 return False
 
-    if state.status == "dwelling" or state.dwell_remaining > 1e-9:
+    if state.status == "dwelling" or (state.status != "waiting_at_threshold" and state.dwell_remaining > 1e-9):
         return _step_direct_dwell(state, plan, goal, edges) == "continue"
 
     if state.loc == goal and not state.in_transit:
@@ -439,7 +438,7 @@ def _step_direct_tick(
         return True
 
     action, active_edge = _resolve_active_direct_edge(
-        state, plan, goal, edges, new_player_location_id
+        state, plan, goal, edges, new_player_location_id, location_names
     )
     if action == "break":
         return False
@@ -473,7 +472,7 @@ def _step_direct_tick(
         return False
 
     return _complete_direct_leg(
-        state, plan, u, v, goal, needed, location_names, new_player_location_id
+        state, plan, u, v, goal, needed, location_names, new_player_location_id, edges=edges
     )
 
 
@@ -583,6 +582,7 @@ def _finalize_direct_plan(
         bypass_blocked_links=list(plan.bypass_blocked_links),
         status=state.status,
         status_reason=state.status_reason,
+        blocked_target_location_id=state.blocked_target_location_id,
         target_index=state.target_index,
         waypoints=state.waypoints or [state.loc],
         leg_elapsed_minutes=round(max(0.0, state.leg_elapsed), 4),
@@ -747,6 +747,7 @@ def advance_movement_plan(
         initial_loc=current_location_id,
         status=status,
         status_reason=status_reason,
+        blocked_target_location_id=plan.blocked_target_location_id if status == "waiting_at_threshold" else None,
         target_index=target_index,
         waypoints=list(plan.waypoints),
         leg_elapsed=float(plan.leg_elapsed_minutes),

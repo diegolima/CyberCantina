@@ -263,6 +263,7 @@ _PRE_TURN_LLM_REQUIRED_KEYS: tuple[str, ...] = (
     "character_checks",
     "revealed_persona_keys",
     "touches_schedule",
+    "threshold_target_location_id",
 )
 
 
@@ -308,6 +309,13 @@ class PreTurnLLMOutput(BaseModel):
     touches_schedule: bool = Field(
         default=False,
         description="True ONLY if the user's message asks about, references, or negotiates a character's daily routine, schedule, availability, plans, appointments, meeting times, or where they will be later/tomorrow.",
+    )
+    threshold_target_location_id: str | None = Field(
+        default=None,
+        description=(
+            "Exact destination location_id from Threshold Contact Candidates if the player knocked, "
+            "buzzed, or called through an adjacent locked door this turn; null otherwise."
+        ),
     )
 
 
@@ -374,6 +382,14 @@ class PreTurnAnalysis(PreTurnLLMOutput):
     remote_comms_overflow_names: list[str] = Field(
         default_factory=list,
         description="Display names of extra off-site @Character: targets skipped due to the per-turn remote comms cap.",
+    )
+    threshold_contact_mode: Literal["none", "knock", "mention", "waiting_visitor_reply"] = Field(
+        default="none",
+        description="How threshold door contact was initiated on this turn.",
+    )
+    threshold_target_character_ids: list[str] = Field(
+        default_factory=list,
+        description="Capped ordered IDs of adjacent/waiting characters engaged via threshold cognition this turn.",
     )
 
     @model_validator(mode="before")

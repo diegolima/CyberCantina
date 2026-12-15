@@ -1574,9 +1574,10 @@ def test_boundary_roll_blocked_recovery_lookahead_and_xml_escaping() -> None:
     assert lookahead_cue.target_index == 0  # keeps persisted stop anchor intact!
 
     # Blocked -> unlocked recovery clears status_reason and avoids duplicate blocked events
+    # (Disconnected / unreachable route with no threshold staging node stays status="blocked")
     locked_edges = [
-        _edge("el", "hub", "street", distance_meters=700, is_blocked=True),
-        _edge("eb", "street", "hub", distance_meters=700, is_blocked=True),
+        _edge("el", "hub", "gate", distance_meters=700, is_blocked=True),
+        _edge("eb", "gate", "hub", distance_meters=700, is_blocked=True),
     ]
     _, blk_plan, blk_evs1 = advance_routine_movement_plan(
         unit_kind="solo",

@@ -216,6 +216,8 @@ def parse_cognition_xml(
     want = _sanitize_cognition_text(raw_want, field_type="want") or fallback_state.active_want
     choice_match = _extract_xml_tag(cognition_xml, "selected_choice")
     selected_choice = choice_match[1].strip() if choice_match else None
+    door_decision_match = _extract_xml_tag(cognition_xml, "door_decision")
+    raw_door_decision = door_decision_match[1].strip() if door_decision_match else None
     raw_plan = plan_match[1].strip() if plan_match else fallback_state.active_plan
     plan = _sanitize_cognition_text(raw_plan, field_type="plan") or fallback_state.active_plan
     plan = _format_cognition_bullets(plan, max_bullets=3, max_words_per_bullet=25)
@@ -236,6 +238,7 @@ def parse_cognition_xml(
         feeling_impulse=impulse,
         want=want,
         selected_choice=selected_choice,
+        door_decision=raw_door_decision,  # type: ignore[arg-type]
         plan=plan,
         roll_outcome_tier=roll_outcome_tier,
     )

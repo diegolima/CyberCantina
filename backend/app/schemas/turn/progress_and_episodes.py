@@ -13,7 +13,12 @@ from app.schemas.turn.post_turn_world import WorldPostTurnDelta
 from app.schemas.turn.pre_turn import ChoiceComplianceOutcome
 
 
-CharacterSpotlightRole = Literal["primary_speaker", "co_present", "remote_comms"]
+CharacterSpotlightRole = Literal[
+    "primary_speaker",
+    "co_present",
+    "remote_comms",
+    "threshold",
+]
 
 
 class Phase3RosterEntry(BaseModel):
@@ -61,7 +66,7 @@ class Phase5RosterEntry(BaseModel):
     agent_key: str  # "clerk" for Global World Clerk, or character.id
     kind: Phase5AgentKind
     label: str      # "clerk" or character.name
-    channel: Literal["local", "remote_comms"] = "local"
+    channel: Literal["local", "remote_comms", "threshold"] = "local"
 
 
 Phase4RosterEntry = Phase5RosterEntry
@@ -86,7 +91,7 @@ class Phase5ProgressEvent(BaseModel):
     agent_key: str | None = None
     kind: Phase5AgentKind | None = None
     label: str | None = None
-    channel: Literal["local", "remote_comms"] = "local"
+    channel: Literal["local", "remote_comms", "threshold"] = "local"
     world_delta: WorldPostTurnDelta | None = None
     character_delta: CharacterAgentDelta | None = None
     contested_agent_keys: list[str] | None = None

@@ -139,6 +139,14 @@ from app.engine.context.remote_comms import (  # noqa: F401
     recall_memories_for_remote_targets,
     resolve_remote_comms_targets,
 )
+from app.engine.context.threshold import (  # noqa: F401
+    build_zone4_threshold_block,
+    can_npc_open_threshold_edge,
+    format_threshold_visitors_cue,
+    project_threshold_states,
+    recall_memories_for_threshold_targets,
+    resolve_phase2_threshold_context,
+)
 
 __all__ = [
     "_WORD_TOKEN_RE",
@@ -203,4 +211,10 @@ __all__ = [
     "project_remote_character_states",
     "recall_memories_for_remote_targets",
     "resolve_remote_comms_targets",
+    "build_zone4_threshold_block",
+    "can_npc_open_threshold_edge",
+    "format_threshold_visitors_cue",
+    "project_threshold_states",
+    "recall_memories_for_threshold_targets",
+    "resolve_phase2_threshold_context",
 ]

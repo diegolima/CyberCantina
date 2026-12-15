@@ -6,6 +6,10 @@ import {
   detectPartyMentionContext,
 } from "../partyCommand";
 import {
+  resolveKnockTargetFromQuery,
+  type BlockedKnockTarget,
+} from "../knockSlashHelpers";
+import {
   detectSlashAutocompleteContext,
   findFirstEnabledIndex,
   findNextEnabledIndex,
@@ -69,6 +73,7 @@ describe("slashCommands registry & autocomplete", () => {
       "event",
       "gm",
       "help",
+      "knock",
       "look",
       "narrate",
       "party",
@@ -93,6 +98,7 @@ describe("slashCommands registry & autocomplete", () => {
       "event",
       "gm",
       "help",
+      "knock",
       "look",
       "narrate",
       "party",
@@ -104,16 +110,17 @@ describe("slashCommands registry & autocomplete", () => {
     const cQuery = detectSlashAutocompleteContext("/c", 2, null, DEFAULT_CTX);
     expect(cQuery?.items[0].label).toBe("choice");
     expect(cQuery?.items.slice(1).map((i) => i.label)).toEqual([
+      "knock",
       "search",
       "event",
       "narrate",
       "gm",
       "look",
     ]);
-    expect(cQuery?.items[2].matchedAlias).toBe("complication");
-    expect(cQuery?.items[3].matchedAlias).toBe("custom");
-    expect(cQuery?.items[4].matchedAlias).toBe("neuromancer");
-    expect(cQuery?.items[5].matchedAlias).toBe("scene");
+    expect(cQuery?.items[3].matchedAlias).toBe("complication");
+    expect(cQuery?.items[4].matchedAlias).toBe("custom");
+    expect(cQuery?.items[5].matchedAlias).toBe("neuromancer");
+    expect(cQuery?.items[6].matchedAlias).toBe("scene");
 
     const descQuery = detectSlashAutocompleteContext(
       "/desc",
@@ -421,5 +428,79 @@ describe("slashCommands registry & autocomplete", () => {
         searchCooldownRemaining: 0,
       })
     ).toBeNull();
+  });
+
+  it("handles /knock availability, Stage-2 blocked-door autocomplete, and submit validation", () => {
+    const knockTargets: BlockedKnockTarget[] = [
+      {
+        locationId: "loc_office",
+        locationName: "Captain Office",
+        containerBreadcrumb: "Deck 2",
+        directionLabel: "heavy bulkhead",
+      },
+      {
+        locationId: "loc_vault",
+        locationName: "Vault 2",
+        containerBreadcrumb: null,
+        directionLabel: "vault door",
+      },
+    ];
+
+    const noDoorCtx: SlashCommandAvailabilityContext = {
+      ...DEFAULT_CTX,
+      hasBlockedAdjacentExit: false,
+      knockTargets: [],
+    };
+    const stage1NoDoor = detectSlashAutocompleteContext("/", 1, null, noDoorCtx)!;
+    const knockCmdNoDoor = stage1NoDoor.items.find((i) => i.commandId === "knock");
+    expect(knockCmdNoDoor?.available).toBe(false);
+    expect(knockCmdNoDoor?.unavailableReason).toBe("No locked adjacent doors nearby");
+
+    const doorCtx: SlashCommandAvailabilityContext = {
+      ...DEFAULT_CTX,
+      hasBlockedAdjacentExit: true,
+      knockTargets,
+    };
+    const stage2 = detectSlashAutocompleteContext(
+      "va",
+      2,
+      { command: "knock", subcommand: null },
+      doorCtx
+    )!;
+    expect(stage2.stage).toBe("location");
+    expect(stage2.items.map((i) => i.locationId)).toEqual(["loc_vault"]);
+    expect(stage2.items[0].iconKey).toBe("door_closed");
+
+    // Bound pill accepts empty message or free-text without failing submit
+    expect(
+      validateSlashCommandInput(
+        "/knock Open up!",
+        {
+          command: "knock",
+          subcommand: null,
+          targetLocationId: "loc_office",
+          targetLocationLabel: "Captain Office",
+        },
+        doorCtx,
+        { isSubmitting: true }
+      )
+    ).toBeNull();
+
+    // Unbound submit validates ambiguous/missing/exact destination prefix
+    expect(
+      validateSlashCommandInput("/knock", null, doorCtx, { isSubmitting: true })
+    ).toBe("Choose a locked adjacent door.");
+    expect(
+      validateSlashCommandInput("/knock Vault 2 Are you in there?", null, doorCtx, {
+        isSubmitting: true,
+      })
+    ).toBeNull();
+
+    const parsed = resolveKnockTargetFromQuery("Vault 2 Are you in there?", knockTargets);
+    expect(parsed).toEqual({
+      kind: "exact",
+      target: knockTargets[1],
+      remainingMessage: "Are you in there?",
+    });
   });
 });

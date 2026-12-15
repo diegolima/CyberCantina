@@ -21,6 +21,10 @@ import type {
 } from "../../../types";
 import { resolveTravelTargetFromQuery } from "../../../utils/fastTravelRouting";
 import {
+  resolveKnockTargetFromQuery,
+  type BlockedKnockTarget,
+} from "../../../utils/knockSlashHelpers";
+import {
   hasFastMoveClientBypass,
   isExitFastTravelCueEligible,
   loadFastMoveExitsPreference,
@@ -48,6 +52,7 @@ import {
 
 export interface UseTurnSubmissionParams {
   bundle?: CampaignStateBundle | null;
+  blockedKnockTargets?: readonly BlockedKnockTarget[];
   isBusy: boolean;
   nextTurnRouteOverride: string | null;
   setNextTurnRouteOverride: React.Dispatch<React.SetStateAction<string | null>>;
@@ -115,6 +120,7 @@ export interface UseTurnSubmissionParams {
 
 export function useTurnSubmission({
   bundle = null,
+  blockedKnockTargets,
   isBusy,
   nextTurnRouteOverride,
   setNextTurnRouteOverride,
@@ -497,13 +503,41 @@ export function useTurnSubmission({
 
     if (partyCommandState.error) return;
 
+    let thresholdTargetLocationId: string | undefined;
+    let overrideUserMessage: string | undefined;
+
     // Check for slash command shortcuts (excluding /party which submits as a full turn)
     if (cleanRaw.startsWith("/") && !isPartySlashCommand(cleanRaw)) {
       const parts = cleanRaw.slice(1).split(/\s+/);
       const cmdSpec = resolveSlashCommandToken(parts[0] || "");
       const arg = parts.slice(1).join(" ").trim();
 
-      if (cmdSpec?.id === "travel") {
+      if (cmdSpec?.id === "knock") {
+        let resolvedTargetId =
+          activeSlash?.command === "knock"
+            ? (activeSlash.targetLocationId ?? null)
+            : null;
+        if (!resolvedTargetId && blockedKnockTargets) {
+          const match = resolveKnockTargetFromQuery(arg, blockedKnockTargets);
+          if (match.kind === "exact") {
+            resolvedTargetId = match.target.locationId;
+          }
+        }
+        if (!resolvedTargetId) {
+          setSubmitSlashError("Choose a locked adjacent door.");
+          return;
+        }
+        thresholdTargetLocationId = resolvedTargetId;
+        if (
+          activeSlash?.command === "knock" &&
+          activeSlash.targetLocationId &&
+          activeSlash.targetLocationLabel
+        ) {
+          overrideUserMessage = arg
+            ? `/knock ${activeSlash.targetLocationLabel} ${arg}`
+            : `/knock ${activeSlash.targetLocationLabel}`;
+        }
+      } else if (cmdSpec?.id === "travel") {
         let resolvedTargetId =
           activeSlash?.command === "travel"
             ? (activeSlash.targetLocationId ?? null)
@@ -681,7 +715,7 @@ export function useTurnSubmission({
           ...guidanceFields,
         })
       : sendTurnWithRouting({
-          userMessage: cleanRaw,
+          userMessage: overrideUserMessage ?? cleanRaw,
           parentTurnId: targetParentId,
           diceMode,
           manualDiceOverride: diceMode === "forced" ? parsedDice : null,
@@ -689,6 +723,7 @@ export function useTurnSubmission({
           partyAction:
             partyCommandState.action ??
             (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
+          ...(thresholdTargetLocationId ? { thresholdTargetLocationId } : {}),
           ...guidanceFields,
         });
 

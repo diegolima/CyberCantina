@@ -200,17 +200,38 @@ export function parseWhisperContent(content: string): { speech: string[]; sensor
 
 export const MAX_REMOTE_COMMS_TARGETS_PER_TURN = 3;
 
-/** Whisper `@` picker roster: off-site characters are only offered when remote comms are enabled. */
+function toIdSet(
+  ids?: ReadonlySet<string> | readonly string[]
+): ReadonlySet<string> {
+  if (!ids) return new Set();
+  return ids instanceof Set ? ids : new Set(ids);
+}
+
+/**
+ * Whisper `@` picker roster: off-site characters are only offered when remote comms are enabled,
+ * except adjacent threshold occupants/visitors who can always be addressed through the door.
+ */
 export function selectWhisperPickerCharacters(
   remoteCommsEnabled: boolean,
   allCampaignCharacters: CharacterRecord[],
-  presentCharacters: CharacterRecord[]
+  presentCharacters: CharacterRecord[],
+  adjacentThresholdIds?: ReadonlySet<string> | readonly string[]
 ): CharacterRecord[] {
-  return remoteCommsEnabled ? allCampaignCharacters : presentCharacters;
+  if (remoteCommsEnabled) return allCampaignCharacters;
+  const thresholdSet = toIdSet(adjacentThresholdIds);
+  if (thresholdSet.size === 0) return presentCharacters;
+  const presentIds = new Set(presentCharacters.map((c) => c.id));
+  const extraThreshold = allCampaignCharacters.filter(
+    (c) => thresholdSet.has(c.id) && !presentIds.has(c.id)
+  );
+  return extraThreshold.length > 0
+    ? [...presentCharacters, ...extraThreshold]
+    : presentCharacters;
 }
 
 export interface DecomposeClientUserMessageOptions {
   allowRemote?: boolean;
+  thresholdCharacterIds?: ReadonlySet<string> | readonly string[];
 }
 
 export function decomposeClientUserMessage(
@@ -237,6 +258,7 @@ export function decomposeClientUserMessage(
   }
 
   const presentSet = new Set(presentCharacterIds ?? characters.map((c) => c.id));
+  const thresholdSet = toIdSet(options?.thresholdCharacterIds);
   const publicLines: string[] = [];
   const whispersDict: Record<string, CharacterWhisper> = {};
   const order: string[] = [];
@@ -270,7 +292,8 @@ export function decomposeClientUserMessage(
       if (targetChar) {
         const isLocal = presentSet.has(targetChar.id);
         const allowRemote = options?.allowRemote ?? true;
-        if (!isLocal && !allowRemote) {
+        const isThreshold = thresholdSet.has(targetChar.id);
+        if (!isLocal && !allowRemote && !isThreshold) {
           publicLines.push(rawLine);
           continue;
         }

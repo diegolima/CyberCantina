@@ -41,6 +41,7 @@ from app.engine.phase3_cognition import run_phase3_multi_cognition
 from app.engine.prop_spawn import generate_crit_auto_spawn_prop, is_crit_auto_spawn_eligible
 from app.engine.spatial_geometry import select_candidate_known_locations
 from app.routers.campaign_routes.turn_exec.context_helpers import (
+    apply_post_phase1_threshold_resolution,
     build_narrator_pre_turn as _build_narrator_pre_turn,
     build_phase1_kwargs as _build_phase1_kwargs,
 )
@@ -442,6 +443,7 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
     ctx.eff_actor = ctx.route_exec.actor_profile
     ctx.eff_clerk = ctx.route_exec.clerk_profile
     ctx.routing_prompt_addendum = ctx.route_exec.prompt_addendum
+    apply_post_phase1_threshold_resolution(ctx)
 
 
 async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> None:
@@ -583,6 +585,11 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         non_secret_reachable_location_ids=ctx.reachable_loc_ids,
         remote_comms_characters=ctx.remote_comms_characters,
         remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
+        threshold_characters=ctx.threshold_characters,
+        threshold_target_location_id=ctx.threshold_target_location_id,
+        threshold_contact_mode=ctx.threshold_contact_mode,
+        threshold_empty_room=ctx.threshold_empty_room,
+        wait_interruption_notes=ctx.wait_interruption_notes,
     )
 
 

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from app.schemas.character import CharacterStateSnapshot, ItemInstance
 from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.persona import PersonaItemInstance, PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.spatial_links import (
+    DoorDecision,
     MovementLinkOverride,
     _dedupe_schema_link_overrides,
     directed_edge_key,
@@ -339,3 +340,75 @@ def format_phase1_neighbor_summary(
         tag_suffix = f"; {tag}" if tag else ""
         parts.append(f"{n.destination.name} (via {n.direction_label}{tag_suffix})")
     return ", ".join(parts)
+
+
+@dataclass(slots=True)
+class MultiOccupantDoorOutcome:
+    """Resolved door-state outcome across one or more adjacent threshold occupants."""
+
+    resolved_decisions: dict[str, DoorDecision] = field(default_factory=dict)
+    winning_open_mode: Literal["unlock_door", "admit_once"] | None = None
+    opener_character_ids: list[str] = field(default_factory=list)
+    step_out_character_ids: list[str] = field(default_factory=list)
+    all_silent: bool = False
+    silent_character_ids: list[str] = field(default_factory=list)
+
+
+def clamp_door_decision_for_capability(
+    decision: DoorDecision | None,
+    can_open: bool,
+) -> DoorDecision:
+    """Clamp opening/stepping decisions when the NPC lacks reverse-edge access."""
+    if decision is None:
+        return "talk_through_door"
+    if not can_open and decision in ("admit_once", "unlock_door", "step_out"):
+        return "talk_through_door"
+    return decision
+
+
+def resolve_multi_occupant_door_outcome(
+    cognitions: Mapping[str, object],
+    capability_by_id: Mapping[str, bool],
+    participant_order: Sequence[str] | None = None,
+) -> MultiOccupantDoorOutcome:
+    """Arbitrate multi-occupant door decisions (`unlock_door` > `admit_once`, independent `step_out`)."""
+    order = list(participant_order) if participant_order is not None else list(cognitions.keys())
+    resolved: dict[str, DoorDecision] = {}
+    unlockers: list[str] = []
+    admitters: list[str] = []
+    step_outs: list[str] = []
+    silents: list[str] = []
+
+    for cid in order:
+        cog = cognitions.get(cid)
+        if cog is None or getattr(cog, "skipped", False):
+            continue
+        raw_dec: DoorDecision | None = getattr(cog, "door_decision", None)
+        eff = clamp_door_decision_for_capability(raw_dec, capability_by_id.get(cid, True))
+        resolved[cid] = eff
+        if eff == "unlock_door":
+            unlockers.append(cid)
+        elif eff == "admit_once":
+            admitters.append(cid)
+        elif eff == "step_out":
+            step_outs.append(cid)
+        elif eff == "ignore_silent":
+            silents.append(cid)
+
+    winning_mode: Literal["unlock_door", "admit_once"] | None = None
+    openers: list[str] = []
+    if unlockers:
+        winning_mode = "unlock_door"
+        openers = unlockers
+    elif admitters:
+        winning_mode = "admit_once"
+        openers = admitters
+
+    return MultiOccupantDoorOutcome(
+        resolved_decisions=resolved,
+        winning_open_mode=winning_mode,
+        opener_character_ids=openers,
+        step_out_character_ids=step_outs,
+        all_silent=bool(resolved) and len(silents) == len(resolved),
+        silent_character_ids=silents,
+    )

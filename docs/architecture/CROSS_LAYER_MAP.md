@@ -613,6 +613,7 @@ erDiagram
 | `backend/app/engine/clerk/stage4_characters.py` | Phase 5 clerk Stage 4A: CharacterStateSnapshot reconciliation via CARE solver & witness coupling. |
 | `backend/app/engine/clerk/stage4_movement_gossip.py` | Phase 5 clerk Stage 4B: off-screen multi-turn movement, party routine extraction, and gossip. |
 | `backend/app/engine/clerk/stage5_memories_events_indexing.py` | Phase 5 clerk Stage 5: memory extraction/compaction, Major Events, persistence, and vector indexing. |
+| `backend/app/engine/clerk/threshold.py` | Phase 5 clerk helpers for threshold characters, two-hook door enforcement, and admissions. |
 
 #### `app.engine.clerk_placement`
 
@@ -629,6 +630,7 @@ erDiagram
 | `backend/app/engine/cognition/prompt_sections.py` | Extracted Phase 3 cognition prompt-section and post-processing helpers. |
 | `backend/app/engine/cognition/remote_comms.py` | Phase 3 remote_comms cognition prompt builder, LLM runner, and heuristic fallback. |
 | `backend/app/engine/cognition/runner.py` | Phase 3 character cognition LLM execution and multi-actor orchestration. |
+| `backend/app/engine/cognition/threshold.py` | Phase 3 threshold cognition prompt builder, capability clamping, LLM runner, and fallback. |
 | `backend/app/engine/cognition/xml_parser.py` | Cognition XML parsing, feeling attribute extraction, and text sanitization. |
 
 #### `app.engine.context`
@@ -641,6 +643,7 @@ erDiagram
 | `backend/app/engine/context/lore_scope.py` | Token budget estimation, actor context ceilings, working windows, container chains, and lore scoping. |
 | `backend/app/engine/context/prompt_blocks.py` | Extracted Zone 2/3/4 and container-chain prompt formatting helpers. |
 | `backend/app/engine/context/remote_comms.py` | Phase 2 remote_comms resolution, isolated recall, transit grounding, and Zone 4 rendering. |
+| `backend/app/engine/context/threshold.py` | Phase 2 & Zone 4 threshold visitor cues, isolated RAG recall, and door-outcome rendering. |
 | `backend/app/engine/context/transit_cue.py` | Compact Zone 4 / Phase 3 <recent_transit> cue builder for trailing fast-travel runs. |
 | `backend/app/engine/context/zone1_static.py` | Zone 1 KV-cached static system prompt assembly and discovered-persona views. |
 | `backend/app/engine/context/zone2_episodic.py` | Zone 2 LOD episodic memory rendering, vector recall packing, and compacted turn elevation. |
@@ -743,6 +746,7 @@ erDiagram
 | `backend/app/engine/movement/routine_support.py` | Shared Mode 2 tick state, on-scene hold helpers, and edge resolution for routine advancement. |
 | `backend/app/engine/movement/routines.py` | Mode 2 daily clock routine schedule evaluation and occurrence rolling. |
 | `backend/app/engine/movement/routing.py` | Leaf graph routing primitives, traversability rules, and unit representations. |
+| `backend/app/engine/movement/threshold.py` | Off-screen threshold approach routing, waiting-visitor projection, and binary-search /wait clamping. |
 
 #### `app.engine.parties`
 
@@ -768,6 +772,7 @@ erDiagram
 | `backend/app/engine/phase1_pre/analysis.py` | Async LLM Phase 1 Pre-Turn Analysis orchestration, speaker normalization, and choice resolution. |
 | `backend/app/engine/phase1_pre/disclosures_and_dice.py` | Persona secret disclosure detection, native d20 tier classification/rolling, and speaker ordering. |
 | `backend/app/engine/phase1_pre/heuristics.py` | Offline deterministic heuristic analyzer and entity keyword prioritization for Phase 1. |
+| `backend/app/engine/phase1_pre/threshold.py` | Phase 1 & pre-Phase-1 helpers for bidirectional threshold interactions and /knock. |
 
 #### `app.engine.phase2_context`
 
@@ -1714,6 +1719,7 @@ erDiagram
 | `frontend/src/utils/gmMentions.ts` |
 | `frontend/src/utils/importExportLogic.ts` |
 | `frontend/src/utils/keyboard.ts` |
+| `frontend/src/utils/knockSlashHelpers.ts` |
 | `frontend/src/utils/locationGrouping.ts` |
 | `frontend/src/utils/mapPresence.ts` |
 | `frontend/src/utils/mapPresenceProjection.ts` |
@@ -1735,6 +1741,7 @@ erDiagram
 | `frontend/src/utils/scheduleHelpers.ts` |
 | `frontend/src/utils/scheduleImportHelpers.ts` |
 | `frontend/src/utils/serverReachability.ts` |
+| `frontend/src/utils/slashCommandRegistry.ts` |
 | `frontend/src/utils/slashCommands.ts` |
 | `frontend/src/utils/spatialAccessHelpers.ts` |
 | `frontend/src/utils/spatialDistance.ts` |

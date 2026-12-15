@@ -77,9 +77,11 @@ from app.engine.cognition.prompt_sections import (
     post_process_cognition_block,
 )
 from app.engine.cognition.remote_comms import (
+    emit_empty_phase3_events,
     execute_remote_cognition_entry,
     prepare_phase3_roster_and_decomp,
 )
+from app.engine.cognition.threshold import execute_threshold_cognition_entry
 from app.engine.cognition.xml_parser import (
     _sanitize_cognition_text,
     logger,
@@ -670,27 +672,15 @@ async def run_phase3_multi_cognition(
     emitting real-time lifecycle SSE events.
     """
     remote_chars = list(getattr(context, "remote_comms_characters", ()) or ())
-    if context.is_narrator or (not context.present_characters and not remote_chars):
-        if on_progress:
-            await on_progress(
-                Phase3ProgressEvent(
-                    event="phase3_start",
-                    dispatch_mode=dispatch_mode,
-                    roster=[],
-                )
-            )
-            await on_progress(
-                Phase3ProgressEvent(
-                    event="phase3_complete",
-                    dispatch_mode=dispatch_mode,
-                    cognitions={},
-                    character_names={},
-                )
-            )
+    threshold_chars = list(getattr(context, "threshold_characters", ()) or ())
+    if context.is_narrator or (not context.present_characters and not remote_chars and not threshold_chars):
+        await emit_empty_phase3_events(on_progress, dispatch_mode)
         return {}
 
     roster, char_lookup, eligible_excuse_party_ids, decomp, overheard_remote_block = (
-        prepare_phase3_roster_and_decomp(context, remote_chars, dispatch_mode)
+        prepare_phase3_roster_and_decomp(
+            context, remote_chars, dispatch_mode, threshold_chars=threshold_chars
+        )
     )
 
     if on_progress:
@@ -713,14 +703,16 @@ async def run_phase3_multi_cognition(
             if entry.role == "remote_comms":
                 async with semaphore:
                     return await execute_remote_cognition_entry(
-                        context=context,
-                        entry=entry,
-                        character=char,
-                        decomp=decomp,
-                        profile=profile,
-                        cognition_system_template=cognition_system_template,
-                        dispatch_mode=dispatch_mode,
-                        on_progress=on_progress,
+                        context=context, entry=entry, character=char, decomp=decomp,
+                        profile=profile, cognition_system_template=cognition_system_template,
+                        dispatch_mode=dispatch_mode, on_progress=on_progress,
+                    )
+            if entry.role == "threshold":
+                async with semaphore:
+                    return await execute_threshold_cognition_entry(
+                        context=context, entry=entry, character=char, decomp=decomp,
+                        profile=profile, cognition_system_template=cognition_system_template,
+                        dispatch_mode=dispatch_mode, on_progress=on_progress,
                     )
             if on_progress:
                 await on_progress(
@@ -841,16 +833,19 @@ async def run_phase3_multi_cognition(
                 continue
             if entry.role == "remote_comms":
                 rcid, rcog = await execute_remote_cognition_entry(
-                    context=context,
-                    entry=entry,
-                    character=char,
-                    decomp=decomp,
-                    profile=profile,
-                    cognition_system_template=cognition_system_template,
-                    dispatch_mode=dispatch_mode,
-                    on_progress=on_progress,
+                    context=context, entry=entry, character=char, decomp=decomp,
+                    profile=profile, cognition_system_template=cognition_system_template,
+                    dispatch_mode=dispatch_mode, on_progress=on_progress,
                 )
                 results[rcid] = rcog
+                continue
+            if entry.role == "threshold":
+                tcid, tcog = await execute_threshold_cognition_entry(
+                    context=context, entry=entry, character=char, decomp=decomp,
+                    profile=profile, cognition_system_template=cognition_system_template,
+                    dispatch_mode=dispatch_mode, on_progress=on_progress,
+                )
+                results[tcid] = tcog
                 continue
             if on_progress:
                 await on_progress(
@@ -990,7 +985,7 @@ async def run_phase3_multi_cognition(
                 dispatch_mode=dispatch_mode,
                 cognitions=results,
                 character_names={
-                    c.id: c.name for c in [*context.present_characters, *remote_chars]
+                    c.id: c.name for c in [*context.present_characters, *remote_chars, *threshold_chars]
                 },
             )
         )

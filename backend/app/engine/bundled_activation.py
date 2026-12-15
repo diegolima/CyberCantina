@@ -369,11 +369,13 @@ def filter_eligible_mention_characters(
     parties: Sequence[PartyRecord] | None,
     character_states: Mapping[str, CharacterStateSnapshot] | None,
     unlock_lore: bool,
+    always_allow_character_ids: set[str] | None = None,
 ) -> list[CharacterRecord]:
     """Exclude unmet, non-promoted off-site world_bundled characters in Player Mode."""
     if unlock_lore:
         return list(participants)
     met_set = set(met_character_ids or ())
+    always_allow = always_allow_character_ids or set()
     eligible: list[CharacterRecord] = []
     for c in participants:
         if (
@@ -381,6 +383,7 @@ def filter_eligible_mention_characters(
             or c.id in present_character_ids
             or c.id in met_set
             or is_bundled_character_promoted(c.id, parties, character_states)
+            or c.id in always_allow
         ):
             eligible.append(c)
     return eligible

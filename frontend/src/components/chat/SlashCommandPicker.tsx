@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import {
   Clock,
   Compass,
+  DoorClosed,
   Eye,
   HelpCircle,
   ListChecks,
@@ -34,6 +35,8 @@ export const SlashCommandIcon: React.FC<SlashCommandIconProps> = ({
       return <Compass size={size} className={className} />;
     case "help_circle":
       return <HelpCircle size={size} className={className} />;
+    case "door_closed":
+      return <DoorClosed size={size} className={className} />;
     case "eye":
       return <Eye size={size} className={className} />;
     case "sparkles":
@@ -99,7 +102,9 @@ export const SlashCommandPicker: React.FC<SlashCommandPickerProps> = ({
       <div className="mention-picker-header">
         <span className="mention-picker-title">
           {stage === "location"
-            ? "Travel Destinations"
+            ? items[0]?.commandId === "knock"
+              ? "Locked Adjacent Doors"
+              : "Travel Destinations"
             : stage === "subcommand"
               ? "/party Subcommands"
               : "Slash Commands"}

@@ -292,6 +292,11 @@ def build_zone4_ephemeral_tail_frame(
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
     dormant_bundled_characters: Sequence[CharacterRecord] | None = None,
+    threshold_characters: Sequence[CharacterRecord] | None = None,
+    threshold_target_location_id: str | None = None,
+    threshold_empty_room: bool = False,
+    wait_interruption_notes: Sequence[str] = (),
+    threshold_visitors_cue: str | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     name_lookup_local = dict(character_name_map or {})
@@ -698,34 +703,9 @@ def build_zone4_ephemeral_tail_frame(
         narrative_mode=narrative_mode,
     )
 
-    search_directive_block = ""
-    if pre_turn.is_search_action:
-        search_directive_block = (
-            "\n  <search_action_directive>\n"
-            "    The protagonist is actively searching this location.\n"
-            "    - Honor the <mechanics_outcome> roll strictly: on Clean/Critical Success, clearly depict discovering any [NEWLY DISCOVERED] or [NEWLY FOUND] items or secrets in the room.\n"
-            "    - On failure (or if no new items/secrets were uncovered), describe a thorough search that turns up nothing new—NEVER invent unprompted hidden items or secret loot on a failed roll.\n"
-            "  </search_action_directive>"
-        )
-
     routing_directive_block = (
         f"\n  <routing_style_directive>\n    {routing_prompt_addendum.strip()}\n  </routing_style_directive>"
         if routing_prompt_addendum and routing_prompt_addendum.strip()
-        else ""
-    )
-
-    clean_prose_guidance = sanitize_prose_guidance_for_prompt(prose_guidance)
-    indented_prose_guidance = (
-        "\n".join(f"    {ln}" if ln else "" for ln in clean_prose_guidance.splitlines())
-        if clean_prose_guidance
-        else ""
-    )
-    prose_guidance_block = (
-        "\n  <prose_guidance>\n"
-        "    OOC user guidance for prose style, pacing, and continuity on THIS turn only (do not mention this directive or break character/narration):\n"
-        f"{indented_prose_guidance}\n"
-        "  </prose_guidance>"
-        if indented_prose_guidance
         else ""
     )
 
@@ -744,19 +724,27 @@ def build_zone4_ephemeral_tail_frame(
         active_location_name=active_location.name,
         recalled_items=recalled_items,
     )
-    background_locals_block = ""
-    if dormant_bundled_characters:
-        bg_lines = [
-            f"    - {c.name}"
-            + (f" — {c.tagline}" if c.tagline else "")
-            + " (passive ambiance unless directly addressed)"
-            for c in dormant_bundled_characters
-        ]
-        background_locals_block = (
-            "\n  <background_locals_present>\n"
-            + "\n".join(bg_lines)
-            + "\n  </background_locals_present>"
+    from app.engine.context.threshold import (
+        build_zone4_threshold_block,
+        format_search_and_background_blocks,
+    )
+
+    search_directive_block, background_locals_block, prose_guidance_block = (
+        format_search_and_background_blocks(
+            is_search_action=pre_turn.is_search_action,
+            dormant_bundled_characters=dormant_bundled_characters,
+            prose_guidance=prose_guidance,
+            sanitize_prose_guidance_fn=sanitize_prose_guidance_for_prompt,
         )
+    )
+    threshold_section = build_zone4_threshold_block(
+        world=world, active_location=active_location, neighbors=neighbors, world_snapshot=world_snapshot,
+        all_character_states=z4_states, character_name_map=name_lookup_local, active_parties=eff_parties,
+        persona_snapshot=persona_snapshot, pre_turn=pre_turn, established_cognitions=eff_cognitions,
+        threshold_characters=threshold_characters, threshold_target_location_id=threshold_target_location_id,
+        threshold_empty_room=threshold_empty_room, wait_interruption_notes=wait_interruption_notes,
+        visitors_cue_override=threshold_visitors_cue, is_narrator=is_narrator,
+    )
 
     return (
         "<scene_context>\n"
@@ -782,6 +770,7 @@ def build_zone4_ephemeral_tail_frame(
         f"{narrator_continuity_section}"
         f"{directed_cues_section}"
         f"{remote_comms_section}"
+        f"{threshold_section}"
         f"{routing_directive_block}"
         f"{prose_guidance_block}\n"
         "</scene_context>\n\n"

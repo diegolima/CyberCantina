@@ -24,6 +24,7 @@ from app.engine.movement.routing import (
     compute_leg_duration_minutes,
     compute_shortest_path,
 )
+from app.engine.movement.threshold import compute_path_or_threshold_approach
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
     AppointmentEntry,
@@ -180,7 +181,7 @@ def evaluate_appointment_departure(
                 arrival_dt - timedelta(seconds=round(max(0.0, rem_mins - leg_elapsed_minutes) * 60.0))
             )
             return dep, True, list(waypoints), None
-    path_res = compute_shortest_path(
+    path_res = compute_path_or_threshold_approach(
         current_location_id,
         goal,
         edges,
@@ -190,7 +191,7 @@ def evaluate_appointment_departure(
     )
     if path_res is None:
         return None, False, [current_location_id], "No passable route to destination."
-    path, travel_mins = path_res
+    path, travel_mins, _ = path_res
     return arrival_dt - timedelta(seconds=round(travel_mins * 60.0)), True, path, None
 
 

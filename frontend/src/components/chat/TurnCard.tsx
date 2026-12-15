@@ -210,7 +210,9 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   const bubbleMentionOptions = {
     allowRemote:
       (turn.pre_turn?.remote_comms_character_ids?.length ?? 0) > 0 ||
+      (turn.pre_turn?.threshold_target_character_ids?.length ?? 0) > 0 ||
       (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
+    thresholdCharacterIds: turn.pre_turn?.threshold_target_character_ids,
   };
   const showPersonaPortrait = Boolean(
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl

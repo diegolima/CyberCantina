@@ -89,6 +89,34 @@ def _build_offline_narrator_prose(
     )
 
 
+def _format_offline_threshold_suffix(
+    threshold_characters: list[CharacterRecord] | None,
+    established_cognitions: dict[str, CognitionBlock] | None,
+    pre_turn: PreTurnAnalysis,
+) -> str:
+    t_chars = list(threshold_characters or [])
+    if not t_chars and pre_turn.threshold_target_location_id:
+        return "\n\n*You rap sharply against the locked barrier, but only hollow stillness answers from the empty room beyond.*"
+    if not t_chars:
+        return ""
+    cogs = established_cognitions or {}
+    parts: list[str] = []
+    for tc in t_chars:
+        cog = cogs.get(tc.id)
+        dec = getattr(cog, "door_decision", None) if cog else "talk_through_door"
+        if dec == "ignore_silent":
+            parts.append("*No sound or answer stirs from behind the locked door.*")
+        elif dec == "unlock_door":
+            parts.append(f"*The bolt slides clear from inside as {tc.name} unlocks the door and pulls it wide.*\n\n\"{tc.name}: Come on in.\"")
+        elif dec == "admit_once":
+            parts.append(f"*{tc.name} cracks the door just wide enough to wave you inside before the latch clicks shut behind you.*\n\n\"{tc.name}: Inside, quick.\"")
+        elif dec == "step_out":
+            parts.append(f"*{tc.name} slips out through the doorway to face you, pulling the locked door shut behind them.*\n\n\"{tc.name}: Let's talk out here.\"")
+        else:
+            parts.append(f"*Through the closed barrier, {tc.name}'s muffled voice answers.*\n\n\"{tc.name}: Who is it? Speak up.\"")
+    return "\n\n" + "\n\n".join(parts)
+
+
 def _build_offline_solo_prose(
     *,
     active_location: LocationNode,
@@ -97,6 +125,8 @@ def _build_offline_solo_prose(
     pre_turn: PreTurnAnalysis,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    threshold_characters: list[CharacterRecord] | None = None,
+    established_cognitions: dict[str, CognitionBlock] | None = None,
 ) -> str:
     remote_chars = list(remote_comms_characters or [])
     medium_lbl = remote_comms_medium.strip() or "comms"
@@ -105,6 +135,9 @@ def _build_offline_solo_prose(
         f"\"{remote_chars[0].name}: I copy you from across the district. Keep your head down.\""
         if remote_chars
         else ""
+    )
+    remote_suffix += _format_offline_threshold_suffix(
+        threshold_characters, established_cognitions, pre_turn
     )
     target_exit = neighbors[0] if neighbors else None
     if pre_turn.spatial_intent in ("move_known", "connect_existing") and pre_turn.target_location_hint:
@@ -196,25 +229,20 @@ def build_offline_simulated_prose(
     decomposed_message: DecomposedUserMessage | None = None,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    threshold_characters: list[CharacterRecord] | None = None,
 ) -> str:
     """Construct offline simulated narrative prose (or legacy cognition+prose)."""
     if is_narrator:
         return _build_offline_narrator_prose(
-            active_location=active_location,
-            neighbors=neighbors,
-            recalled_items=recalled_items,
-            narrative_mode=narrative_mode,
-            narrator_directive=narrator_directive,
+            active_location=active_location, neighbors=neighbors, recalled_items=recalled_items,
+            narrative_mode=narrative_mode, narrator_directive=narrator_directive,
         )
-
     if is_solo or character is None or previous_state is None:
         return _build_offline_solo_prose(
-            active_location=active_location,
-            neighbors=neighbors,
-            recalled_items=recalled_items,
-            pre_turn=pre_turn,
-            remote_comms_characters=remote_comms_characters,
-            remote_comms_medium=remote_comms_medium,
+            active_location=active_location, neighbors=neighbors, recalled_items=recalled_items,
+            pre_turn=pre_turn, remote_comms_characters=remote_comms_characters,
+            remote_comms_medium=remote_comms_medium, threshold_characters=threshold_characters,
+            established_cognitions=established_cognitions,
         )
 
     # Narrative dialogue and action for the active character
@@ -389,7 +417,9 @@ def build_offline_simulated_prose(
             f"{action_prose}"
         )
 
-    return action_prose
+    return action_prose + _format_offline_threshold_suffix(
+        threshold_characters, established_cognitions, pre_turn
+    )
 
 
 def _build_phase4_stream_kwargs(
@@ -486,6 +516,7 @@ async def stream_phase4_prose(
     decomposed_message: DecomposedUserMessage | None = None,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    threshold_characters: list[CharacterRecord] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream Phase 4 Narrative Prose generation with leading-tag guard and fallback."""
     actor_prof = profile or settings.actor_profile
@@ -527,27 +558,16 @@ async def stream_phase4_prose(
                 raise
             logger.warning("Actor live streaming failed (%s); using offline simulated prose.", exc)
             simulated = build_offline_simulated_prose(
-                user_message=user_message,
-                character=character,
-                previous_state=previous_state,
-                active_location=active_location,
-                neighbors=neighbors,
-                recalled_items=recalled_items,
-                pre_turn=pre_turn,
-                present_characters=present_characters,
-                all_character_states=all_character_states,
-                is_narrator=is_narrator,
-                is_solo=is_solo,
-                narrative_mode=narrative_mode,
-                narrator_directive=narrator_directive,
-                established_cognition=primary_cognition,
-                established_cognitions=cogs_map,
-                include_cognition=is_legacy_single_pass,
-                persona_snapshot=persona_snapshot,
-                current_player_state=current_player_state,
-                decomposed_message=decomposed_message,
+                user_message=user_message, character=character, previous_state=previous_state,
+                active_location=active_location, neighbors=neighbors, recalled_items=recalled_items,
+                pre_turn=pre_turn, present_characters=present_characters,
+                all_character_states=all_character_states, is_narrator=is_narrator, is_solo=is_solo,
+                narrative_mode=narrative_mode, narrator_directive=narrator_directive,
+                established_cognition=primary_cognition, established_cognitions=cogs_map,
+                include_cognition=is_legacy_single_pass, persona_snapshot=persona_snapshot,
+                current_player_state=current_player_state, decomposed_message=decomposed_message,
                 remote_comms_characters=remote_comms_characters,
-                remote_comms_medium=remote_comms_medium,
+                remote_comms_medium=remote_comms_medium, threshold_characters=threshold_characters,
             )
             step = 18
             for i in range(0, len(simulated), step):
@@ -665,13 +685,13 @@ async def stream_phase4_prose(
                 skipped=True,
             )
         yield {"event": "cognition_complete", "data": primary_cognition.model_dump()}
-        cleaned = strip_xml_tag_blocks(buffer, ("cognition",)).strip()
+        cleaned = strip_xml_tag_blocks(buffer, ("cognition", "door_decision")).strip()
         if cleaned:
             prose_accumulator.append(cleaned)
             yield {"event": "prose_delta", "data": {"delta": cleaned}}
     elif guard_buffer:
         cleaned = strip_xml_tag_blocks(
-            guard_buffer, ("cognition", "think"), strip_trailing_ws=True
+            guard_buffer, ("cognition", "think", "door_decision"), strip_trailing_ws=True
         ).strip()
         if cleaned:
             prose_accumulator.append(cleaned)

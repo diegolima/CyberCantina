@@ -55,6 +55,9 @@ export function buildTurnSubmitPayload(
     ...(opts.fastTravelTargetLocationId
       ? { fast_travel_target_location_id: opts.fastTravelTargetLocationId }
       : {}),
+    ...(opts.thresholdTargetLocationId
+      ? { threshold_target_location_id: opts.thresholdTargetLocationId }
+      : {}),
   };
 }
 

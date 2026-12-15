@@ -273,3 +273,46 @@ def _dedupe_link_overrides(
             seen.add(key)
             out.append(ov)
     return out
+
+
+def _compute_cycle_duration_without_player(
+    plan: MovementPlan,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    new_player_location_id: str | None,
+) -> float | None:
+    """Compute total duration of a looping Mode 1 patrol cycle when player is absent."""
+    targets = plan.target_location_ids
+    unique_count = len(dict.fromkeys(targets))
+    if not plan.loop or unique_count < 2:
+        return None
+
+    total_cycle = 0.0
+    n = len(targets)
+    for idx in range(n):
+        src = targets[idx]
+        dst = targets[(idx + 1) % n]
+        if src not in valid_location_ids or dst not in valid_location_ids:
+            return None
+        if new_player_location_id and (src == new_player_location_id or dst == new_player_location_id):
+            return None
+        path_res = compute_shortest_path(
+            src,
+            dst,
+            edges,
+            known_secret_links=plan.known_secret_links,
+            bypass_blocked_links=plan.bypass_blocked_links,
+            unit_speed_modifier=plan.unit_speed_modifier,
+        )
+        if path_res is None:
+            return None
+        path, leg_minutes = path_res
+        if new_player_location_id and new_player_location_id in path:
+            return None
+        linger = (
+            plan.route_stops[idx].linger_minutes
+            if idx < len(plan.route_stops)
+            else plan.dwell_minutes
+        )
+        total_cycle += leg_minutes + float(linger)
+    return total_cycle if total_cycle > 0 else None

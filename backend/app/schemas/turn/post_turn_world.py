@@ -531,6 +531,13 @@ class WorldPostTurnDelta(BaseModel):
             "Empty list on routine turns or one-time bypasses."
         ),
     )
+    admit_waiting_character_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Exact character IDs of waiting_at_threshold visitors outside the player's locked room whom "
+            "the player explicitly invited/let inside this turn without leaving the door unlocked. Empty list otherwise."
+        ),
+    )
     major_event: MajorEventSpec | None = Field(
         default=None,
         description=(
@@ -564,7 +571,7 @@ class WorldPostTurnDelta(BaseModel):
             return None
         return cleaned[:160]
 
-    @field_validator("accompanying_character_ids", mode="before")
+    @field_validator("accompanying_character_ids", "admit_waiting_character_ids", mode="before")
     @classmethod
     def _coerce_accompanying_character_ids(cls, v: Any) -> list[str]:
         if v is None:

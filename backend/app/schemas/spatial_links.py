@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, model_validator
+
+DoorDecision = Literal[
+    "admit_once",
+    "unlock_door",
+    "step_out",
+    "talk_through_door",
+    "ignore_silent",
+]
 
 
 def directed_edge_key(from_location_id: str, to_location_id: str) -> str:

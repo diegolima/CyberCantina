@@ -555,6 +555,17 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           dismissFullMapNonce={shellModals.dismissFullMapNonce}
           isMutatingLocked={isCampaignMutatingLocked}
           onUpdateEdgeBranchLock={spatialAccessActions.handleUpdateEdgeBranchLock}
+          onKnockExit={
+            isCampaignMutatingLocked || turnActions.isStreaming
+              ? undefined
+              : (locationName, locationId) => {
+                  void turnActions.handleSendTurn({
+                    userMessage: `/knock ${locationName}`,
+                    diceMode: "auto",
+                    thresholdTargetLocationId: locationId,
+                  });
+                }
+          }
         />
       )}
 

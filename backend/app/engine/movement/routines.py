@@ -16,8 +16,8 @@ from app.engine.movement.routing import (
     UPCOMING_ROUTINE_WINDOW_MINUTES,
     _select_best_traversable_edge,
     compute_leg_duration_minutes,
-    compute_shortest_path,
 )
+from app.engine.movement.threshold import compute_path_or_threshold_approach
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
     MovementLinkOverride,
@@ -222,7 +222,7 @@ def _evaluate_stop_departure(
                 arrival_dt - timedelta(seconds=round(max(0.0, rem_mins - leg_elapsed_minutes) * 60.0))
             )
             return dep, True, list(waypoints), None
-    path_res = compute_shortest_path(
+    path_res = compute_path_or_threshold_approach(
         current_location_id,
         goal,
         edges,
@@ -232,7 +232,7 @@ def _evaluate_stop_departure(
     )
     if path_res is None:
         return None, False, [current_location_id], "No passable route to destination."
-    path, travel_mins = path_res
+    path, travel_mins, _ = path_res
     dep_dt = arrival_dt - timedelta(seconds=round(travel_mins * 60.0))
     return dep_dt, True, path, None
 

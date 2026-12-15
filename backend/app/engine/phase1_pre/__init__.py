@@ -23,6 +23,12 @@ from app.engine.phase1_pre.heuristics import (
     heuristic_pre_turn_analysis,
     select_prioritized_known_entities,
 )
+from app.engine.phase1_pre.threshold import (
+    collect_adjacent_threshold_character_ids,
+    get_blocked_visible_neighbors,
+    parse_knock_slash_command,
+    resolve_phase1_threshold_targets,
+)
 
 __all__ = [
     "PHASE1_KNOWN_ENTITIES_LIMIT",
@@ -41,4 +47,8 @@ __all__ = [
     "run_phase1_pre_analysis",
     "select_prioritized_known_entities",
     "select_speaker_order",
+    "collect_adjacent_threshold_character_ids",
+    "get_blocked_visible_neighbors",
+    "parse_knock_slash_command",
+    "resolve_phase1_threshold_targets",
 ]

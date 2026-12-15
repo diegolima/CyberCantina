@@ -604,8 +604,8 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             start_player_location_id=ctx.active_location.id,
             new_player_location_id=ctx.new_location_id,
             elapsed_minutes=ctx.turn_elapsed,
-            skip_party_ids=ctx.pre_on_scene_party_ids | ctx.excused_departed_party_ids,
-            skip_character_ids=ctx.pre_on_scene_char_ids | ctx.excused_departed_char_ids,
+            skip_party_ids=ctx.pre_on_scene_party_ids | ctx.excused_departed_party_ids | ctx.threshold_skip_party_ids,
+            skip_character_ids=ctx.pre_on_scene_char_ids | ctx.excused_departed_char_ids | ctx.threshold_skip_char_ids,
             prev_world_timestamp=ctx.current_timestamp,
             new_world_timestamp=ctx.new_timestamp,
             start_char_locations=start_char_locations,
@@ -649,7 +649,7 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             ctx.party_event_delta = PartyEventDelta()
         ctx.party_event_delta.movement_events.extend(movement_events)
         for mv_ev in movement_events:
-            if mv_ev.kind in ("arrived_at_player_location", "auto_extracted_appointment") and mv_ev.note:
+            if mv_ev.kind in ("arrived_at_player_location", "knocked_at_threshold", "auto_extracted_appointment") and mv_ev.note:
                 ctx.party_event_delta.notes.append(mv_ev.note)
 
     ctx.verified_gossip = []

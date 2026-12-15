@@ -95,3 +95,11 @@ from app.engine.cognition.remote_comms import (  # noqa: F401
     heuristic_remote_cognition,
     run_remote_character_cognition_agent,
 )
+from app.engine.cognition.threshold import (  # noqa: F401
+    MultiOccupantDoorOutcome,
+    build_threshold_cognition_user_prompt,
+    clamp_door_decision_for_capability,
+    execute_threshold_cognition_entry,
+    heuristic_threshold_cognition,
+    resolve_multi_occupant_door_outcome,
+)

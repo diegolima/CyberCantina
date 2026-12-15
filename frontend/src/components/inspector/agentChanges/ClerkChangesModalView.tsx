@@ -664,6 +664,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
                             const destHidden = Boolean(
                               playerReachableIds &&
                                 ev.kind !== "arrived_at_player_location" &&
+                                ev.kind !== "knocked_at_threshold" &&
                                 ((ev.from_location_id &&
                                   !playerReachableIds.has(ev.from_location_id)) ||
                                   (ev.to_location_id &&

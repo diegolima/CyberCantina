@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import random
 import re
 
@@ -14,6 +14,7 @@ from app.engine.phase1_pre.disclosures_and_dice import (
     resolve_character_dice_checks,
     select_speaker_order,
 )
+from app.engine.phase1_pre.threshold import detect_threshold_target_heuristic
 from app.engine.spatial_geometry import CandidateKnownLocation, normalize_location_name_key
 from app.schemas.character import CharacterRecord
 from app.schemas.party import PartyActionSpec
@@ -319,6 +320,7 @@ def _build_heuristic_llm_output(
     party_action: PartyActionSpec | None = None,
     other_known_locations: list[CandidateKnownLocation] | None = None,
     remote_characters: Sequence[CharacterRecord] = (),
+    edge_block_overrides: Mapping[str, bool] | None = None,
 ) -> PreTurnLLMOutput:
     """Deterministic extractor producing structured PreTurnLLMOutput without invoking RNG."""
     _ = active_location
@@ -396,6 +398,13 @@ def _build_heuristic_llm_output(
             already_unlocked_keys=already_unlocked_keys,
         )
 
+    threshold_target_loc_id = detect_threshold_target_heuristic(
+        user_message,
+        neighbors,
+        active_location_id=active_location.id,
+        edge_block_overrides=edge_block_overrides,
+    )
+
     return PreTurnLLMOutput(
         user_sentiment=sentiment,
         subtext_interpretation=subtext,
@@ -403,12 +412,44 @@ def _build_heuristic_llm_output(
         memory_search_queries=queries[:2],
         spatial_intent=spatial_intent,  # type: ignore[arg-type]
         target_location_hint=target_hint,
+        threshold_target_location_id=threshold_target_loc_id,
         active_speaker_id=active_speaker_id,
         speaker_order=speaker_order,
         mechanics_check=mechanics,
         character_checks=char_checks,
         revealed_persona_keys=revealed_keys,
         touches_schedule=detect_schedule_query_heuristic(user_message),
+    )
+
+
+def _build_persona_manifest_hint(
+    persona_snapshot: PersonaRecord | None,
+    current_player_items: list[PersonaItemInstance] | None,
+) -> str:
+    manifest_lines: list[str] = []
+    if not persona_snapshot:
+        return ""
+    if persona_snapshot.age and persona_snapshot.age_is_secret:
+        manifest_lines.append(f"- key='age': Player Age ({persona_snapshot.age})")
+    items_cand = (
+        current_player_items
+        if current_player_items is not None
+        else (persona_snapshot.equipped + persona_snapshot.inventory)
+    )
+    for it in items_cand:
+        if it.is_secret:
+            kw_str = f" [Keywords: {', '.join(it.trigger_keywords)}]" if it.trigger_keywords else ""
+            manifest_lines.append(f"- key='{it.id}': Item '{it.name}'{kw_str}")
+    for l in persona_snapshot.lore_entries:
+        if l.is_secret:
+            kw_str = f" [Keywords: {', '.join(l.trigger_keywords)}]" if l.trigger_keywords else ""
+            manifest_lines.append(f"- key='{l.id}': Lore '{l.title}'{kw_str}")
+    if not manifest_lines:
+        return ""
+    return (
+        "\nSecret Persona Manifest (Candidate keys to include in revealed_persona_keys ONLY if explicitly revealed by the user's message):\n"
+        + "\n".join(manifest_lines)
+        + "\nIf user message explicitly reveals any secret above, include its exact key in revealed_persona_keys."
     )
 
 

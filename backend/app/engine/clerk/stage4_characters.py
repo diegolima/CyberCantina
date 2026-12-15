@@ -26,6 +26,7 @@ from app.engine.clerk.objectives import (
     resolve_post_turn_arc_objective,
 )
 from app.engine.clerk.remote_comms import reconcile_remote_comms_characters
+from app.engine.clerk.threshold import reconcile_threshold_characters
 from app.engine.mentions import MentionTargetScope
 from app.schemas.affective import AffectiveCareState, VisibilityScope
 from app.schemas.character import (
@@ -358,4 +359,5 @@ def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
         )
 
     reconcile_remote_comms_characters(ctx)
+    reconcile_threshold_characters(ctx)
     materialize_location_drops_and_unclaimed_props(ctx, donor_pool)

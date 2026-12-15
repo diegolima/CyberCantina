@@ -204,13 +204,19 @@ export function renderUserMessageBubble(
   allCampaignCharacters: CharacterRecord[],
   presentCharacterIds: string[],
   turnWhispers?: CharacterWhisper[],
-  options?: { allowRemote?: boolean }
+  options?: {
+    allowRemote?: boolean;
+    thresholdCharacterIds?: ReadonlySet<string> | readonly string[];
+  }
 ): React.ReactNode {
     const decomposed = decomposeClientUserMessage(
       message,
       allCampaignCharacters,
       presentCharacterIds,
-      { allowRemote: options?.allowRemote ?? true }
+      {
+        allowRemote: options?.allowRemote ?? true,
+        thresholdCharacterIds: options?.thresholdCharacterIds,
+      }
     );
     const whispers =
       turnWhispers && turnWhispers.length > 0

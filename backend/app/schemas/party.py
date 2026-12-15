@@ -74,6 +74,7 @@ MovementPlanStatus = Literal[
     "paused_on_scene",
     "paused_in_player_party",
     "paused_in_npc_party",
+    "waiting_at_threshold",
     "blocked",
 ]
 PAUSED_IN_PARTY_STATUSES: tuple[MovementPlanStatus, ...] = (
@@ -114,11 +115,14 @@ def pause_plan_in_party(
         and plan.late_by_minutes == 0
         and plan.active_appointment_id == ongoing_id
         and plan.route_suspended_by_appointment_id == eff_suspended_id
+        and plan.blocked_target_location_id is None
     ):
         return plan
     return plan.model_copy(
         update={
             "status": party_status,
+            "status_reason": None,
+            "blocked_target_location_id": None,
             "depart_next_turn": False,
             "in_transit": False,
             "leg_elapsed_minutes": 0.0,
@@ -148,6 +152,7 @@ MovementEventKind = Literal[
     "appointment_completed",
     "appointment_missed",
     "rerouted",
+    "knocked_at_threshold",
     "blocked",
 ]
 
@@ -296,6 +301,7 @@ class MovementPlan(BaseModel):
 
     status: MovementPlanStatus = "moving"
     status_reason: str | None = None
+    blocked_target_location_id: str | None = None
     target_index: int = Field(default=0, ge=0)
     waypoints: list[str] = Field(default_factory=list)
     leg_elapsed_minutes: float = Field(default=0.0, ge=0.0)
@@ -317,6 +323,11 @@ class MovementPlan(BaseModel):
         if self.status_reason is not None:
             sr = self.status_reason.strip()
             self.status_reason = sr or None
+        if self.blocked_target_location_id is not None:
+            bt = str(self.blocked_target_location_id).strip()
+            self.blocked_target_location_id = bt or None
+        if self.status != "waiting_at_threshold":
+            self.blocked_target_location_id = None
 
         if self.routine_entries:
             self.routine_entries = _sort_and_validate_routine_entries(list(self.routine_entries))
@@ -421,6 +432,7 @@ class MovementPlan(BaseModel):
         self.target_index = 0
         self.active_appointment_id = None
         self.route_suspended_by_appointment_id = None
+        self.blocked_target_location_id = None
         self.scheduled_departure_at = None
         self.scheduled_arrival_at = None
         self.delayed_target_location_id = None

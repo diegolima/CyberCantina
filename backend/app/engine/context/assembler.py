@@ -29,7 +29,6 @@ from app.schemas.turn import (
     NarrativeVoice,
     PreTurnAnalysis,
     RecalledMemoryItem,
-    SYNTHETIC_WAYPOINT_ACTORS,
     TurnNodeRecord,
 )
 from app.schemas.world import (
@@ -47,9 +46,7 @@ from app.engine.context.item_lore import (
 from app.engine.context.lore_scope import (
     _PROMPT_SAFETY_MARGIN_TOKENS,
     did_character_witness_chunk,
-    did_character_witness_turn,
     estimate_messages_tokens,
-    get_character_working_window,
     get_immediate_level1_container,
     logger,
     was_character_present_on_turn,
@@ -58,10 +55,13 @@ from app.engine.context.prompt_blocks import (
     format_zone3_working_window_entries,
     resolve_non_secret_reachable_ids,
 )
-from app.engine.context.remote_comms import (
-    _did_character_witness_turn_physically,
-    elevate_and_recall_remote_context,
-    project_remote_character_states,
+from app.engine.context.remote_comms import elevate_and_recall_remote_context
+from app.engine.context.threshold import (
+    build_present_recall_scope,
+    format_threshold_visitors_cue,
+    project_extra_cast_states,
+    resolve_phase2_threshold_context,
+    select_zone3_working_window,
 )
 from app.engine.context.transit_cue import append_recent_fast_travel_cue
 from app.engine.context.zone1_static import resolve_zone1_system_prompt
@@ -191,6 +191,11 @@ async def resolve_phase2_turn_context(
     non_secret_reachable_location_ids: set[str] | None = None,
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
+    threshold_characters: list[CharacterRecord] | None = None,
+    threshold_target_location_id: str | None = None,
+    threshold_contact_mode: str = "none",
+    threshold_empty_room: bool = False,
+    wait_interruption_notes: Sequence[str] = (),
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
     Computes query embeddings once and partitions memory items between shared scene items
@@ -209,64 +214,32 @@ async def resolve_phase2_turn_context(
         and leaf_turn.character_states[c.id].join_meta is not None
     }
     valid_branch_turn_ids = {t.id for t in branch_turns}
-    character_witnessed_turn_ids = {
-        c.id: {
-            t.id
-            for t in branch_turns
-            if _did_character_witness_turn_physically(t, c.id, join_metas.get(c.id))
-        }
-        for c in present_characters
-    }
     char_ids = [c.id for c in present_characters]
-
     wm_limit = (
         working_memory_turns
         if working_memory_turns is not None
         else settings.memory_config.working_memory_turns
     )
-    recent_turn_texts = [
-        f"{t.user_message}\n{t.raw_prose}" for t in branch_turns[-wm_limit:]
-    ]
+    recent_turn_texts = [f"{t.user_message}\n{t.raw_prose}" for t in branch_turns[-wm_limit:]]
     effective_queries = list(pre_turn.memory_search_queries)
     if user_message and user_message.strip():
         effective_queries.append(user_message.strip())
 
-    shared_wm_ids = {
-        t.id
-        for t in get_character_working_window(
-            branch_turns,
-            episodic_chunks,
-            character_id=None,
-            is_narrator=is_narrator,
-            working_memory_turns=working_memory_turns,
-        )
-    }
-    exclude_turn_ids_by_char = {
-        c.id: {
-            t.id
-            for t in get_character_working_window(
-                branch_turns,
-                episodic_chunks,
-                character_id=c.id,
-                is_narrator=is_narrator,
-                working_memory_turns=working_memory_turns,
-                join_meta=join_metas.get(c.id),
-            )
-        }
-        for c in present_characters
-    }
-    episodic_chunk_spans = {
-        c.id: (c.start_turn_depth, c.end_turn_depth) for c in episodic_chunks
-    }
-    episodic_chunk_witnesses = {
-        ec.id: {
-            c.id
-            for c in present_characters
-            if did_character_witness_chunk(ec, c.id, branch_turns, join_metas.get(c.id))
-        }
-        for ec in episodic_chunks
-    }
-    turn_depth_by_id = {t.id: t.depth_index for t in branch_turns}
+    (
+        character_witnessed_turn_ids,
+        shared_wm_ids,
+        exclude_turn_ids_by_char,
+        episodic_chunk_spans,
+        episodic_chunk_witnesses,
+        turn_depth_by_id,
+    ) = build_present_recall_scope(
+        branch_turns=branch_turns,
+        episodic_chunks=episodic_chunks,
+        present_characters=present_characters,
+        join_metas=join_metas,
+        working_memory_turns=working_memory_turns,
+        is_narrator=is_narrator,
+    )
 
     imm_container = get_immediate_level1_container(active_location, world)
     recall_bundle = await repo.vector_store.search_memories_for_characters(
@@ -299,15 +272,15 @@ async def resolve_phase2_turn_context(
         for c in present_characters
     }
     remote_chars = list(remote_comms_characters or [])
-    if remote_chars:
-        all_character_states.update(
-            project_remote_character_states(
-                branch_turns=branch_turns,
-                remote_characters=remote_chars,
-                fallback_location_id=active_location.id,
-                target_elapsed_minutes=target_elapsed,
-            )
-        )
+    project_extra_cast_states(
+        resolved_all_states=all_character_states,
+        branch_turns=branch_turns,
+        remote_comms_characters=remote_chars,
+        threshold_characters=None,
+        fallback_location_id=active_location.id,
+        target_elapsed_minutes=target_elapsed,
+        is_narrator=is_narrator,
+    )
 
     shared_items, per_char_items, per_char_known = (
         resolve_phase2_item_lore_and_known_personas(
@@ -371,6 +344,19 @@ async def resolve_phase2_turn_context(
             active_location_id=active_location.id,
         )
 
+    t_chars, visitors_cue = await resolve_phase2_threshold_context(
+        repo=repo, world=world, campaign_id=campaign_id, branch_turns=branch_turns,
+        episodic_chunks=episodic_chunks, active_location=active_location, neighbors=neighbors,
+        present_characters=present_characters, threshold_characters=threshold_characters,
+        decomposed=decomp, user_message=user_message, all_character_states=all_character_states,
+        character_name_map=character_name_map, pre_turn=pre_turn,
+        valid_branch_turn_ids=valid_branch_turn_ids, episodic_chunk_spans=episodic_chunk_spans,
+        turn_depth_by_id=turn_depth_by_id, join_metas=join_metas, per_char_items=per_char_items,
+        working_memory_turns=working_memory_turns, rag_top_k=rag_top_k,
+        recall_budget_prose_tokens=recall_budget_prose_tokens, is_narrator=is_narrator,
+        wait_interruption_notes=wait_interruption_notes,
+    )
+
     return TurnContextBundle(
         world=world,
         branch_turns=branch_turns,
@@ -401,6 +387,12 @@ async def resolve_phase2_turn_context(
         non_secret_reachable_location_ids=eff_reachable_ids,
         remote_comms_characters=remote_chars,
         remote_comms_medium=remote_comms_medium,
+        threshold_characters=t_chars,
+        threshold_visitors_cue=visitors_cue,
+        threshold_target_location_id=threshold_target_location_id,
+        threshold_contact_mode=threshold_contact_mode,
+        threshold_empty_room=threshold_empty_room,
+        wait_interruption_notes=list(wait_interruption_notes),
     )
 
 
@@ -451,6 +443,11 @@ def assemble_four_zone_messages(
     remote_comms_characters: list[CharacterRecord] | None = None,
     remote_comms_medium: str = "",
     dormant_bundled_characters: Sequence[CharacterRecord] | None = None,
+    threshold_characters: list[CharacterRecord] | None = None,
+    threshold_target_location_id: str | None = None,
+    threshold_empty_room: bool = False,
+    wait_interruption_notes: Sequence[str] = (),
+    threshold_visitors_cue: str | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -476,41 +473,13 @@ def assemble_four_zone_messages(
 
     # Determine where Working Memory (Zone 3) starts, filtering to turns witnessed by present cast
     leaf_turn = branch_turns[-1]
-    cast_for_meta = present_characters or ([zone_pov_char] if zone_pov_char is not None else [])
-    join_metas = {
-        c.id: leaf_turn.character_states[c.id].join_meta
-        for c in cast_for_meta
-        if c.id in leaf_turn.character_states
-        and leaf_turn.character_states[c.id].join_meta is not None
-    }
-    max_summarized_depth = max((c.end_turn_depth for c in episodic_chunks), default=-1)
-    storyteller_cast = present_characters or ([character] if character is not None else [])
-    unsummarized_turns = [
-        t
-        for t in branch_turns
-        if t.depth_index > max_summarized_depth
-        and t.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
-        and (
-            is_narrator
-            or eff_is_solo
-            or (
-                any(
-                    did_character_witness_turn(t, c.id, join_metas.get(c.id))
-                    for c in storyteller_cast
-                )
-                if narrative_voice == "storyteller"
-                else did_character_witness_turn(
-                    t, zone_pov_char.id, join_metas.get(zone_pov_char.id)
-                )
-            )
-        )
-    ]
-    wm_limit = (
-        working_memory_turns
-        if working_memory_turns is not None
-        else settings.memory_config.working_memory_turns
+    cast_for_meta, join_metas, working_window = select_zone3_working_window(
+        branch_turns=branch_turns, episodic_chunks=episodic_chunks,
+        present_characters=present_characters, zone_pov_char=zone_pov_char,
+        character=character, is_narrator=is_narrator, eff_is_solo=eff_is_solo,
+        narrative_voice=narrative_voice, working_memory_turns=working_memory_turns,
+        default_working_memory_turns=settings.memory_config.working_memory_turns,
     )
-    working_window = unsummarized_turns[-wm_limit:]
 
     # Zone 3: Verbatim recent turns (with old <cognition> stripped to preserve context window)
     name_lookup = dict(character_name_map or {})
@@ -549,15 +518,15 @@ def assemble_four_zone_messages(
             for c in (present_characters or ([zone_pov_char] if zone_pov_char is not None else []))
         }
     )
-    if remote_comms_characters and not is_narrator:
-        resolved_all_states.update(
-            project_remote_character_states(
-                branch_turns=branch_turns,
-                remote_characters=remote_comms_characters,
-                fallback_location_id=active_location.id,
-                target_elapsed_minutes=target_elapsed,
-            )
-        )
+    project_extra_cast_states(
+        resolved_all_states=resolved_all_states,
+        branch_turns=branch_turns,
+        remote_comms_characters=remote_comms_characters,
+        threshold_characters=threshold_characters,
+        fallback_location_id=active_location.id,
+        target_elapsed_minutes=target_elapsed,
+        is_narrator=is_narrator,
+    )
     eff_recall_prose_budget = (
         recall_budget_prose_tokens
         if recall_budget_prose_tokens is not None
@@ -573,6 +542,16 @@ def assemble_four_zone_messages(
         recent_arrivals_cue if recent_arrivals_cue is not None else _safe_recent_arrivals_cue(
             world=world, leaf_turn=leaf_turn, active_location=active_location,
             present_characters=present_characters, branch_turns=branch_turns,
+        )
+    )
+    eff_visitors_cue = (
+        threshold_visitors_cue
+        if threshold_visitors_cue is not None
+        else format_threshold_visitors_cue(
+            world=world, active_location=active_location, neighbors=neighbors,
+            parties=active_parties if active_parties is not None else leaf_turn.world_snapshot.parties,
+            character_states=leaf_turn.character_states, character_name_map=name_lookup,
+            extra_notes=wait_interruption_notes,
         )
     )
     zone4_content = build_zone4_ephemeral_tail_frame(
@@ -615,6 +594,11 @@ def assemble_four_zone_messages(
         remote_comms_characters=remote_comms_characters,
         remote_comms_medium=remote_comms_medium,
         dormant_bundled_characters=dormant_bundled_characters,
+        threshold_characters=threshold_characters,
+        threshold_target_location_id=threshold_target_location_id,
+        threshold_empty_room=threshold_empty_room,
+        wait_interruption_notes=wait_interruption_notes,
+        threshold_visitors_cue=eff_visitors_cue,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

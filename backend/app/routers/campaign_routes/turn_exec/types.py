@@ -329,6 +329,15 @@ class TurnExecutionContext:
     recalled_items: list[MemoryShard] = field(default_factory=list)
     established_cognitions: dict[str, CognitionBlock] = field(default_factory=dict)
 
+    # Bidirectional threshold interactions & wait interruption
+    threshold_characters: list[CharacterRecord] = field(default_factory=list)
+    threshold_target_location_id: str | None = None
+    threshold_contact_mode: str = "none"
+    threshold_empty_room: bool = False
+    wait_interruption_notes: list[str] = field(default_factory=list)
+    threshold_slash_target_location_id: str | None = None
+    threshold_slash_message: str | None = None
+
     # Phase 4 saved turn & canonical rollback outputs
     fast_travel_completed: bool = False
     saved_turn: TurnNodeRecord = None  # type: ignore[assignment]

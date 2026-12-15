@@ -21,6 +21,7 @@ from app.engine.movement.routine_support import (
     _make_invalid_clock_routine_plan,
     _record_routine_leg_appointment_arrival,
     _record_routine_trace,
+    _advance_waiting_routine_clock,
     _resolve_active_routine_edge,
     _resolve_multiday_fast_forward_limit_dt,
     _routine_cycle_touches_player,
@@ -39,6 +40,7 @@ from app.engine.movement.routing import (
     MAX_TICK_STEPS,
     compute_leg_duration_minutes,
 )
+from app.engine.movement.threshold import resolve_threshold_arrival_at_node
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
     MovementEvent,
@@ -107,15 +109,17 @@ def _prepare_routine_departure_for_step(
             state.status_reason = None
             state.waypoints = [state.loc]
             return "cap_hit"
+    if state.status != "waiting_at_threshold":
+        state.status = "moving"
+        state.status_reason = None
     state.waypoints = route_wps
     state.stored_dep_at = format_world_timestamp(dep_dt)
-    state.status = "moving"
-    state.status_reason = None
     return "ready"
 
 
 def _complete_routine_leg(
     state: _RoutineTickState,
+    plan: MovementPlan,
     entries: list[RoutineEntry],
     u: str,
     v: str,
@@ -124,6 +128,7 @@ def _complete_routine_leg(
     location_names: Mapping[str, str],
     new_player_location_id: str | None,
     *,
+    edges: Sequence[LocationEdge] = (),
     defer_lifecycle_to_pass2: bool = False,
 ) -> bool:
     """Finish edge u -> v and advance clock/target index; return True to keep looping."""
@@ -180,6 +185,29 @@ def _complete_routine_leg(
         return True
 
     state.status = "moving"
+    is_thr, thr_reason = resolve_threshold_arrival_at_node(
+        state.loc,
+        goal,
+        edges,
+        known_secret_links=plan.known_secret_links,
+        bypass_blocked_links=plan.bypass_blocked_links,
+        unit_speed_modifier=plan.unit_speed_modifier,
+        location_names=location_names,
+    )
+    if is_thr:
+        state.status = "waiting_at_threshold"
+        state.blocked_target_location_id = goal
+        state.status_reason = thr_reason
+        state.waypoints = [state.loc]
+        if new_player_location_id and goal == new_player_location_id:
+            goal_name = location_names.get(goal, goal)
+            _emit_routine_event(
+                state,
+                "knocked_at_threshold",
+                from_loc=state.loc,
+                to_loc=goal,
+                note=f"{state.unit_name} knocked at the locked door to {goal_name}.",
+            )
     return True
 
 
@@ -374,8 +402,14 @@ def _step_routine_tick(
             if prep == "cap_hit":
                 return True
 
-    action, active_edge = _resolve_active_routine_edge(state, plan, goal, edges, new_player_location_id)
+    action, active_edge = _resolve_active_routine_edge(
+        state, plan, goal, edges, new_player_location_id, location_names=location_names
+    )
     if action == "break":
+        if state.status == "waiting_at_threshold":
+            return _advance_waiting_routine_clock(
+                state, plan, entries, goal, edges, valid_location_ids, location_names, new_player_location_id
+            )
         return False
     if action == "continue" or active_edge is None:
         return True
@@ -407,7 +441,8 @@ def _step_routine_tick(
         return False
 
     return _complete_routine_leg(
-        state, entries, u, v, goal, needed, location_names, new_player_location_id,
+        state, plan, entries, u, v, goal, needed, location_names, new_player_location_id,
+        edges=edges,
         defer_lifecycle_to_pass2=defer_lifecycle_to_pass2,
     )
 
@@ -526,6 +561,7 @@ def advance_routine_movement_plan(
         in_transit=bool(plan.in_transit),
         status=status,
         status_reason=status_reason,
+        blocked_target_location_id=plan.blocked_target_location_id if status == "waiting_at_threshold" else None,
         stored_dep_at=plan.scheduled_departure_at,
         appointments=appointments,
         active_appointment_id=plan.active_appointment_id,

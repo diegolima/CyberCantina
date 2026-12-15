@@ -34,6 +34,7 @@ from app.schemas.party import (
     PartyInviteDecision,
     TravelIntent,
 )
+from app.schemas.spatial_links import DoorDecision
 from app.schemas.physical import (
     PhysicalStance as PhysicalStance,
     normalize_physical_stance,
@@ -114,6 +115,41 @@ class CognitionBlock(BaseModel):
         default=None,
         description="Authentic party invitation response ('accept' or 'refuse') when invited to join a party this turn.",
     )
+    door_decision: DoorDecision | None = Field(
+        default=None,
+        description=(
+            "Threshold door decision ('admit_once', 'unlock_door', 'step_out', "
+            "'talk_through_door', or 'ignore_silent') when responding across a locked door."
+        ),
+    )
+
+    @field_validator("door_decision", mode="before")
+    @classmethod
+    def _coerce_door_decision(cls, v: Any) -> DoorDecision | None:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            low = v.strip().lower().replace("-", "_").replace(" ", "_")
+            if low in (
+                "admit_once",
+                "unlock_door",
+                "step_out",
+                "talk_through_door",
+                "ignore_silent",
+            ):
+                return low  # type: ignore[return-value]
+            spaced = " ".join(v.strip().lower().replace("_", " ").replace("-", " ").split())
+            if any(kw in spaced for kw in ("admit", "let in", "invite in", "usher")):
+                return "admit_once"
+            if any(kw in spaced for kw in ("unlock", "unbolt", "unlatch", "open door")):
+                return "unlock_door"
+            if any(kw in spaced for kw in ("step out", "come out", "walk out", "exit")):
+                return "step_out"
+            if any(kw in spaced for kw in ("talk", "speak", "answer", "reply", "call")):
+                return "talk_through_door"
+            if any(kw in spaced for kw in ("ignore", "silent", "quiet", "hide", "no answer")):
+                return "ignore_silent"
+        return None
 
     @field_validator("travel_intent", mode="before")
     @classmethod

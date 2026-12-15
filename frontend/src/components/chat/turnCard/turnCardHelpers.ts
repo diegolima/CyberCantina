@@ -4,6 +4,7 @@ import type {
   DiceRollResult,
   ModelRoutingConfig,
   Phase4TurnProgress,
+  Phase5AgentChannel,
   TurnNodeRecord,
 } from "../../../types";
 import {
@@ -16,7 +17,7 @@ export type TurnAgentPillStatus = Phase4TurnProgress["agents"][string]["status"]
 export interface AgentPillViewSpec {
   agentKey: string;
   isClerkPill: boolean;
-  channel: "local" | "remote_comms";
+  channel: Phase5AgentChannel;
   status: TurnAgentPillStatus;
   label: string;
   mutations: number;
@@ -47,8 +48,10 @@ export function getOrderedTurnRolls(
     }
     const soloRoll = turn.pre_turn.resolved_roll;
     const soloRollId = soloRoll?.character_id || "default";
-    const hasRemote = (turn.pre_turn.remote_comms_character_ids?.length ?? 0) > 0;
-    if (hasRemote && soloRoll && !(soloRollId in charRolls)) {
+    const hasRemoteOrThreshold =
+      (turn.pre_turn.remote_comms_character_ids?.length ?? 0) > 0 ||
+      (turn.pre_turn.threshold_target_character_ids?.length ?? 0) > 0;
+    if (hasRemoteOrThreshold && soloRoll && !(soloRollId in charRolls)) {
       // Solo room + remote comms: keep the player's own roll next to remote social rolls.
       rollsToRender.unshift({ id: soloRollId, roll: soloRoll });
     }
@@ -94,14 +97,19 @@ export function computeAgentPillSpecs(
   }
 
   const remoteIdSet = new Set(turn.pre_turn?.remote_comms_character_ids ?? []);
+  const thresholdIdSet = new Set(turn.pre_turn?.threshold_target_character_ids ?? []);
 
   return agentKeys.map((agentKey) => {
     const isClerkPill = agentKey === "clerk";
     const progressItem = progress?.agents[agentKey];
-    const channel: "local" | "remote_comms" = isClerkPill
+    const channel: Phase5AgentChannel = isClerkPill
       ? "local"
       : progressItem?.channel ??
-        (remoteIdSet.has(agentKey) ? "remote_comms" : "local");
+        (remoteIdSet.has(agentKey)
+          ? "remote_comms"
+          : thresholdIdSet.has(agentKey)
+          ? "threshold"
+          : "local");
     const status: TurnAgentPillStatus =
       progressItem?.status ?? (turn.post_turn ? "completed" : "queued");
 
@@ -159,8 +167,8 @@ export function computeAgentPillSpecs(
         if (cd.remote_comms_recap || turn.post_turn?.remote_comms_recaps?.[agentKey]) {
           mutations += 1;
         }
-        if (channel === "remote_comms") {
-          // Remote deltas carry no inventory/location changes; count CARE tone and arc shifts.
+        if (channel === "remote_comms" || channel === "threshold") {
+          // Remote and threshold deltas count CARE tone and arc shifts as non-noop mutations.
           if (cd.affect_tone) mutations += 1;
           if (
             turn.post_turn?.objective_transitions?.[agentKey] ||

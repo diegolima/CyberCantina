@@ -148,6 +148,10 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
       turn?.pre_turn?.remote_comms_character_ids?.includes(charId) ||
       progressAgent?.channel === "remote_comms"
   );
+  const isThreshold = Boolean(
+    turn?.pre_turn?.threshold_target_character_ids?.includes(charId) ||
+      progressAgent?.channel === "threshold"
+  );
 
   const hasAnyMutations =
     Boolean(remoteCommsRecap) ||
@@ -207,6 +211,9 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
             </span>
             {isRemoteComms && (
               <span className="mention-badge-remote">Remote</span>
+            )}
+            {isThreshold && (
+              <span className="mention-badge-threshold">Threshold</span>
             )}
             <span style={{ color: "var(--text-muted)", fontSize: "0.8rem" }}>
               · Turn #{turn?.depth_index ?? 0}

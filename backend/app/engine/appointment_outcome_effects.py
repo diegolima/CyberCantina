@@ -28,6 +28,7 @@ _NO_SHOW_CONSEQUENCE_SUBTYPES = frozenset(
         "manual_end",
         "route_override",
         "missed_stood_up",
+        "missed_locked_out",
     }
 )
 
@@ -222,6 +223,7 @@ def _record_no_show_for_pair(
     venue_label: str,
     appt_suffix: str,
     is_stood_up: bool,
+    is_locked_out: bool = False,
     turn_id: str,
     turn_depth_index: int,
     prior_elapsed: int,
@@ -239,12 +241,16 @@ def _record_no_show_for_pair(
     shard_id = f"mem_appt_noshow_{observer_id}_{target_id}_{turn_id}"
     if shard_id not in {s.id for s in effects.raw_shards_by_char[observer_id]}:
         title = (
-            f"{target_name} stood me up at {venue_label}"[:80]
+            f"Locked out of meeting with {target_name} at {venue_label}"[:80]
+            if is_locked_out
+            else f"{target_name} stood me up at {venue_label}"[:80]
             if is_stood_up
             else f"{target_name} missed our meeting at {venue_label}"[:80]
         )
         content = (
-            f"I waited at {venue_label} for our scheduled meeting{appt_suffix}, and {target_name} never showed up."
+            f"I waited outside {venue_label} for our scheduled meeting{appt_suffix}, but the door stayed locked and nobody answered."
+            if is_locked_out
+            else f"I waited at {venue_label} for our scheduled meeting{appt_suffix}, and {target_name} never showed up."
             if is_stood_up
             else f"{target_name} failed to attend our scheduled meeting{appt_suffix} at {venue_label}."
         )
@@ -276,7 +282,9 @@ def _record_no_show_for_pair(
         trust_shift="mild_neg",
         grievance_shift="slighted",
         note=(
-            f"Stood me up at {venue_label}."
+            f"Waited outside locked {venue_label}; nobody answered."
+            if is_locked_out
+            else f"Stood me up at {venue_label}."
             if is_stood_up
             else f"Missed our meeting at {venue_label}."
         ),
@@ -363,12 +371,13 @@ def compute_appointment_outcome_effects(
 
         if not outcome.no_show_keys:
             continue
-        if outcome.outcome == "missed" and outcome.subtype != "missed_stood_up":
+        if outcome.outcome == "missed" and outcome.subtype not in ("missed_stood_up", "missed_locked_out"):
             continue
         if outcome.outcome == "completed" and outcome.subtype not in _NO_SHOW_CONSEQUENCE_SUBTYPES:
             continue
 
         is_stood_up = outcome.subtype == "missed_stood_up"
+        is_locked_out = outcome.subtype == "missed_locked_out"
         for observer_id in resolve_present_observers(outcome, parties_by_id=parties_by_id):
             observer_char = eff_chars.get(observer_id)
             if observer_char is None and load_char_fn is not None:
@@ -399,6 +408,7 @@ def compute_appointment_outcome_effects(
                     venue_label=venue_label,
                     appt_suffix=appt_suffix,
                     is_stood_up=is_stood_up,
+                    is_locked_out=is_locked_out,
                     turn_id=turn_id,
                     turn_depth_index=turn_depth_index,
                     prior_elapsed=prior_elapsed,

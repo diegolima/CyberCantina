@@ -10,6 +10,7 @@ from typing import Literal
 from app.engine.movement.appointment_trace import TraceSink, has_live_ongoing_appointment
 from app.engine.movement.appointments import (
     AppointmentUnitMeta,
+    appointment_end_dt,
     appointment_miss_dt,
     appointment_scheduled_dt,
     complete_arrived_appointment_if_done,
@@ -18,9 +19,14 @@ from app.engine.movement.appointments import (
 )
 from app.engine.movement.routines import (
     _evaluate_stop_departure,
+    _next_occurrence_after,
     evaluate_routine_schedule_state,
 )
 from app.engine.movement.routing import _select_best_traversable_edge, compute_shortest_path
+from app.engine.movement.threshold import (
+    compute_path_or_threshold_approach,
+    format_waiting_threshold_reason,
+)
 from app.engine.world_clock import format_world_timestamp
 from app.schemas.party import (
     AppointmentEntry,
@@ -37,6 +43,7 @@ RoutineEventKind = Literal[
     "arrived_destination",
     "arrived_at_player_location",
     "rerouted",
+    "knocked_at_threshold",
     "blocked",
 ]
 
@@ -60,6 +67,7 @@ class _RoutineTickState:
     status: MovementPlanStatus
     status_reason: str | None
     stored_dep_at: str | None
+    blocked_target_location_id: str | None = None
     appointments: list[AppointmentEntry] = field(default_factory=list)
     active_appointment_id: str | None = None
     did_multiday_fast_forward: bool = False
@@ -344,6 +352,7 @@ def _resolve_active_routine_edge(
     goal: str,
     edges: Sequence[LocationEdge],
     new_player_location_id: str | None,
+    location_names: Mapping[str, str] | None = None,
 ) -> tuple[Literal["ready", "continue", "break"], LocationEdge | None]:
     active_edge: LocationEdge | None = None
     if len(state.waypoints) >= 2 and state.waypoints[0] == state.loc:
@@ -356,6 +365,7 @@ def _resolve_active_routine_edge(
             unit_speed_modifier=plan.unit_speed_modifier,
         )
     if active_edge is not None and (state.in_transit or state.waypoints[-1] == goal):
+        state.blocked_target_location_id = None
         return "ready", active_edge
 
     was_in_transit = state.in_transit
@@ -364,9 +374,10 @@ def _resolve_active_routine_edge(
         state.leg_elapsed = 0.0
         if new_player_location_id and state.loc == new_player_location_id:
             state.status = "paused_on_scene"
+            state.blocked_target_location_id = None
             state.waypoints = [state.loc]
             return "break", None
-    path_res = compute_shortest_path(
+    path_res = compute_path_or_threshold_approach(
         state.loc,
         goal,
         edges,
@@ -377,6 +388,7 @@ def _resolve_active_routine_edge(
     if path_res is None:
         was_blocked = state.status == "blocked"
         state.status = "blocked"
+        state.blocked_target_location_id = None
         state.status_reason = "No passable route to destination."
         state.waypoints = [state.loc]
         state.in_transit = False
@@ -390,6 +402,26 @@ def _resolve_active_routine_edge(
                 note=f"{state.unit_name} blocked: no passable route.",
             )
         return "break", None
+    path, _, staging_id = path_res
+    if staging_id is not None and staging_id == state.loc:
+        was_waiting = state.status == "waiting_at_threshold" and state.blocked_target_location_id == goal
+        goal_name = (location_names or {}).get(goal, goal)
+        state.status = "waiting_at_threshold"
+        state.blocked_target_location_id = goal
+        state.status_reason = format_waiting_threshold_reason(goal_name)
+        state.waypoints = [state.loc]
+        state.in_transit = False
+        state.leg_elapsed = 0.0
+        if not was_waiting and new_player_location_id and goal == new_player_location_id:
+            _emit_routine_event(
+                state,
+                "knocked_at_threshold",
+                from_loc=state.loc,
+                to_loc=goal,
+                note=f"{state.unit_name} knocked at the locked door to {goal_name}.",
+            )
+        return "break", None
+    state.blocked_target_location_id = None
     if was_in_transit:
         _emit_routine_event(
             state,
@@ -398,7 +430,7 @@ def _resolve_active_routine_edge(
             to_loc=goal,
             note=f"{state.unit_name} rerouted around a disrupted path.",
         )
-    state.waypoints = path_res[0]
+    state.waypoints = path
     if len(state.waypoints) < 2:
         return "continue", None
     active_edge = _select_best_traversable_edge(
@@ -415,6 +447,70 @@ def _resolve_active_routine_edge(
         state.waypoints = [state.loc]
         return "break", None
     return "ready", active_edge
+
+
+def _advance_waiting_routine_clock(
+    state: _RoutineTickState,
+    plan: MovementPlan,
+    entries: list[RoutineEntry],
+    goal: str,
+    edges: Sequence[LocationEdge],
+    valid_location_ids: set[str],
+    location_names: Mapping[str, str],
+    new_player_location_id: str | None,
+) -> bool:
+    """Advance clock cleanly while waiting_at_threshold for an appointment or next routine stop."""
+    appt = next(
+        (a for a in state.appointments if a.location_id == goal and a.end_requested_at is None),
+        None,
+    )
+    if appt is not None:
+        sched_dt = appointment_scheduled_dt(appt)
+        end_dt = appointment_end_dt(appt)
+        if state.cur_clock < sched_dt <= state.eff_end_dt:
+            _record_routine_trace(state, state.loc, state.cur_clock, sched_dt)
+            state.cur_clock = sched_dt
+            if new_player_location_id and goal == new_player_location_id:
+                goal_name = location_names.get(goal, goal)
+                _emit_routine_event(
+                    state,
+                    "knocked_at_threshold",
+                    from_loc=state.loc,
+                    to_loc=goal,
+                    note=f"{state.unit_name} knocked at {goal_name} for their scheduled appointment.",
+                )
+        hold_to = min(state.eff_end_dt, end_dt)
+        if state.cur_clock < hold_to:
+            _record_routine_trace(state, state.loc, state.cur_clock, hold_to)
+            state.cur_clock = hold_to
+        return False
+
+    if entries:
+        nxt_idx, nxt_arr_dt = _next_occurrence_after(entries, state.target_index, state.arr_dt)
+        nxt_dep_dt, nxt_ok, _, _ = _evaluate_stop_departure(
+            current_location_id=state.loc,
+            entry=entries[nxt_idx],
+            arrival_dt=nxt_arr_dt,
+            edges=edges,
+            valid_location_ids=valid_location_ids,
+            known_secret_links=plan.known_secret_links,
+            bypass_blocked_links=plan.bypass_blocked_links,
+            unit_speed_modifier=plan.unit_speed_modifier,
+        )
+        if nxt_ok and nxt_dep_dt is not None and nxt_dep_dt <= state.eff_end_dt:
+            if state.cur_clock < nxt_dep_dt:
+                _record_routine_trace(state, state.loc, state.cur_clock, nxt_dep_dt)
+                state.cur_clock = nxt_dep_dt
+            state.target_index, state.arr_dt = nxt_idx, nxt_arr_dt
+            state.status = "dwelling"
+            state.status_reason = None
+            state.blocked_target_location_id = None
+            return True
+
+    if state.cur_clock < state.eff_end_dt:
+        _record_routine_trace(state, state.loc, state.cur_clock, state.eff_end_dt)
+        state.cur_clock = state.eff_end_dt
+    return False
 
 
 def _make_invalid_clock_routine_plan(plan: MovementPlan, current_location_id: str) -> MovementPlan:
@@ -559,6 +655,7 @@ def _finalize_routine_plan(
         bypass_blocked_links=list(plan.bypass_blocked_links),
         status=state.status,
         status_reason=state.status_reason,
+        blocked_target_location_id=state.blocked_target_location_id,
         target_index=state.target_index,
         waypoints=state.waypoints or [state.loc],
         leg_elapsed_minutes=round(max(0.0, state.leg_elapsed), 4),

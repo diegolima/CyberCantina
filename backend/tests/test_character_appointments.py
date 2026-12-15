@@ -398,7 +398,8 @@ def test_appointment_grace_expiry_sleep_rollback_and_held_states() -> None:
     assert plans_a["c_a"].in_transit is False
     assert any(e.kind == "appointment_missed" for e in evs_a)
 
-    # Case B: Blocked destination expires after grace_minutes passes (sole appointment -> plan clears to None)
+    # Case B: Unreachable blocked destination expires after grace_minutes passes (sole appointment -> plan clears to None)
+    # While adjacent single-hop locked door (hub -> alley) waits at threshold until linger_minutes (11:00)
     plan_b = MovementPlan(
         mode="routine",
         appointments=[
@@ -410,7 +411,7 @@ def test_appointment_grace_expiry_sleep_rollback_and_held_states() -> None:
             )
         ],
     )
-    _, plans_b, _, evs_b = advance_all_offscreen_movements(
+    _, plans_b_wait, _, evs_b_wait = advance_all_offscreen_movements(
         parties=[],
         character_states={"c_b": _snap("c_b", "hub", plan_b)},
         character_names={"c_b": "Rook"},
@@ -421,6 +422,21 @@ def test_appointment_grace_expiry_sleep_rollback_and_held_states() -> None:
         elapsed_minutes=45,
         prev_world_timestamp="2084-06-15 09:45",
         new_world_timestamp="2084-06-15 10:30",
+    )
+    assert plans_b_wait["c_b"] is not None
+    assert plans_b_wait["c_b"].status == "waiting_at_threshold"
+    assert plans_b_wait["c_b"].blocked_target_location_id == "alley"
+    _, plans_b, _, evs_b = advance_all_offscreen_movements(
+        parties=[],
+        character_states={"c_b": _snap("c_b", "hub", plans_b_wait["c_b"])},
+        character_names={"c_b": "Rook"},
+        edges=edges,
+        locations=locs,
+        start_player_location_id="far",
+        new_player_location_id="far",
+        elapsed_minutes=35,
+        prev_world_timestamp="2084-06-15 10:30",
+        new_world_timestamp="2084-06-15 11:05",
     )
     assert plans_b["c_b"] is None
     assert any(e.kind == "appointment_missed" for e in evs_b)

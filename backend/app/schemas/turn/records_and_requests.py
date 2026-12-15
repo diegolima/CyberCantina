@@ -327,6 +327,11 @@ class TurnSubmitRequest(BaseModel):
         max_length=128,
         description="Optional visited destination location ID requesting multi-hop zero-LLM fast-track travel when eligible.",
     )
+    threshold_target_location_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional adjacent blocked location ID explicitly targeted by /knock or exit quick-action.",
+    )
 
     @field_validator("prose_guidance", mode="before")
     @classmethod

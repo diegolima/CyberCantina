@@ -5,12 +5,19 @@ from __future__ import annotations
 from typing import Any
 
 from app.db.repos.turns import resolve_effective_location_props
+from app.engine.phase1_pre import (
+    collect_adjacent_threshold_character_ids,
+    get_blocked_visible_neighbors,
+    parse_knock_slash_command,
+    resolve_phase1_threshold_targets,
+)
 from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_access import collect_player_party_escort_access
 from app.engine.world_clock import format_wait_duration_label
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
 from app.schemas.character import format_item_names
 from app.schemas.turn import MechanicsTrigger, PreTurnAnalysis
+from app.schemas.world import NeighborLocationView
 
 
 def collect_scene_and_world_entities(ctx: TurnExecutionContext) -> None:
@@ -180,3 +187,122 @@ def build_phase1_kwargs(
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
     )
+
+
+def resolve_player_blocked_neighbors(ctx: TurnExecutionContext) -> list[NeighborLocationView]:
+    """Return currently blocked visible adjacent exits considering player + escort access."""
+    escort_items, escort_bypass = collect_player_party_escort_access(
+        ctx.active_parties,
+        ctx.parent_turn.character_states,
+        active_location_id=ctx.active_location.id,
+    )
+    p_items = (
+        [*ctx.current_player_state.equipped, *ctx.current_player_state.inventory]
+        if ctx.current_player_state is not None
+        else (
+            [*ctx.persona_snapshot.equipped, *ctx.persona_snapshot.inventory]
+            if ctx.persona_snapshot is not None
+            else []
+        )
+    )
+    p_bypass = (
+        ctx.current_player_state.player_bypass_blocked_links
+        if ctx.current_player_state is not None
+        else ()
+    )
+    return get_blocked_visible_neighbors(
+        ctx.neighbors,
+        active_location_id=ctx.active_location.id,
+        edge_block_overrides=ctx.parent_turn.world_snapshot.edge_block_overrides,
+        player_items=p_items,
+        player_bypass_blocked_links=p_bypass,
+        escort_items=escort_items,
+        escort_bypass_links=escort_bypass,
+    )
+
+
+def apply_knock_or_threshold_targeting(
+    ctx: TurnExecutionContext,
+    effective_user_message: str,
+) -> tuple[str, bool]:
+    """Handle `/knock` slash command and explicit `threshold_target_location_id` validation."""
+    from fastapi import HTTPException
+
+    blocked_nbs = resolve_player_blocked_neighbors(ctx)
+    is_knock_cmd, knock_dest_id, knock_rem, knock_err = parse_knock_slash_command(
+        effective_user_message,
+        blocked_nbs,
+        explicit_target_location_id=ctx.req.threshold_target_location_id,
+    )
+    if is_knock_cmd:
+        if ctx.is_narrator:
+            raise HTTPException(status_code=422, detail="/knock cannot be executed in narrator modes.")
+        if knock_err is not None or knock_dest_id is None:
+            raise HTTPException(status_code=422, detail=knock_err or "Invalid /knock target.")
+        ctx.threshold_slash_target_location_id = knock_dest_id
+        ctx.threshold_slash_message = knock_rem
+        if knock_rem:
+            return knock_rem, False
+        dest_name = next((nb.destination.name for nb in blocked_nbs if nb.destination.id == knock_dest_id), knock_dest_id)
+        return f"I knock at the door to {dest_name} and wait for an answer.", True
+
+    req_tid = (ctx.req.threshold_target_location_id or "").strip()
+    if req_tid:
+        if ctx.is_narrator:
+            raise HTTPException(status_code=422, detail="Threshold targeting is unavailable in narrator modes.")
+        matched_nb = next((nb for nb in blocked_nbs if nb.destination.id == req_tid), None)
+        if matched_nb is None:
+            raise HTTPException(status_code=422, detail="Selected door/exit is not a currently blocked adjacent exit.")
+        ctx.threshold_slash_target_location_id = matched_nb.destination.id
+        if not effective_user_message:
+            return f"I knock at the door to {matched_nb.destination.name} and wait for an answer.", True
+    return effective_user_message, False
+
+
+def partition_adjacent_threshold_mentions(
+    ctx: TurnExecutionContext,
+    all_participants: list[Any],
+) -> dict[str, str]:
+    """Map `@character` candidates inside blocked neighbor rooms or waiting at threshold."""
+    if ctx.is_narrator:
+        return {}
+    return collect_adjacent_threshold_character_ids(
+        participants=all_participants,
+        present_character_ids=ctx.present_char_ids,
+        blocked_neighbors=resolve_player_blocked_neighbors(ctx),
+        character_states=ctx.parent_turn.character_states,
+        parties=ctx.active_parties,
+        active_location_id=ctx.active_location.id,
+        all_visible_neighbors=ctx.neighbors,
+    )
+
+
+def apply_post_phase1_threshold_resolution(ctx: TurnExecutionContext) -> None:
+    """Resolve `ctx.threshold_*` fields and sync `ctx.pre_turn` after Phase 1."""
+    if ctx.is_narrator:
+        ctx.threshold_target_location_id = None
+        ctx.threshold_contact_mode = "none"
+        ctx.threshold_characters = []
+        ctx.threshold_empty_room = False
+        return
+    thresh_res = resolve_phase1_threshold_targets(
+        explicit_target_location_id=ctx.threshold_slash_target_location_id,
+        phase1_target_location_id=ctx.pre_turn.threshold_target_location_id,
+        blocked_neighbors=resolve_player_blocked_neighbors(ctx),
+        participants=ctx.participants,
+        present_character_ids=ctx.present_char_ids,
+        character_states=ctx.parent_turn.character_states,
+        parties=ctx.active_parties,
+        decomposed_message=ctx.decomposed_msg,
+        world_edges=ctx.world.edges,
+        user_message=ctx.effective_user_message,
+        active_location_id=ctx.active_location.id,
+        all_visible_neighbors=ctx.neighbors,
+    )
+    ctx.threshold_target_location_id = thresh_res.target_location_id
+    ctx.threshold_contact_mode = thresh_res.contact_mode
+    ctx.threshold_characters = list(thresh_res.threshold_characters or [])
+    ctx.threshold_empty_room = thresh_res.empty_room
+    ctx.pre_turn.threshold_target_location_id = thresh_res.target_location_id
+    ctx.pre_turn.threshold_contact_mode = thresh_res.contact_mode
+    ctx.pre_turn.threshold_target_character_ids = [c.id for c in ctx.threshold_characters]

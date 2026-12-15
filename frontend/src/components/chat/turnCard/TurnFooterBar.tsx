@@ -17,7 +17,10 @@ import type {
   TurnNodeRecord,
 } from "../../../types";
 import type { TurnTreeNodeLike } from "../../../utils/turnTree";
-import { getPlayerArrivalEventsFromTurn } from "../../../utils/movementHelpers";
+import {
+  getPlayerArrivalEventsFromTurn,
+  getThresholdKnockEventsFromTurn,
+} from "../../../utils/movementHelpers";
 import type { ActiveAgentModalTarget } from "../../inspector/AgentChangesModal";
 import type { ContextHealthTab } from "../ContextHealthModal";
 import { TurnBookmarkNoteRow } from "../TurnBookmarkNoteRow";
@@ -155,6 +158,20 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
                 {ev.note || `${ev.unit_name} arrived at scene`}
               </span>
             ))}
+          {!isRoot &&
+            getThresholdKnockEventsFromTurn(turn.post_turn).map((ev, idx) => (
+              <span
+                key={`knock-${ev.unit_id}-${idx}`}
+                className="turn-arrival-pill"
+                style={{
+                  borderColor: "var(--amber-border)",
+                  color: "var(--amber-fg)",
+                }}
+                title={ev.note || `${ev.unit_name} knocked at the threshold`}
+              >
+                {ev.note || `${ev.unit_name} knocked at the door`}
+              </span>
+            ))}
           {departurePills.map((dp) => (
             <span key={dp.key} className="turn-departure-pill" title={dp.safeText}>
               {dp.safeText}
@@ -210,6 +227,14 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
                           style={{ padding: "0 5px", fontSize: "0.58rem" }}
                         >
                           Remote
+                        </span>
+                      )}
+                      {!pill.isClerkPill && pill.channel === "threshold" && (
+                        <span
+                          className="mention-badge-threshold"
+                          style={{ padding: "0 5px", fontSize: "0.58rem" }}
+                        >
+                          Threshold
                         </span>
                       )}
                       {pill.status === "completed" && pill.mutations > 0 && (

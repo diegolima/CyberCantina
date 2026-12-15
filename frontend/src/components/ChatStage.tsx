@@ -437,6 +437,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const turnSubmission = useTurnSubmission({
     bundle,
+    blockedKnockTargets: slashMentions.blockedKnockTargets,
     isBusy,
     nextTurnRouteOverride,
     setNextTurnRouteOverride,

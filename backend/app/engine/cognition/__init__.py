@@ -42,6 +42,14 @@ from app.engine.cognition.remote_comms import (
     heuristic_remote_cognition,
     run_remote_character_cognition_agent,
 )
+from app.engine.cognition.threshold import (
+    MultiOccupantDoorOutcome,
+    build_threshold_cognition_user_prompt,
+    clamp_door_decision_for_capability,
+    execute_threshold_cognition_entry,
+    heuristic_threshold_cognition,
+    resolve_multi_occupant_door_outcome,
+)
 
 __all__ = [
     "logger",
@@ -66,4 +74,10 @@ __all__ = [
     "run_character_cognition_agent",
     "run_phase3_multi_cognition",
     "generate_clerk_cognition",
+    "MultiOccupantDoorOutcome",
+    "build_threshold_cognition_user_prompt",
+    "clamp_door_decision_for_capability",
+    "execute_threshold_cognition_entry",
+    "heuristic_threshold_cognition",
+    "resolve_multi_occupant_door_outcome",
 ]

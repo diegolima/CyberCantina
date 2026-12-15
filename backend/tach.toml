@@ -290,6 +290,7 @@ depends_on = [
     "app.engine.movement",
     "app.engine.parties",
     "app.engine.phase2_context",
+    "app.engine.spatial_access",
     "app.engine.spatial_geometry",
     "app.engine.telemetry",
     "app.prompts",

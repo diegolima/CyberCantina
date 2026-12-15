@@ -85,16 +85,27 @@ def _assemble_p4_messages(
         remote_comms_characters=ctx.remote_comms_characters,
         remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
         dormant_bundled_characters=ctx.dormant_bundled_characters,
+        threshold_characters=ctx.threshold_characters,
+        threshold_target_location_id=ctx.threshold_target_location_id,
+        threshold_empty_room=ctx.threshold_empty_room,
+        wait_interruption_notes=ctx.wait_interruption_notes,
+        threshold_visitors_cue=getattr(ctx.context_bundle, "threshold_visitors_cue", None),
     )
     try:
         sig = inspect.signature(assemble_fn)
         if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-            if "remote_comms_characters" not in sig.parameters:
-                kwargs.pop("remote_comms_characters", None)
-            if "remote_comms_medium" not in sig.parameters:
-                kwargs.pop("remote_comms_medium", None)
-            if "dormant_bundled_characters" not in sig.parameters:
-                kwargs.pop("dormant_bundled_characters", None)
+            for optional_kw in (
+                "remote_comms_characters",
+                "remote_comms_medium",
+                "dormant_bundled_characters",
+                "threshold_characters",
+                "threshold_target_location_id",
+                "threshold_empty_room",
+                "wait_interruption_notes",
+                "threshold_visitors_cue",
+            ):
+                if optional_kw not in sig.parameters:
+                    kwargs.pop(optional_kw, None)
     except (TypeError, ValueError):
         pass
     return assemble_fn(**kwargs)
@@ -418,6 +429,7 @@ async def stream_phase4_and_persist_turn(
             decomposed_message=ctx.decomposed_msg,
             remote_comms_characters=ctx.remote_comms_characters,
             remote_comms_medium=ctx.campaign.world_settings.remote_comms_medium,
+            threshold_characters=ctx.threshold_characters,
         )
         try:
             p4_sig = inspect.signature(p4_streamer)
@@ -426,6 +438,8 @@ async def stream_phase4_and_persist_turn(
                     p4_kwargs.pop("remote_comms_characters", None)
                 if "remote_comms_medium" not in p4_sig.parameters:
                     p4_kwargs.pop("remote_comms_medium", None)
+                if "threshold_characters" not in p4_sig.parameters:
+                    p4_kwargs.pop("threshold_characters", None)
         except (TypeError, ValueError):
             pass
         try:

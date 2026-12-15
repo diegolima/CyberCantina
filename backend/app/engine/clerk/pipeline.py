@@ -35,6 +35,10 @@ from app.engine.clerk.spatial_access_mutations import (
 )
 from app.engine.clerk.stage4_movement_gossip import advance_movements_routines_and_gossip
 from app.engine.clerk.stage5_memories_events_indexing import persist_and_index_turn_post_clerk
+from app.engine.clerk.threshold import (
+    apply_threshold_spatial_override_before_stage1,
+    reconcile_threshold_post_turn,
+)
 from app.engine.llm_client import llm_client
 from app.engine.routine_extractor import extract_party_routine_from_turn
 from app.schemas.character import CharacterRecord
@@ -126,11 +130,13 @@ async def run_phase5_post_turn_clerk(
     )
     await prepare_clerk_context(ctx)
     await dispatch_clerk_and_character_agents(ctx)
+    apply_threshold_spatial_override_before_stage1(ctx)
     resolve_spatial_transition(ctx)
     resolve_clock_reveals_and_props(ctx)
     await arbitrate_inventory_and_reconcile_parties(ctx)
     reconcile_character_states_with_care(ctx)
     settle_player_post_turn_state(ctx)
     apply_spatial_access_mutations(ctx)
+    reconcile_threshold_post_turn(ctx)
     await advance_movements_routines_and_gossip(ctx)
     return await persist_and_index_turn_post_clerk(ctx)

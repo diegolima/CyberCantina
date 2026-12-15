@@ -33,6 +33,21 @@
   letter-spacing: 0.03em;
 }
 
+.mention-badge-threshold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+  border: 1px solid var(--amber-border);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
 .presence-dot {
   width: 6px;
   height: 6px;

@@ -93,6 +93,12 @@ class TurnContextBundle:
     non_secret_reachable_location_ids: set[str] | None = None
     remote_comms_characters: list[CharacterRecord] = field(default_factory=list)
     remote_comms_medium: str = ""
+    threshold_characters: list[CharacterRecord] = field(default_factory=list)
+    threshold_visitors_cue: str = ""
+    threshold_target_location_id: str | None = None
+    threshold_contact_mode: str = "none"
+    threshold_empty_room: bool = False
+    wait_interruption_notes: list[str] = field(default_factory=list)
 
 
 def _chunk_synopsis_fallback(chunk: EpisodicChunkRecord) -> str:

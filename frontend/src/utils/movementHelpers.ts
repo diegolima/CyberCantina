@@ -792,6 +792,12 @@ export function formatTransitStatusLabel(
   edges?: LocationEdge[]
 ): string {
   if (!plan) return "";
+  if (plan.status === "waiting_at_threshold") {
+    const bLoc = plan.blocked_target_location_id;
+    return bLoc && (!allowedLocationIds || allowedLocationIds.has(bLoc))
+      ? `Waiting at ${locNameById[bLoc] || "door"}`
+      : "Waiting at threshold";
+  }
   const routeStops = plan.route_stops ?? [];
   if (routeStops.length === 0 && plan.target_location_ids.length === 0 && (plan.routine_entries?.length ?? 0) > 0) {
     return evaluateRoutinePlanDisplay({
@@ -832,13 +838,9 @@ export function formatTransitStatusLabel(
     case "arrived":
       return "Arrived";
     case "blocked":
-      if (
-        allowedLocationIds &&
-        plan.target_location_ids.some((tid) => !allowedLocationIds.has(tid))
-      ) {
-        return "Blocked";
-      }
-      return plan.status_reason ? `Blocked: ${plan.status_reason}` : "Blocked";
+      return allowedLocationIds && plan.target_location_ids.some((tid) => !allowedLocationIds.has(tid))
+        ? "Blocked"
+        : plan.status_reason ? `Blocked: ${plan.status_reason}` : "Blocked";
     default:
       return plan.status;
   }
@@ -961,14 +963,9 @@ export function buildUnitMovementOverlays(
     for (const mid of p.member_ids) partyMemberIds.add(mid);
     if (p.member_ids.includes(USER_PARTY_MEMBER_ID) || !p.movement_plan) continue;
     const plan = p.movement_plan;
-    const inTransitEdge =
-      plan.in_transit && plan.waypoints.length >= 2
-        ? {
-            fromId: plan.waypoints[0],
-            toId: plan.waypoints[1],
-            ratio: computeLegProgressRatio(plan, edges),
-          }
-        : null;
+    const inTransitEdge = plan.in_transit && plan.waypoints.length >= 2
+      ? { fromId: plan.waypoints[0], toId: plan.waypoints[1], ratio: computeLegProgressRatio(plan, edges) }
+      : null;
     overlays.push({
       unitKind: "party",
       unitId: p.id,
@@ -983,14 +980,9 @@ export function buildUnitMovementOverlays(
   for (const [cid, st] of Object.entries(characterStates)) {
     if (partyMemberIds.has(cid) || !st.movement_plan || isPlanPausedInParty(st.movement_plan)) continue;
     const plan = st.movement_plan;
-    const inTransitEdge =
-      plan.in_transit && plan.waypoints.length >= 2
-        ? {
-            fromId: plan.waypoints[0],
-            toId: plan.waypoints[1],
-            ratio: computeLegProgressRatio(plan, edges),
-          }
-        : null;
+    const inTransitEdge = plan.in_transit && plan.waypoints.length >= 2
+      ? { fromId: plan.waypoints[0], toId: plan.waypoints[1], ratio: computeLegProgressRatio(plan, edges) }
+      : null;
     overlays.push({
       unitKind: "solo",
       unitId: cid,
@@ -1005,23 +997,24 @@ export function buildUnitMovementOverlays(
   return overlays;
 }
 
+const filterTurnEventsByKind = (
+  postTurn: PostTurnStateDelta | null | undefined,
+  kind: MovementEvent["kind"]
+): MovementEvent[] =>
+  (postTurn?.party_event_delta?.movement_events ?? []).filter((ev) => ev.kind === kind);
+
 export const getPlayerArrivalEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] =>
-  (postTurn?.party_event_delta?.movement_events ?? []).filter(
-    (ev) => ev.kind === "arrived_at_player_location"
-  );
+): MovementEvent[] => filterTurnEventsByKind(postTurn, "arrived_at_player_location");
+
+export const getThresholdKnockEventsFromTurn = (
+  postTurn: PostTurnStateDelta | null | undefined
+): MovementEvent[] => filterTurnEventsByKind(postTurn, "knocked_at_threshold");
 
 export const getExcusedDepartureEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] =>
-  (postTurn?.party_event_delta?.movement_events ?? []).filter(
-    (ev) => ev.kind === "excused_departure"
-  );
+): MovementEvent[] => filterTurnEventsByKind(postTurn, "excused_departure");
 
 export const getAutoExtractedRoutineEventsFromTurn = (
   postTurn: PostTurnStateDelta | null | undefined
-): MovementEvent[] =>
-  (postTurn?.party_event_delta?.movement_events ?? []).filter(
-    (ev) => ev.kind === "auto_extracted_routine"
-  );
+): MovementEvent[] => filterTurnEventsByKind(postTurn, "auto_extracted_routine");

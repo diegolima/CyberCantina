@@ -27,9 +27,11 @@ from app.engine.phase1_pre.disclosures_and_dice import (
 from app.engine.phase1_pre.heuristics import (
     PHASE1_KNOWN_ENTITIES_LIMIT,
     _build_heuristic_llm_output,
+    _build_persona_manifest_hint,
     _build_phase1_mode_and_remote_hints,
     _normalize_party_invite_rolls,
 )
+from app.engine.phase1_pre.threshold import format_phase1_threshold_candidates
 from app.engine.spatial_access import format_phase1_neighbor_summary
 from app.engine.spatial_geometry import (
     CandidateKnownLocation,
@@ -167,31 +169,16 @@ def _build_phase1_hints_and_user_prompt(
         decomp=decomp,
     )
 
-    persona_manifest_lines: list[str] = []
-    if persona_snapshot:
-        if persona_snapshot.age and persona_snapshot.age_is_secret:
-            persona_manifest_lines.append(f"- key='age': Player Age ({persona_snapshot.age})")
-        items_cand = (
-            current_player_items
-            if current_player_items is not None
-            else (persona_snapshot.equipped + persona_snapshot.inventory)
-        )
-        for it in items_cand:
-            if it.is_secret:
-                kw_str = f" [Keywords: {', '.join(it.trigger_keywords)}]" if it.trigger_keywords else ""
-                persona_manifest_lines.append(f"- key='{it.id}': Item '{it.name}'{kw_str}")
-        for l in persona_snapshot.lore_entries:
-            if l.is_secret:
-                kw_str = f" [Keywords: {', '.join(l.trigger_keywords)}]" if l.trigger_keywords else ""
-                persona_manifest_lines.append(f"- key='{l.id}': Lore '{l.title}'{kw_str}")
-
-    persona_prompt_hint = ""
-    if persona_manifest_lines:
-        persona_prompt_hint = (
-            "\nSecret Persona Manifest (Candidate keys to include in revealed_persona_keys ONLY if explicitly revealed by the user's message):\n"
-            + "\n".join(persona_manifest_lines)
-            + "\nIf user message explicitly reveals any secret above, include its exact key in revealed_persona_keys."
-        )
+    threshold_hint = format_phase1_threshold_candidates(
+        neighbors,
+        active_location_id=active_location.id,
+        edge_block_overrides=edge_block_overrides,
+        player_items=p1_items,
+        player_bypass_blocked_links=player_bypass_blocked_links,
+        escort_items=escort_items,
+        escort_bypass_links=escort_bypass_links,
+    )
+    persona_prompt_hint = _build_persona_manifest_hint(persona_snapshot, current_player_items)
 
     party_action_hint = ""
     if party_action is not None:
@@ -238,7 +225,7 @@ def _build_phase1_hints_and_user_prompt(
         f"Characters Present in Room ({active_location.name}):\n{present_desc}{bundled_block}\n"
         f"Previous Turn Speaker ID: {previous_speaker_id or ('__solo__' if (is_solo or character is None) else character.id)}\n"
         f"Current Location: {active_location.name} ({active_location.summary})\n"
-        f"Adjacent Exits: {neighbor_desc}{other_known_block}\n"
+        f"Adjacent Exits: {neighbor_desc}{threshold_hint}{other_known_block}\n"
         f"Known Entities/Lore Keywords: {', '.join(known_entities[:PHASE1_KNOWN_ENTITIES_LIMIT])}\n"
         f"{mode_prompt_hint}{remote_hint}{party_action_hint}{persona_prompt_hint}{mention_hint}{routing_prompt_block}\n\n"
         f"User Message:\n{user_message}"
@@ -512,6 +499,7 @@ async def _invoke_phase1_llm_or_heuristic(
     party_action: PartyActionSpec | None,
     other_known_locations: list[CandidateKnownLocation] | None,
     remote_characters: Sequence[CharacterRecord] = (),
+    edge_block_overrides: Mapping[str, bool] | None = None,
 ) -> tuple[PreTurnLLMOutput, PreTurnAnalysis]:
     facade = sys.modules.get("app.engine.phase1_pre")
     active_llm = getattr(facade, "llm_client", llm_client) if facade is not None else llm_client
@@ -555,6 +543,7 @@ async def _invoke_phase1_llm_or_heuristic(
             party_action=party_action,
             other_known_locations=other_known_locations,
             remote_characters=remote_characters,
+            edge_block_overrides=edge_block_overrides,
         )
         return raw_output, PreTurnAnalysis(**raw_output.model_dump())
 
@@ -767,6 +756,7 @@ async def run_phase1_pre_analysis(
         party_action=party_action,
         other_known_locations=other_known_locations,
         remote_characters=remote_chars,
+        edge_block_overrides=edge_block_overrides,
     )
 
     return _finalize_phase1_pre_analysis(

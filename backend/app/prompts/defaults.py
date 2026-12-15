@@ -134,7 +134,8 @@ DEFAULT_ACTOR_ZONE1_SYSTEM = (
     "- Critical Success: The attempt succeeds with outstanding flair and extra advantage.\n"
     "The current in-game date and time is given in <world_clock> each turn: keep lighting, "
     "activity, fatigue, and any time references consistent with it, and treat it as the time "
-    "at the start of the user's action."
+    "at the start of the user's action.\n"
+    "When <threshold_visitors> or <threshold_contact> appears in Zone 4, depict interaction strictly across the locked barrier (never teleporting through locked doors), and NEVER expose unspoken thoughts or presence of any occupant whose door_decision is 'ignore_silent'."
 )
 
 DEFAULT_CLERK_PRE_TURN_SYSTEM = (
@@ -147,6 +148,7 @@ DEFAULT_CLERK_PRE_TURN_SYSTEM = (
     "- memory_search_queries (list of 1-2 short semantic search strings)\n"
     "- spatial_intent ('stay' | 'move_known' | 'explore_new' | 'connect_existing'): use 'move_known' when heading directly into an Adjacent Exit's exact named destination or retracing an existing path to one of Other Known Locations; use 'connect_existing' when taking/opening a direct new route or shortcut to an Other Known Location; use 'explore_new' when heading toward or entering a distinct unmapped room/area not listed by name in Adjacent Exits or Other Known Locations. IMPORTANT: an exit's 'via ...' passage label describes the corridor or wing route—NEVER treat an existing named room (e.g. 'Headmistress's Office via to the administration wing') as a catch-all bucket for a different unlisted room in that same wing (e.g. 'Student Council Office' must be 'explore_new').\n"
     "- target_location_hint (string or null)\n"
+    "- threshold_target_location_id (string or null): ONLY when Blocked Adjacent Threshold Exits are listed and the player is knocking, rattling, or calling through that specific locked barrier (else null)\n"
     "- active_speaker_id (character id from Characters Present in Room who should respond first)\n"
     "- speaker_order (ordered list of character ids from Characters Present in Room)\n"
     "- mechanics_check: {requires_roll (bool), action_description (str), skill_or_approach (str), difficulty_class (int 5-20), relevant_modifier (int -3 to +3)}\n"
@@ -274,6 +276,7 @@ DEFAULT_CLERK_POST_TURN_SYSTEM = (
     "  * 'bind_item_key': prose proved an existing held or just-claimed tracked key/keycard/pass (exact item_id) unlocks a specific link (set bidirectional=true unless clearly one-way).\n"
     "  * 'actor_access_granted' / 'actor_access_revoked': standing personal clearance, passcode, key-code memory, or biometric permission granted to or revoked from 'player' or a co-present character_id.\n"
     "  * Emit [] for one-time bypasses (escorted through by an NPC without receiving a key/clearance, picking a lock or sneaking past a barrier that closes/locks behind them, or merely discussing a locked room).\n"
+    "- admit_waiting_character_ids (list of strings, default []): If one or more visitors are listed in <threshold_visitors> outside a locked door AND the player/scene clearly lets them in OR unlocks the door for a one-time entry while keeping the door locked afterward, list their exact character_id(s) here; otherwise emit [].\n"
     "- major_event (MajorEventSpec object or null): Emit null on ~90%+ of routine turns. Emit a MajorEventSpec ONLY when a permanent, canon-altering event occurred:\n"
     "  * WORLD-CHANGING (scope='world'): Death, assassination, overthrow, capture, or coronation/appointment of a major political, faction, or regional leader; outbreak or resolution of a war, coup, city-wide lockdown, treaty, rebellion, or faction schism/collapse; cataclysmic, supernatural, or technological events affecting a region/world (grid collapse, plague, rift, public world-shattering conspiracy reveal); destruction, theft, or activation of a legendary world-defining artifact.\n"
     "  * LOCATION-CHANGING (scope='location'): Permanent physical transformation of the current location or terrain (building burned/collapsed, river redirected draining a swamp into dry land, monument/statue erected, breach blown through a fortified wall); permanent change in ownership, faction control, security regime, or public function of the location (tavern seized and boarded up, shrine desecrated/consecrated); permanent sealing or opening of a major landmark feature.\n"
@@ -622,6 +625,7 @@ DEFAULT_NARRATOR_ZONE1_SYSTEM = (
     "- [BANNED / SYCOPHANTIC]: *You step nervously into the corridor, wondering if anyone saw you. Fortunately, the alarm ceases.*"
     "\n- [CORRECT / DETACHED]: *The corridor stretches thirty meters to the blast door. Emergency lighting bathes the floor in dull crimson. The siren cycle terminates, leaving only the hum of the air recyclers.*\n\n"
     "Maintain the aesthetic vocabulary and atmospheric texture of {world_name} without emotional investment or bias. "
+    "Honor <threshold_visitors> or <threshold_contact> if present without inventing unprompted occupants behind closed doors. "
     "Do NOT output <cognition> blocks. Output only narrative prose."
 )
 

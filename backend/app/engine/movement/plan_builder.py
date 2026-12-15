@@ -18,8 +18,8 @@ from app.engine.movement.routines import (
 from app.engine.movement.routing import (
     _collapse_consecutive_targets,
     _dedupe_link_overrides,
-    compute_shortest_path,
 )
+from app.engine.movement.threshold import resolve_threshold_routed_target_plan
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
 from app.schemas.party import (
     AppointmentEntry,
@@ -64,6 +64,7 @@ def _make_static_routed_plan(
     bypass_blocked_links: list[MovementLinkOverride],
     status: MovementPlanStatus,
     status_reason: str | None,
+    blocked_target_location_id: str | None = None,
     target_index: int,
     waypoints: list[str],
     depart_next_turn: bool = False,
@@ -83,6 +84,7 @@ def _make_static_routed_plan(
         bypass_blocked_links=bypass_blocked_links,
         status=status,
         status_reason=status_reason,
+        blocked_target_location_id=blocked_target_location_id,
         target_index=target_index,
         waypoints=waypoints,
         leg_elapsed_minutes=0.0,
@@ -275,37 +277,18 @@ def _build_routed_plan_fields(
                 waypoints=[current_location_id],
             )
 
-    path_res = compute_shortest_path(
-        current_location_id,
-        goal,
-        edges,
+    return resolve_threshold_routed_target_plan(
+        make_plan_fn=_make_static_routed_plan,
+        base=base,
+        current_location_id=current_location_id,
+        goal=goal,
+        eff_idx=eff_idx,
+        on_scene=on_scene,
+        depart_next_turn=depart_next_turn,
+        edges=edges,
         known_secret_links=known_secret_links,
         bypass_blocked_links=bypass_blocked_links,
         unit_speed_modifier=unit_speed_modifier,
-    )
-    if path_res is None:
-        return _make_static_routed_plan(
-            **base,  # type: ignore[arg-type]
-            status="blocked",
-            status_reason="No passable route to destination.",
-            target_index=eff_idx,
-            waypoints=[current_location_id],
-        )
-
-    waypoints, _ = path_res
-    eff_depart_next_turn = bool(
-        depart_next_turn
-        and on_scene
-        and len(waypoints) >= 2
-        and waypoints[0] == current_location_id
-    )
-    return _make_static_routed_plan(
-        **base,  # type: ignore[arg-type]
-        status="paused_on_scene" if on_scene else "moving",
-        status_reason=None,
-        target_index=eff_idx,
-        waypoints=waypoints,
-        depart_next_turn=eff_depart_next_turn,
     )
 
 

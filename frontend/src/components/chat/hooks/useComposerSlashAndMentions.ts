@@ -44,6 +44,10 @@ import {
   type SlashCommandAvailabilityContext,
   type SlashPickerItem,
 } from "../../../utils/slashCommands";
+import {
+  collectAdjacentThresholdCharacterIds,
+  collectBlockedKnockTargets,
+} from "../../../utils/knockSlashHelpers";
 import { computeChoiceSlashWarning } from "../stage/chatStageHelpers";
 import { isBundledCharacterEligibleForRemoteMention } from "../../../utils/bundledCastVisibility";
 
@@ -158,6 +162,15 @@ export function useComposerSlashAndMentions({
     [bundle, world, coLocatedPartyNpcs]
   );
 
+  const blockedKnockTargets = useMemo(
+    () => collectBlockedKnockTargets(bundle),
+    [bundle]
+  );
+  const adjacentThresholdIds = useMemo(
+    () => collectAdjacentThresholdCharacterIds(bundle, blockedKnockTargets),
+    [bundle, blockedKnockTargets]
+  );
+
   const slashAvailabilityContext: SlashCommandAvailabilityContext = useMemo(
     () => ({
       presentCharacterCount: presentCharacters.length,
@@ -167,6 +180,8 @@ export function useComposerSlashAndMentions({
       searchCooldownRemaining,
       travelUnavailableReason,
       travelDestinations: world ? travelReachability.destinations : undefined,
+      hasBlockedAdjacentExit: blockedKnockTargets.length > 0,
+      knockTargets: blockedKnockTargets,
     }),
     [
       presentCharacters.length,
@@ -177,6 +192,7 @@ export function useComposerSlashAndMentions({
       travelUnavailableReason,
       world,
       travelReachability.destinations,
+      blockedKnockTargets,
     ]
   );
 
@@ -331,9 +347,15 @@ export function useComposerSlashAndMentions({
       selectWhisperPickerCharacters(
         remoteCommsEnabled,
         whisperEligibleCharacters,
-        presentCharacters
+        presentCharacters,
+        adjacentThresholdIds
       ),
-    [remoteCommsEnabled, whisperEligibleCharacters, presentCharacters]
+    [
+      remoteCommsEnabled,
+      whisperEligibleCharacters,
+      presentCharacters,
+      adjacentThresholdIds,
+    ]
   );
 
   const mentionPool =
@@ -375,7 +397,10 @@ export function useComposerSlashAndMentions({
       inputText,
       allCampaignCharacters,
       presentCharacterIds,
-      { allowRemote: remoteCommsEnabled }
+      {
+        allowRemote: remoteCommsEnabled,
+        thresholdCharacterIds: adjacentThresholdIds,
+      }
     );
   }, [
     activeSlash,
@@ -383,6 +408,7 @@ export function useComposerSlashAndMentions({
     allCampaignCharacters,
     presentCharacterIds,
     remoteCommsEnabled,
+    adjacentThresholdIds,
   ]);
 
   const focusTextareaAt = (pos: number) => {
@@ -522,6 +548,22 @@ export function useComposerSlashAndMentions({
     if (!item.available) return;
     if (item.stage === "location" && item.locationId) {
       const boundLabel = item.label;
+      if (item.commandId === "knock") {
+        setActiveSlash({
+          command: "knock",
+          subcommand: null,
+          targetLocationId: item.locationId,
+          targetLocationLabel: boundLabel,
+          targetLocationBreadcrumb: boundLabel,
+        });
+        setInputText("");
+        setSlashCursorPos(0);
+        setSubmitSlashError(null);
+        setSlashPickerDismissed(true);
+        setMentionPickerOpen(false);
+        focusTextareaAt(0);
+        return;
+      }
       setActiveSlash({
         command: "travel",
         subcommand: null,
@@ -707,6 +749,7 @@ export function useComposerSlashAndMentions({
   return {
     unlockLore,
     searchCooldownRemaining,
+    blockedKnockTargets,
     travelContext,
     slashAvailabilityContext,
     effectiveRawInput,

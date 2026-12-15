@@ -19,6 +19,7 @@ from app.engine.movement.appointment_trace import (
     build_constant_trace,
     collect_trace_boundaries,
     emit_appt_event,
+    eval_waiting_threshold_pending_appt,
     format_appt_desc,
     has_live_ongoing_appointment,
     location_at,
@@ -59,6 +60,7 @@ OutcomeSubtype = Literal[
     "route_override",
     "missed_no_arrival",
     "missed_stood_up",
+    "missed_locked_out",
     "missed_location_deleted",
 ]
 
@@ -120,7 +122,8 @@ def _build_outcome(
 ) -> AppointmentOutcome:
     present_owners = (
         owner_char_ids
-        if (outcome == "completed" and appt.status in ("ongoing", "ongoing_partial")) or subtype == "missed_stood_up"
+        if (outcome == "completed" and appt.status in ("ongoing", "ongoing_partial"))
+        or subtype in ("missed_stood_up", "missed_locked_out")
         else ()
     )
     attended_set = set(appt.attended_ids)
@@ -375,6 +378,49 @@ def _sweep_ongoing_appointment(
     return _EntryEvalResult(kept_entry=updated)
 
 
+def _eval_unstarted_pending_appointment(
+    *,
+    cur_appt: AppointmentEntry,
+    ctx: LifecycleContext,
+    meta: AppointmentUnitMeta,
+    owner_trace: Sequence[TraceSegment],
+    owner_char_ids: tuple[str, ...],
+    is_route_active: bool,
+    was_paused_in_party: bool,
+    events: list[MovementEvent],
+    plan: MovementPlan | None,
+) -> _EntryEvalResult:
+    is_waiting_outside = bool(
+        plan is not None
+        and plan.status == "waiting_at_threshold"
+        and plan.blocked_target_location_id == cur_appt.location_id
+    )
+    expired, kept_appt, subtype, term_dt, rel_dt = eval_waiting_threshold_pending_appt(
+        cur_appt=cur_appt,
+        ctx=ctx,
+        meta=meta,
+        owner_trace=owner_trace,
+        is_route_active=is_route_active,
+        was_paused_in_party=was_paused_in_party,
+        is_waiting_outside=is_waiting_outside,
+        events=events,
+    )
+    if not expired or subtype is None or term_dt is None:
+        return _EntryEvalResult(kept_entry=kept_appt)
+    return _EntryEvalResult(
+        kept_entry=None,
+        outcome=_build_outcome(
+            meta=meta,
+            owner_char_ids=owner_char_ids,
+            appt=cur_appt,
+            outcome="missed",
+            subtype=subtype,  # type: ignore[arg-type]
+            terminal_dt=term_dt,
+        ),
+        release_dt=rel_dt,
+    )
+
+
 def _evaluate_entry(
     *,
     appt: AppointmentEntry,
@@ -386,6 +432,7 @@ def _evaluate_entry(
     was_paused_in_party: bool,
     had_preexisting_end_req: bool,
     events: list[MovementEvent],
+    plan: MovementPlan | None = None,
 ) -> _EntryEvalResult:
     if appt.location_id not in ctx.valid_location_ids:
         cur_loc = location_at(owner_trace, ctx.prev_dt) or appt.location_id
@@ -459,38 +506,17 @@ def _evaluate_entry(
             events=events,
         )
         if started_dt is None:
-            miss_dt = appointment_miss_dt(cur_appt)
-            if ctx.new_dt > miss_dt:
-                subtype: OutcomeSubtype = "missed_stood_up" if cur_appt.arrived_at is not None else "missed_no_arrival"
-                desc = format_appt_desc(cur_appt, ctx.location_names)
-                cur_loc = location_at(owner_trace, min(miss_dt, ctx.new_dt)) or cur_appt.location_id
-                emit_appt_event(
-                    events,
-                    meta,
-                    "appointment_missed",
-                    cur_loc,
-                    cur_appt.location_id,
-                    f"{meta.unit_name} missed appointment {desc}.",
-                )
-                held_at_venue_past_miss = (
-                    not is_route_active
-                    and not was_paused_in_party
-                    and cur_appt.arrived_at is not None
-                    and miss_dt < min(ctx.new_dt, appointment_end_dt(cur_appt))
-                )
-                return _EntryEvalResult(
-                    kept_entry=None,
-                    outcome=_build_outcome(
-                        meta=meta,
-                        owner_char_ids=owner_char_ids,
-                        appt=cur_appt,
-                        outcome="missed",
-                        subtype=subtype,
-                        terminal_dt=miss_dt,
-                    ),
-                    release_dt=miss_dt if held_at_venue_past_miss else None,
-                )
-            return _EntryEvalResult(kept_entry=cur_appt)
+            return _eval_unstarted_pending_appointment(
+                cur_appt=cur_appt,
+                ctx=ctx,
+                meta=meta,
+                owner_trace=owner_trace,
+                owner_char_ids=owner_char_ids,
+                is_route_active=is_route_active,
+                was_paused_in_party=was_paused_in_party,
+                events=events,
+                plan=plan,
+            )
 
         started_now = True
         res = _sweep_ongoing_appointment(
@@ -556,6 +582,7 @@ def _reconcile_unit_plan(
             was_paused_in_party=was_paused,
             had_preexisting_end_req=appt.id in pre_end_req_ids,
             events=events,
+            plan=plan,
         )
         if res.kept_entry is not None:
             kept.append(res.kept_entry)

@@ -54,7 +54,10 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
   const isSoloStream = isLiveStreamSolo(liveStream);
   const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
   const liveBubbleOptions = {
-    allowRemote: bundle.campaign.world_settings?.remote_comms_enabled ?? true,
+    allowRemote:
+      (liveStream.preTurn?.threshold_target_character_ids?.length ?? 0) > 0 ||
+      (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
+    thresholdCharacterIds: liveStream.preTurn?.threshold_target_character_ids,
   };
   const showPersonaPortrait = Boolean(
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
@@ -142,7 +145,8 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                 if (charRolls && Object.keys(charRolls).length > 0) {
                   const liveSoloRoll = liveStream.preTurn?.resolved_roll;
                   const liveHasRemote =
-                    (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0;
+                    (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0 ||
+                    (liveStream.preTurn?.threshold_target_character_ids?.length ?? 0) > 0;
                   const entries = Object.entries(charRolls);
                   if (
                     liveHasRemote &&
@@ -160,6 +164,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                     const isRemoteRoll = Boolean(
                       liveStream.preTurn?.remote_comms_character_ids?.includes(cid)
                     );
+                    const isThresholdRoll = Boolean(
+                      liveStream.preTurn?.threshold_target_character_ids?.includes(cid)
+                    );
                     return (
                       <span
                         key={cid}
@@ -173,6 +180,11 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                         {isRemoteRoll && (
                           <span className="mention-badge-remote" style={{ marginLeft: 4 }}>
                             Remote
+                          </span>
+                        )}
+                        {isThresholdRoll && (
+                          <span className="mention-badge-threshold" style={{ marginLeft: 4 }}>
+                            Threshold
                           </span>
                         )}
                       </span>
@@ -283,6 +295,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                         {item.role === "remote_comms" && (
                           <span className="mention-badge-remote">Remote</span>
                         )}
+                        {item.role === "threshold" && (
+                          <span className="mention-badge-threshold">Threshold</span>
+                        )}
                       </button>
                     );
                   })}
@@ -357,9 +372,14 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                         ? `${activeLiveName} Inner Cognition (Recall → Feel → Want → Plan)`
                         : activeLiveAgent?.role === "remote_comms"
                         ? `${activeLiveName} Inner Cognition (Remote Comms)`
+                        : activeLiveAgent?.role === "threshold"
+                        ? `${activeLiveName} Inner Cognition (Threshold)`
                         : "Streaming <cognition>..."}
                       {activeLiveAgent?.role === "remote_comms" && (
                         <span className="mention-badge-remote">Remote</span>
+                      )}
+                      {activeLiveAgent?.role === "threshold" && (
+                        <span className="mention-badge-threshold">Threshold</span>
                       )}
                     </span>
                     {liveSkipped && (
@@ -404,6 +424,9 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                             )}
                             {a?.role === "remote_comms" && (
                               <span className="mention-badge-remote">Remote</span>
+                            )}
+                            {a?.role === "threshold" && (
+                              <span className="mention-badge-threshold">Threshold</span>
                             )}
                           </button>
                         );

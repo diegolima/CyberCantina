@@ -306,8 +306,9 @@ def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bo
 
 def _did_character_witness_remotely(turn: TurnNodeRecord, character_id: str) -> bool:
     pre = getattr(turn, "pre_turn", None)
-    remote_ids = getattr(pre, "remote_comms_character_ids", None) or ()
-    return character_id in remote_ids
+    return character_id in (getattr(pre, "remote_comms_character_ids", None) or ()) or (
+        character_id in (getattr(pre, "threshold_target_character_ids", None) or ())
+    )
 
 
 def did_character_witness_turn(
@@ -315,29 +316,24 @@ def did_character_witness_turn(
     character_id: str,
     join_meta: CharacterJoinMetadata | None = None,
 ) -> bool:
-    """Return True if character_id witnessed turn physically or via remote comms, honoring join cutoffs."""
-    is_phys_or_remote = was_character_present_on_turn(turn, character_id) or (
-        turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and _did_character_witness_remotely(turn, character_id)
+    """Return True if character_id witnessed turn physically, remotely, or across a threshold."""
+    is_non_waypoint = turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
+    is_witness = was_character_present_on_turn(turn, character_id) or (
+        is_non_waypoint and _did_character_witness_remotely(turn, character_id)
     )
     if join_meta is None:
-        return is_phys_or_remote
+        return is_witness
     if join_meta.entry_mode == "arrived":
-        if turn.depth_index <= join_meta.joined_at_depth:
-            return False
-        return is_phys_or_remote
-    # entry_mode == "present_for_stay"
+        return turn.depth_index > join_meta.joined_at_depth and is_witness
     if turn.depth_index > join_meta.joined_at_depth:
-        return is_phys_or_remote
+        return is_witness
     if (
         join_meta.witness_from_depth is not None
         and join_meta.witness_from_depth <= turn.depth_index <= join_meta.joined_at_depth
     ):
-        return (
-            (
-                turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
-                and turn.world_snapshot.active_location_id == join_meta.join_location_id
-            )
-            or (turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and _did_character_witness_remotely(turn, character_id))
+        return is_non_waypoint and (
+            turn.world_snapshot.active_location_id == join_meta.join_location_id
+            or _did_character_witness_remotely(turn, character_id)
         )
     return False
 

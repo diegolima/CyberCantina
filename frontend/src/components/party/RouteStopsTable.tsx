@@ -113,6 +113,9 @@ export const RouteStopsTable: React.FC<RouteStopsTableProps> = ({
     const targetIdx = existingPlan.target_index ?? 0;
     if (idx === targetIdx) {
       if (existingPlan.status === "blocked") return { label: "Blocked", tone: "blocked" };
+      if (existingPlan.status === "waiting_at_threshold") {
+        return { label: "Waiting at threshold", tone: "dwelling" };
+      }
       if (
         existingPlan.status === "paused_on_scene" ||
         existingPlan.status === "paused_in_player_party" ||

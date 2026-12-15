@@ -498,10 +498,28 @@ async def execute_remote_cognition_entry(
     return entry.character_id, cog
 
 
+async def emit_empty_phase3_events(
+    on_progress: Phase3ProgressCallback | None,
+    dispatch_mode: str,
+) -> None:
+    """Emit empty phase3_start/phase3_complete lifecycle events when no agents run."""
+    if not on_progress:
+        return
+    await on_progress(
+        Phase3ProgressEvent(event="phase3_start", dispatch_mode=dispatch_mode, roster=[])
+    )
+    await on_progress(
+        Phase3ProgressEvent(
+            event="phase3_complete", dispatch_mode=dispatch_mode, cognitions={}, character_names={}
+        )
+    )
+
+
 def prepare_phase3_roster_and_decomp(
     context: TurnContextBundle,
     remote_chars: Sequence[CharacterRecord],
     dispatch_mode: str,
+    threshold_chars: Sequence[CharacterRecord] = (),
 ) -> tuple[
     list[Phase3RosterEntry],
     dict[str, CharacterRecord],
@@ -509,11 +527,13 @@ def prepare_phase3_roster_and_decomp(
     DecomposedUserMessage,
     str,
 ]:
-    """Assemble ordered local + remote_comms Phase 3 roster and decomposed messages."""
+    """Assemble ordered local, remote_comms, and threshold Phase 3 roster and decomposed messages."""
     choice_target_ids = set(context.pre_turn.choice_resolutions.keys())
     char_lookup: dict[str, CharacterRecord] = {c.id: c for c in context.present_characters}
     for rc in remote_chars:
         char_lookup.setdefault(rc.id, rc)
+    for tc in threshold_chars:
+        char_lookup.setdefault(tc.id, tc)
     roster: list[Phase3RosterEntry] = []
     eligible_excuse_party_ids: set[str] = set()
     if context.present_characters:
@@ -554,6 +574,7 @@ def prepare_phase3_roster_and_decomp(
             for c in ordered_characters
         )
     present_ids = {c.id for c in context.present_characters}
+    remote_ids = {rc.id for rc in remote_chars}
     roster.extend(
         Phase3RosterEntry(
             character_id=rc.id,
@@ -563,13 +584,24 @@ def prepare_phase3_roster_and_decomp(
         for rc in remote_chars
         if rc.id not in present_ids
     )
+    roster.extend(
+        Phase3RosterEntry(
+            character_id=tc.id,
+            character_name=tc.name,
+            role="threshold",
+        )
+        for tc in threshold_chars
+        if tc.id not in present_ids and tc.id not in remote_ids
+    )
     decomp = getattr(context, "decomposed_message", None)
     if decomp is None:
+        thresh_ids = {tc.id for tc in threshold_chars}
         decomp = decompose_user_message(
             context.user_message,
-            [*context.present_characters, *remote_chars],
+            [*context.present_characters, *remote_chars, *threshold_chars],
             present_character_ids=present_ids,
             allow_remote_mentions=bool(remote_chars),
+            always_allow_character_ids=thresh_ids,
         )
     overheard_remote_block = (
         format_overheard_remote_speech(
