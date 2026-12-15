@@ -333,6 +333,7 @@ async def run_remote_character_cognition_agent(
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
     remote_comms_medium: str = "",
+    _fallback_out: list[bool] | None = None,
 ) -> CognitionBlock:
     """Execute Phase 3 cognition for an off-site remote_comms participant."""
     template = system_prompt_template or get_default_prompt(PROMPT_KEY_CHARACTER_COGNITION)
@@ -410,6 +411,8 @@ async def run_remote_character_cognition_agent(
         processed.choice_compliance = None
         processed.choice_compliance_note = ""
         processed.party_invite_decision = None
+        if _fallback_out is not None:
+            _fallback_out.append(False)
         return processed
     except ContentFilterBlockedError:
         raise
@@ -420,6 +423,8 @@ async def run_remote_character_cognition_agent(
             character.id.replace("\r", " ").replace("\n", " "),
             type(exc).__name__,
         )
+        if _fallback_out is not None:
+            _fallback_out.append(True)
         return heuristic_remote_cognition(
             character=character,
             previous_state=previous_state,
@@ -462,6 +467,7 @@ async def execute_remote_cognition_entry(
         char_prev = resolve_character_previous_state(
             context.branch_turns, character, context.active_location.id
         )
+    fb_flags: list[bool] = []
     cog = await run_remote_character_cognition_agent(
         character=character,
         world=context.world,
@@ -480,6 +486,7 @@ async def execute_remote_cognition_entry(
         world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
         character_name_map=context.character_name_map,
         remote_comms_medium=getattr(context, "remote_comms_medium", ""),
+        _fallback_out=fb_flags,
     )
     if on_progress:
         await on_progress(
@@ -490,7 +497,7 @@ async def execute_remote_cognition_entry(
                 character_name=entry.character_name,
                 role=entry.role,
                 cognition=cog,
-                used_fallback=False,
+                used_fallback=any(fb_flags),
                 choice_compliance=None,
                 choice_compliance_note="",
             )

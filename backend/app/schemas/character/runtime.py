@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -40,6 +41,63 @@ from app.schemas.physical import (
     normalize_physical_stance,
     sanitize_physical_context,
 )
+
+
+_AFFECTIVE_ALIAS_TO_CANON: tuple[tuple[str, str], ...] = (
+    ("tone", "feeling_tone"),
+    ("intensity", "feeling_intensity"),
+    ("agency", "feeling_agency"),
+    ("threat", "scene_threat"),
+    ("coping", "scene_coping"),
+)
+_COG_WRAPPER_MARKERS: frozenset[str] = frozenset(
+    {"recall", "feeling", "feeling_tone", "tone", "want", "plan"}
+)
+
+
+def _is_missing_or_blank(val: Any) -> bool:
+    return val is None or (isinstance(val, str) and not val.strip())
+
+
+def _extract_bullet_item_text(item: Any) -> str:
+    if isinstance(item, Mapping):
+        for key in ("text", "bullet", "step", "action", "summary", "content"):
+            v = item.get(key)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        parts = [str(v).strip() for v in item.values() if isinstance(v, str) and v.strip()]
+        return " ".join(parts)
+    if item is None:
+        return ""
+    return str(item).strip()
+
+
+def _coerce_bullet_field(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (list, tuple)):
+        lines: list[str] = []
+        for item in val:
+            txt = _extract_bullet_item_text(item).lstrip("-*• \t").strip()
+            if txt:
+                lines.append(f"- {txt}")
+        return "\n".join(lines)
+    if isinstance(val, Mapping):
+        lines = [
+            f"- {str(v).strip().lstrip('-*• ').strip()}"
+            for v in val.values()
+            if v is not None and str(v).strip()
+        ]
+        return "\n".join(lines)
+    return val if isinstance(val, str) else str(val)
+
+
+def _coerce_inline_text_field(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, (list, tuple)):
+        return " ".join(str(x).strip() for x in val if x is not None and str(x).strip())
+    return val if isinstance(val, str) else str(val)
 
 
 class CognitionBlock(BaseModel):
@@ -122,6 +180,56 @@ class CognitionBlock(BaseModel):
             "'talk_through_door', or 'ignore_silent') when responding across a locked door."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_raw_cognition_payload(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping):
+            return data
+        d = dict(data)
+        if len(d) == 1:
+            only_k, only_v = next(iter(d.items()))
+            if (
+                isinstance(only_k, str)
+                and only_k.strip().lower() in ("cognition", "cognition_block")
+                and isinstance(only_v, Mapping)
+                and any(k in only_v for k in _COG_WRAPPER_MARKERS)
+            ):
+                d = dict(only_v)
+
+        raw_feeling = d.get("feeling")
+        if isinstance(raw_feeling, Mapping):
+            extracted = ""
+            for key in ("text", "summary", "description", "feeling"):
+                cand = raw_feeling.get(key)
+                if isinstance(cand, str) and cand.strip():
+                    extracted = cand.strip()
+                    break
+            d["feeling"] = extracted
+            for alias, canon in _AFFECTIVE_ALIAS_TO_CANON:
+                nested_val = raw_feeling.get(canon) if not _is_missing_or_blank(raw_feeling.get(canon)) else raw_feeling.get(alias)
+                if not _is_missing_or_blank(nested_val) and _is_missing_or_blank(d.get(canon)):
+                    d[canon] = nested_val
+
+        for alias, canon in _AFFECTIVE_ALIAS_TO_CANON:
+            if alias in d and not _is_missing_or_blank(d[alias]) and _is_missing_or_blank(d.get(canon)):
+                d[canon] = d[alias]
+
+        for field_name in ("recall", "plan"):
+            if field_name in d:
+                d[field_name] = _coerce_bullet_field(d[field_name])
+
+        for field_name in ("feeling", "want"):
+            if field_name in d:
+                d[field_name] = _coerce_inline_text_field(d[field_name])
+
+        if "skipped" in d:
+            sk = d["skipped"]
+            if sk is None:
+                d["skipped"] = False
+            elif isinstance(sk, str):
+                d["skipped"] = sk.strip().lower() in ("true", "1", "yes")
+        return d
 
     @field_validator("door_decision", mode="before")
     @classmethod

@@ -74,7 +74,9 @@ from app.engine.cognition.heuristics import (
 )
 from app.engine.cognition.prompt_sections import (
     build_prior_cognition_cue_from_result,
+    has_other_character_whispers,
     post_process_cognition_block,
+    render_prior_cues_section,
 )
 from app.engine.cognition.remote_comms import (
     emit_empty_phase3_events,
@@ -136,6 +138,8 @@ async def run_character_cognition_agent(
     leader_excusing_self: bool = False,
     leader_excuse_eligible: bool = False,
     overheard_remote_speech: str = "",
+    suppress_subtext: bool = False,
+    _fallback_out: list[bool] | None = None,
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
     template = system_prompt_template or get_default_prompt(
@@ -242,21 +246,7 @@ async def run_character_cognition_agent(
         co_present_lines.append(f"  - {c.name} (id='{c.id}'): {c.tagline}{phys_suffix}")
     co_present_text = "\n".join(co_present_lines) or "  - None (alone with user)"
 
-    prior_cues_section = ""
-    if prior_cues:
-        cue_lines = []
-        for c in prior_cues:
-            roll_note = f" [Roll: {c.roll_outcome_tier}]" if c.roll_outcome_tier else ""
-            conseq_note = f" Fallout: '{c.observable_consequence_hint}'." if c.observable_consequence_hint else ""
-            dep_note = " [Departing: excusing themselves to leave]" if c.travel_intent == "excuse_self" else ""
-            cue_lines.append(
-                f"  - {c.character_name}: Outward manner: '{c.feeling_summary}'. Aim: '{c.want_summary}'. Action: '{c.observable_action_hint}'.{roll_note}{conseq_note}{dep_note}"
-            )
-        prior_cues_section = (
-            "\nObservable Co-Present Character Actions & Postures this turn:\n"
-            + "\n".join(cue_lines)
-            + "\n*(Note: You observe their outward behavior and stance, not their private subconscious memories.)*\n"
-        )
+    prior_cues_section = render_prior_cues_section(prior_cues)
 
     if (char_roll and char_roll.outcome_tier in ("Critical Failure", "Critical Success")) or choice_resolution:
         anchor_guideline = "*(Anchor guideline: This turn involves a critical outcome or direct choice constraint! Sharp immediate shifts in feeling_tone, feeling_intensity, and feeling_agency are explicitly warranted.)*"
@@ -442,6 +432,7 @@ async def run_character_cognition_agent(
         else ""
     )
 
+    subtext_line = "" if suppress_subtext else f"- Subtext Interpretation: {pre_turn.subtext_interpretation}\n"
     user_prompt = (
         f"Character: {character.name} (id='{character.id}', Role in scene: {role})\n"
         f"- Tagline: {character.tagline}\n"
@@ -474,7 +465,7 @@ async def run_character_cognition_agent(
         f"{known_player_facts_section}"
         f"Turn Context:\n"
         f"- User Sentiment: {pre_turn.user_sentiment}\n"
-        f"- Subtext Interpretation: {pre_turn.subtext_interpretation}\n"
+        f"{subtext_line}"
         f"{roll_text}\n"
         f"{choice_directive_text}"
         f"{synopsis_section}"
@@ -616,6 +607,8 @@ async def run_character_cognition_agent(
         resolved_loc_name = _resolve_location_name(
             previous_state.current_location_id, active_location, world
         )
+        if _fallback_out is not None:
+            _fallback_out.append(False)
         return post_process_cognition_block(
             cog,
             character=character,
@@ -640,6 +633,8 @@ async def run_character_cognition_agent(
             character.id,
             exc,
         )
+        if _fallback_out is not None:
+            _fallback_out.append(True)
         return heuristic_character_cognition(
             user_message=user_message,
             character=character,
@@ -740,6 +735,7 @@ async def run_phase3_multi_cognition(
                     and c_party.id in eligible_excuse_party_ids
                     and c_party.leader_id != char.id
                 )
+                fb_flags: list[bool] = []
                 async with semaphore:
                     cog = await run_character_cognition_agent(
                         user_message=context.user_message,
@@ -777,8 +773,10 @@ async def run_phase3_multi_cognition(
                         non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
                         leader_excuse_eligible=l_excuse_eligible,
                         overheard_remote_speech=overheard_remote_block,
+                        suppress_subtext=has_other_character_whispers(decomp, char.id),
+                        _fallback_out=fb_flags,
                     )
-                used_fallback = False
+                used_fallback = any(fb_flags)
             except ContentFilterBlockedError:
                 raise
             except Exception as err:
@@ -884,6 +882,7 @@ async def run_phase3_multi_cognition(
                     and not l_cog.skipped
                     and getattr(l_cog, "travel_intent", "default") == "excuse_self"
                 )
+                fb_flags: list[bool] = []
                 cog = await run_character_cognition_agent(
                     user_message=context.user_message,
                     character=char,
@@ -921,8 +920,10 @@ async def run_phase3_multi_cognition(
                     leader_excusing_self=l_excusing_self,
                     leader_excuse_eligible=l_excuse_eligible,
                     overheard_remote_speech=overheard_remote_block,
+                    suppress_subtext=has_other_character_whispers(decomp, char.id),
+                    _fallback_out=fb_flags,
                 )
-                used_fallback = False
+                used_fallback = any(fb_flags)
             except ContentFilterBlockedError:
                 raise
             except Exception as err:

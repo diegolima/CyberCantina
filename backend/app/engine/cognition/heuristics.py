@@ -37,7 +37,6 @@ from app.schemas.party import (
     TravelIntent,
 )
 from app.schemas.turn import (
-    CanonicalOutcomeTier,
     CharacterSpotlightRole,
     ChoiceResolution,
     PreTurnAnalysis,
@@ -55,8 +54,6 @@ class PriorCognitionCue:
     feeling_summary: str
     want_summary: str
     observable_action_hint: str
-    roll_outcome_tier: CanonicalOutcomeTier | None = None
-    observable_consequence_hint: str = ""
     travel_intent: TravelIntent = "default"
 
 
@@ -107,6 +104,19 @@ def compute_heuristic_party_invite_decision(
     return "accept" if score >= 0.15 else "refuse"
 
 
+def _resolve_visible_message(
+    user_message: str,
+    public_message: str | None,
+    char_whisper: CharacterWhisper | None,
+) -> str:
+    """Combine public scene text with this character's own directed whisper lines only."""
+    base = public_message if public_message is not None else (user_message or "")
+    parts = [base.strip()] if base and base.strip() else []
+    if char_whisper and char_whisper.raw_lines:
+        parts.extend(line.strip() for line in char_whisper.raw_lines if line and line.strip())
+    return "\n".join(parts)
+
+
 def _compute_heuristic_travel_intent(
     *,
     user_message: str,
@@ -115,9 +125,10 @@ def _compute_heuristic_travel_intent(
     public_message: str | None = None,
     char_whisper: CharacterWhisper | None = None,
 ) -> TravelIntent:
-    msg_low = (user_message or "").lower()
+    scoped_msg = _resolve_visible_message(user_message, public_message, char_whisper)
+    msg_low = scoped_msg.lower()
     char_first = character.name.strip().split()[0].lower() if character.name.strip() else ""
-    mentions_self = is_character_mentioned_word_bounded(character.name, user_message or "")
+    mentions_self = is_character_mentioned_word_bounded(character.name, scoped_msg)
     has_whisper = bool(char_whisper and char_whisper.raw_lines)
 
     if "stay_behind" in allowed_enum:
@@ -132,7 +143,7 @@ def _compute_heuristic_travel_intent(
             return "stay_behind"
 
     if "follow_player" in allowed_enum:
-        pub_low = (public_message or msg_low).lower()
+        pub_low = (public_message if public_message is not None else scoped_msg).lower()
         explicit_follow = bool(
             re.search(r"\b(?:follow me|come with me|come along|tag along|walk with me|join me)\b", pub_low)
         )
@@ -200,8 +211,7 @@ def heuristic_character_cognition(
                 recall_bullets.append(f"- Knows player history: {l.title}.")
     if prior_cues:
         for c in prior_cues[:2]:
-            conseq_str = f" after {c.roll_outcome_tier}" if c.roll_outcome_tier else ""
-            recall_bullets.append(f"- Clocked {c.character_name}'s reaction{conseq_str}.")
+            recall_bullets.append(f"- Clocked {c.character_name}'s reaction.")
 
     # Check for this character's specific roll
     char_roll = pre_turn.character_rolls.get(character.id) or (
@@ -210,8 +220,9 @@ def heuristic_character_cognition(
         else None
     )
 
+    visible_message = _resolve_visible_message(user_message, public_message, char_whisper)
     is_lethal_danger = bool(
-        re.search(r"\b(gun|shoot|kill|ambush|hit-squad|grenade|blade|attack)\b", user_message.lower())
+        re.search(r"\b(gun|shoot|kill|ambush|hit-squad|grenade|blade|attack)\b", visible_message.lower())
     )
     base_imp = impulse_from_legacy_floats(new_valence, new_arousal)
     h_tone: FeelingTone = "uneasy" if is_lethal_danger else base_imp.tone

@@ -17,6 +17,7 @@ from app.engine.cognition.xml_parser import (
     _format_cognition_bullets,
     _sanitize_cognition_text,
 )
+from app.engine.mentions import DecomposedUserMessage
 from app.engine.parties import resolve_character_travel_intent_enum
 from app.engine.phase2_context import resolve_character_previous_state
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
@@ -188,6 +189,37 @@ def reorder_excuse_dispatch_characters(
     return char_list
 
 
+def render_prior_cues_section(prior_cues: Sequence[PriorCognitionCue] | None) -> str:
+    """Render observable co-present character cues for sequential Phase 3 without roll/meta leaks."""
+    if not prior_cues:
+        return ""
+    cue_lines: list[str] = []
+    for c in prior_cues:
+        dep_note = " [Departing: excusing themselves to leave]" if c.travel_intent == "excuse_self" else ""
+        cue_lines.append(
+            f"  - {c.character_name}: Outward manner: '{c.feeling_summary}'. "
+            f"Aim: '{c.want_summary}'. Action: '{c.observable_action_hint}'.{dep_note}"
+        )
+    return (
+        "\nObservable Co-Present Character Actions & Postures this turn:\n"
+        + "\n".join(cue_lines)
+        + "\n*(Note: You observe their outward behavior and stance, not their private subconscious memories.)*\n"
+    )
+
+
+def has_other_character_whispers(
+    decomp: DecomposedUserMessage | None,
+    character_id: str,
+) -> bool:
+    """Return True when the turn contains non-empty whispers directed at any other character."""
+    if decomp is None:
+        return False
+    return any(
+        w.character_id != character_id and bool(w.sensory_parts or w.speech_parts)
+        for w in (*decomp.whispers, *decomp.remote_whispers)
+    )
+
+
 def build_prior_cognition_cue_from_result(
     *,
     char: CharacterRecord,
@@ -203,11 +235,8 @@ def build_prior_cognition_cue_from_result(
 
     c_roll = pre_turn.character_rolls.get(char.id)
     c_tier = c_roll.outcome_tier if c_roll else None
-    c_consequence = ""
-    if c_roll and len(cog.plan.splitlines()) > 1:
-        c_consequence = re.sub(r"^[-*•\d.)\s]+", "", cog.plan.splitlines()[1]).strip()
 
-    has_secret_whisper = bool(char_w and char_w.sensory_parts)
+    has_private_whisper = bool(char_w and (char_w.sensory_parts or char_w.speech_parts))
     cue_base_care = ensure_snapshot_care_state(
         char_prev,
         char.baseline_psyche,
@@ -222,10 +251,8 @@ def build_prior_cognition_cue_from_result(
     return PriorCognitionCue(
         character_id=char.id,
         character_name=char.name,
-        feeling_summary="Alert, assessing scene" if has_secret_whisper else cue_preview.outward_demeanor,
-        want_summary="Respond to immediate developments" if has_secret_whisper else cog.want,
-        observable_action_hint=first_plan_action,
-        roll_outcome_tier=c_tier,
-        observable_consequence_hint=c_consequence,
+        feeling_summary="Alert, assessing scene" if has_private_whisper else cue_preview.outward_demeanor,
+        want_summary="Respond to immediate developments" if has_private_whisper else cog.want,
+        observable_action_hint="Reacting quietly to the moment" if has_private_whisper else first_plan_action,
         travel_intent=getattr(cog, "travel_intent", "default"),
     )

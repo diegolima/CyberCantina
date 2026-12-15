@@ -309,9 +309,8 @@ def build_directed_cognition_schema(
             "description": "Null if deciding freely, or an unbarred label.",
         }
 
-    for key in ("plan", "skipped"):
-        if key in props:
-            ordered_props[key] = props[key]
+    if "plan" in props:
+        ordered_props["plan"] = props["plan"]
 
     required_keys = [
         "recall",
@@ -324,7 +323,6 @@ def build_directed_cognition_schema(
         "want",
         "selected_choice",
         "plan",
-        "skipped",
     ]
     _append_party_cognition_schema_fields(
         ordered_props,
@@ -358,7 +356,6 @@ def build_undirected_cognition_schema(
         "scene_coping",
         "want",
         "plan",
-        "skipped",
     ):
         if key in props:
             ordered_props[key] = props[key]
@@ -373,7 +370,6 @@ def build_undirected_cognition_schema(
         "scene_coping",
         "want",
         "plan",
-        "skipped",
     ]
     _append_party_cognition_schema_fields(
         ordered_props,
