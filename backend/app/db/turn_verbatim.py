@@ -355,6 +355,10 @@ def _parse_verbatim_turn_metadata(
                         for e in parsed_pre["remote_comms_character_ids"]
                         if isinstance(e, str) and e
                     ]
+                if isinstance(parsed_pre.get("threshold_target_character_ids"), list):
+                    for e in parsed_pre["threshold_target_character_ids"]:
+                        if isinstance(e, str) and e and e not in remote_ids:
+                            remote_ids.append(e)
         except Exception:
             mentioned = []
             remote_ids = []

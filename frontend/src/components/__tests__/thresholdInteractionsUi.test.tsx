@@ -14,6 +14,7 @@ import {
   collectAdjacentThresholdCharacterIds,
   collectBlockedKnockTargets,
 } from "../../utils/knockSlashHelpers";
+import { isBundledCharacterEligibleForRemoteMention } from "../../utils/bundledCastVisibility";
 import {
   decomposeClientUserMessage,
   selectWhisperPickerCharacters,
@@ -25,6 +26,7 @@ import {
 import { LiveStreamingTurnCard } from "../chat/LiveStreamingTurnCard";
 import { TurnCard } from "../chat/TurnCard";
 import { type LiveStreamState } from "../chat/chatHelpers";
+import { buildReplayTurnOptions } from "../chat/hooks/useTurnEditAndActions";
 import { TurnCognitionDrawer } from "../chat/turnCard/TurnCognitionDrawer";
 import { TurnFooterBar } from "../chat/turnCard/TurnFooterBar";
 import { TurnPreTurnBadges } from "../chat/turnCard/TurnPreTurnBadges";
@@ -59,6 +61,19 @@ const LOC_OFFICE: LocationNode = {
   is_starting_location: false,
   is_visited: false,
   ui_x: 200,
+  ui_y: 0,
+};
+
+const LOC_STAGING: LocationNode = {
+  id: "loc_staging",
+  world_id: "w1",
+  name: "Dock Staging",
+  summary: "Outer airlock vestibule.",
+  description: "Bulkhead leading into Corridor 2B.",
+  environmental_tags: [],
+  is_starting_location: false,
+  is_visited: true,
+  ui_x: -160,
   ui_y: 0,
 };
 
@@ -197,9 +212,10 @@ function makeBundle(overrides?: Partial<CampaignStateBundle>): CampaignStateBund
     all_turn_nodes: [],
     episodic_chunks: [],
     active_location: LOC_HALL,
-    visible_locations: [LOC_HALL, LOC_OFFICE],
+    visible_locations: [LOC_HALL, LOC_OFFICE, LOC_STAGING],
     neighbor_locations: [
       makeNeighbor("edge_office", LOC_OFFICE, { isBlocked: true }),
+      makeNeighbor("edge_staging", LOC_STAGING, { isBlocked: false }),
       makeNeighbor("edge_secret", LOC_SECRET, { isBlocked: true, isSecret: true }),
     ],
     present_character_ids: [CHAR_LOCAL.id],
@@ -213,7 +229,7 @@ function makeBundle(overrides?: Partial<CampaignStateBundle>): CampaignStateBund
     character_states: {
       [CHAR_LOCAL.id]: makeState(CHAR_LOCAL.id, LOC_HALL.id),
       [CHAR_OFFICE.id]: makeState(CHAR_OFFICE.id, LOC_OFFICE.id),
-      [CHAR_VISITOR.id]: makeState(CHAR_VISITOR.id, LOC_HALL.id, waitingPlan),
+      [CHAR_VISITOR.id]: makeState(CHAR_VISITOR.id, LOC_STAGING.id, waitingPlan),
       [CHAR_SECRET.id]: makeState(CHAR_SECRET.id, LOC_SECRET.id),
       [CHAR_FAR.id]: makeState(CHAR_FAR.id, "loc_far"),
     },
@@ -271,15 +287,80 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
       },
     });
     expect(collectBlockedKnockTargets(unlockedBundle)).toEqual([]);
+
+    // GM Mode reveals secret blocked targets for knocking
+    const gmBundle = makeBundle({
+      campaign: {
+        ...bundle.campaign,
+        world_settings: { ...bundle.campaign.world_settings!, unlock_lore: true },
+      },
+    });
+    expect(collectBlockedKnockTargets(gmBundle).map((t) => t.locationId)).toEqual([
+      LOC_OFFICE.id,
+      LOC_SECRET.id,
+    ]);
   });
 
-  it("offers adjacent threshold occupants & waiting visitors in @ picker even with remoteCommsEnabled=false while hiding secret & distant NPCs", () => {
+  it("offers adjacent threshold occupants & waiting visitors in @ picker even with remoteCommsEnabled=false while hiding secret & in-transit NPCs", () => {
     const bundle = makeBundle();
     const adjacentIds = collectAdjacentThresholdCharacterIds(bundle);
     expect(adjacentIds.has(CHAR_OFFICE.id)).toBe(true);
     expect(adjacentIds.has(CHAR_VISITOR.id)).toBe(true);
     expect(adjacentIds.has(CHAR_SECRET.id)).toBe(false);
     expect(adjacentIds.has(CHAR_FAR.id)).toBe(false);
+
+    // Waiting visitor in secret unrevealed room is excluded; NPC-party waiting visitor in visible staging room is included;
+    // in-transit NPC is excluded.
+    const hiddenVisitor = makeState(CHAR_VISITOR.id, LOC_SECRET.id, {
+      ...bundle.character_states![CHAR_VISITOR.id].movement_plan!,
+    });
+    const inTransitOffice: CharacterStateSnapshot = {
+      ...bundle.character_states![CHAR_OFFICE.id],
+      movement_plan: {
+        ...bundle.character_states![CHAR_VISITOR.id].movement_plan!,
+        status: "moving",
+        blocked_target_location_id: null,
+        in_transit: true,
+      },
+    };
+    const gatedBundle = makeBundle({
+      character_states: {
+        ...bundle.character_states!,
+        [CHAR_VISITOR.id]: hiddenVisitor,
+        [CHAR_OFFICE.id]: inTransitOffice,
+      },
+      current_world_snapshot: {
+        ...bundle.current_world_snapshot,
+        parties: [
+          {
+            id: "npc_party_1",
+            name: "Escort Squad",
+            member_ids: [CHAR_FAR.id],
+            leader_id: CHAR_FAR.id,
+            formed_at_turn_id: "turn_0",
+            location_id: LOC_STAGING.id,
+            movement_plan: bundle.character_states![CHAR_VISITOR.id].movement_plan!,
+          },
+        ],
+      },
+    });
+    const gatedAdj = collectAdjacentThresholdCharacterIds(gatedBundle);
+    expect(gatedAdj.has(CHAR_VISITOR.id)).toBe(false);
+    expect(gatedAdj.has(CHAR_OFFICE.id)).toBe(false);
+    expect(gatedAdj.has(CHAR_FAR.id)).toBe(true);
+
+    // Unmet world_bundled adjacent occupant stays eligible via isColocated: present || adjacentThresholdIds
+    const bundledOffice: CharacterRecord = { ...CHAR_OFFICE, character_scope: "world_bundled" };
+    expect(
+      isBundledCharacterEligibleForRemoteMention({
+        char: bundledOffice,
+        isColocated: adjacentIds.has(bundledOffice.id),
+        unlockLore: false,
+        metCharacterIds: new Set(),
+        activeParties: [],
+        movementPlan: bundle.character_states?.[bundledOffice.id]?.movement_plan ?? null,
+      })
+    ).toBe(true);
 
     const allChars = [CHAR_LOCAL, CHAR_OFFICE, CHAR_VISITOR, CHAR_SECRET, CHAR_FAR];
     const picker = selectWhisperPickerCharacters(
@@ -295,7 +376,7 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
     ]);
 
     const decomposed = decomposeClientUserMessage(
-      '@Elena Rostova: "Open up please." tap gently',
+      '@Elena Rostova: "Open up please." tap gently\n@Mina Park: "Far away line"',
       allChars,
       [CHAR_LOCAL.id],
       { allowRemote: false, thresholdCharacterIds: adjacentIds }
@@ -303,6 +384,7 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
     expect(decomposed.whispers).toHaveLength(1);
     expect(decomposed.whispers[0].character_id).toBe(CHAR_OFFICE.id);
     expect(decomposed.whispers[0].speech_parts).toEqual(["Open up please."]);
+    expect(decomposed.public_text).toContain('@Mina Park: "Far away line"');
   });
 
   it("gates InspectorLocationCard Knock button strictly on effective blocked access", () => {
@@ -354,6 +436,37 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
       officeNb
     );
     expect(branchUnlockedHtml).not.toContain("inspector-preview-knock-btn");
+
+    // Negative Inspector gates: unrevealed secret edge, missing handler, active override
+    const secretNb = makeNeighbor("edge_secret", LOC_SECRET, { isBlocked: true, isSecret: true });
+    expect(renderCard(bundle, secretNb)).not.toContain("inspector-preview-knock-btn");
+    const overridingHtml = renderToStaticMarkup(
+      <InspectorLocationCard
+        bundle={bundle}
+        activeLoc={LOC_HALL}
+        pendingLocationOverrideId={null}
+        selectedLocId={LOC_OFFICE.id}
+        setSelectedLocId={vi.fn()}
+        selectedLocation={LOC_OFFICE}
+        selectedNeighbor={officeNb}
+        immediateNeighbors={[officeNb]}
+        miniMapCenter={{ x: 100, y: 100 }}
+        miniMapCoords={{
+          [LOC_HALL.id]: { x: 100, y: 100 },
+          [LOC_OFFICE.id]: { x: 160, y: 100, slot: "E" },
+        }}
+        miniDynamicPortalIds={new Set()}
+        containerMap={new Map()}
+        activeBreadcrumbChain={[]}
+        showExits={true}
+        setShowExits={vi.fn()}
+        isOverriding={true}
+        handleOverrideClick={vi.fn(async () => {})}
+        handleOpenFullMap={vi.fn()}
+        onKnockExit={undefined}
+      />
+    );
+    expect(overridingHtml).not.toContain("inspector-preview-knock-btn");
   });
 
   it("renders Threshold badges, door_decision label, allowRemote whisper bubbles, and waiting/knocked telemetry", () => {
@@ -514,25 +627,34 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
     };
     const liveHtml = renderToStaticMarkup(
       <LiveStreamingTurnCard
-        liveStream={liveStream}
+        liveStream={{
+          ...liveStream,
+          userMessage: `${turn.user_message}\n@Mina Park: "Should stay plain"`,
+        }}
         bundle={bundle}
         character={null}
-        allCampaignCharacters={[CHAR_LOCAL, CHAR_OFFICE]}
+        allCampaignCharacters={[CHAR_LOCAL, CHAR_OFFICE, CHAR_FAR]}
         presentCharacterIds={[]}
         phase3Progress={p3}
       />
     );
     expect(liveHtml).toContain('class="mention-badge-threshold">Threshold</span>');
+    expect(liveHtml).toContain('class="whisper-target-chip">@Elena Rostova</span>');
+    expect(liveHtml).toContain('class="mention-badge-threshold"');
     expect(liveHtml).toContain("Let me in, Elena.");
+    expect(liveHtml).not.toContain('class="whisper-target-chip">@Mina Park</span>');
 
     const cardHtml = renderToStaticMarkup(
       <ProvidersProvider>
         <TurnCard
-          turn={turn}
+          turn={{
+            ...turn,
+            user_message: `${turn.user_message}\n@Mina Park: "Should stay plain"`,
+          }}
           turnIdx={1}
           bundle={bundle}
           character={null}
-          allCampaignCharacters={[CHAR_LOCAL, CHAR_OFFICE]}
+          allCampaignCharacters={[CHAR_LOCAL, CHAR_OFFICE, CHAR_FAR]}
           presentCharacterIds={[]}
           siblings={[turn]}
           isBusy={false}
@@ -555,9 +677,21 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
       </ProvidersProvider>
     );
     expect(cardHtml).toContain('class="mention-badge-threshold">Threshold</span>');
+    expect(cardHtml).toContain("user-whisper-card");
+    expect(cardHtml).toContain('class="whisper-target-chip">@Elena Rostova</span>');
+    expect(cardHtml).not.toContain('class="whisper-target-chip">@Mina Park</span>');
     expect(cardHtml).toContain("Door: Admit Once");
     expect(cardHtml).toContain("Kaelen Vance knocked outside Corridor 2B.");
     expect(cardHtml).toContain("Let me in, Elena.");
+
+    // Swipe/replay preserves thresholdTargetLocationId for knock turns
+    const knockReplay = buildReplayTurnOptions({
+      ...turn,
+      pre_turn: { ...turn.pre_turn!, threshold_contact_mode: "knock" },
+    });
+    expect(knockReplay.thresholdTargetLocationId).toBe(LOC_OFFICE.id);
+    const mentionReplay = buildReplayTurnOptions(turn);
+    expect(mentionReplay.thresholdTargetLocationId).toBeUndefined();
 
     const drawerHtml = renderToStaticMarkup(
       <TurnCognitionDrawer
@@ -683,6 +817,13 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
       [LOC_OFFICE.id]: LOC_OFFICE.name,
     });
     expect(label).toBe("Waiting at Captain Office");
+    expect(
+      formatTransitStatusLabel(
+        waitingPlan,
+        { [LOC_OFFICE.id]: LOC_OFFICE.name },
+        new Set([LOC_HALL.id])
+      )
+    ).toBe("Waiting at threshold");
 
     const tableHtml = renderToStaticMarkup(
       <RouteStopsTable

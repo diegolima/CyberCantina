@@ -7,6 +7,7 @@ from typing import Any
 from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase1_pre import (
     collect_adjacent_threshold_character_ids,
+    collect_waiting_visitor_targets,
     get_blocked_visible_neighbors,
     parse_knock_slash_command,
     resolve_phase1_threshold_targets,
@@ -186,6 +187,17 @@ def build_phase1_kwargs(
         ),
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
+        waiting_visitors=collect_waiting_visitor_targets(
+            participants=ctx.participants,
+            present_character_ids=ctx.present_char_ids,
+            character_states=ctx.parent_turn.character_states,
+            parties=ctx.active_parties,
+            active_location_id=ctx.active_location.id,
+            neighbors=ctx.neighbors,
+            world_edges=ctx.world.edges,
+            revealed_edge_ids=ctx.parent_turn.world_snapshot.revealed_edge_ids,
+            unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),
+        ),
     )
 
 

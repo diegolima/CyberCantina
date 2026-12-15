@@ -145,10 +145,10 @@ class CognitionBlock(BaseModel):
                 return "unlock_door"
             if any(kw in spaced for kw in ("step out", "come out", "walk out", "exit")):
                 return "step_out"
+            if any(kw in spaced for kw in ("no answer", "don't answer", "do not answer", "ignore", "silent", "quiet", "hide")):
+                return "ignore_silent"
             if any(kw in spaced for kw in ("talk", "speak", "answer", "reply", "call")):
                 return "talk_through_door"
-            if any(kw in spaced for kw in ("ignore", "silent", "quiet", "hide", "no answer")):
-                return "ignore_silent"
         return None
 
     @field_validator("travel_intent", mode="before")

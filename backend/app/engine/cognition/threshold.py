@@ -134,6 +134,7 @@ def build_threshold_cognition_user_prompt(
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
     can_open: bool = True,
+    barrier_obstacles: Sequence[str] = (),
 ) -> tuple[str, str]:
     """Construct epistemically isolated user prompt for an adjacent locked-room threshold occupant."""
     loc_label = format_remote_location_label(character.id, previous_state, active_parties, world)
@@ -218,6 +219,12 @@ def build_threshold_cognition_user_prompt(
     )
     voice_quotes = [v.snippet.strip() for v in character.voice_anchors[:2] if v.snippet and v.snippet.strip()]
 
+    obs_clean = [o.strip() for o in barrier_obstacles if o and o.strip()]
+    obstacles_line = (
+        f"- Barrier Obstacles / Physical Details: {', '.join(obs_clean)}\n"
+        if obs_clean
+        else ""
+    )
     prompt = (
         f"Character: {character.name} (id='{character.id}', Role: threshold — behind locked barrier)\n"
         f"- Your Current Room: {loc_label}\n"
@@ -234,6 +241,7 @@ def build_threshold_cognition_user_prompt(
         f"- Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n\n"
         f"Threshold Epistemic & Door Rules:\n"
         f"- You are INSIDE '{loc_label}'. The caller is outside in '{active_location.name}' behind a closed/locked barrier.\n"
+        f"{obstacles_line}"
         f"- You CANNOT see into '{active_location.name}' or know unvoiced thoughts on the other side.\n"
         f"{decision_guide}\n\n"
         f"{known_facts}{roll_line}{synopsis_section}{recent_tail_section}"
@@ -303,6 +311,20 @@ def heuristic_threshold_cognition(
     )
 
 
+def _collect_barrier_obstacles(edges: Sequence[Any], loc_a: str, loc_b: str) -> list[str]:
+    obstacles: list[str] = []
+    seen: set[str] = set()
+    pair = {loc_a, loc_b}
+    for edge in edges:
+        if {edge.from_location_id, edge.to_location_id} == pair:
+            for obs in edge.obstacles:
+                clean_o = obs.strip()
+                if clean_o and clean_o not in seen:
+                    seen.add(clean_o)
+                    obstacles.append(clean_o)
+    return obstacles
+
+
 async def execute_threshold_cognition_entry(
     *,
     context: TurnContextBundle,
@@ -339,6 +361,9 @@ async def execute_threshold_cognition_entry(
         edges=context.world.edges,
         edge_block_overrides=getattr(context.leaf_turn.world_snapshot, "edge_block_overrides", None) or {},
     )
+    barrier_obstacles = _collect_barrier_obstacles(
+        context.world.edges, char_prev.current_location_id, context.active_location.id
+    )
     template = cognition_system_template or get_default_prompt(PROMPT_KEY_CHARACTER_COGNITION)
     appearance_line = f"Physical Appearance: {character.physical_appearance}\n" if character.physical_appearance.strip() else ""
     system_prompt = render_template(
@@ -372,6 +397,7 @@ async def execute_threshold_cognition_entry(
         world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
         character_name_map=context.character_name_map,
         can_open=can_open,
+        barrier_obstacles=barrier_obstacles,
     )
     eff_profile = profile or settings.clerk_profile
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]

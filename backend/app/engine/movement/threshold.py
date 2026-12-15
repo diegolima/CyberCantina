@@ -357,7 +357,7 @@ def preview_wait_interruption(
     edge_block_overrides: Mapping[str, bool] | None = None,
 ) -> WaitClampPreview | None:
     """Deep-copy dry run with O(log N) binary search for earliest arrival or threshold knock."""
-    if locked_wait_minutes <= 1 or not active_location_id:
+    if locked_wait_minutes < 1 or not active_location_id:
         return None
     if not parties and not any(st.movement_plan is not None for st in character_states.values()):
         return None
@@ -430,9 +430,6 @@ def preview_wait_interruption(
         else:
             lo = mid + 1
 
-    if best_minutes >= locked_wait_minutes:
-        return None
-
     notes = tuple(dict.fromkeys(h.note for h in best_hits if h.note))
     kinds = tuple(dict.fromkeys(h.kind for h in best_hits))
     return WaitClampPreview(
@@ -456,6 +453,8 @@ def resolve_threshold_routed_target_plan(
     known_secret_links: list[MovementLinkOverride],
     bypass_blocked_links: list[MovementLinkOverride],
     unit_speed_modifier: float,
+    location_names: Mapping[str, str] | None = None,
+    initial_linger_minutes: int = 0,
 ) -> MovementPlan:
     """Resolve initial Mode 1 waypoints, falling back to adjacent staging node on final blocked edge."""
     path_res = compute_path_or_threshold_approach(
@@ -476,11 +475,13 @@ def resolve_threshold_routed_target_plan(
         )
     waypoints, _, staging_id = path_res
     if staging_id is not None and staging_id == current_location_id:
+        goal_label = (location_names or {}).get(goal, "locked room")
         return make_plan_fn(
             **base,
             status="waiting_at_threshold",
-            status_reason=format_waiting_threshold_reason(goal),
+            status_reason=format_waiting_threshold_reason(goal_label),
             blocked_target_location_id=goal,
+            dwell_remaining_minutes=float(max(0, initial_linger_minutes)),
             target_index=eff_idx,
             waypoints=[current_location_id],
         )

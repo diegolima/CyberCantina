@@ -63,6 +63,18 @@ def mask_movement_plan_for_player(
         "known_secret_links": [],
         "waypoints": truncated,
     }
+    staging_loc = plan.waypoints[0] if plan.waypoints else None
+    if (
+        non_secret_reachable_ids is None
+        and plan.blocked_target_location_id
+        and staging_loc is not None
+        and _is_leg_undiscovered_secret(staging_loc, plan.blocked_target_location_id, edges, r_ids, r_pairs)
+    ):
+        update_fields["blocked_target_location_id"] = None
+        if plan.status_reason:
+            update_fields["status_reason"] = "Route currently blocked."
+        if plan.status == "waiting_at_threshold":
+            update_fields["status"] = "blocked"
     if non_secret_reachable_ids is not None:
         filtered_bypass = [
             ov
@@ -125,9 +137,19 @@ def mask_movement_plan_for_player(
             plan.delayed_target_location_id
             and plan.delayed_target_location_id not in non_secret_reachable_ids
         )
+        staging_loc = plan.waypoints[0] if plan.waypoints else None
         blocked_target_is_secret = bool(
             plan.blocked_target_location_id
-            and plan.blocked_target_location_id not in non_secret_reachable_ids
+            and (
+                plan.blocked_target_location_id not in non_secret_reachable_ids
+                or (staging_loc is not None and staging_loc not in non_secret_reachable_ids)
+                or (
+                    staging_loc is not None
+                    and _is_leg_undiscovered_secret(
+                        staging_loc, plan.blocked_target_location_id, edges, r_ids, r_pairs
+                    )
+                )
+            )
         )
         masked_reason = plan.status_reason
         if masked_reason and (

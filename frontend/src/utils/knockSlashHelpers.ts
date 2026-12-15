@@ -4,6 +4,10 @@ import type {
   NeighborLocationView,
 } from "../types";
 import {
+  buildRevealedEdgeSetAndPairs,
+  isMovementEdgeRevealed,
+} from "./movementHelpers";
+import {
   extractActivePlayerPartyAccessContext,
   resolvePlayerMapEdgeAccess,
 } from "./spatialAccessHelpers";
@@ -38,17 +42,37 @@ function formatBreadcrumb(
   return names.length > 0 ? names.reverse().join(" › ") : null;
 }
 
+function isNeighborEdgeVisible(
+  nb: NeighborLocationView,
+  activeLocId: string,
+  unlockLore: boolean,
+  revealedIds: Set<string>,
+  revealedPairs: Set<string>
+): boolean {
+  if (!nb.is_secret || unlockLore) return true;
+  if (revealedIds.has(nb.edge_id)) return true;
+  const key =
+    activeLocId <= nb.destination.id
+      ? `${activeLocId}|${nb.destination.id}`
+      : `${nb.destination.id}|${activeLocId}`;
+  return revealedPairs.has(key);
+}
+
 export function isNeighborVisibleAndBlocked(
   nb: NeighborLocationView,
   bundle: CampaignStateBundle,
   accessCtx?: ReturnType<typeof extractActivePlayerPartyAccessContext>
 ): boolean {
-  const revealedSet = new Set(bundle.current_world_snapshot?.revealed_edge_ids ?? []);
-  if (nb.is_secret && !revealedSet.has(nb.edge_id)) {
-    return false;
-  }
   const activeLocId = bundle.active_location?.id;
   if (!activeLocId) return false;
+  const unlockLore = Boolean(bundle.campaign?.world_settings?.unlock_lore);
+  const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
+    bundle.visible_edges ?? [],
+    bundle.current_world_snapshot?.revealed_edge_ids
+  );
+  if (!isNeighborEdgeVisible(nb, activeLocId, unlockLore, revealedIds, revealedPairs)) {
+    return false;
+  }
   const ctx =
     accessCtx ??
     extractActivePlayerPartyAccessContext({
@@ -116,35 +140,69 @@ export function collectAdjacentThresholdCharacterIds(
   const activeLocId = bundle?.active_location?.id;
   if (!bundle || !activeLocId) return ids;
 
+  const unlockLore = Boolean(bundle.campaign?.world_settings?.unlock_lore);
+  const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
+    bundle.visible_edges ?? [],
+    bundle.current_world_snapshot?.revealed_edge_ids
+  );
+  const visibleNeighborIds = new Set<string>();
+  for (const nb of bundle.neighbor_locations ?? []) {
+    if (isNeighborEdgeVisible(nb, activeLocId, unlockLore, revealedIds, revealedPairs)) {
+      visibleNeighborIds.add(nb.destination.id);
+    }
+  }
+  for (const edge of bundle.visible_edges ?? []) {
+    if (
+      edge.to_location_id === activeLocId &&
+      (unlockLore || isMovementEdgeRevealed(edge, revealedIds, revealedPairs))
+    ) {
+      visibleNeighborIds.add(edge.from_location_id);
+    }
+  }
+
   const targets = blockedTargets ?? collectBlockedKnockTargets(bundle);
   const blockedLocIds = new Set(targets.map((t) => t.locationId));
 
+  const partyLocByChar = new Map<string, string>();
+  const inTransitIds = new Set<string>();
+  const waitingPartyMembers = new Set<string>();
+  for (const party of bundle.current_world_snapshot?.parties ?? []) {
+    const plan = party.movement_plan;
+    const isPartyWaiting =
+      plan?.status === "waiting_at_threshold" &&
+      plan.blocked_target_location_id === activeLocId &&
+      visibleNeighborIds.has(party.location_id);
+    for (const memberId of party.member_ids) {
+      if (memberId === "user") continue;
+      if (party.location_id) partyLocByChar.set(memberId, party.location_id);
+      if (plan?.in_transit) inTransitIds.add(memberId);
+      if (isPartyWaiting) waitingPartyMembers.add(memberId);
+    }
+  }
+
   const charStates = bundle.character_states ?? {};
   for (const [cid, st] of Object.entries(charStates)) {
-    if (st.current_location_id && blockedLocIds.has(st.current_location_id)) {
-      ids.add(cid);
-    }
     const plan = st.movement_plan;
-    if (
+    const effLoc = partyLocByChar.get(cid) ?? st.current_location_id;
+    const isSoloWaiting =
       plan?.status === "waiting_at_threshold" &&
-      plan.blocked_target_location_id === activeLocId
-    ) {
+      plan.blocked_target_location_id === activeLocId &&
+      Boolean(effLoc && visibleNeighborIds.has(effLoc));
+    const isWaiting = isSoloWaiting || waitingPartyMembers.has(cid);
+    const isInTransit =
+      inTransitIds.has(cid) || (!partyLocByChar.has(cid) && Boolean(plan?.in_transit));
+    if (isWaiting) {
+      ids.add(cid);
+      continue;
+    }
+    if (isInTransit) continue;
+    if (effLoc && blockedLocIds.has(effLoc)) {
       ids.add(cid);
     }
   }
 
-  for (const party of bundle.current_world_snapshot?.parties ?? []) {
-    const plan = party.movement_plan;
-    if (
-      plan?.status === "waiting_at_threshold" &&
-      plan.blocked_target_location_id === activeLocId
-    ) {
-      for (const memberId of party.member_ids) {
-        if (memberId !== "user") {
-          ids.add(memberId);
-        }
-      }
-    }
+  for (const memberId of waitingPartyMembers) {
+    ids.add(memberId);
   }
   return ids;
 }

@@ -518,6 +518,13 @@ def advance_all_offscreen_movements_with_appointments(
         target.update(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
 
     relevant_keys = collect_appointment_relevant_unit_keys(parties, character_states)
+    pre_waiting_targets: dict[tuple[Literal["party", "solo"], str], str | None] = {}
+    for p in parties:
+        if p.movement_plan and p.movement_plan.status == "waiting_at_threshold":
+            pre_waiting_targets[("party", p.id)] = p.movement_plan.blocked_target_location_id
+    for cid, snap in character_states.items():
+        if snap.movement_plan and snap.movement_plan.status == "waiting_at_threshold":
+            pre_waiting_targets[("solo", cid)] = snap.movement_plan.blocked_target_location_id
     trace_sinks: dict[tuple[Literal["party", "solo"], str], TraceSink] = {
         (uk, uid): TraceSink(travel_group=f"{uk}:{uid}") for uk, uid in relevant_keys
     }
@@ -592,6 +599,7 @@ def advance_all_offscreen_movements_with_appointments(
             location_names=location_names,
             prev_dt=prev_dt,
             new_dt=new_dt,
+            pre_waiting_targets=pre_waiting_targets,
         )
         updated_parties, all_char_plans = p2.parties, p2.char_plans
         all_events.extend(p2.events)

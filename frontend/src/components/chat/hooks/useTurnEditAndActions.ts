@@ -59,6 +59,66 @@ export interface UseTurnEditAndActionsParams {
   clearProseGuidance: () => void;
 }
 
+export function buildReplayTurnOptions(
+  turn: TurnNodeRecord,
+  routeOverrideRuleId?: string
+): CampaignTurnSendOptions {
+  const savedGuidance = turn.pre_turn?.prose_guidance ?? null;
+  const savedAppliedHints = (turn.pre_turn?.applied_prose_hints ?? []).map(
+    (hint) => ({ ...hint, avoided_on_turn: null })
+  );
+  const narratorOpts = inferNarratorTurnOptions(turn);
+  if (narratorOpts.isNarrator) {
+    return {
+      userMessage: turn.user_message,
+      parentTurnId: turn.parent_turn_id!,
+      diceMode: "disabled",
+      narrativeMode: narratorOpts.narrativeMode,
+      narratorDirective: narratorOpts.narratorDirective,
+      durationMinutes:
+        narratorOpts.narrativeMode === "advance"
+          ? resolveReplayWaitDurationMinutes(turn, narratorOpts.durationMinutes)
+          : narratorOpts.durationMinutes,
+      ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
+      proseGuidance: savedGuidance,
+      ...(savedAppliedHints.length > 0
+        ? { appliedProseHints: savedAppliedHints }
+        : {}),
+    };
+  }
+
+  const legacyForced = turn.pre_turn?.resolved_roll?.is_manual_override;
+  const savedMode: DiceMode =
+    turn.pre_turn?.dice_mode ?? (legacyForced ? "forced" : "auto");
+  const savedManual =
+    turn.pre_turn?.manual_dice_value ??
+    (legacyForced ? turn.pre_turn?.resolved_roll?.d20_raw ?? null : null);
+
+  return {
+    userMessage: turn.user_message,
+    parentTurnId: turn.parent_turn_id!,
+    diceMode: savedMode,
+    manualDiceOverride: savedMode === "forced" ? savedManual : null,
+    characterChoices: turn.pre_turn?.character_choices,
+    partyAction: turn.pre_turn?.party_action ?? null,
+    ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
+    proseGuidance: savedGuidance,
+    ...(savedAppliedHints.length > 0
+      ? { appliedProseHints: savedAppliedHints }
+      : {}),
+    ...(turn.pre_turn?.threshold_target_location_id &&
+    turn.pre_turn?.threshold_contact_mode === "knock"
+      ? { thresholdTargetLocationId: turn.pre_turn.threshold_target_location_id }
+      : {}),
+    ...(turn.pre_turn?.is_search_action
+      ? {
+          searchAction: true,
+          searchFocus: turn.pre_turn.search_focus ?? null,
+        }
+      : {}),
+  };
+}
+
 export function useTurnEditAndActions({
   isBusy,
   editingTurn,
@@ -226,58 +286,7 @@ export function useTurnEditAndActions({
   const buildReplayOptions = (
     turn: TurnNodeRecord,
     routeOverrideRuleId?: string
-  ): CampaignTurnSendOptions => {
-    const savedGuidance = turn.pre_turn?.prose_guidance ?? null;
-    const savedAppliedHints = (turn.pre_turn?.applied_prose_hints ?? []).map(
-      (hint) => ({ ...hint, avoided_on_turn: null })
-    );
-    const narratorOpts = inferNarratorTurnOptions(turn);
-    if (narratorOpts.isNarrator) {
-      return {
-        userMessage: turn.user_message,
-        parentTurnId: turn.parent_turn_id!,
-        diceMode: "disabled",
-        narrativeMode: narratorOpts.narrativeMode,
-        narratorDirective: narratorOpts.narratorDirective,
-        durationMinutes:
-          narratorOpts.narrativeMode === "advance"
-            ? resolveReplayWaitDurationMinutes(turn, narratorOpts.durationMinutes)
-            : narratorOpts.durationMinutes,
-        ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
-        proseGuidance: savedGuidance,
-        ...(savedAppliedHints.length > 0
-          ? { appliedProseHints: savedAppliedHints }
-          : {}),
-      };
-    }
-
-    const legacyForced = turn.pre_turn?.resolved_roll?.is_manual_override;
-    const savedMode: DiceMode =
-      turn.pre_turn?.dice_mode ?? (legacyForced ? "forced" : "auto");
-    const savedManual =
-      turn.pre_turn?.manual_dice_value ??
-      (legacyForced ? turn.pre_turn?.resolved_roll?.d20_raw ?? null : null);
-
-    return {
-      userMessage: turn.user_message,
-      parentTurnId: turn.parent_turn_id!,
-      diceMode: savedMode,
-      manualDiceOverride: savedMode === "forced" ? savedManual : null,
-      characterChoices: turn.pre_turn?.character_choices,
-      partyAction: turn.pre_turn?.party_action ?? null,
-      ...(routeOverrideRuleId ? { routeOverrideRuleId } : {}),
-      proseGuidance: savedGuidance,
-      ...(savedAppliedHints.length > 0
-        ? { appliedProseHints: savedAppliedHints }
-        : {}),
-      ...(turn.pre_turn?.is_search_action
-        ? {
-            searchAction: true,
-            searchFocus: turn.pre_turn.search_focus ?? null,
-          }
-        : {}),
-    };
-  };
+  ): CampaignTurnSendOptions => buildReplayTurnOptions(turn, routeOverrideRuleId);
 
   const handleSwipeRegenerate = (turn: TurnNodeRecord) => {
     setOpenTurnPopover(null);

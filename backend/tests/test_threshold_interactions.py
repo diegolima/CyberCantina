@@ -11,16 +11,20 @@ import pytest
 
 from app.config import settings
 from app.db.repository import CantinaRepository
+from app.db.turn_verbatim import _parse_verbatim_turn_metadata
 from app.engine.appointment_outcome_effects import compute_appointment_outcome_effects
 from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.remote_comms import _apply_uncovered_remote_whisper_fallback
 from app.engine.clerk.threshold import (
     apply_threshold_spatial_override_before_stage1,
+    reconcile_threshold_characters,
     reconcile_threshold_post_turn,
 )
 from app.engine.cognition.runner import run_phase3_multi_cognition
 from app.engine.cognition.threshold import (
     build_threshold_cognition_schema,
+    build_threshold_cognition_user_prompt,
     execute_threshold_cognition_entry,
 )
 from app.engine.cognition.xml_parser import parse_cognition_xml
@@ -45,19 +49,22 @@ from app.engine.movement import (
 )
 from app.engine.movement.appointment_trace import normalize_plan_after_archive
 from app.engine.phase1_pre.threshold import (
+    MAX_THRESHOLD_TARGETS_PER_TURN,
     collect_adjacent_threshold_character_ids,
+    collect_waiting_visitor_targets,
     detect_threshold_target_heuristic,
     get_blocked_visible_neighbors,
     parse_knock_slash_command,
     resolve_phase1_threshold_targets,
 )
 from app.engine.phase2_context import assemble_four_zone_messages
-from app.engine.phase4_prose import build_offline_simulated_prose
+from app.engine.phase4_prose import build_offline_simulated_prose, stream_phase4_prose
 from app.engine.phase5_clerk import run_phase5_post_turn_clerk
 from app.engine.spatial_access import (
     clamp_door_decision_for_capability,
     resolve_multi_occupant_door_outcome,
 )
+from app.routers.campaign_routes.turn_exec.context_setup import _resolve_deterministic_wait
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock, ItemInstance
 from app.schemas.party import (
     AppointmentAttendee,
@@ -65,6 +72,7 @@ from app.schemas.party import (
     MovementEvent,
     MovementLinkOverride,
     MovementPlan,
+    PartyRecord,
     RouteStop,
     RoutineEntry,
     pause_plan_in_party,
@@ -907,3 +915,516 @@ def test_phase4_stream_signature_guard_with_legacy_stub(monkeypatch: pytest.Monk
     msgs = _assemble_p4_messages(fake_ctx, None, 200, "")  # type: ignore[arg-type]
     assert msgs == [{"role": "user", "content": "/knock"}]
     assert seen["strict_called"] == "/knock"
+
+
+class TestAdversarialAuditRegressions:
+    """Targeted regression tests verifying fixes from the 3-phase adversarial audit."""
+
+    def test_wait_clamp_context_setup_and_final_minute_boundary(self, empty_repo: CantinaRepository) -> None:
+        user, world, locs = _build_threshold_world(empty_repo)
+        lobby, quarters = locs["Dock Lobby"], locs["Player Quarters"]
+        npc = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Kaelen Vance")
+        st_15 = _snapshot(
+            npc.id,
+            lobby.id,
+            build_movement_plan(
+                current_location_id=lobby.id,
+                target_location_ids=[quarters.id],
+                route_stops=[RouteStop(location_id=quarters.id, linger_minutes=15)],
+                edges=world.edges,
+            ),
+        )
+        # Exact final-minute boundary (15m wait & 1m final-hop wait) still returns interruption notes
+        exact_15 = preview_wait_interruption(
+            parties=[], character_states={npc.id: st_15}, character_names={npc.id: npc.name},
+            edges=world.edges, locations=world.locations, active_location_id=quarters.id,
+            prev_world_timestamp="2094-11-14 10:00", locked_wait_minutes=15,
+        )
+        assert exact_15 is not None and exact_15.clamped_minutes == 15 and exact_15.notes
+
+        min1_res = preview_wait_interruption(
+            parties=[],
+            character_states={
+                npc.id: _snapshot(
+                    npc.id, lobby.id,
+                    st_15.movement_plan.model_copy(update={"leg_elapsed_minutes": 14.0}) if st_15.movement_plan else None,
+                )
+            },
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            active_location_id=quarters.id, prev_world_timestamp="2094-11-14 10:14", locked_wait_minutes=1,
+        )
+        assert min1_res is not None and min1_res.clamped_minutes == 1
+
+        # Integration check: _resolve_deterministic_wait writes clamp_preview.notes without AttributeError
+        ctx = SimpleNamespace(
+            parent_turn=TurnNodeRecord(
+                id="t0", campaign_id="camp_1", depth_index=0, actor_id="__solo__", user_message="", raw_prose="",
+                cognition=CognitionBlock(skipped=True), pre_turn=PreTurnAnalysis(),
+                world_snapshot=WorldStateSnapshot(
+                    turn_id="t0", world_timestamp="2094-11-14 10:00", active_location_id=quarters.id, parties=[],
+                ),
+                character_states={npc.id: st_15}, created_at="2094-11-14T10:00:00Z",
+            ),
+            req=TurnSubmitRequest(
+                user_message="/wait 60m", narrative_mode="advance", duration_minutes=60,
+                narrator_directive="Wait an hour", target_world_timestamp=None,
+            ),
+            participants=[npc], world=world, active_location=quarters,
+            effective_user_message="/wait 60m", locked_wait_minutes=None, locked_wait_target_timestamp=None,
+            wait_interruption_notes=[], effective_narrator_directive=None,
+        )
+        _resolve_deterministic_wait(ctx)  # type: ignore[arg-type]
+        assert ctx.locked_wait_minutes == 15
+        assert ctx.wait_interruption_notes
+        assert "interrupted after" in (ctx.effective_narrator_directive or "").lower()
+
+    def test_appointment_unlock_past_miss_dt_no_repeat_knock_and_multi_appt(
+        self, empty_repo: CantinaRepository
+    ) -> None:
+        user, world, locs = _build_threshold_world(empty_repo)
+        hall, quarters, office = locs["Corridor 2B"], locs["Player Quarters"], locs["Captain Office"]
+        npc = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Elena Rostova")
+
+        # 1. Pre-appointment waiting at threshold (10:00 for 10:15 appt): no wipe, exact minute 15 knock
+        appt_1015 = AppointmentEntry(
+            id="appt_1015", scheduled_arrival_at="2094-11-14 10:15", location_id=quarters.id,
+            label="Check-in", linger_minutes=45, grace_minutes=15,
+            meeting_with=[AppointmentAttendee(kind="player", id="user")],
+        )
+        plan_pre = MovementPlan(
+            mode="routine", status="waiting_at_threshold", blocked_target_location_id=quarters.id,
+            status_reason="Waiting outside Player Quarters (door locked).",
+            appointments=[appt_1015], routine_entries=[], waypoints=[hall.id],
+        )
+        res_early = advance_all_offscreen_movements_with_appointments(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, plan_pre)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            start_player_location_id=quarters.id, new_player_location_id=quarters.id,
+            elapsed_minutes=10.0, prev_world_timestamp="2094-11-14 10:00", new_world_timestamp="2094-11-14 10:10",
+        )
+        early_plan = res_early.char_plans.get(npc.id, plan_pre)
+        assert early_plan is not None and early_plan.status == "waiting_at_threshold"
+        assert not any(e.kind == "knocked_at_threshold" for e in res_early.events)
+
+        clamp_exact = preview_wait_interruption(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, plan_pre)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            active_location_id=quarters.id, prev_world_timestamp="2094-11-14 10:00", locked_wait_minutes=60,
+        )
+        assert clamp_exact is not None and clamp_exact.clamped_minutes == 15
+
+        # 2. Routine + 2 appointments held past miss_dt (10:30) and unlocked between miss_dt and end_dt
+        appt_1000 = AppointmentEntry(
+            id="appt_1000", scheduled_arrival_at="2094-11-14 10:00", location_id=quarters.id,
+            label="Urgent", linger_minutes=45, grace_minutes=15,
+            meeting_with=[AppointmentAttendee(kind="player", id="user")],
+        )
+        appt_later = AppointmentEntry(
+            id="appt_1200", scheduled_arrival_at="2094-11-14 12:00", location_id=office.id,
+            linger_minutes=30, grace_minutes=15,
+        )
+        multi_plan = MovementPlan(
+            mode="routine", status="waiting_at_threshold", blocked_target_location_id=quarters.id,
+            status_reason="Waiting outside Player Quarters (door locked).",
+            appointments=[appt_1000, appt_later],
+            routine_entries=[RoutineEntry(target_time="18:00", location_id=hall.id, label="Patrol")],
+            waypoints=[hall.id],
+        )
+        res_hold = advance_all_offscreen_movements_with_appointments(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, multi_plan)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            start_player_location_id=quarters.id, new_player_location_id=quarters.id,
+            elapsed_minutes=25.0, prev_world_timestamp="2094-11-14 10:00", new_world_timestamp="2094-11-14 10:25",
+        )
+        assert not res_hold.appointment_outcomes
+        assert not any(e.kind == "knocked_at_threshold" for e in res_hold.events)
+        held_states = _apply_offscreen_result({npc.id: _snapshot(npc.id, hall.id, multi_plan)}, res_hold)
+        assert held_states[npc.id].movement_plan is not None and held_states[npc.id].movement_plan.status == "waiting_at_threshold"
+
+        # Unlock at 10:25 -> 10:30 (past miss_dt=10:15, before end_dt=10:45): NPC enters and appt starts ongoing!
+        res_open = advance_all_offscreen_movements_with_appointments(
+            parties=[], character_states=held_states, character_names={npc.id: npc.name},
+            edges=world.edges, locations=world.locations,
+            start_player_location_id=quarters.id, new_player_location_id=quarters.id,
+            elapsed_minutes=5.0, prev_world_timestamp="2094-11-14 10:25", new_world_timestamp="2094-11-14 10:30",
+            edge_block_overrides={f"{hall.id}->{quarters.id}": False},
+        )
+        assert res_open.moved_char_locations.get(npc.id) == quarters.id
+        opened_plan = res_open.char_plans[npc.id]
+        assert opened_plan is not None and any(a.id == "appt_1000" and a.status == "ongoing" for a in opened_plan.appointments)
+
+        # normalize_plan_after_archive clears waiting_at_threshold when archived appt archived while 2nd appt stays
+        cleaned = normalize_plan_after_archive(
+            multi_plan.model_copy(update={"appointments": [appt_later], "active_appointment_id": "appt_1000"}),
+            {"appt_1000"},
+        )
+        assert cleaned is not None and cleaned.status == "dwelling" and cleaned.blocked_target_location_id is None
+
+    def test_manual_route_staging_midtransit_unlock_multistop_and_secret_safety(
+        self, empty_repo: CantinaRepository
+    ) -> None:
+        user, world, locs = _build_threshold_world(empty_repo)
+        hall, quarters, office, secret = (
+            locs["Corridor 2B"], locs["Player Quarters"], locs["Captain Office"], locs["Secret Alcove"]
+        )
+        npc = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Marcus Hale")
+        loc_names = {loc.id: loc.name for loc in world.locations}
+
+        # Built already at staging node with 15m linger: uses human-readable name & honors full 15m dwell
+        at_stage_plan = build_movement_plan(
+            current_location_id=hall.id, target_location_ids=[quarters.id],
+            route_stops=[RouteStop(location_id=quarters.id, linger_minutes=15)],
+            edges=world.edges, location_names=loc_names,
+        )
+        assert at_stage_plan.status == "waiting_at_threshold"
+        assert at_stage_plan.dwell_remaining_minutes == 15.0
+        assert "Player Quarters" in (at_stage_plan.status_reason or "")
+        _, p_after_5, moved_5, _ = advance_all_offscreen_movements(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, at_stage_plan)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            start_player_location_id=quarters.id, new_player_location_id=quarters.id, elapsed_minutes=5.0,
+        )
+        assert p_after_5[npc.id] is not None and p_after_5[npc.id].status == "waiting_at_threshold"
+        assert p_after_5[npc.id].dwell_remaining_minutes == 10.0
+
+        # Mid-transit unlock with linger_remaining > 0 does NOT drain dwell mid-transit on a multi-stop route
+        multi_wait = MovementPlan(
+            mode="manual", status="waiting_at_threshold", blocked_target_location_id=quarters.id,
+            target_location_ids=[quarters.id, office.id],
+            route_stops=[RouteStop(location_id=quarters.id, linger_minutes=10), RouteStop(location_id=office.id, linger_minutes=0)],
+            dwell_remaining_minutes=8.0, waypoints=[hall.id],
+        )
+        _, p_unblock, moved_unblock, _ = advance_all_offscreen_movements(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, multi_wait)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            start_player_location_id=office.id, new_player_location_id=office.id,
+            elapsed_minutes=1.0, edge_block_overrides={f"{hall.id}->{quarters.id}": False},
+        )
+        assert moved_unblock.get(npc.id) == quarters.id
+        assert p_unblock[npc.id] is not None and p_unblock[npc.id].status == "dwelling"
+
+        # Multi-stop route: stop 0 (hall) finishes dwell and steps to threshold of locked stop 1 (office)
+        stop0_plan = MovementPlan(
+            mode="manual", status="dwelling", target_location_ids=[hall.id, office.id],
+            route_stops=[RouteStop(location_id=hall.id, linger_minutes=5), RouteStop(location_id=office.id, linger_minutes=10)],
+            dwell_remaining_minutes=5.0, waypoints=[hall.id],
+        )
+        _, p_stop1, _, ev_stop1 = advance_all_offscreen_movements(
+            parties=[], character_states={npc.id: _snapshot(npc.id, hall.id, stop0_plan)},
+            character_names={npc.id: npc.name}, edges=world.edges, locations=world.locations,
+            start_player_location_id=office.id, new_player_location_id=office.id, elapsed_minutes=5.0,
+        )
+        assert p_stop1[npc.id] is not None and p_stop1[npc.id].status == "waiting_at_threshold"
+        assert p_stop1[npc.id].blocked_target_location_id == office.id
+        assert any(e.kind == "knocked_at_threshold" for e in ev_stop1)
+
+        # Secret staging -> reachable target masking AND empty neighbors=[] cue exclusion
+        sec_wait = MovementPlan(
+            mode="manual", status="waiting_at_threshold", blocked_target_location_id=quarters.id,
+            status_reason="Waiting outside Player Quarters (door locked).",
+            target_location_ids=[quarters.id], waypoints=[secret.id],
+        )
+        masked_sec = mask_movement_plan_for_player(
+            sec_wait, edges=world.edges, revealed_edge_ids=(), non_secret_reachable_ids={hall.id, quarters.id},
+        )
+        assert masked_sec is not None and masked_sec.blocked_target_location_id is None and masked_sec.status == "blocked"
+        cue_empty_nbs = format_threshold_visitors_cue(
+            world=world, active_location=quarters, neighbors=[], parties=[],
+            character_states={npc.id: _snapshot(npc.id, secret.id, sec_wait)},
+            character_name_map={npc.id: npc.name},
+        )
+        assert "Secret Alcove" not in cue_empty_nbs and npc.name not in cue_empty_nbs
+
+        # CognitionBlock "no answer" coercion regression check
+        assert CognitionBlock(door_decision="no answer").door_decision == "ignore_silent"  # type: ignore[arg-type]
+        assert CognitionBlock(door_decision="do not answer").door_decision == "ignore_silent"  # type: ignore[arg-type]
+
+    def test_direction_b_knock_prefix_visitor_reply_in_transit_obstacles_stream_and_phase5(
+        self, empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        user, world, locs = _build_threshold_world(empty_repo)
+        hall, office, quarters, lobby = (
+            locs["Corridor 2B"], locs["Captain Office"], locs["Player Quarters"], locs["Dock Lobby"]
+        )
+        keycard = ItemInstance(
+            id="k_office", name="Captain Keycard", note="Opens Office",
+            unlocks_links=[MovementLinkOverride(from_location_id=hall.id, to_location_id=office.id, bidirectional=True)],
+        )
+        elena = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Elena Rostova", equipped=[keycard])
+        marcus = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Marcus Hale")
+        kaelen = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Kaelen Vance")
+        talia = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Talia Moss")
+        nyx = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Nyx")
+        far = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Mina Park")
+
+        locs_by_id = {loc.id: loc for loc in world.locations}
+        hall_nbs = _neighbors_from_world(world, hall.id, locs_by_id, include_secret=False)
+        blocked_nbs = get_blocked_visible_neighbors(hall_nbs, active_location_id=hall.id)
+
+        # /knock with explicit_target_location_id strips destination prefix & supports /door + /tap aliases
+        ok1, d1, r1, e1 = parse_knock_slash_command(
+            "/knock Captain Office Open up!", blocked_nbs, explicit_target_location_id=office.id,
+        )
+        assert ok1 and e1 is None and d1 == office.id and r1 == "Open up!"
+        ok2, d2, r2, e2 = parse_knock_slash_command(
+            "/door Captain Office", blocked_nbs, explicit_target_location_id=office.id,
+        )
+        assert ok2 and e2 is None and d2 == office.id and r2 is None
+        ok3, d3, r3, _ = parse_knock_slash_command("/tap Captain Office Anyone home?", blocked_nbs)
+        assert ok3 and d3 == office.id and r3 == "Anyone home?"
+
+        # Waiting visitor reply without @mention (even when quarters_nbs has no blocked exit)
+        st_visitor = _snapshot(
+            kaelen.id, hall.id,
+            MovementPlan(mode="manual", status="waiting_at_threshold", blocked_target_location_id=quarters.id, target_location_ids=[quarters.id]),
+        )
+        wait_targets = collect_waiting_visitor_targets(
+            participants=[kaelen], present_character_ids=set(),
+            character_states={kaelen.id: st_visitor}, parties=[], active_location_id=quarters.id,
+            neighbors=[], world_edges=world.edges,
+        )
+        assert wait_targets and wait_targets[0][0] == hall.id
+        h_dest = detect_threshold_target_heuristic("Who is it?", [], active_location_id=quarters.id, waiting_visitors=wait_targets)
+        assert h_dest == hall.id
+        vis_res = resolve_phase1_threshold_targets(
+            explicit_target_location_id=None, phase1_target_location_id=h_dest,
+            blocked_neighbors=[], participants=[kaelen], present_character_ids=set(),
+            character_states={kaelen.id: st_visitor}, parties=[], decomposed_message=None,
+            world_edges=world.edges, user_message="Who is it?", active_location_id=quarters.id,
+            all_visible_neighbors=_neighbors_from_world(world, quarters.id, locs_by_id, include_secret=False),
+        )
+        assert vis_res.contact_mode == "waiting_visitor_reply" and [c.id for c in (vis_res.threshold_characters or [])] == [kaelen.id]
+
+        # in_transit NPC exclusion + cap=3 prioritizing @mentioned + allow_remote_mentions=False
+        states_cap = {
+            elena.id: _snapshot(elena.id, office.id, equipped=[keycard]),
+            marcus.id: _snapshot(marcus.id, office.id),
+            kaelen.id: _snapshot(kaelen.id, office.id),
+            talia.id: _snapshot(talia.id, office.id),
+            nyx.id: _snapshot(
+                nyx.id, office.id,
+                MovementPlan(mode="manual", status="moving", in_transit=True, target_location_ids=[hall.id]),
+            ),
+            far.id: _snapshot(far.id, lobby.id),
+        }
+        adj = collect_adjacent_threshold_character_ids(
+            participants=[elena, marcus, kaelen, talia, nyx, far],
+            present_character_ids=set(), blocked_neighbors=blocked_nbs,
+            character_states=states_cap, parties=[], active_location_id=hall.id, all_visible_neighbors=hall_nbs,
+        )
+        assert nyx.id not in adj and far.id not in adj and len(adj) == 4
+
+        decomp = decompose_user_message(
+            '@Talia Moss: "Answer the door!"\n@Mina Park: "Offsite should stay public."',
+            [elena, marcus, kaelen, talia, nyx],
+            present_character_ids=set(),
+            allow_remote_mentions=False,
+            always_allow_character_ids=set(adj.keys()),
+        )
+        assert [w.character_id for w in decomp.whispers] == [talia.id]
+        assert '@Mina Park: "Offsite should stay public."' in decomp.public_text
+        cap_res = resolve_phase1_threshold_targets(
+            explicit_target_location_id=None, phase1_target_location_id=office.id,
+            blocked_neighbors=blocked_nbs, participants=[elena, marcus, kaelen, talia, nyx],
+            present_character_ids=set(), character_states=states_cap, parties=[],
+            decomposed_message=decomp, world_edges=world.edges, user_message=decomp.raw_message,
+            active_location_id=hall.id, all_visible_neighbors=hall_nbs,
+        )
+        assert len(cap_res.threshold_characters or []) == MAX_THRESHOLD_TARGETS_PER_TURN
+        assert cap_res.threshold_characters is not None and cap_res.threshold_characters[0].id == talia.id
+
+        # Phase 3 threshold prompt injects edge obstacles ("Keypad lock")
+        prompt_text, _ = build_threshold_cognition_user_prompt(
+            character=elena, world=world, previous_state=states_cap[elena.id], active_location=hall,
+            character_recalled_items=[], pre_turn=PreTurnAnalysis(), can_open=True,
+            barrier_obstacles=["Keypad lock"],
+        )
+        assert "Keypad lock" in prompt_text
+
+        # Offline multi-occupant ignore_silent: never emits silence sentence if someone speaks, emits once if all silent
+        mixed_prose = build_offline_simulated_prose(
+            user_message="/knock", character=None, previous_state=None, active_location=hall,
+            neighbors=[], recalled_items=[], pre_turn=PreTurnAnalysis(threshold_target_location_id=office.id, threshold_target_character_ids=[elena.id, marcus.id]),
+            is_solo=True, threshold_characters=[elena, marcus],
+            established_cognitions={
+                elena.id: CognitionBlock(want="Answer", plan="Speak", door_decision="talk_through_door"),
+                marcus.id: CognitionBlock(want="Hide", plan="Stay quiet", door_decision="ignore_silent"),
+            },
+        )
+        assert "no sound or answer" not in mixed_prose.lower()
+        both_silent_prose = build_offline_simulated_prose(
+            user_message="/knock", character=None, previous_state=None, active_location=hall,
+            neighbors=[], recalled_items=[], pre_turn=PreTurnAnalysis(threshold_target_location_id=office.id, threshold_target_character_ids=[elena.id, marcus.id]),
+            is_solo=True, threshold_characters=[elena, marcus],
+            established_cognitions={
+                elena.id: CognitionBlock(want="Hide", plan="Stay quiet", door_decision="ignore_silent"),
+                marcus.id: CognitionBlock(want="Hide", plan="Stay quiet", door_decision="ignore_silent"),
+            },
+        )
+        assert both_silent_prose.lower().count("no sound or answer") == 1
+
+        # Phase 4 stream leading-tag guard strips <door_decision>...</door_decision> on >120 char stream
+        import app.engine.phase3_actor as p3_actor
+
+        class _MockActorStream:
+            async def complete_structured(self, *args: Any, **kwargs: Any) -> Any:
+                raise AssertionError("not used")
+
+            async def stream_chat(self, *args: Any, **kwargs: Any):
+                chunks = [
+                    "<door_decision>talk_through",
+                    "_door</door_decision>\n\n",
+                    "Behind the reinforced steel door, Elena's muffled voice answers slowly and firmly across the narrow bulkhead corridor. " * 2,
+                ]
+                for c in chunks:
+                    yield c
+
+        monkeypatch.setattr(p3_actor, "llm_client", _MockActorStream())
+
+        async def _collect_stream() -> str:
+            deltas: list[str] = []
+            async for ev in stream_phase4_prose(
+                messages=[{"role": "user", "content": "/knock"}], user_message="/knock",
+                character=None, previous_state=None, active_location=hall, neighbors=hall_nbs,
+                recalled_items=[], pre_turn=PreTurnAnalysis(), is_solo=True, threshold_characters=[elena],
+            ):
+                if ev.get("event") == "prose_delta":
+                    deltas.append(ev["data"]["delta"])
+            return "".join(deltas)
+
+        streamed_prose = asyncio.run(_collect_stream())
+        assert "<door_decision>" not in streamed_prose and "Elena's muffled voice answers" in streamed_prose
+
+        # Hook A unlock_door must NOT hijack unrelated movement to Dock Lobby
+        camp = empty_repo.create_campaign(
+            name="Regressions", world_id=world.id, character_id=elena.id,
+            character_ids=[elena.id, marcus.id, far.id],
+            character_locations={elena.id: office.id, marcus.id: office.id, far.id: lobby.id},
+            start_focus="world",
+        )
+        unlock_turn = TurnNodeRecord(
+            id="t_no_hijack", campaign_id=camp.id, parent_turn_id=camp.active_leaf_turn_id, depth_index=1,
+            actor_id="__solo__", user_message="Head back to Dock Lobby while Elena unlocks Office.",
+            raw_prose="Elena clicks the latch open behind you as you step back to Dock Lobby.",
+            cognition=CognitionBlock(skipped=True),
+            cognitions={elena.id: CognitionBlock(want="Unlock", plan="Unbolt.", door_decision="unlock_door")},
+            pre_turn=PreTurnAnalysis(
+                spatial_intent="move_known", threshold_target_location_id=office.id,
+                threshold_contact_mode="knock", threshold_target_character_ids=[elena.id],
+            ),
+            world_snapshot=WorldStateSnapshot(
+                turn_id="t_no_hijack", world_timestamp="2094-11-14 10:02", active_location_id=hall.id,
+            ),
+            character_states={elena.id: states_cap[elena.id]}, created_at="2094-11-14T10:02:00Z",
+        )
+        ctx_no_hijack = ClerkTurnContext(
+            repo=empty_repo, campaign_id=camp.id, world_id=world.id, completed_turn=unlock_turn,
+            active_location=hall, neighbors=hall_nbs, character=elena, persona_snapshot=_persona(user.id),
+            branch_turns=[unlock_turn], world_rec=world, world_for_secrets=world,
+            prev_states_by_char={elena.id: states_cap[elena.id]}, all_participants=[elena, far], threshold_characters=[elena],
+            world_delta=WorldPostTurnDelta(
+                elapsed_minutes=5, transition_type="move_existing",
+                target_location_id=lobby.id, entered_location_name="Dock Lobby",
+            ),
+        )
+        apply_threshold_spatial_override_before_stage1(ctx_no_hijack)
+        assert ctx_no_hijack.world_delta.target_location_id == lobby.id
+
+        # Step out from 2-member NPC party dissolves party, resumes paused plan & sets skip_char_ids
+        npc_party = PartyRecord(
+            id="p_npc", name="Command", member_ids=[elena.id, marcus.id],
+            leader_id=elena.id, formed_at_turn_id="t0", location_id=office.id,
+        )
+        paused_elena = pause_plan_in_party(
+            MovementPlan(mode="manual", target_location_ids=[lobby.id], waypoints=[office.id]),
+            "paused_in_npc_party",
+        )
+        st_elena_party = _snapshot(elena.id, office.id, paused_elena, equipped=[keycard])
+        st_marcus_party = _snapshot(marcus.id, office.id)
+        ws_step = WorldStateSnapshot(
+            turn_id="t_step", world_timestamp="2094-11-14 10:05", active_location_id=hall.id, parties=[npc_party],
+        )
+        turn_step = TurnNodeRecord(
+            id="t_step", campaign_id=camp.id, parent_turn_id=camp.active_leaf_turn_id, depth_index=2,
+            actor_id="__solo__", user_message="@Elena Rostova: Come outside.", raw_prose="Elena steps into Corridor 2B.",
+            cognition=CognitionBlock(skipped=True),
+            cognitions={elena.id: CognitionBlock(want="Talk in hall", plan="Step out.", door_decision="step_out")},
+            pre_turn=PreTurnAnalysis(
+                threshold_target_location_id=office.id, threshold_contact_mode="mention",
+                threshold_target_character_ids=[elena.id],
+            ),
+            world_snapshot=ws_step, character_states={elena.id: st_elena_party, marcus.id: st_marcus_party},
+            created_at="2094-11-14T10:05:00Z",
+        )
+        ctx_step = ClerkTurnContext(
+            repo=empty_repo, campaign_id=camp.id, world_id=world.id, completed_turn=turn_step,
+            active_location=hall, neighbors=hall_nbs, character=elena, persona_snapshot=_persona(user.id),
+            branch_turns=[turn_step], world_rec=world, world_for_secrets=world,
+            prev_states_by_char={elena.id: st_elena_party, marcus.id: st_marcus_party},
+            all_participants=[elena, marcus], threshold_characters=[elena],
+            world_delta=WorldPostTurnDelta(elapsed_minutes=1),
+            updated_world_snapshot=ws_step.model_copy(deep=True),
+            updated_states_by_char={elena.id: st_elena_party.model_copy(deep=True)},
+        )
+        reconcile_threshold_post_turn(ctx_step)
+        assert (ctx_step.updated_world_snapshot.parties or []) == []
+        assert ctx_step.updated_states_by_char[elena.id].current_location_id == hall.id
+        assert elena.id in ctx_step.threshold_skip_char_ids
+        assert ctx_step.updated_states_by_char[elena.id].movement_plan is not None
+        assert ctx_step.updated_states_by_char[elena.id].movement_plan.status != "paused_in_npc_party"
+        assert did_character_witness_turn_physically(
+            turn_step.model_copy(
+                update={
+                    "world_snapshot": ctx_step.updated_world_snapshot,
+                    "character_states": {elena.id: ctx_step.updated_states_by_char[elena.id]},
+                }
+            ),
+            elena.id,
+        ) is True
+
+        # _apply_uncovered_remote_whisper_fallback skips threshold mentions even with threshold_target_location_id
+        decomp_fallback = decompose_user_message(
+            '@Elena Rostova: "Hold there."', [elena], present_character_ids=set(),
+            allow_remote_mentions=True, always_allow_character_ids={elena.id},
+        )
+        ctx_fb = ClerkTurnContext(
+            repo=empty_repo, campaign_id=camp.id, world_id=world.id, completed_turn=turn_step,
+            active_location=hall, neighbors=hall_nbs, character=elena, persona_snapshot=_persona(user.id),
+            branch_turns=[turn_step], world_rec=world, world_for_secrets=world,
+            decomposed_msg=decomp_fallback, prev_states_by_char={elena.id: st_elena_party},
+            threshold_characters=[elena], world_delta=WorldPostTurnDelta(elapsed_minutes=1),
+            updated_world_snapshot=ws_step.model_copy(deep=True),
+        )
+        _apply_uncovered_remote_whisper_fallback(ctx_fb, set())
+        assert elena.id not in ctx_fb.updated_states_by_char
+
+        # reconcile_threshold_characters enforces location_transition="stay_here" and stores threshold recap;
+        # _parse_verbatim_turn_metadata includes threshold_target_character_ids for backfill.
+        ctx_rec = ClerkTurnContext(
+            repo=empty_repo, campaign_id=camp.id, world_id=world.id, completed_turn=turn_step,
+            active_location=hall, neighbors=hall_nbs, character=elena, persona_snapshot=_persona(user.id),
+            branch_turns=[turn_step], world_rec=world, world_for_secrets=world,
+            prev_states_by_char={elena.id: st_elena_party}, known_participants=[elena],
+            threshold_characters=[elena],
+            char_deltas={
+                elena.id: CharacterAgentDelta(
+                    mood_label="Firm", location_transition="move_to_neighbor",
+                    remote_comms_recap="Agreed to meet outside the office.",
+                )
+            },
+            world_delta=WorldPostTurnDelta(elapsed_minutes=1),
+            updated_world_snapshot=ws_step.model_copy(deep=True),
+        )
+        reconcile_threshold_characters(ctx_rec)
+        assert ctx_rec.char_deltas[elena.id].location_transition == "stay_here"
+        assert ctx_rec.threshold_recaps[elena.id] == "Agreed to meet outside the office."
+        assert elena.id in ctx_rec.updated_states_by_char
+
+        _, rem_meta_ids, _, _ = _parse_verbatim_turn_metadata(
+            {
+                "pre_turn_json": '{"threshold_target_character_ids": ["char_thresh_1"]}',
+                "post_turn_json": '{"remote_comms_recaps": {"char_thresh_1": "Spoke at threshold."}}',
+                "cognitions_json": "{}",
+            }
+        )
+        assert "char_thresh_1" in rem_meta_ids

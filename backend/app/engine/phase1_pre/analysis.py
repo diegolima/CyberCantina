@@ -127,6 +127,7 @@ def _build_phase1_hints_and_user_prompt(
     player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
     escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
     escort_bypass_links: Sequence[MovementLinkOverride] = (),
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> str:
     p1_items: Sequence[ItemInstance | PersonaItemInstance] = (
         current_player_items if current_player_items is not None
@@ -177,6 +178,7 @@ def _build_phase1_hints_and_user_prompt(
         player_bypass_blocked_links=player_bypass_blocked_links,
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
+        waiting_visitors=waiting_visitors,
     )
     persona_prompt_hint = _build_persona_manifest_hint(persona_snapshot, current_player_items)
 
@@ -500,6 +502,7 @@ async def _invoke_phase1_llm_or_heuristic(
     other_known_locations: list[CandidateKnownLocation] | None,
     remote_characters: Sequence[CharacterRecord] = (),
     edge_block_overrides: Mapping[str, bool] | None = None,
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> tuple[PreTurnLLMOutput, PreTurnAnalysis]:
     facade = sys.modules.get("app.engine.phase1_pre")
     active_llm = getattr(facade, "llm_client", llm_client) if facade is not None else llm_client
@@ -544,6 +547,7 @@ async def _invoke_phase1_llm_or_heuristic(
             other_known_locations=other_known_locations,
             remote_characters=remote_characters,
             edge_block_overrides=edge_block_overrides,
+            waiting_visitors=waiting_visitors,
         )
         return raw_output, PreTurnAnalysis(**raw_output.model_dump())
 
@@ -681,6 +685,7 @@ async def run_phase1_pre_analysis(
     player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
     escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
     escort_bypass_links: Sequence[MovementLinkOverride] = (),
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> PreTurnAnalysis:
     """Execute Phase 1 Pre-Turn Analysis via the Auxiliary Clerk (with offline fallback) and resolve RNG."""
     original_dice_mode = dice_mode
@@ -736,6 +741,7 @@ async def run_phase1_pre_analysis(
         player_bypass_blocked_links=player_bypass_blocked_links,
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
+        waiting_visitors=waiting_visitors,
     )
 
     raw_output, analysis = await _invoke_phase1_llm_or_heuristic(
@@ -757,6 +763,7 @@ async def run_phase1_pre_analysis(
         other_known_locations=other_known_locations,
         remote_characters=remote_chars,
         edge_block_overrides=edge_block_overrides,
+        waiting_visitors=waiting_visitors,
     )
 
     return _finalize_phase1_pre_analysis(

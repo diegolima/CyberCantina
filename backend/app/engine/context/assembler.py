@@ -552,6 +552,7 @@ def assemble_four_zone_messages(
             parties=active_parties if active_parties is not None else leaf_turn.world_snapshot.parties,
             character_states=leaf_turn.character_states, character_name_map=name_lookup,
             extra_notes=wait_interruption_notes,
+            revealed_edge_ids=leaf_turn.world_snapshot.revealed_edge_ids,
         )
     )
     zone4_content = build_zone4_ephemeral_tail_frame(

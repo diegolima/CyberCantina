@@ -155,6 +155,7 @@ def detect_schedule_query_heuristic(user_message: str) -> bool:
 def _infer_heuristic_sentiment(
     msg_lower: str,
     decomposed_message: DecomposedUserMessage | None,
+    remote_characters: Sequence[CharacterRecord] | None = None,
 ) -> tuple[str, str]:
     if any(w in msg_lower for w in _VULNERABLE_WORDS):
         sentiment = "urgent, strained, showing vulnerability"
@@ -170,8 +171,14 @@ def _infer_heuristic_sentiment(
         subtext = "Engaging directly with the situation and gauging reaction."
 
     if decomposed_message and decomposed_message.remote_whispers:
-        rem_names = ", ".join(w.character_name for w in decomposed_message.remote_whispers)
-        subtext += f" Comms transmission directed off-site to {rem_names}."
+        rem_allowed = {c.id for c in remote_characters} if remote_characters is not None else None
+        rem_names = ", ".join(
+            w.character_name
+            for w in decomposed_message.remote_whispers
+            if rem_allowed is None or w.character_id in rem_allowed
+        )
+        if rem_names:
+            subtext += f" Comms transmission directed off-site to {rem_names}."
     return sentiment, subtext
 
 
@@ -321,11 +328,12 @@ def _build_heuristic_llm_output(
     other_known_locations: list[CandidateKnownLocation] | None = None,
     remote_characters: Sequence[CharacterRecord] = (),
     edge_block_overrides: Mapping[str, bool] | None = None,
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> PreTurnLLMOutput:
     """Deterministic extractor producing structured PreTurnLLMOutput without invoking RNG."""
     _ = active_location
     msg_lower = user_message.lower()
-    sentiment, subtext = _infer_heuristic_sentiment(msg_lower, decomposed_message)
+    sentiment, subtext = _infer_heuristic_sentiment(msg_lower, decomposed_message, remote_characters)
 
     mentioned: list[str] = []
     for ent in known_entities:
@@ -403,6 +411,7 @@ def _build_heuristic_llm_output(
         neighbors,
         active_location_id=active_location.id,
         edge_block_overrides=edge_block_overrides,
+        waiting_visitors=waiting_visitors,
     )
 
     return PreTurnLLMOutput(

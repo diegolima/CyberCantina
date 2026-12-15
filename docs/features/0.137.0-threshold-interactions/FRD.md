@@ -1,15 +1,15 @@
 ---
 feature: threshold-interactions
-target_version: TBD
+target_version: 0.137.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-15
 ---
 
 # Feature Requirements Document (FRD)
 ## Bidirectional Threshold Interactions (Approach-to-Threshold, `/wait` Clamping, `threshold` Cognition & `/knock`)
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.137.0`)
 
 ---
 

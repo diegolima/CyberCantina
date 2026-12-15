@@ -18,12 +18,14 @@ import {
   getLocationSearchCooldownRemaining,
   getSlashCommandPrefix,
   isExactZeroArgCommandText,
+  resolveSlashCommandToken,
   SEARCH_COOLDOWN_TURNS,
   SLASH_COMMANDS,
   tryPromoteSlashInput,
   validateSlashCommandInput,
   type SlashCommandAvailabilityContext,
 } from "../slashCommands";
+import { buildTurnSubmitPayload } from "../turnSubmitPayload";
 
 const DEFAULT_CTX: SlashCommandAvailabilityContext = {
   presentCharacterCount: 2,
@@ -502,5 +504,69 @@ describe("slashCommands registry & autocomplete", () => {
       target: knockTargets[1],
       remainingMessage: "Are you in there?",
     });
+
+    // Aliases /door and /tap resolve to knock & disabled during edit mode
+    expect(resolveSlashCommandToken("door")?.id).toBe("knock");
+    expect(resolveSlashCommandToken("tap")?.id).toBe("knock");
+    expect(
+      validateSlashCommandInput("/door Captain Office", null, {
+        ...doorCtx,
+        isEditingTurn: true,
+      })
+    ).toBe("/knock: Unavailable while editing");
+
+    // Negative validations: unknown destination, ambiguous match, stale bound ID
+    expect(
+      validateSlashCommandInput("/knock Armory", null, doorCtx, {
+        isSubmitting: true,
+      })
+    ).toBe('No locked adjacent door matches "Armory".');
+
+    const sharedTargets: BlockedKnockTarget[] = [
+      { ...knockTargets[0], locationId: "loc_east", locationName: "East Vault" },
+      { ...knockTargets[1], locationId: "loc_west", locationName: "West Vault" },
+    ];
+    expect(
+      validateSlashCommandInput("/knock Vault", null, {
+        ...doorCtx,
+        knockTargets: sharedTargets,
+      }, { isSubmitting: true })
+    ).toBe("Multiple locked doors share that name — pick one from the list.");
+    expect(
+      validateSlashCommandInput(
+        "/knock Open!",
+        {
+          command: "knock",
+          subcommand: null,
+          targetLocationId: "loc_gone",
+          targetLocationLabel: "Ghost Door",
+        },
+        doorCtx,
+        { isSubmitting: true }
+      )
+    ).toBe("That door is no longer locked or adjacent.");
+
+    // Payload forwarding preserves threshold_target_location_id only when specified
+    const payloadKnock = buildTurnSubmitPayload(
+      {
+        userMessage: "/knock Open up!",
+        parentTurnId: "turn_0",
+        thresholdTargetLocationId: "loc_vault",
+      },
+      "turn_0",
+      null,
+      null
+    );
+    expect(payloadKnock.threshold_target_location_id).toBe("loc_vault");
+    const payloadPlain = buildTurnSubmitPayload(
+      {
+        userMessage: "Hello",
+        parentTurnId: "turn_0",
+      },
+      "turn_0",
+      null,
+      null
+    );
+    expect("threshold_target_location_id" in payloadPlain).toBe(false);
   });
 });

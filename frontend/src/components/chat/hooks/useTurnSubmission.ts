@@ -530,12 +530,16 @@ export function useTurnSubmission({
         thresholdTargetLocationId = resolvedTargetId;
         if (
           activeSlash?.command === "knock" &&
-          activeSlash.targetLocationId &&
-          activeSlash.targetLocationLabel
+          activeSlash.targetLocationId
         ) {
-          overrideUserMessage = arg
-            ? `/knock ${activeSlash.targetLocationLabel} ${arg}`
-            : `/knock ${activeSlash.targetLocationLabel}`;
+          overrideUserMessage = arg ? `/knock ${arg}` : "/knock";
+        } else if (blockedKnockTargets) {
+          const match = resolveKnockTargetFromQuery(arg, blockedKnockTargets);
+          if (match.kind === "exact") {
+            overrideUserMessage = match.remainingMessage
+              ? `/knock ${match.remainingMessage}`
+              : "/knock";
+          }
         }
       } else if (cmdSpec?.id === "travel") {
         let resolvedTargetId =
@@ -704,6 +708,14 @@ export function useTurnSubmission({
 
     const guidanceFields = buildGuidanceFields(proseGuidance);
 
+    const effectiveThresholdTargetId =
+      thresholdTargetLocationId ??
+      (isEditMode &&
+      !cleanRaw.startsWith("/") &&
+      editingTurn?.pre_turn?.threshold_contact_mode === "knock"
+        ? (editingTurn.pre_turn.threshold_target_location_id ?? undefined)
+        : undefined);
+
     const sendPromise = narratorOpts.isNarrator
       ? sendTurnWithRouting({
           userMessage: cleanRaw,
@@ -723,7 +735,9 @@ export function useTurnSubmission({
           partyAction:
             partyCommandState.action ??
             (isEditMode ? editingTurn?.pre_turn?.party_action ?? null : null),
-          ...(thresholdTargetLocationId ? { thresholdTargetLocationId } : {}),
+          ...(effectiveThresholdTargetId
+            ? { thresholdTargetLocationId: effectiveThresholdTargetId }
+            : {}),
           ...guidanceFields,
         });
 

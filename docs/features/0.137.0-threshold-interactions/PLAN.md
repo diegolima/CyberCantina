@@ -1,8 +1,8 @@
 ---
 feature: threshold-interactions
-target_version: TBD
+target_version: 0.137.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-15
 ---
 
@@ -118,7 +118,7 @@ last_updated: 2026-12-15
   - Code budgets & architecture docs:
     `.worktrees/threshold-interactions/backend/.venv/bin/python .worktrees/threshold-interactions/scripts/check_code_budgets.py --check`
     `.worktrees/threshold-interactions/backend/.venv/bin/python .worktrees/threshold-interactions/scripts/generate_arch_docs.py --check` (or regenerate + verify if module graph edges change in `tach.toml`).
-- [ ] **Planned `../cybercantina-wiki` Updates (applied at merge time, never on in-flight worktree):**
+- [x] **Planned `../cybercantina-wiki` Updates (applied at merge time, never on in-flight worktree):**
   - `Playing-Directing-and-Mechanics.md`: document `/knock`, knocking/answering locked doors, proximity-aware `@character`, `/wait` visitor interruption, and one-time threshold admission vs. unlocking.
   - `Live-Inspector-Map-and-Timeline.md`: document `Waiting at threshold` status cue, blocked-exit Knock quick-action, and `knocked_at_threshold` event notes.
   - `Architecture-Turn-Pipeline.md`: document the `threshold` cognition role and `<door_decision>` outcomes.

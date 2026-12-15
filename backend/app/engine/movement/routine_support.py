@@ -460,10 +460,20 @@ def _advance_waiting_routine_clock(
     new_player_location_id: str | None,
 ) -> bool:
     """Advance clock cleanly while waiting_at_threshold for an appointment or next routine stop."""
-    appt = next(
-        (a for a in state.appointments if a.location_id == goal and a.end_requested_at is None),
-        None,
+    skip_appts = state.deferred_skip_appt_ids
+    appt = (
+        next(
+            (a for a in state.appointments if a.id == state.active_appointment_id and a.location_id == goal and a.end_requested_at is None),
+            None,
+        )
+        if state.active_appointment_id
+        else None
     )
+    if appt is None:
+        appt = next(
+            (a for a in state.appointments if a.location_id == goal and a.end_requested_at is None and a.id not in skip_appts),
+            None,
+        )
     if appt is not None:
         sched_dt = appointment_scheduled_dt(appt)
         end_dt = appointment_end_dt(appt)

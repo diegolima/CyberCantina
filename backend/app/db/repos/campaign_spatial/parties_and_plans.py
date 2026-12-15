@@ -221,6 +221,7 @@ class CampaignPartiesMixin:
             ),
             player_location_id=leaf_turn.world_snapshot.active_location_id,
             mode="manual" if eff_stops else "routine", world_timestamp=world_ts, depart_next_turn=eff_depart_next_turn,
+            location_names={loc.id: loc.name for loc in world.locations},
         )
         return built, ended_gids, ended_reasons, deleted_pending_gids, reachable
 

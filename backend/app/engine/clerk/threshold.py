@@ -24,7 +24,7 @@ from app.engine.clerk.objectives import (
     is_character_objective_disrupted,
     resolve_post_turn_arc_objective,
 )
-from app.engine.movement import collect_waiting_threshold_visitors
+from app.engine.movement import collect_waiting_threshold_visitors, reroute_movement_plan_after_relocation
 from app.engine.phase2_context import (
     can_npc_open_threshold_edge,
     format_remote_location_label,
@@ -38,7 +38,14 @@ from app.engine.spatial_access import (
 )
 from app.schemas.affective import VisibilityScope
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
-from app.schemas.party import MovementEvent, MovementPlan, PartyEventDelta, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import (
+    MovementEvent,
+    MovementPlan,
+    PartyEventDelta,
+    PartyRecord,
+    USER_PARTY_MEMBER_ID,
+    is_plan_paused_in_party,
+)
 from app.schemas.spatial_links import directed_edge_key
 from app.schemas.turn import (
     CharacterAgentDelta,
@@ -295,12 +302,19 @@ def apply_threshold_spatial_override_before_stage1(ctx: ClerkTurnContext) -> Non
         return
 
     if outcome.winning_open_mode == "unlock_door":
+        matches_dest_name = bool(
+            target_nb is not None
+            and ctx.world_delta.entered_location_name
+            and ctx.world_delta.entered_location_name.strip().lower()
+            == target_nb.destination.name.strip().lower()
+        )
         has_entry_intent = (
             ctx.world_delta.transition_type in ("move_existing", "connect_existing")
             and ctx.world_delta.target_location_id == dest_id
         ) or (
             ctx.completed_turn.pre_turn.spatial_intent == "move_known"
-            and bool(ctx.world_delta.entered_location_name)
+            and ctx.world_delta.target_location_id in (None, dest_id)
+            and matches_dest_name
         )
         if has_entry_intent:
             ctx.world_delta.transition_type = "move_existing"
@@ -470,6 +484,26 @@ def _clear_admitted_plan(
     )
 
 
+def _resume_stepped_plan(
+    ctx: ClerkTurnContext,
+    plan: MovementPlan | None,
+    location_id: str,
+) -> MovementPlan | None:
+    if plan is None or not is_plan_paused_in_party(plan):
+        return plan
+    if ctx.world_rec is None:
+        return plan.model_copy(update={"status": "dwelling", "waypoints": [location_id]})
+    return reroute_movement_plan_after_relocation(
+        plan,
+        location_id,
+        ctx.world_rec.edges,
+        valid_location_ids={loc.id for loc in ctx.world_rec.locations},
+        player_location_id=ctx.new_location_id or ctx.active_location.id,
+        force_resume=True,
+        world_timestamp=ctx.new_timestamp,
+    )
+
+
 def _ensure_snapshot_for_relocation(
     ctx: ClerkTurnContext,
     cid: str,
@@ -610,14 +644,36 @@ def reconcile_threshold_post_turn(ctx: ClerkTurnContext) -> None:
                 )
 
         if outcome.step_out_character_ids:
-            updated_parties = list(ws.parties or [])
+            stepped_set = set(outcome.step_out_character_ids)
+            updated_parties: list[PartyRecord] = []
+            for party in (ws.parties or []):
+                if USER_PARTY_MEMBER_ID in party.member_ids or not any(m in stepped_set for m in party.member_ids):
+                    updated_parties.append(party)
+                    continue
+                remaining = [m for m in party.member_ids if m not in stepped_set]
+                if not remaining:
+                    updated_parties.append(party.model_copy(update={"location_id": eff_new_loc_id}))
+                    ctx.threshold_skip_party_ids.add(party.id)
+                elif len(remaining) >= 2:
+                    next_leader = party.leader_character_id if party.leader_character_id in remaining else remaining[0]
+                    updated_parties.append(party.model_copy(update={"member_ids": remaining, "leader_character_id": next_leader}))
+                else:
+                    # Dissolving 2->1 NPC party: resume/inherit remaining solo member's schedule at their room.
+                    rem_cid = remaining[0]
+                    rem_st = ctx.updated_states_by_char.get(rem_cid) or (ctx.completed_turn.character_states or {}).get(rem_cid) or ctx.prev_states_by_char.get(rem_cid)
+                    if rem_st is not None:
+                        cand_plan = rem_st.movement_plan if rem_st.movement_plan is not None else party.movement_plan
+                        resumed_rem = _resume_stepped_plan(ctx, cand_plan, party.location_id)
+                        _ensure_snapshot_for_relocation(ctx, rem_cid, new_location_id=party.location_id, new_plan=resumed_rem)
+                        if resumed_rem is not None:
+                            ctx.phase5_char_plans[rem_cid] = resumed_rem
             for cid in outcome.step_out_character_ids:
-                _ensure_snapshot_for_relocation(ctx, cid, new_location_id=eff_new_loc_id)
+                prev_st = ctx.updated_states_by_char.get(cid) or (ctx.completed_turn.character_states or {}).get(cid) or ctx.prev_states_by_char.get(cid)
+                resumed = _resume_stepped_plan(ctx, getattr(prev_st, "movement_plan", None), eff_new_loc_id)
+                _ensure_snapshot_for_relocation(ctx, cid, new_location_id=eff_new_loc_id, new_plan=resumed)
+                if resumed is not None and resumed != getattr(prev_st, "movement_plan", None):
+                    ctx.phase5_char_plans[cid] = resumed
                 ctx.threshold_skip_char_ids.add(cid)
-                for p_idx, party in enumerate(updated_parties):
-                    if len(party.member_ids) == 1 and party.member_ids[0] == cid:
-                        updated_parties[p_idx] = party.model_copy(update={"location_id": eff_new_loc_id})
-                        ctx.threshold_skip_party_ids.add(party.id)
             ws.parties = updated_parties
 
     # 2. Direction A one-time visitor admission (`admit_waiting_character_ids`)

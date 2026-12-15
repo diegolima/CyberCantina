@@ -446,7 +446,7 @@ async def persist_and_index_turn_post_clerk(
         character_names={
             ch.id: ch.name for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
         },
-        remote_comms_recaps=dict(ctx.remote_comms_recaps),
+        remote_comms_recaps={**ctx.remote_comms_recaps, **ctx.threshold_recaps},
         arbitration_rulings=ctx.arbitration_rulings,
         compacted_character_ids=compacted_char_ids,
         first_visit_cards=ctx.first_visit_cards,

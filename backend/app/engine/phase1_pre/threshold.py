@@ -5,15 +5,23 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.spatial_access import resolve_actor_edge_access
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, ItemInstance
 from app.schemas.party import MovementLinkOverride, PartyRecord
 from app.schemas.persona import PersonaItemInstance
-from app.schemas.world import LocationEdge, NeighborLocationView
+from app.schemas.world import LocationEdge, NeighborLocationView, is_edge_revealed, resolve_revealed_edge_pairs
 
-_KNOCK_CMD_RE = re.compile(r"^\s*/knock(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+_KNOCK_CMD_RE = re.compile(r"^\s*/(?:knock|door|tap)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+_WAITING_REPLY_RE = re.compile(
+    r"\b(who'?s\s+there|who\s+is\s+(?:it|there|outside|that|knocking)|"
+    r"(?:just|wait|give\s+me)\s+a\s+(?:sec\w*|min\w*|moment)|hold\s+on|hang\s+on|"
+    r"not\s+now|go\s+away|come\s+back|step\s+inside|come\s+(?:on\s+)?in|"
+    r"at\s+the\s+door|through\s+the\s+door)\b",
+    re.IGNORECASE,
+)
 _THRESHOLD_VERB_RE = re.compile(
     r"\b(knock\w*|rap\w*|bang\w*|pound\w*|tap\w*|rattle\w*|try the door|try the handle|"
     r"call through|yell through|shout through|buzz(?:es|ed|ing)?|intercom|ring(?:s|ing)?|"
@@ -28,7 +36,7 @@ class ThresholdResolutionResult:
     """Resolved adjacent blocked-door target and occupants for Phase 2–5."""
 
     target_location_id: str | None = None
-    contact_mode: str = "none"
+    contact_mode: Literal["none", "knock", "mention", "waiting_visitor_reply"] = "none"
     threshold_characters: list[CharacterRecord] | None = None
     empty_room: bool = False
 
@@ -92,7 +100,23 @@ def parse_knock_slash_command(
                 None,
                 "Selected door/exit is not a currently blocked adjacent exit.",
             )
-        rem = arg_text.lstrip(":|- ").strip() or None
+        target_nb = by_id[clean_id]
+        rem_raw = arg_text
+        if rem_raw.startswith('"'):
+            end_q = rem_raw.find('"', 1)
+            if end_q > 1:
+                quoted = rem_raw[1:end_q].strip()
+                if quoted.lower() in (target_nb.destination.name.strip().lower(), target_nb.destination.id.strip().lower()):
+                    rem_raw = rem_raw[end_q + 1 :]
+        else:
+            lower_rem = rem_raw.lower()
+            for token in (target_nb.destination.name.strip(), target_nb.destination.id.strip()):
+                if token and lower_rem.startswith(token.lower()):
+                    tail = rem_raw[len(token) :]
+                    if not tail or tail[0] in (" ", ":", "|", "-", "\n"):
+                        rem_raw = tail
+                        break
+        rem = rem_raw.lstrip(":|- ").strip() or None
         return True, clean_id, rem, None
 
     if not blocked_neighbors:
@@ -175,6 +199,19 @@ def _get_effective_character_location(
     return None
 
 
+def _is_character_in_transit(
+    char_id: str,
+    *,
+    character_states: Mapping[str, CharacterStateSnapshot],
+    parties: Sequence[PartyRecord],
+) -> bool:
+    for p in parties:
+        if char_id in p.member_ids:
+            return bool(p.movement_plan and p.movement_plan.in_transit)
+    st = character_states.get(char_id)
+    return bool(st is not None and st.movement_plan is not None and st.movement_plan.in_transit)
+
+
 def _is_unit_waiting_at_threshold_for_active(
     char_id: str,
     *,
@@ -219,6 +256,19 @@ def collect_adjacent_threshold_character_ids(
     for ch in participants:
         if ch.id in present_character_ids:
             continue
+        is_waiting = bool(
+            active_location_id
+            and _is_unit_waiting_at_threshold_for_active(
+                ch.id,
+                active_location_id=active_location_id,
+                character_states=character_states,
+                parties=parties,
+            )
+        )
+        if not is_waiting and _is_character_in_transit(
+            ch.id, character_states=character_states, parties=parties
+        ):
+            continue
         loc_id = _get_effective_character_location(
             ch.id,
             character_states=character_states,
@@ -227,17 +277,51 @@ def collect_adjacent_threshold_character_ids(
         if not loc_id:
             continue
         if loc_id in blocked_dest_ids or (
-            active_location_id
-            and (not visible_dest_ids or loc_id in visible_dest_ids)
-            and _is_unit_waiting_at_threshold_for_active(
-                ch.id,
-                active_location_id=active_location_id,
-                character_states=character_states,
-                parties=parties,
-            )
+            is_waiting and (not visible_dest_ids or loc_id in visible_dest_ids)
         ):
             mapping[ch.id] = loc_id
     return mapping
+
+
+def collect_waiting_visitor_targets(
+    *,
+    participants: Sequence[CharacterRecord],
+    present_character_ids: set[str],
+    character_states: Mapping[str, CharacterStateSnapshot],
+    parties: Sequence[PartyRecord],
+    active_location_id: str,
+    neighbors: Sequence[NeighborLocationView],
+    world_edges: Sequence[LocationEdge] = (),
+    revealed_edge_ids: Sequence[str] | set[str] = (),
+    unlock_lore: bool = False,
+) -> list[tuple[str, str, list[str]]]:
+    """Return `(staging_loc_id, staging_loc_name, visitor_names)` for visible waiting visitors."""
+    if not active_location_id:
+        return []
+    nb_names = {nb.destination.id: nb.destination.name for nb in neighbors}
+    visible_adj = set(nb_names.keys())
+    rev_ids = set(revealed_edge_ids)
+    rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids) if world_edges else set()
+    for edge in world_edges:
+        if edge.to_location_id != active_location_id:
+            continue
+        if not edge.is_secret or unlock_lore or is_edge_revealed(
+            edge.id, edge.from_location_id, edge.to_location_id, rev_ids, rev_pairs
+        ):
+            visible_adj.add(edge.from_location_id)
+    by_staging: dict[str, list[str]] = {}
+    for ch in participants:
+        if ch.id in present_character_ids:
+            continue
+        if not _is_unit_waiting_at_threshold_for_active(
+            ch.id, active_location_id=active_location_id, character_states=character_states, parties=parties,
+        ):
+            continue
+        loc_id = _get_effective_character_location(ch.id, character_states=character_states, parties=parties)
+        if not loc_id or (visible_adj and loc_id not in visible_adj) or (not visible_adj and world_edges):
+            continue
+        by_staging.setdefault(loc_id, []).append(ch.name)
+    return [(sid, nb_names.get(sid, sid), names) for sid, names in by_staging.items()]
 
 
 def format_phase1_threshold_candidates(
@@ -249,8 +333,9 @@ def format_phase1_threshold_candidates(
     player_bypass_blocked_links: Sequence[MovementLinkOverride] = (),
     escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
     escort_bypass_links: Sequence[MovementLinkOverride] = (),
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> str:
-    """Format blocked visible exits for Phase 1 `threshold_target_location_id` detection."""
+    """Format blocked visible exits and waiting visitors for Phase 1 `threshold_target_location_id` detection."""
     blocked = get_blocked_visible_neighbors(
         neighbors,
         active_location_id=active_location_id,
@@ -260,18 +345,29 @@ def format_phase1_threshold_candidates(
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
     )
-    if not blocked:
-        return ""
-    lines = [
-        f"- id='{nb.destination.id}': {nb.destination.name} "
-        f"({', '.join(nb.obstacles) if nb.obstacles else 'Locked / Blocked'})"
-        for nb in blocked
-    ]
-    return (
-        "\nBlocked Adjacent Threshold Exits (set threshold_target_location_id to exact exit id ONLY "
-        "if the player is knocking, rattling, calling through, or directly addressing someone inside that locked exit):\n"
-        + "\n".join(lines)
-    )
+    sections: list[str] = []
+    if blocked:
+        lines = [
+            f"- id='{nb.destination.id}': {nb.destination.name} "
+            f"({', '.join(nb.obstacles) if nb.obstacles else 'Locked / Blocked'})"
+            for nb in blocked
+        ]
+        sections.append(
+            "\nBlocked Adjacent Threshold Exits (set threshold_target_location_id to exact exit id ONLY "
+            "if the player is knocking, rattling, calling through, or directly addressing someone inside that locked exit):\n"
+            + "\n".join(lines)
+        )
+    if waiting_visitors:
+        w_lines = [
+            f"- id='{sid}': {', '.join(names)} waiting outside in {sname}"
+            for sid, sname, names in waiting_visitors
+        ]
+        sections.append(
+            "\nWaiting Threshold Visitors Outside Door (set threshold_target_location_id to their waiting location id "
+            "if the player speaks to, answers, or calls back to them through the closed door):\n"
+            + "\n".join(w_lines)
+        )
+    return "".join(sections)
 
 
 def detect_threshold_target_heuristic(
@@ -280,28 +376,35 @@ def detect_threshold_target_heuristic(
     *,
     active_location_id: str = "",
     edge_block_overrides: Mapping[str, bool] | None = None,
+    waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
 ) -> str | None:
-    """Offline/fallback detector for threshold knocking or door-calling against blocked exits."""
-    if not user_message or not neighbors:
-        return None
-    blocked = get_blocked_visible_neighbors(
-        neighbors,
-        active_location_id=active_location_id,
-        edge_block_overrides=edge_block_overrides,
-    )
-    if not blocked:
+    """Offline/fallback detector for threshold knocking, door-calling, or replying to waiting visitors."""
+    if not user_message:
         return None
     msg_lower = user_message.lower()
-    if not _THRESHOLD_VERB_RE.search(msg_lower):
-        return None
-    for nb in blocked:
-        if nb.destination.name.lower() in msg_lower or nb.destination.id.lower() in msg_lower:
-            return nb.destination.id
-        words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
-        if any(re.search(rf"\b{re.escape(w)}\b", msg_lower) for w in words):
-            return nb.destination.id
-    if len(blocked) == 1:
-        return blocked[0].destination.id
+    if neighbors:
+        blocked = get_blocked_visible_neighbors(
+            neighbors,
+            active_location_id=active_location_id,
+            edge_block_overrides=edge_block_overrides,
+        )
+        if blocked and _THRESHOLD_VERB_RE.search(msg_lower):
+            for nb in blocked:
+                if nb.destination.name.lower() in msg_lower or nb.destination.id.lower() in msg_lower:
+                    return nb.destination.id
+                words = [w.lower() for w in nb.destination.name.split() if len(w) > 3]
+                if any(re.search(rf"\b{re.escape(w)}\b", msg_lower) for w in words):
+                    return nb.destination.id
+            if len(blocked) == 1:
+                return blocked[0].destination.id
+    if waiting_visitors:
+        for sid, sname, vnames in waiting_visitors:
+            if sname.lower() in msg_lower or sid.lower() in msg_lower:
+                return sid
+            if any(v.lower() in msg_lower for v in vnames if len(v.strip()) > 1):
+                return sid
+        if _WAITING_REPLY_RE.search(msg_lower):
+            return waiting_visitors[0][0]
     return None
 
 
@@ -325,7 +428,7 @@ def resolve_phase1_threshold_targets(
     by_id = {nb.destination.id: nb for nb in blocked_neighbors}
 
     resolved_dest_id: str | None = None
-    contact_mode = "none"
+    contact_mode: Literal["none", "knock", "mention", "waiting_visitor_reply"] = "none"
     if explicit_target_location_id and explicit_target_location_id in by_id:
         resolved_dest_id = explicit_target_location_id
         contact_mode = "knock"
@@ -349,6 +452,35 @@ def resolve_phase1_threshold_targets(
         active_location_id=active_location_id,
         all_visible_neighbors=all_visible_neighbors,
     )
+    waiting_staging_ids = {
+        adj_map[cid]
+        for cid in adj_map
+        if _is_unit_waiting_at_threshold_for_active(
+            cid,
+            active_location_id=active_location_id,
+            character_states=character_states,
+            parties=parties,
+        )
+    }
+
+    if resolved_dest_id is None and phase1_target_location_id and waiting_staging_ids:
+        raw_p1 = phase1_target_location_id.strip()
+        if raw_p1 in waiting_staging_ids:
+            resolved_dest_id = raw_p1
+        else:
+            vis_waiting = [nb for nb in all_visible_neighbors if nb.destination.id in waiting_staging_ids]
+            matched_w = _match_blocked_neighbor_name(raw_p1, vis_waiting)
+            if matched_w is not None:
+                resolved_dest_id = matched_w.destination.id
+        if resolved_dest_id:
+            contact_mode = "waiting_visitor_reply"
+    elif (
+        resolved_dest_id is not None
+        and explicit_target_location_id is None
+        and resolved_dest_id in waiting_staging_ids
+        and not _THRESHOLD_VERB_RE.search(user_message or "")
+    ):
+        contact_mode = "waiting_visitor_reply"
 
     mentioned_adj_ids: list[str] = []
     if decomposed_message and decomposed_message.whispers:

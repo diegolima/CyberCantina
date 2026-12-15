@@ -153,9 +153,15 @@ def _apply_uncovered_remote_whisper_fallback(
     if not ctx.decomposed_msg.remote_whispers:
         return
     pre = ctx.completed_turn.pre_turn
-    if pre.remote_comms_character_ids or pre.remote_comms_overflow_names:
-        # Phase 1 already resolved the capped remote tier; never touch overflow targets (FR-2).
+    if (
+        pre.remote_comms_character_ids
+        or pre.remote_comms_overflow_names
+        or pre.threshold_target_character_ids
+        or pre.threshold_target_location_id
+    ):
+        # Phase 1 already resolved the capped remote/threshold tier; never touch overflow targets (FR-2).
         return
+    threshold_ids = {c.id for c in ctx.threshold_characters}
     participants_by_id = {p.id: p for p in ctx.known_participants}
     for rw in ctx.decomposed_msg.remote_whispers:
         rem_char = participants_by_id.get(rw.character_id)
@@ -163,6 +169,7 @@ def _apply_uncovered_remote_whisper_fallback(
             rem_char is None
             or rem_char.id in ctx.updated_states_by_char
             or rem_char.id in already_handled_ids
+            or rem_char.id in threshold_ids
         ):
             continue
         rem_prev = resolve_character_previous_state(

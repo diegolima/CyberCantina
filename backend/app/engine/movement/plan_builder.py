@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 import math
 
@@ -181,6 +181,7 @@ def _build_routed_plan_fields(
     mode: MovementPlanMode,
     dwell_at_current_stop: bool = False,
     depart_next_turn: bool = False,
+    location_names: Mapping[str, str] | None = None,
 ) -> MovementPlan:
     eff_route_stops = (
         list(route_stops)
@@ -289,6 +290,10 @@ def _build_routed_plan_fields(
         known_secret_links=known_secret_links,
         bypass_blocked_links=bypass_blocked_links,
         unit_speed_modifier=unit_speed_modifier,
+        location_names=location_names,
+        initial_linger_minutes=(
+            eff_route_stops[eff_idx].linger_minutes if eff_idx < len(eff_route_stops) else 0
+        ),
     )
 
 
@@ -552,6 +557,7 @@ def build_movement_plan(
     route_suspended_by_appointment_id: str | None = None,
     world_timestamp: str | None = None,
     depart_next_turn: bool = False,
+    location_names: Mapping[str, str] | None = None,
 ) -> MovementPlan:
     """Construct an initialized MovementPlan (Route override, Appointments, Routine baseline, or layered)."""
     speed_raw = float(unit_speed_modifier)
@@ -639,6 +645,7 @@ def build_movement_plan(
         mode="manual",
         dwell_at_current_stop=start_dwell_at_stop0,
         depart_next_turn=depart_next_turn,
+        location_names=location_names,
     )
 
 

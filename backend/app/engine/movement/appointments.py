@@ -219,24 +219,16 @@ def is_routine_stop_conflicting_with_appointment(
     t1 = 0.0
     if current_location_id != routine_location_id:
         p1 = compute_shortest_path(
-            current_location_id,
-            routine_location_id,
-            edges,
-            known_secret_links=known_secret_links,
-            bypass_blocked_links=bypass_blocked_links,
-            unit_speed_modifier=unit_speed_modifier,
+            current_location_id, routine_location_id, edges,
+            known_secret_links=known_secret_links, bypass_blocked_links=bypass_blocked_links, unit_speed_modifier=unit_speed_modifier,
         )
         if p1 is None:
             return False
         t1 = p1[1]
 
     p2 = compute_shortest_path(
-        routine_location_id,
-        appt.location_id,
-        edges,
-        known_secret_links=known_secret_links,
-        bypass_blocked_links=bypass_blocked_links,
-        unit_speed_modifier=unit_speed_modifier,
+        routine_location_id, appt.location_id, edges,
+        known_secret_links=known_secret_links, bypass_blocked_links=bypass_blocked_links, unit_speed_modifier=unit_speed_modifier,
     )
     if p2 is None:
         return True
@@ -513,8 +505,9 @@ def step_appointment_tick(
     if not appts:
         return AppointmentStepOutcome(action="delegate_routine")
     if defer_lifecycle_to_pass2:
+        wait_target = plan.blocked_target_location_id if status == "waiting_at_threshold" else None
         live_idx, maybe_appt = first_provisionally_live_appt(
-            appts, cur_clock, valid_location_ids, exclude_ids=deferred_skip_ids or ()
+            appts, cur_clock, valid_location_ids, exclude_ids=deferred_skip_ids or (), waiting_target_location_id=wait_target,
         )
         if live_idx is None or maybe_appt is None:
             return AppointmentStepOutcome(action="delegate_routine", appointments=appts)
@@ -695,13 +688,20 @@ def _evaluate_appointment_travel_or_hold(
         )
     )
     if not has_routine_entries or has_conflict:
-        hold_act: Literal["break", "continue"] = "break" if eff_end_dt <= dep_dt else "continue"
+        keep_waiting = status == "waiting_at_threshold" and plan.blocked_target_location_id == appt.location_id
+        if keep_waiting and eff_end_dt >= dep_dt:
+            return AppointmentStepOutcome(
+                action="move_to_goal", goal_location_id=appt.location_id, appointments=appts,
+                active_appointment_id=appt.id, status="waiting_at_threshold", status_reason=plan.status_reason, waypoints=[loc],
+            )
+        hold_act: Literal["break", "continue"] = "break" if eff_end_dt < dep_dt else "continue"
         return AppointmentStepOutcome(
             action=hold_act,
             appointments=appts,
             active_appointment_id=appt.id if not has_routine_entries else None,
             cur_clock=eff_end_dt if eff_end_dt <= dep_dt else dep_dt,
-            status="dwelling",
+            status="waiting_at_threshold" if keep_waiting else "dwelling",
+            status_reason=plan.status_reason if keep_waiting else None,
             waypoints=[loc],
             stored_dep_at=format_world_timestamp(dep_dt) if not has_routine_entries else None,
         )

@@ -327,7 +327,7 @@ export function useComposerSlashAndMentions({
     return allCampaignCharacters.filter((c) =>
       isBundledCharacterEligibleForRemoteMention({
         char: c,
-        isColocated: presentSet.has(c.id),
+        isColocated: presentSet.has(c.id) || adjacentThresholdIds.has(c.id),
         unlockLore,
         metCharacterIds: metCharacterIdSet,
         activeParties,
@@ -337,6 +337,7 @@ export function useComposerSlashAndMentions({
   }, [
     allCampaignCharacters,
     presentCharacterIds,
+    adjacentThresholdIds,
     unlockLore,
     metCharacterIdSet,
     activeParties,

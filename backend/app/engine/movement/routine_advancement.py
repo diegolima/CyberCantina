@@ -98,8 +98,9 @@ def _prepare_routine_departure_for_step(
         if state.eff_end_dt <= wait_until:
             state.cur_clock = state.eff_end_dt
             _record_routine_trace(state, state.loc, dwell_start, state.cur_clock)
-            state.status = "dwelling"
-            state.status_reason = None
+            if not (state.status == "waiting_at_threshold" and state.blocked_target_location_id == goal):
+                state.status = "dwelling"
+                state.status_reason = None
             state.waypoints = [state.loc]
             return "break"
         state.cur_clock = wait_until
@@ -272,8 +273,16 @@ def _apply_appt_outcome_and_prepare_goal(
             _record_routine_trace(state, None if was_in_transit else state.loc, prev_clock, out.cur_clock)
         state.cur_clock = out.cur_clock
     if out.status is not None:
-        state.status = out.status
-    state.status_reason = out.status_reason
+        keep_wait = (
+            out.action == "move_to_goal"
+            and state.status == "waiting_at_threshold"
+            and state.blocked_target_location_id == out.goal_location_id
+        )
+        if not keep_wait:
+            state.status = out.status
+            state.status_reason = out.status_reason
+    else:
+        state.status_reason = out.status_reason
     if out.waypoints is not None:
         state.waypoints = out.waypoints
     if out.in_transit is not None:

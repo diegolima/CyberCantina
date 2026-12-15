@@ -1,5 +1,5 @@
 import React from "react";
-import { Eye, MessageSquare, Radio } from "lucide-react";
+import { DoorClosed, Eye, MessageSquare, Radio } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../hooks/useCampaignLazyTurns";
 import type { ContextHealthTab } from "./ContextHealthModal";
 import type {
@@ -247,6 +247,15 @@ export function renderUserMessageBubble(
         <div className="whispers-list">
           {whispers.map((w, wIdx) => {
             const isPresent = w.target_scope === "local";
+            const threshIds = options?.thresholdCharacterIds;
+            const isThreshold =
+              !isPresent &&
+              Boolean(
+                threshIds &&
+                  (threshIds instanceof Set
+                    ? threshIds.has(w.character_id)
+                    : (threshIds as readonly string[]).includes(w.character_id))
+              );
             return (
               <div key={w.character_id || wIdx} className="user-whisper-card">
                 <div className="whisper-card-header">
@@ -258,6 +267,11 @@ export function renderUserMessageBubble(
                       <span className="mention-badge-present">
                         <span className="presence-dot emerald" />
                         In Location
+                      </span>
+                    ) : isThreshold ? (
+                      <span className="mention-badge-threshold">
+                        <DoorClosed size={10} />
+                        Threshold
                       </span>
                     ) : (
                       <span className="mention-badge-remote">

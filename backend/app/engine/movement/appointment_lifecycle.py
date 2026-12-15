@@ -154,13 +154,14 @@ def _try_start_pending_appointment(
     att_traces_by_key: dict[str, list[Sequence[TraceSegment]]],
     is_route_active: bool,
     events: list[MovementEvent],
+    held_at_threshold: bool = False,
 ) -> tuple[AppointmentEntry, datetime | None]:
-    """Check if pending appt starts inside [max(prev, start_window), min(new, miss, end)]."""
+    """Check if pending appt starts inside [max(prev, start_window), min(new, end if held else miss, end)]."""
     start_win = appointment_start_window_dt(appt)
     miss_dt = appointment_miss_dt(appt)
     end_dt = appointment_end_dt(appt)
     win_start = max(ctx.prev_dt, start_win)
-    win_end = min(ctx.new_dt, miss_dt, end_dt)
+    win_end = min(ctx.new_dt, end_dt) if held_at_threshold else min(ctx.new_dt, miss_dt, end_dt)
     if win_end < win_start:
         return appt, None
 
@@ -433,6 +434,7 @@ def _evaluate_entry(
     had_preexisting_end_req: bool,
     events: list[MovementEvent],
     plan: MovementPlan | None = None,
+    was_waiting_target: str | None = None,
 ) -> _EntryEvalResult:
     if appt.location_id not in ctx.valid_location_ids:
         cur_loc = location_at(owner_trace, ctx.prev_dt) or appt.location_id
@@ -489,11 +491,18 @@ def _evaluate_entry(
                     release_dt=None if (had_preexisting_end_req or was_paused_in_party or req_dt >= ctx.new_dt) else req_dt,
                 )
 
+        miss_dt = appointment_miss_dt(cur_appt)
         arr_str = owner_arrived_before_miss(
-            owner_trace, cur_appt, ctx.prev_dt, ctx.new_dt, appointment_miss_dt(cur_appt)
+            owner_trace, cur_appt, ctx.prev_dt, ctx.new_dt, miss_dt
         )
         if arr_str != cur_appt.arrived_at:
             cur_appt = cur_appt.model_copy(update={"arrived_at": arr_str})
+        arr_parsed = parse_world_timestamp(cur_appt.arrived_at) if cur_appt.arrived_at else None
+        held_at_threshold = bool(
+            (plan is not None and plan.status == "waiting_at_threshold" and plan.blocked_target_location_id == cur_appt.location_id)
+            or (was_waiting_target and was_waiting_target == cur_appt.location_id)
+            or (arr_parsed is not None and arr_parsed > miss_dt)
+        )
 
         cur_appt, started_dt = _try_start_pending_appointment(
             appt=cur_appt,
@@ -504,6 +513,7 @@ def _evaluate_entry(
             att_traces_by_key=att_traces_by_key,
             is_route_active=is_route_active,
             events=events,
+            held_at_threshold=held_at_threshold,
         )
         if started_dt is None:
             return _eval_unstarted_pending_appointment(
@@ -559,6 +569,7 @@ def _reconcile_unit_plan(
     events: list[MovementEvent],
     outcomes: list[AppointmentOutcome],
     releases: list[ReleaseRequest],
+    was_waiting_target: str | None = None,
 ) -> MovementPlan | None:
     if not plan.appointments:
         return plan
@@ -583,6 +594,7 @@ def _reconcile_unit_plan(
             had_preexisting_end_req=appt.id in pre_end_req_ids,
             events=events,
             plan=plan,
+            was_waiting_target=was_waiting_target,
         )
         if res.kept_entry is not None:
             kept.append(res.kept_entry)
@@ -634,6 +646,7 @@ def reconcile_appointment_lifecycles(
     location_names: Mapping[str, str],
     prev_dt: datetime,
     new_dt: datetime,
+    pre_waiting_targets: Mapping[tuple[Literal["party", "solo"], str], str | None] | None = None,
 ) -> Pass2ReconcileResult:
     """Reconcile all pending/ongoing* appointments deterministically from turn traces."""
     parties_out = list(parties)
@@ -699,6 +712,7 @@ def reconcile_appointment_lifecycles(
             events=events,
             outcomes=outcomes,
             releases=releases,
+            was_waiting_target=(pre_waiting_targets or {}).get(("party", p.id)),
         )
         if next_plan != p.movement_plan:
             parties_out[idx] = p.model_copy(update={"movement_plan": next_plan})
@@ -717,6 +731,7 @@ def reconcile_appointment_lifecycles(
             events=events,
             outcomes=outcomes,
             releases=releases,
+            was_waiting_target=(pre_waiting_targets or {}).get(("solo", cid)),
         )
         plans_out[cid] = next_plan
 

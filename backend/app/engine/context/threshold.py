@@ -41,7 +41,14 @@ from app.schemas.turn import (
     SYNTHETIC_WAYPOINT_ACTORS,
     TurnNodeRecord,
 )
-from app.schemas.world import LocationEdge, LocationNode, NeighborLocationView, WorldRecord
+from app.schemas.world import (
+    LocationEdge,
+    LocationNode,
+    NeighborLocationView,
+    WorldRecord,
+    is_edge_revealed,
+    resolve_revealed_edge_pairs,
+)
 
 
 def format_threshold_visitors_cue(
@@ -53,18 +60,30 @@ def format_threshold_visitors_cue(
     character_states: Mapping[str, CharacterStateSnapshot] | None,
     character_name_map: Mapping[str, str],
     extra_notes: Sequence[str] = (),
+    revealed_edge_ids: Sequence[str] | set[str] | None = None,
+    unlock_lore: bool = False,
 ) -> str:
     """Render persistent Zone 4 <threshold_visitors> cue while units wait outside active_location."""
     loc_names = {loc.id: loc.name for loc in world.locations} if world is not None else {}
     loc_names.setdefault(active_location.id, active_location.name)
     visible_nb_ids = {nb.destination.id for nb in neighbors}
+    if world is not None:
+        rev_ids = set(revealed_edge_ids or ())
+        rev_pairs = resolve_revealed_edge_pairs(world.edges, rev_ids)
+        for edge in world.edges:
+            if edge.to_location_id != active_location.id:
+                continue
+            if not edge.is_secret or unlock_lore or is_edge_revealed(
+                edge.id, edge.from_location_id, edge.to_location_id, rev_ids, rev_pairs
+            ):
+                visible_nb_ids.add(edge.from_location_id)
     visitors = collect_waiting_threshold_visitors(
         parties=parties,
         character_states=character_states,
         character_names=character_name_map,
         location_names=loc_names,
         active_location_id=active_location.id,
-        visible_neighbor_ids=visible_nb_ids if visible_nb_ids else None,
+        visible_neighbor_ids=visible_nb_ids,
     )
     extra_clean = [n.strip() for n in extra_notes if n and n.strip()]
     if not visitors and not extra_clean:
@@ -452,6 +471,7 @@ def build_zone4_threshold_block(
             character_states=all_character_states,
             character_name_map=character_name_map,
             extra_notes=wait_interruption_notes,
+            revealed_edge_ids=world_snapshot.revealed_edge_ids,
         )
     )
     visitors_section = f"\n  {visitors_block}" if visitors_block else ""
@@ -600,6 +620,7 @@ async def resolve_phase2_threshold_context(
         character_states=leaf_turn.character_states,
         character_name_map=character_name_map,
         extra_notes=wait_interruption_notes,
+        revealed_edge_ids=leaf_turn.world_snapshot.revealed_edge_ids,
     )
     return t_chars, visitors_cue
 

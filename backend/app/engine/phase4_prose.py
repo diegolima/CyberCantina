@@ -100,21 +100,24 @@ def _format_offline_threshold_suffix(
     if not t_chars:
         return ""
     cogs = established_cognitions or {}
-    parts: list[str] = []
+    active_parts: list[str] = []
+    silent_count = 0
     for tc in t_chars:
         cog = cogs.get(tc.id)
         dec = getattr(cog, "door_decision", None) if cog else "talk_through_door"
         if dec == "ignore_silent":
-            parts.append("*No sound or answer stirs from behind the locked door.*")
+            silent_count += 1
         elif dec == "unlock_door":
-            parts.append(f"*The bolt slides clear from inside as {tc.name} unlocks the door and pulls it wide.*\n\n\"{tc.name}: Come on in.\"")
+            active_parts.append(f"*The bolt slides clear from inside as {tc.name} unlocks the door and pulls it wide.*\n\n\"{tc.name}: Come on in.\"")
         elif dec == "admit_once":
-            parts.append(f"*{tc.name} cracks the door just wide enough to wave you inside before the latch clicks shut behind you.*\n\n\"{tc.name}: Inside, quick.\"")
+            active_parts.append(f"*{tc.name} cracks the door just wide enough to wave you inside before the latch clicks shut behind you.*\n\n\"{tc.name}: Inside, quick.\"")
         elif dec == "step_out":
-            parts.append(f"*{tc.name} slips out through the doorway to face you, pulling the locked door shut behind them.*\n\n\"{tc.name}: Let's talk out here.\"")
+            active_parts.append(f"*{tc.name} slips out through the doorway to face you, pulling the locked door shut behind them.*\n\n\"{tc.name}: Let's talk out here.\"")
         else:
-            parts.append(f"*Through the closed barrier, {tc.name}'s muffled voice answers.*\n\n\"{tc.name}: Who is it? Speak up.\"")
-    return "\n\n" + "\n\n".join(parts)
+            active_parts.append(f"*Through the closed barrier, {tc.name}'s muffled voice answers.*\n\n\"{tc.name}: Who is it? Speak up.\"")
+    if not active_parts and silent_count > 0:
+        return "\n\n*No sound or answer stirs from behind the locked door.*"
+    return "\n\n" + "\n\n".join(active_parts) if active_parts else ""
 
 
 def _build_offline_solo_prose(
@@ -657,8 +660,16 @@ async def stream_phase4_prose(
                     if remainder:
                         prose_accumulator.append(remainder)
                         yield {"event": "prose_delta", "data": {"delta": remainder}}
+                elif "</door_decision>" in lower:
+                    idx = lower.find("</door_decision>") + len("</door_decision>")
+                    remainder = stripped[idx:].lstrip()
+                    guard_active = False
+                    guard_buffer = ""
+                    if remainder:
+                        prose_accumulator.append(remainder)
+                        yield {"event": "prose_delta", "data": {"delta": remainder}}
                 elif len(stripped) > 120 and not any(
-                    t in lower for t in ("<cognition", "<think", "<recall")
+                    t in lower for t in ("<cognition", "<think", "<recall", "<door_decision")
                 ):
                     guard_active = False
                     prose_accumulator.append(guard_buffer)

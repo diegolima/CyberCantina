@@ -25,6 +25,7 @@ from app.engine.phase1_pre.heuristics import (
 )
 from app.engine.phase1_pre.threshold import (
     collect_adjacent_threshold_character_ids,
+    collect_waiting_visitor_targets,
     get_blocked_visible_neighbors,
     parse_knock_slash_command,
     resolve_phase1_threshold_targets,
@@ -48,6 +49,7 @@ __all__ = [
     "select_prioritized_known_entities",
     "select_speaker_order",
     "collect_adjacent_threshold_character_ids",
+    "collect_waiting_visitor_targets",
     "get_blocked_visible_neighbors",
     "parse_knock_slash_command",
     "resolve_phase1_threshold_targets",

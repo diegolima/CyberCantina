@@ -55,7 +55,7 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
   const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
   const liveBubbleOptions = {
     allowRemote:
-      (liveStream.preTurn?.threshold_target_character_ids?.length ?? 0) > 0 ||
+      (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0 ||
       (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
     thresholdCharacterIds: liveStream.preTurn?.threshold_target_character_ids,
   };

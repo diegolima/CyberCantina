@@ -155,6 +155,7 @@ def first_provisionally_live_appt(
     cur_clock: datetime,
     valid_location_ids: set[str],
     exclude_ids: Collection[str] = (),
+    waiting_target_location_id: str | None = None,
 ) -> tuple[int | None, AppointmentEntry | None]:
     """Return (index, appt) of the earliest appointment not yet finished at cur_clock."""
     for idx, appt in enumerate(appts):
@@ -165,6 +166,10 @@ def first_provisionally_live_appt(
                 return idx, appt
             continue
         if appt.arrived_at is not None:
+            if cur_clock < appointment_end_dt(appt):
+                return idx, appt
+            continue
+        if waiting_target_location_id and appt.location_id == waiting_target_location_id:
             if cur_clock < appointment_end_dt(appt):
                 return idx, appt
             continue
@@ -452,11 +457,27 @@ def normalize_plan_after_archive(plan: MovementPlan, archived_ids: set[str]) -> 
     eff_status = plan.status
     eff_reason = plan.status_reason
     eff_blocked_target = plan.blocked_target_location_id
-    if not remaining and not plan.route_stops and plan.routine_entries and eff_status in ("blocked", "waiting_at_threshold"):
+    if eff_status == "waiting_at_threshold":
+        still_waiting_for_live = (
+            bool(eff_blocked_target)
+            and (
+                any(a.end_requested_at is None and a.location_id == eff_blocked_target for a in remaining)
+                or (
+                    bool(plan.route_stops)
+                    and 0 <= plan.target_index < len(plan.route_stops)
+                    and plan.route_stops[plan.target_index].location_id == eff_blocked_target
+                )
+            )
+        )
+        if not still_waiting_for_live or (plan.active_appointment_id and plan.active_appointment_id in archived_ids):
+            eff_status = "dwelling"
+            eff_reason = None
+            eff_blocked_target = None
+    elif not remaining and not plan.route_stops and plan.routine_entries and eff_status == "blocked":
         eff_status = "dwelling"
         eff_reason = None
         eff_blocked_target = None
-    elif eff_status != "waiting_at_threshold":
+    else:
         eff_blocked_target = None
     return plan.model_copy(
         update={

@@ -624,6 +624,7 @@ def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
                 ctx.locked_wait_target_timestamp = res.target_timestamp
 
     ctx.wait_interruption_notes = []
+    orig_wait_minutes = ctx.locked_wait_minutes
     if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
         clamp_preview = preview_wait_interruption(
             parties=ctx.parent_turn.world_snapshot.parties,
@@ -640,16 +641,20 @@ def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
             ctx.locked_wait_minutes = clamp_preview.clamped_minutes
             if clamp_preview.clamped_timestamp:
                 ctx.locked_wait_target_timestamp = clamp_preview.clamped_timestamp
-            ctx.wait_interruption_notes = list(clamp_preview.interruption_notes)
+            ctx.wait_interruption_notes = list(clamp_preview.notes)
 
     ctx.effective_narrator_directive = ctx.req.narrator_directive
     if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
         span_lbl = format_wait_duration_label(ctx.locked_wait_minutes)
-        interruption_tail = (
-            f" Wait was interrupted after {span_lbl}: " + "; ".join(ctx.wait_interruption_notes)
-            if ctx.wait_interruption_notes
-            else ""
-        )
+        if ctx.wait_interruption_notes:
+            prefix_cue = (
+                f" Wait was interrupted after {span_lbl}: "
+                if (orig_wait_minutes is None or ctx.locked_wait_minutes < orig_wait_minutes)
+                else f" At the end of the wait ({span_lbl}): "
+            )
+            interruption_tail = prefix_cue + "; ".join(ctx.wait_interruption_notes)
+        else:
+            interruption_tail = ""
         if ctx.locked_wait_target_timestamp and parse_world_timestamp(parent_ts) is not None:
             ctx.effective_narrator_directive = (
                 f"Depict the passage of time ({span_lbl}): clock advances from "
