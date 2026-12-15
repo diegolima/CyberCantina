@@ -31,6 +31,7 @@ from app.schemas.character import (
     CharacterStateSnapshot,
     CognitionBlock,
 )
+from app.schemas.party import PartyRecord
 from app.schemas.turn import (
     CharacterWhisper,
     ChoiceResolution,
@@ -268,6 +269,8 @@ async def test_ac1_sequential_phase3_never_leaks_dice_rolls() -> None:
     zoe_prompt = prompts_by_char[zoe.id]
     assert "Observable Co-Present Character Actions & Postures this turn:" in zoe_prompt
     assert "Outward manner:" in zoe_prompt
+    assert "Outwardly" in zoe_prompt
+    assert "Quietly triumphant poise." not in zoe_prompt
     assert "[Roll:" not in zoe_prompt
     assert "Critical Success" not in zoe_prompt
     assert "Fallout:" not in zoe_prompt
@@ -334,7 +337,31 @@ async def test_ac2_full_whisper_masking_on_prior_cue_and_heuristics(
     assert "Reacting quietly to the moment" in zoe_prompt
     assert forbidden_token not in zoe_prompt.lower()
 
-    # Heuristic lethal danger and travel intent must ignore another character's whisper
+    # Whisper-only turn (public_message == "") must NOT fall back to raw user_message in heuristic plan[0]
+    whisper_only_msg = "@Lilly Shepherd: how are you feeling after 5 glasses of wine?"
+    decomp_only = decompose_user_message(
+        whisper_only_msg, [lilly, zoe], present_character_ids={lilly.id, zoe.id}
+    )
+    assert decomp_only.public_text == ""
+    zoe_only_heur = heuristic_character_cognition(
+        user_message=whisper_only_msg,
+        character=zoe,
+        previous_state=ctx.all_character_states[zoe.id],
+        pre_turn=PreTurnAnalysis(user_sentiment="warm"),
+        role="primary_speaker",
+        public_message=decomp_only.public_text,
+        char_whisper=decomp_only.whispers_by_character_id.get(zoe.id),
+    )
+    assert "wine" not in zoe_only_heur.plan.lower()
+    assert "@lilly" not in zoe_only_heur.plan.lower()
+
+    # Heuristic lethal danger and travel intent must ignore another character's whisper even when party enables travel_intent
+    player_party = PartyRecord(
+        id="p1",
+        leader_id="user",
+        member_ids=["user", zoe.id],
+        location_id=ctx.active_location.id,
+    )
     whisper_danger_msg = '"Nice morning," I say.\n@Lilly Shepherd: I conceal a gun under my coat and slip out alone while Zoe stays here.'
     decomp = decompose_user_message(whisper_danger_msg, [lilly, zoe], present_character_ids={lilly.id, zoe.id})
     zoe_heur = heuristic_character_cognition(
@@ -344,10 +371,43 @@ async def test_ac2_full_whisper_masking_on_prior_cue_and_heuristics(
         pre_turn=PreTurnAnalysis(user_sentiment="friendly", spatial_intent="move_known"),
         public_message=decomp.public_text,
         char_whisper=decomp.whispers_by_character_id.get(zoe.id),
+        active_parties=[player_party],
+        active_location_id=ctx.active_location.id,
     )
     assert zoe_heur.scene_threat == "none"
     assert zoe_heur.feeling_tone != "uneasy"
     assert zoe_heur.travel_intent == "default"
+
+    # Control: public "slip out alone" triggers stay_behind when in party
+    control_msg = "I slip out alone."
+    zoe_control = heuristic_character_cognition(
+        user_message=control_msg,
+        character=zoe,
+        previous_state=ctx.all_character_states[zoe.id],
+        pre_turn=PreTurnAnalysis(user_sentiment="friendly", spatial_intent="move_known"),
+        public_message=control_msg,
+        char_whisper=None,
+        active_parties=[player_party],
+        active_location_id=ctx.active_location.id,
+    )
+    assert zoe_control.travel_intent == "stay_behind"
+
+    # Non-party whisper directed at another character must NOT trigger follow_player for Zoe
+    whisper_follow_msg = '"Morning."\n@Lilly Shepherd: Zoe follow me into the courtyard.'
+    decomp_follow = decompose_user_message(
+        whisper_follow_msg, [lilly, zoe], present_character_ids={lilly.id, zoe.id}
+    )
+    zoe_follow_heur = heuristic_character_cognition(
+        user_message=whisper_follow_msg,
+        character=zoe,
+        previous_state=ctx.all_character_states[zoe.id],
+        pre_turn=PreTurnAnalysis(user_sentiment="friendly", spatial_intent="move_known"),
+        public_message=decomp_follow.public_text,
+        char_whisper=decomp_follow.whispers_by_character_id.get(zoe.id),
+        active_parties=[],
+        active_location_id=ctx.active_location.id,
+    )
+    assert zoe_follow_heur.travel_intent == "default"
 
 
 @pytest.mark.asyncio()
@@ -400,7 +460,22 @@ async def test_ac3_whisper_scoped_subtext_interpretation() -> None:
     assert secret_subtext not in seen[lilly.id]
     assert secret_subtext not in seen[zoe.id]
 
-    # 3. Non-whisper turn -> included for both
+    # 3. Simultaneous dual local whispers (Lilly + Zoe) -> omitted for BOTH
+    seen.clear()
+    ctx = replace(
+        ctx,
+        remote_comms_characters=[],
+        user_message='"Morning."\n@Lilly Shepherd: "wine"\n@Zoe Ashworth: "watch closely"',
+    )
+    with patch("app.engine.cognition.runner.llm_client.complete_structured", side_effect=capture_complete):
+        await run_phase3_multi_cognition(context=ctx, dispatch_mode="sequential")
+
+    assert secret_subtext not in seen[lilly.id]
+    assert "Subtext Interpretation:" not in seen[lilly.id]
+    assert secret_subtext not in seen[zoe.id]
+    assert "Subtext Interpretation:" not in seen[zoe.id]
+
+    # 4. Non-whisper turn -> included for both
     seen.clear()
     ctx = replace(
         ctx,
@@ -428,7 +503,7 @@ def test_ac4_ac5_ac6_cognition_block_coercion_schemas_and_prompt() -> None:
             "threat": "low",
             "coping": "mastery",
             "want": "Test his angle.",
-            "plan": [{"step": "Set down cup"}, "Ask a probing question"],
+            "plan": [{"step": "1", "action": "Set down cup"}, "Ask a probing question"],
             "skipped": None,
         }
     )
@@ -443,7 +518,7 @@ def test_ac4_ac5_ac6_cognition_block_coercion_schemas_and_prompt() -> None:
     assert blk.arousal == 0.75
     assert blk.skipped is False
 
-    # AC-4b: outer wrapper + nested feeling dict + string skipped
+    # AC-4b: outer wrappers ("cognition" and "CognitionBlock") + nested feeling dict + string skipped
     wrapped = CognitionBlock.model_validate(
         {
             "cognition": {
@@ -459,6 +534,21 @@ def test_ac4_ac5_ac6_cognition_block_coercion_schemas_and_prompt() -> None:
     assert wrapped.feeling_tone == "guarded"
     assert wrapped.feeling_intensity == "low"
     assert wrapped.skipped is False
+
+    wrapped_cls = CognitionBlock.model_validate(
+        {
+            "CognitionBlock": {
+                "recall": ["Tracked hallway movement"],
+                "feeling": "Alert and steady.",
+                "want": "Wait for cue.",
+                "plan": [{"step": "2", "action": "Hold archway"}],
+                "skipped": "true",
+            }
+        }
+    )
+    assert wrapped_cls.recall == "- Tracked hallway movement"
+    assert wrapped_cls.plan == "- Hold archway"
+    assert wrapped_cls.skipped is True
 
     # AC-4c: legacy float-only preservation
     legacy = CognitionBlock.model_validate({"valence": -0.65, "arousal": 0.82})
@@ -554,3 +644,41 @@ async def test_ac7_used_fallback_propagated_across_all_phase3_channels() -> None
     remote_completes = [e for e in remote_events if e.event == "phase3_agent_complete"]
     assert len(remote_completes) == 1
     assert remote_completes[0].used_fallback is True
+
+    # Positive control: LLM success must emit used_fallback=False across seq, parallel, and remote_comms
+    async def always_succeed(*args, **kwargs):
+        return CognitionBlock(recall="- Noted.", feeling="Calm.", want="Observe.", plan="- Watch.")
+
+    for mode in ("sequential", "parallel"):
+        ok_events: list[Phase3ProgressEvent] = []
+
+        async def on_ok_progress(ev: Phase3ProgressEvent, bucket=ok_events) -> None:
+            bucket.append(ev)
+
+        with patch("app.engine.cognition.runner.llm_client.complete_structured", side_effect=always_succeed):
+            await run_phase3_multi_cognition(context=ctx, dispatch_mode=mode, on_progress=on_ok_progress)
+
+        ok_completes = [e for e in ok_events if e.event == "phase3_agent_complete"]
+        assert len(ok_completes) == 2
+        assert all(e.used_fallback is False for e in ok_completes)
+
+    ok_remote_events: list[Phase3ProgressEvent] = []
+
+    async def on_ok_remote_progress(ev: Phase3ProgressEvent) -> None:
+        ok_remote_events.append(ev)
+
+    with patch("app.engine.cognition.remote_comms.llm_client.complete_structured", side_effect=always_succeed):
+        await execute_remote_cognition_entry(
+            context=ctx,
+            entry=Phase3RosterEntry(character_id=veronika.id, character_name=veronika.name, role="remote_comms"),
+            character=veronika,
+            decomp=decomp,
+            profile=None,
+            cognition_system_template=None,
+            dispatch_mode="sequential",
+            on_progress=on_ok_remote_progress,
+        )
+
+    ok_remote_completes = [e for e in ok_remote_events if e.event == "phase3_agent_complete"]
+    assert len(ok_remote_completes) == 1
+    assert ok_remote_completes[0].used_fallback is False

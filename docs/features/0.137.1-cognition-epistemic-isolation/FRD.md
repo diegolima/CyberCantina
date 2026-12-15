@@ -1,15 +1,15 @@
 ---
 feature: cognition-epistemic-isolation
-target_version: TBD
+target_version: 0.137.1
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-16
 ---
 
 # Feature Requirements Document (FRD)
 ## Phase 3 Cognition Epistemic Isolation & Structured Validation Hardening
 
-**Status:** Draft (`TBD`)
+**Status:** Completed (`0.137.1`)
 
 ---
 

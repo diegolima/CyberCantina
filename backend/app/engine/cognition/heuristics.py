@@ -288,8 +288,8 @@ def heuristic_character_cognition(
         target_cue = (
             char_whisper.raw_lines[0]
             if char_whisper and char_whisper.raw_lines
-            else (public_message or user_message)
-        )
+            else (public_message if public_message is not None else user_message)
+        ) or "the current exchange"
         plan_bullets = (
             [
                 f"- Address the player directly regarding: {target_cue[:60]}...",

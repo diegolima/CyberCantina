@@ -61,7 +61,7 @@ def _is_missing_or_blank(val: Any) -> bool:
 
 def _extract_bullet_item_text(item: Any) -> str:
     if isinstance(item, Mapping):
-        for key in ("text", "bullet", "step", "action", "summary", "content"):
+        for key in ("text", "action", "bullet", "description", "summary", "content", "step"):
             v = item.get(key)
             if isinstance(v, str) and v.strip():
                 return v.strip()
@@ -191,7 +191,7 @@ class CognitionBlock(BaseModel):
             only_k, only_v = next(iter(d.items()))
             if (
                 isinstance(only_k, str)
-                and only_k.strip().lower() in ("cognition", "cognition_block")
+                and only_k.strip().lower() in ("cognition", "cognition_block", "cognitionblock")
                 and isinstance(only_v, Mapping)
                 and any(k in only_v for k in _COG_WRAPPER_MARKERS)
             ):

@@ -1,8 +1,8 @@
 ---
 feature: cognition-epistemic-isolation
-target_version: TBD
+target_version: 0.137.1
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-16
 ---
 
@@ -79,5 +79,5 @@ last_updated: 2026-12-16
   - `cd .worktrees/cognition-epistemic-isolation/backend && .venv/bin/ruff check app tests && .venv/bin/pyright --pythonpath .venv/bin/python && .venv/bin/tach check && .venv/bin/pytest tests`
   - `.worktrees/cognition-epistemic-isolation/backend/.venv/bin/python .worktrees/cognition-epistemic-isolation/scripts/check_code_budgets.py --check`
   - `.worktrees/cognition-epistemic-isolation/backend/.venv/bin/python .worktrees/cognition-epistemic-isolation/scripts/generate_arch_docs.py --check`
-- [ ] **User-Facing Documentation Check (`../cybercantina-wiki`):**
-  - This is an internal Phase 3 epistemic isolation bugfix and validation hardening with no new UI or user-facing controls; at merge time, verify `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` contains no conflicting statements and only touch if any phrasing implies sequential roll sharing.
+- [x] **User-Facing Documentation Check (`../cybercantina-wiki`):**
+  - This is an internal Phase 3 epistemic isolation bugfix and validation hardening with no new UI or user-facing controls; verified `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` contains no conflicting statements (line 21 already states room privacy and whisper isolation, which this fix restores), so no wiki edits were required.
