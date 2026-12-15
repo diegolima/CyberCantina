@@ -221,6 +221,7 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
       makeEdge("e0u", "loc_0", "loc_unvis"),
       makeEdge("e0s", "loc_0", "loc_sec", { is_secret: true }),
       makeEdge("e0o", "loc_0", "loc_obs", { obstacles: ["Rubble"] }),
+      makeEdge("e01_obs", "loc_0", "loc_1", { distance_meters: 140, obstacles: ["slippery_stone"] }),
       makeEdge("e0l", "loc_0", "loc_locked", { is_blocked: true, obstacles: ["Keycard"] }),
     ];
 
@@ -270,10 +271,24 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
     expect(map.disabledReasonByLocationId.get("loc_0")).toBe("Current location");
     expect(map.disabledReasonByLocationId.get("loc_unvis")).toBe("Not yet visited");
     expect(map.disabledReasonByLocationId.get("loc_sec")).toBe("No fast-travel route");
-    expect(map.disabledReasonByLocationId.get("loc_obs")).toBe("Obstacle on route");
+    // Open passage with obstacle tags IS fast-travelable, and +15% routing weight prefers clean e01 over e01_obs
+    expect(map.routesByLocationId.has("loc_obs")).toBe(true);
+    expect(map.routesByLocationId.get("loc_1")?.pathEdgeIds).toEqual(["e01"]);
     expect(map.disabledReasonByLocationId.get("loc_locked")).toBe("Blocked passage");
     expect(map.dimmedContainerIds.has("cont_empty")).toBe(true);
     expect(map.dimmedContainerIds.has("cont_valid")).toBe(false);
+
+    // Branch-relocking an open edge (edge_block_overrides[key] = true) blocks fast travel
+    bundle.current_world_snapshot.edge_block_overrides = {
+      "loc_0->loc_obs": true,
+    };
+    const relockedMap = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
+    expect(relockedMap.routesByLocationId.has("loc_obs")).toBe(false);
+    expect(relockedMap.disabledReasonByLocationId.get("loc_obs")).toBe("Blocked passage");
   });
 
   it("matches backend tie-breakers, Pareto <=32-hop alternate route, float quantization, and escort/override unlocks", () => {

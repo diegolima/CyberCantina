@@ -6,6 +6,7 @@ import {
   Clock,
   Compass,
   Eye,
+  KeyRound,
   ListChecks,
   Lock,
   Search,
@@ -13,6 +14,7 @@ import {
   Signpost,
   Sparkles,
   Square,
+  Unlock,
   Zap,
 } from "lucide-react";
 import {
@@ -34,6 +36,10 @@ import {
   formatDistanceCompact,
   formatExitTravelPhrase,
 } from "../../../utils/spatialDistance";
+import {
+  extractActivePlayerPartyAccessContext,
+  resolvePlayerMapEdgeAccess,
+} from "../../../utils/spatialAccessHelpers";
 import type { ChatComposerGmProps } from "./composerHelpers";
 import { ComposerRoutingAndSubmitControls } from "./ComposerRoutingAndSubmitControls";
 
@@ -428,7 +434,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                       fastMove.enabled ? "exits-fast-move-toggle--on" : ""
                     }`}
                     onClick={fastMove.onToggle}
-                    title="Skip narration when clicking visited, unobstructed, empty exits"
+                    title="Skip narration when clicking visited, accessible, empty exits"
                   >
                     <Zap size={10} />
                     <span>Fast Move</span>
@@ -459,62 +465,123 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                   </div>
                 </button>
               )}
-              {neighborLocations.map((nb) => {
-                const isFastEligible = Boolean(
-                  fastMove?.enabled && fastMove.eligibleEdgeIds.has(nb.edge_id)
-                );
-                return (
-                <button
-                  key={nb.edge_id}
-                  type="button"
-                  role="menuitem"
-                  className="composer-flyout-item exit-item"
-                  disabled={isBusy}
-                  onClick={() => handleQuickExit(nb)}
-                >
-                  <span className="exit-compass-tag">
-                    {nb.compass_direction || "PATH"}
-                  </span>
-                  <div className="composer-flyout-item-text">
-                    <strong>{nb.destination.name}</strong>
-                    <span>
-                      via {nb.direction_label} •{" "}
-                      {formatDistanceCompact(nb.distance_meters)} (
-                      {formatExitTravelPhrase(
-                        nb.distance_meters,
-                        nb.speed_modifier,
-                        nb.travel_mode
-                      )}
-                      )
-                      {(nb.obstacles?.length ?? 0) > 0 &&
-                        ` • ${nb.obstacles.slice(0, 2).join(", ")}${
-                          nb.obstacles.length > 2 ? "…" : ""
-                        }`}
+              {(() => {
+                const travelBundle = fastMove?.travelBundle;
+                const exitAccessContext = travelBundle
+                  ? extractActivePlayerPartyAccessContext({
+                      edgeBlockOverrides:
+                        travelBundle.current_world_snapshot?.edge_block_overrides,
+                      parties: travelBundle.current_world_snapshot?.parties,
+                      characterStates: travelBundle.character_states,
+                      personaTurnState: travelBundle.current_persona_turn_state,
+                      personaSnapshot: travelBundle.campaign.persona_snapshot,
+                      activeLocationId: travelBundle.active_location.id,
+                    })
+                  : null;
+                return neighborLocations.map((nb) => {
+                  const isFastEligible = Boolean(
+                    fastMove?.enabled && fastMove.eligibleEdgeIds.has(nb.edge_id)
+                  );
+                  const access =
+                    travelBundle && exitAccessContext
+                      ? resolvePlayerMapEdgeAccess({
+                          fromLocationId: travelBundle.active_location.id,
+                          toLocationId: nb.destination.id,
+                          baseIsBlocked: Boolean(nb.is_blocked),
+                          edgeBlockOverrides: exitAccessContext.edgeBlockOverrides,
+                          playerItems: exitAccessContext.playerItems,
+                          playerBypassLinks:
+                            exitAccessContext.playerBypassBlockedLinks,
+                          activePartyEscortItems:
+                            exitAccessContext.activePartyEscortItems,
+                          activePartyEscortBypassLinks:
+                            exitAccessContext.activePartyEscortBypassLinks,
+                        })
+                      : null;
+                  const accessStatus =
+                    access?.status ?? (nb.is_blocked ? "blocked" : "open");
+                  const isAccessibleViaGrant =
+                    accessStatus === "accessible_item" ||
+                    accessStatus === "accessible_clearance" ||
+                    accessStatus === "accessible_escort";
+                  const isBranchUnlocked = accessStatus === "branch_unlocked";
+                  const showAccessBadge =
+                    accessStatus === "blocked" ||
+                    isAccessibleViaGrant ||
+                    isBranchUnlocked;
+                  return (
+                  <button
+                    key={nb.edge_id}
+                    type="button"
+                    role="menuitem"
+                    className="composer-flyout-item exit-item"
+                    disabled={isBusy}
+                    onClick={() => handleQuickExit(nb)}
+                  >
+                    <span className="exit-compass-tag">
+                      {nb.compass_direction || "PATH"}
                     </span>
-                  </div>
-                  {isFastEligible && (
-                    <span
-                      className="badge exits-fast-move-badge"
-                      title="Eligible for instant Fast Move (falls back to narration if occupied)"
-                    >
-                      <Zap size={10} />
-                    </span>
-                  )}
-                  {nb.is_blocked && (
-                    <span
-                      className="badge badge-locked"
-                      title={
-                        (nb.obstacles?.length ?? 0) > 0
-                          ? `Blocked (${nb.obstacles.join(", ")})`
-                          : "Blocked passage"
-                      }
-                    >
-                      <Lock size={10} />
-                    </span>
-                  )}
-                </button>
-                );
-              })}
+                    <div className="composer-flyout-item-text">
+                      <strong>{nb.destination.name}</strong>
+                      <span>
+                        via {nb.direction_label} •{" "}
+                        {formatDistanceCompact(nb.distance_meters)} (
+                        {formatExitTravelPhrase(
+                          nb.distance_meters,
+                          nb.speed_modifier,
+                          nb.travel_mode
+                        )}
+                        )
+                        {(nb.obstacles?.length ?? 0) > 0 &&
+                          ` • ${nb.obstacles.slice(0, 2).join(", ")}${
+                            nb.obstacles.length > 2 ? "…" : ""
+                          }`}
+                      </span>
+                    </div>
+                    {(isFastEligible || showAccessBadge) && (
+                      <span className="exits-item-badges">
+                        {isFastEligible && (
+                          <span
+                            className="badge exits-fast-move-badge"
+                            title="Eligible for instant Fast Move (falls back to narration if occupied)"
+                          >
+                            <Zap size={10} />
+                          </span>
+                        )}
+                        {accessStatus === "blocked" && (
+                          <span
+                            className="badge badge-locked"
+                            title={
+                              (nb.obstacles?.length ?? 0) > 0
+                                ? `Blocked (${nb.obstacles.join(", ")})`
+                                : "Blocked passage"
+                            }
+                          >
+                            <Lock size={10} />
+                          </span>
+                        )}
+                        {isAccessibleViaGrant && (
+                          <span
+                            className="badge badge-accessible"
+                            title={access?.tooltipLabel ?? "Accessible"}
+                          >
+                            <KeyRound size={10} />
+                          </span>
+                        )}
+                        {isBranchUnlocked && (
+                          <span
+                            className="badge badge-branch-unlocked"
+                            title={access?.tooltipLabel ?? "Branch-Unlocked"}
+                          >
+                            <Unlock size={10} />
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </button>
+                  );
+                });
+              })()}
             </div>
           )}
         </div>

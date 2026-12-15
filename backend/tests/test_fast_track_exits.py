@@ -587,7 +587,7 @@ def test_fast_track_seamless_sse_fallbacks_for_all_ineligible_cases(
     )
     assert next(d for n, d in ev_unvis if n == "turn_saved")["actor_id"] == "__solo__"
 
-    # Unblocked edge with obstacles fallback (even if visited)
+    # Open edge with obstacle tags fast-tracks cleanly when visited (obstacles are soft weight only)
     _set_root_posture_and_snapshot(
         repo,
         camp.id,
@@ -603,7 +603,7 @@ def test_fast_track_seamless_sse_fallbacks_for_all_ineligible_cases(
             json={"user_message": "Climb over debris.", "fast_travel_edge_id": e_hs.id},
         ).text
     )
-    assert next(d for n, d in ev_obs if n == "turn_saved")["actor_id"] == "__solo__"
+    assert next(d for n, d in ev_obs if n == "turn_saved")["actor_id"] == "__fast_travel__"
 
     # Pure unit checks for remaining guard reasons: request flags, blocked edge, origin occupied, ongoing appt
     base_b = repo.get_campaign_state_bundle(camp.id, owner_id=uid)

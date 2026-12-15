@@ -22,6 +22,7 @@ import { computeRouteLegEstimate, formatTravelMinutesCompact } from "../../utils
 import {
   resolveUnitTraversableEdges,
   type AccessCapableItem,
+  type CampaignSpatialAccessContext,
 } from "../../utils/spatialAccessHelpers";
 import { filterAndRankMapSearchResults } from "./mapSearch";
 import { CONTAINER_CARD_HALF_H, CONTAINER_CARD_HALF_W } from "./mapGeometry";
@@ -294,6 +295,22 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       }),
     [filteredEdges, edgeBlockOverrides, unitKeyItems, bypassBlockedLinks]
   );
+
+  const pickerSpatialAccessContext = useMemo<CampaignSpatialAccessContext | null>(() => {
+    const hasOverrides = Boolean(
+      edgeBlockOverrides && Object.keys(edgeBlockOverrides).length > 0
+    );
+    if (!hasOverrides && unitKeyItems.length === 0 && bypassBlockedLinks.length === 0) {
+      return null;
+    }
+    return {
+      edgeBlockOverrides: edgeBlockOverrides ?? {},
+      playerItems: [...unitKeyItems],
+      playerBypassBlockedLinks: [...bypassBlockedLinks],
+      activePartyEscortItems: [],
+      activePartyEscortBypassLinks: [],
+    };
+  }, [edgeBlockOverrides, unitKeyItems, bypassBlockedLinks]);
 
   const selectedSingleLoc = selectedLocId ? (locById.get(selectedLocId) ?? null) : null;
   const activePreviewIds = pickerMode === "multi" ? pickedIds : selectedLocId ? [selectedLocId] : [];
@@ -590,6 +607,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             }}
             isMobileViewport={isMobileViewport}
             unlockLore={unlockLore}
+            spatialAccessContext={pickerSpatialAccessContext}
             pickerMode={true}
             pickerDisabledLocationIds={disabledLocationIds}
             pickerDisabledReasonByLocationId={disabledReasonByLocationId}

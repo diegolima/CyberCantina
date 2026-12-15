@@ -200,7 +200,6 @@ export function computeFastTravelReachabilityMap(params: {
 
   const fastAdj = new Map<string, LocationEdge[]>();
   const revealedVisitedAdj = new Map<string, LocationEdge[]>();
-  const allowObstaclesAdj = new Map<string, LocationEdge[]>();
 
   for (const edge of edges) {
     const u = edge.from_location_id;
@@ -223,15 +222,7 @@ export function computeFastTravelReachabilityMap(params: {
       activePartyEscortItems: escortItems,
       activePartyEscortBypassLinks: escortBypass,
     });
-    const accessOk = access.traversable && access.status !== "blocked";
-    if (accessOk) {
-      const obsList = allowObstaclesAdj.get(u) ?? [];
-      obsList.push(edge);
-      allowObstaclesAdj.set(u, obsList);
-    }
-    const hasUnblockedObstacle =
-      !edge.is_blocked && (edge.obstacles?.length ?? 0) > 0;
-    if (!accessOk || hasUnblockedObstacle) continue;
+    if (!access.traversable || access.status === "blocked") continue;
 
     const list = fastAdj.get(u) ?? [];
     list.push(edge);
@@ -298,7 +289,6 @@ export function computeFastTravelReachabilityMap(params: {
 
   const unboundedReachable = isReachableByBfs(originId, fastAdj);
   const visitedRevealedReachable = isReachableByBfs(originId, revealedVisitedAdj);
-  const obstacleBypassReachable = isReachableByBfs(originId, allowObstaclesAdj);
 
   const disabledLocationIds = new Set<string>();
   const disabledReasonByLocationId = new Map<string, string>();
@@ -330,8 +320,6 @@ export function computeFastTravelReachabilityMap(params: {
       );
     } else if (!visitedRevealedReachable.has(loc.id)) {
       disabledReasonByLocationId.set(loc.id, "No fast-travel route");
-    } else if (obstacleBypassReachable.has(loc.id)) {
-      disabledReasonByLocationId.set(loc.id, "Obstacle on route");
     } else {
       disabledReasonByLocationId.set(loc.id, "Blocked passage");
     }

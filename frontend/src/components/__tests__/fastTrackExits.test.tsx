@@ -467,11 +467,28 @@ describe("Fast-Track Exits UI & Helpers", () => {
     expect(eligibleOccupiedDest).toBe(true);
     expect(eligibleEmptyDest).toBe(true);
 
-    // Unblocked hazards, unvisited, blocked without access, occupied origin, client bypass, or toggle off -> false
+    // Open exit with obstacle tags is cue-eligible; unvisited, blocked without access, branch-relocked, client bypass, or toggle off -> false
     expect(
       isExitFastTravelCueEligible({
         nb: nbStudy,
         bundle,
+        coLocatedPartyNpcIds: ["c_iris"],
+        fastMoveEnabled: true,
+        hasClientBypass: false,
+      })
+    ).toBe(true);
+    expect(
+      isExitFastTravelCueEligible({
+        nb: nbStudy,
+        bundle: {
+          ...bundle,
+          current_world_snapshot: {
+            ...bundle.current_world_snapshot,
+            edge_block_overrides: {
+              [`${bundle.active_location.id}->${nbStudy.destination.id}`]: true,
+            },
+          },
+        },
         coLocatedPartyNpcIds: ["c_iris"],
         fastMoveEnabled: true,
         hasClientBypass: false,
@@ -800,8 +817,66 @@ describe("Fast-Track Exits UI & Helpers", () => {
     ).toBe(true);
   });
 
-  it("renders Fast Move toggle and exit cue inside ComposerFooterControls Exits menu", () => {
-    const { nbHallway, nbStudy, iris } = makeBundleFixture();
+  it("renders Fast Move toggle and effective spatial access badges inside ComposerFooterControls Exits menu", () => {
+    const { bundle, nbHallway, nbStudy, iris } = makeBundleFixture();
+    const locKeyRoom = { ...nbHallway.destination, id: "loc_key", name: "Key Vault" };
+    const locRelocked = { ...nbStudy.destination, id: "loc_relock", name: "Relocked Wing" };
+    const locBranchOpen = { ...nbStudy.destination, id: "loc_bopen", name: "Unbolted Door" };
+    const nbBlocked: NeighborLocationView = {
+      ...nbStudy,
+      edge_id: "edge_blk",
+      is_blocked: true,
+      obstacles: ["Steel Gate"],
+    };
+    const nbKeyAccessible: NeighborLocationView = {
+      ...nbHallway,
+      edge_id: "edge_key",
+      is_blocked: true,
+      destination: locKeyRoom,
+    };
+    const nbBranchUnlocked: NeighborLocationView = {
+      ...nbStudy,
+      edge_id: "edge_bopen",
+      is_blocked: true,
+      destination: locBranchOpen,
+    };
+    const nbBranchRelocked: NeighborLocationView = {
+      ...nbHallway,
+      edge_id: "edge_relock",
+      is_blocked: false,
+      destination: locRelocked,
+    };
+    const accessBundle = {
+      ...bundle,
+      current_world_snapshot: {
+        ...bundle.current_world_snapshot,
+        edge_block_overrides: {
+          [`${bundle.active_location.id}->${locBranchOpen.id}`]: false,
+          [`${bundle.active_location.id}->${locRelocked.id}`]: true,
+        },
+      },
+      current_persona_turn_state: {
+        turn_id: "t2",
+        equipped: [],
+        inventory: [
+          {
+            id: "item_vault_key",
+            name: "Vault Key",
+            unlocks_links: [
+              {
+                from_location_id: bundle.active_location.id,
+                to_location_id: locKeyRoom.id,
+                bidirectional: true,
+              },
+            ],
+          },
+        ],
+        physical_stance: "standing",
+        physical_context: "",
+        player_bypass_blocked_links: [],
+      },
+    } as unknown as CampaignStateBundle;
+
     const html = renderToStaticMarkup(
       <ComposerFooterControls
         isGmActive={false}
@@ -816,12 +891,19 @@ describe("Fast-Track Exits UI & Helpers", () => {
         isGmMode={false}
         isBusy={false}
         editingTurn={null}
-        neighborLocations={[nbHallway, nbStudy]}
+        neighborLocations={[
+          nbHallway,
+          nbBlocked,
+          nbKeyAccessible,
+          nbBranchUnlocked,
+          nbBranchRelocked,
+        ]}
         handleQuickExit={() => {}}
         fastMove={{
           enabled: true,
           onToggle: () => {},
-          eligibleEdgeIds: new Set(["edge_lh"]),
+          eligibleEdgeIds: new Set(["edge_lh", "edge_key", "edge_bopen"]),
+          travelBundle: accessBundle,
         }}
         presentCharacters={[iris]}
         totalStagedOptionsCount={0}
@@ -848,7 +930,14 @@ describe("Fast-Track Exits UI & Helpers", () => {
     expect(html).toContain('aria-checked="true"');
     expect(html).toContain("Fast Move");
     expect(html).toContain("exits-fast-move-badge");
+    expect(html).toContain("exits-item-badges");
     expect(html).toContain("East Hallway");
+    expect(html).toContain("badge-locked");
+    expect(html).toContain("Blocked (Steel Gate)");
+    expect(html).toContain("badge-accessible");
+    expect(html).toContain("Accessible via Vault Key");
+    expect(html).toContain("badge-branch-unlocked");
+    expect(html).toContain("Branch-Unlocked");
   });
 
   it("builds fast_travel_edge_id payload and initial pending liveStream state", () => {

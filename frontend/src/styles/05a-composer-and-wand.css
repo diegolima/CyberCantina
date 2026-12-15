@@ -411,12 +411,40 @@
   white-space: nowrap;
 }
 
+.exits-item-badges {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.exits-item-badges .badge-locked {
+  margin-left: 0;
+}
+
 .badge-locked {
   margin-left: auto;
   font-size: 0.62rem;
   background: rgba(239, 68, 68, 0.15);
   color: #fca5a5;
   border: 1px solid rgba(239, 68, 68, 0.35);
+  padding: 1px 4px;
+}
+
+.badge-accessible {
+  font-size: 0.62rem;
+  background: var(--emerald-bg);
+  color: var(--emerald-fg);
+  border: 1px solid var(--emerald-border);
+  padding: 1px 4px;
+}
+
+.badge-branch-unlocked {
+  font-size: 0.62rem;
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+  border: 1px solid var(--amber-border);
   padding: 1px 4px;
 }
 

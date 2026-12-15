@@ -716,10 +716,61 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
     expect(updatedLive?.userMessage).toBe("I head through the north door into Hallway.");
   });
 
-  it("wires MapLocationPickerModal in ChatComposer through resolveCampaignFastTravelTopology", () => {
+  it("wires MapLocationPickerModal in ChatComposer through resolveCampaignFastTravelTopology and player/escort spatial access", () => {
     expect(chatComposerSource).toContain("resolveCampaignFastTravelTopology");
+    expect(chatComposerSource).toContain("extractActivePlayerPartyAccessContext");
     expect(chatComposerSource).toContain("locations={travelTopology.locations}");
     expect(chatComposerSource).toContain("containers={travelTopology.containers}");
     expect(chatComposerSource).toContain("edges={travelTopology.edges}");
+    expect(chatComposerSource).toContain("unitKeyItems={[");
+    expect(chatComposerSource).toContain("bypassBlockedLinks={[");
+
+    const blockedEdges: LocationEdge[] = [
+      {
+        ...EDGES[0],
+        id: "e_key_gate",
+        from_location_id: "loc_origin",
+        to_location_id: "loc_hall_a",
+        is_blocked: true,
+      },
+      {
+        ...EDGES[2],
+        id: "e_branch_gate",
+        from_location_id: "loc_hall_a",
+        to_location_id: "loc_hall_b",
+        is_blocked: true,
+      },
+    ];
+    const pickerAccessHtml = renderToStaticMarkup(
+      <MapLocationPickerModal
+        isOpen={true}
+        pickerMode="single"
+        originLocationId="loc_origin"
+        playerLocationId="loc_origin"
+        locations={LOCATIONS.slice(0, 3)}
+        containers={CONTAINERS}
+        edges={blockedEdges}
+        unlockLore={false}
+        revealedEdgeIds={[]}
+        visitedLocationIds={["loc_origin", "loc_hall_a", "loc_hall_b"]}
+        edgeBlockOverrides={{ "loc_hall_a->loc_hall_b": false }}
+        unitKeyItems={[
+          {
+            name: "Brass Key",
+            unlocks_links: [
+              {
+                from_location_id: "loc_origin",
+                to_location_id: "loc_hall_a",
+                bidirectional: true,
+              },
+            ],
+          },
+        ]}
+        onConfirmSingle={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    expect(pickerAccessHtml).toContain("Accessible via Brass Key");
+    expect(pickerAccessHtml).toContain("Branch-Unlocked");
   });
 });

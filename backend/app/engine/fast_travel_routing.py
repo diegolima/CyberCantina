@@ -78,8 +78,6 @@ def _build_static_fast_travel_adjacency(
             edge.id, u, v, revealed_ids, revealed_pairs
         ):
             continue
-        if not edge.is_blocked and edge.obstacles:
-            continue
         resolution = resolve_actor_edge_access(
             u,
             v,
@@ -193,5 +191,5 @@ def compute_fast_travel_shortest_path(
             f"Destination exceeds the {max_hops}-hop fast travel limit."
         )
     raise FastTravelValidationError(
-        "No unlocked, hazard-free fast-travel route reaches that destination."
+        "No unlocked fast-travel route reaches that destination."
     )

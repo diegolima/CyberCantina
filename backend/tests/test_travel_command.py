@@ -241,6 +241,7 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
             *extra,
             LocationNodeDraft(key="n5", name="SecretRoom", summary="Sec", description="Sec"),
             LocationNodeDraft(key="n6", name="LockedDest", summary="Lk", description="Lk"),
+            LocationNodeDraft(key="n7", name="ObsRoom", summary="Obs", description="Obs"),
         ],
         edges=[
             LocationEdgeDraft(from_key="n0", to_key="n1", direction_label="E", reverse_direction_label="W", distance_meters=140),
@@ -248,7 +249,8 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
             LocationEdgeDraft(from_key="n2", to_key="n3", direction_label="E", reverse_direction_label="W", distance_meters=140),
             LocationEdgeDraft(from_key="n0", to_key="n4", direction_label="Rail", reverse_direction_label="Back", distance_meters=700, speed_modifier=10.0),
             LocationEdgeDraft(from_key="n4", to_key="n3", direction_label="Rail", reverse_direction_label="Back", distance_meters=700, speed_modifier=10.0),
-            LocationEdgeDraft(from_key="n0", to_key="n3", direction_label="Hazard", reverse_direction_label="Back", distance_meters=14, obstacles=["Live wire"]),
+            LocationEdgeDraft(from_key="n0", to_key="n7", direction_label="Slippery", reverse_direction_label="Back", distance_meters=70, obstacles=["slippery_stone"]),
+            LocationEdgeDraft(from_key="n0", to_key="n1", direction_label="Cluttered", reverse_direction_label="Back", distance_meters=140, obstacles=["Live wire"]),
             LocationEdgeDraft(from_key="n0", to_key="n5", direction_label="Secret", reverse_direction_label="Back", distance_meters=14, is_secret=True),
             LocationEdgeDraft(from_key="n0", to_key="n6", direction_label="Gate", reverse_direction_label="Back", distance_meters=14, is_blocked=True, obstacles=["Keycard Door"]),
         ],
@@ -287,7 +289,7 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
     )
     bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=uid)
     assert bundle is not None and bundle.current_persona_turn_state is not None
-    visited = [by_name["Start"].id, by_name["Walk1"].id, by_name["Walk2"].id, by_name["End"].id, by_name["Rail Hub"].id, by_name["SecretRoom"].id, by_name["LockedDest"].id]
+    visited = [by_name["Start"].id, by_name["Walk1"].id, by_name["Walk2"].id, by_name["End"].id, by_name["Rail Hub"].id, by_name["SecretRoom"].id, by_name["LockedDest"].id, by_name["ObsRoom"].id]
     snap = bundle.current_world_snapshot.model_copy(
         update={
             "visited_location_ids": visited,
@@ -302,7 +304,7 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
         }
     )
 
-    # 1) Faster 2-hop rail route beats 3-hop walk AND skips hazard direct shortcut n0->n3
+    # 1) Faster 2-hop rail route beats 3-hop walk
     route = compute_fast_travel_shortest_path(
         origin_location_id=by_name["Start"].id,
         target_location_id=by_name["End"].id,
@@ -313,6 +315,28 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
     )
     assert [loc.id for loc in route.destinations] == [by_name["Rail Hub"].id, by_name["End"].id]
     assert route.hops == 2
+
+    # 1b) Open passage with obstacle tags IS traversable, and equal-distance clean edge beats obstacle edge (+15% weight)
+    route_obs = compute_fast_travel_shortest_path(
+        origin_location_id=by_name["Start"].id,
+        target_location_id=by_name["ObsRoom"].id,
+        world=world,
+        world_snapshot=snap,
+        player_state=bundle.current_persona_turn_state,
+        char_states=bundle.character_states,
+    )
+    assert route_obs.hops == 1
+    assert route_obs.edges[0].obstacles == ["slippery_stone"]
+
+    route_clean_pref = compute_fast_travel_shortest_path(
+        origin_location_id=by_name["Start"].id,
+        target_location_id=by_name["Walk1"].id,
+        world=world,
+        world_snapshot=snap,
+        player_state=bundle.current_persona_turn_state,
+        char_states=bundle.character_states,
+    )
+    assert route_clean_pref.edges[0].obstacles == []
 
     # 2) Unvisited intermediate blocks rail route -> falls back to visited walk (3 hops)
     snap_unvis_hub = snap.model_copy(
@@ -329,7 +353,7 @@ def test_shortest_path_metric_static_filters_and_hop_cap(
     assert route_walk.hops == 3
 
     # 3) Unrevealed secret edge stays blocked statically
-    with pytest.raises(FastTravelValidationError, match="No unlocked, hazard-free fast-travel route"):
+    with pytest.raises(FastTravelValidationError, match="No unlocked fast-travel route"):
         compute_fast_travel_shortest_path(
             origin_location_id=by_name["Start"].id,
             target_location_id=by_name["SecretRoom"].id,
@@ -937,7 +961,7 @@ def test_curated_validation_errors_and_no_raw_trace_leak(
     )
     assert r_gm_sec.status_code == 422
     assert r_gm_sec.json()["detail"] == (
-        "No unlocked, hazard-free fast-travel route reaches that destination."
+        "No unlocked fast-travel route reaches that destination."
     )
     assert llm_calls == []
     assert llm_calls == []

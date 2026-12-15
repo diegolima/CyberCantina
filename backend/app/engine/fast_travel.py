@@ -290,7 +290,7 @@ def resolve_fast_travel_edge_and_access(
     player_state: PersonaTurnStateSnapshot,
     char_states: Mapping[str, CharacterStateSnapshot],
 ) -> tuple[LocationEdge, LocationNode, EdgeAccessResolution] | tuple[None, None, str]:
-    """Validate directed edge, secret reveal, visited destination, hazards, and spatial access."""
+    """Validate directed edge, secret reveal, visited destination, and spatial access."""
     edge = next(
         (e for e in world.edges if e.id == edge_id and e.from_location_id == active_location.id),
         None,
@@ -311,9 +311,6 @@ def resolve_fast_travel_edge_and_access(
     dest = next((loc for loc in world.locations if loc.id == edge.to_location_id), None)
     if dest is None:
         return None, None, "destination_missing"
-
-    if not edge.is_blocked and edge.obstacles:
-        return None, None, "unblocked_obstacles"
 
     escort_items, escort_bypass = collect_player_party_escort_access(
         world_snapshot.parties, char_states, active_location_id=active_location.id

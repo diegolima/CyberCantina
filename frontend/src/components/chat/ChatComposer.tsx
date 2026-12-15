@@ -33,6 +33,7 @@ import {
   findUpcomingAppointmentConflict,
   resolveCampaignFastTravelTopology,
 } from "../../utils/fastTravelRouting";
+import { extractActivePlayerPartyAccessContext } from "../../utils/spatialAccessHelpers";
 import { useMagicWand } from "../../hooks/useMagicWand";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { ComposerDrawers } from "./composer/ComposerDrawers";
@@ -461,6 +462,15 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             fastMove.travelBundle,
             fastMove.travelWorld
           );
+          const accessCtx = extractActivePlayerPartyAccessContext({
+            edgeBlockOverrides:
+              fastMove.travelBundle.current_world_snapshot?.edge_block_overrides,
+            parties: fastMove.travelBundle.current_world_snapshot?.parties,
+            characterStates: fastMove.travelBundle.character_states,
+            personaTurnState: fastMove.travelBundle.current_persona_turn_state,
+            personaSnapshot: fastMove.travelBundle.campaign.persona_snapshot,
+            activeLocationId: fastMove.travelBundle.active_location.id,
+          });
           return (
           <MapLocationPickerModal
             isOpen={travelPickerOpen}
@@ -486,6 +496,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
               fastMove.travelBundle.current_world_snapshot?.edge_block_overrides ??
               null
             }
+            unitKeyItems={[
+              ...accessCtx.playerItems,
+              ...accessCtx.activePartyEscortItems,
+            ]}
+            bypassBlockedLinks={[
+              ...accessCtx.playerBypassBlockedLinks,
+              ...accessCtx.activePartyEscortBypassLinks,
+            ]}
             disabledLocationIds={fastMove.travelReachability.disabledLocationIds}
             disabledReasonByLocationId={
               fastMove.travelReachability.disabledReasonByLocationId

@@ -148,7 +148,6 @@ export function isExitFastTravelCueEligible(params: {
   const { nb, bundle, coLocatedPartyNpcIds, fastMoveEnabled, hasClientBypass } = params;
   if (!fastMoveEnabled || hasClientBypass || !bundle) return false;
   if (nb.destination.is_visited === false) return false;
-  if (!nb.is_blocked && (nb.obstacles?.length ?? 0) > 0) return false;
   if (!isOriginClearForFastTravelCue(bundle, coLocatedPartyNpcIds)) return false;
 
   const playerState = bundle.current_persona_turn_state;
