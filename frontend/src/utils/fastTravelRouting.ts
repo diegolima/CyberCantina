@@ -115,6 +115,33 @@ function compareHeapItems(a: HeapItem, b: HeapItem): number {
 }
 
 /**
+ * Resolve branch-scoped campaign map topology for fast travel, falling back to
+ * base world fields only when branch-scoped arrays are absent (e.g., partial test fixtures).
+ */
+export function resolveCampaignFastTravelTopology(
+  bundle: CampaignStateBundle | null | undefined,
+  world: WorldRecord | null | undefined
+): {
+  locations: LocationNode[];
+  containers: LocationContainer[];
+  edges: LocationEdge[];
+} {
+  const locations =
+    bundle?.visible_locations && bundle.visible_locations.length > 0
+      ? bundle.visible_locations
+      : (world?.locations ?? []);
+  const containers =
+    bundle?.containers !== undefined
+      ? bundle.containers
+      : (world?.containers ?? []);
+  const edges =
+    bundle?.visible_edges !== undefined
+      ? bundle.visible_edges
+      : (world?.edges ?? []);
+  return { locations, containers, edges };
+}
+
+/**
  * Compute static fast-travel reachability, shortest-time paths, disabled tooltips,
  * and container dimming with exact backend routing parity and zero anti-radar leaks.
  */
@@ -128,15 +155,18 @@ export function computeFastTravelReachabilityMap(params: {
     return EMPTY_REACHABILITY;
   }
 
+  const { locations, containers, edges } = resolveCampaignFastTravelTopology(
+    bundle,
+    world
+  );
   const originId = bundle.active_location.id;
   const locById = new Map<string, LocationNode>(
-    world.locations.map((loc) => [loc.id, loc])
+    locations.map((loc) => [loc.id, loc])
   );
   if (!locById.has(originId)) {
     return EMPTY_REACHABILITY;
   }
 
-  const containers = world.containers ?? [];
   const containersById = new Map<string, LocationContainer>(
     containers.map((c) => [c.id, c])
   );
@@ -146,7 +176,7 @@ export function computeFastTravelReachabilityMap(params: {
     visitedIds.add(originId);
   }
   const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
-    world.edges,
+    edges,
     snapshot?.revealed_edge_ids
   );
 
@@ -172,7 +202,7 @@ export function computeFastTravelReachabilityMap(params: {
   const revealedVisitedAdj = new Map<string, LocationEdge[]>();
   const allowObstaclesAdj = new Map<string, LocationEdge[]>();
 
-  for (const edge of world.edges) {
+  for (const edge of edges) {
     const u = edge.from_location_id;
     const v = edge.to_location_id;
     if (!locById.has(u) || !locById.has(v)) continue;
@@ -274,7 +304,7 @@ export function computeFastTravelReachabilityMap(params: {
   const disabledReasonByLocationId = new Map<string, string>();
   const validContainerIds = new Set<string>();
 
-  for (const loc of world.locations) {
+  for (const loc of locations) {
     if (loc.id === originId) {
       disabledLocationIds.add(loc.id);
       disabledReasonByLocationId.set(loc.id, "Current location");

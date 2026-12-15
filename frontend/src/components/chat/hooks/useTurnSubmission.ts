@@ -220,8 +220,8 @@ export function useTurnSubmission({
     const route = travelReachability?.routesByLocationId.get(targetLocationId);
     const destName =
       route?.locationName ||
-      travelWorld?.locations.find((l) => l.id === targetLocationId)?.name ||
       bundle?.visible_locations.find((l) => l.id === targetLocationId)?.name ||
+      travelWorld?.locations.find((l) => l.id === targetLocationId)?.name ||
       "destination";
     const prefix = coLocatedPartyNpcs.length > 0 ? "We" : "I";
     setActivePopover("none");

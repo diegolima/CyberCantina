@@ -12,6 +12,7 @@ import {
   filterTravelDestinations,
   findUpcomingAppointmentConflict,
   MAX_FAST_TRAVEL_HOPS,
+  resolveCampaignFastTravelTopology,
   resolveOriginFastTravelBlockReason,
   resolveTravelTargetFromQuery,
 } from "../fastTravelRouting";
@@ -668,5 +669,87 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
     const nextBundle = applyFastTravelHop(bundle, hopTurn, world);
     expect(nextBundle?.campaign.active_leaf_turn_id).toBe("turn_hop1");
     expect(nextBundle?.active_location.id).toBe("loc_h1");
+  });
+
+  it("prefers branch-scoped bundle topology over stale base_only world when branches diverge, and falls back when omitted", () => {
+    const baseLocations = [
+      makeLoc("loc_0", "Entrance"),
+      makeLoc("loc_apt", "Staff Apartment 01"),
+      makeLoc("loc_removed", "Old Storage"),
+    ];
+    const baseEdges = [
+      makeEdge("e_base_blocked", "loc_0", "loc_apt", {
+        is_blocked: true,
+        obstacles: ["Locked Door"],
+      }),
+      makeEdge("e_base_removed", "loc_0", "loc_removed"),
+    ];
+
+    const branchContainers: LocationContainer[] = [
+      {
+        id: "cont_branch",
+        world_id: "w1",
+        name: "Secret Annex",
+        description: "",
+        depth: 1,
+        environmental_tags: [],
+      },
+    ];
+    const branchLocations = [
+      ...baseLocations,
+      makeLoc("loc_improv", "Library Archives", "cont_branch"),
+    ];
+    const branchEdges = [
+      makeEdge("e_branch_unlocked", "loc_0", "loc_apt", {
+        is_blocked: false,
+        obstacles: [],
+      }),
+      makeEdge("e_branch_improv", "loc_0", "loc_improv"),
+    ];
+
+    const { bundle, world } = makeBundleAndWorld({
+      locations: baseLocations,
+      edges: baseEdges,
+      containers: [],
+      visitedIds: ["loc_0", "loc_apt", "loc_removed", "loc_improv"],
+    });
+    bundle.visible_locations = branchLocations;
+    bundle.visible_edges = branchEdges;
+    bundle.containers = branchContainers;
+
+    const map = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
+
+    // Branch-unblocked replacement edge makes loc_apt reachable (not base "Blocked passage")
+    expect(map.routesByLocationId.has("loc_apt")).toBe(true);
+    expect(map.disabledReasonByLocationId.get("loc_apt")).toBeUndefined();
+
+    // Base edge removed/superseded on the branch no longer provides a fast-travel route
+    expect(map.routesByLocationId.has("loc_removed")).toBe(false);
+    expect(map.disabledReasonByLocationId.get("loc_removed")).toBe("No fast-travel route");
+
+    // Branch-improvised container/location/link is reachable with its container un-dimmed
+    expect(map.routesByLocationId.get("loc_improv")?.containerBreadcrumb).toBe("Secret Annex");
+    expect(map.dimmedContainerIds.has("cont_branch")).toBe(false);
+
+    // Explicit empty visible_edges on a real branch bundle must NOT fall back to base world.edges
+    const emptyEdgesBundle = {
+      ...bundle,
+      visible_edges: [],
+    } as unknown as CampaignStateBundle;
+    expect(resolveCampaignFastTravelTopology(emptyEdgesBundle, world).edges).toEqual([]);
+
+    // Partial mock fixtures omitting visible_locations / visible_edges / containers fall back to world.*
+    const partialBundle = {
+      active_location: baseLocations[0],
+    } as unknown as CampaignStateBundle;
+    expect(resolveCampaignFastTravelTopology(partialBundle, world)).toEqual({
+      locations: world.locations,
+      containers: world.containers ?? [],
+      edges: world.edges,
+    });
   });
 });

@@ -20,6 +20,7 @@ import { ComposerFooterControls } from "../chat/composer/ComposerFooterControls"
 import { ComposerInputArea } from "../chat/composer/ComposerInputArea";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { CanvasNodesLayer } from "../map/canvas/CanvasNodesLayer";
+import chatComposerSource from "../chat/ChatComposer.tsx?raw";
 
 const CONTAINERS: LocationContainer[] = [
   {
@@ -713,5 +714,12 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
     );
     expect(updatedLive?.isFastTravelPending).toBe(false);
     expect(updatedLive?.userMessage).toBe("I head through the north door into Hallway.");
+  });
+
+  it("wires MapLocationPickerModal in ChatComposer through resolveCampaignFastTravelTopology", () => {
+    expect(chatComposerSource).toContain("resolveCampaignFastTravelTopology");
+    expect(chatComposerSource).toContain("locations={travelTopology.locations}");
+    expect(chatComposerSource).toContain("containers={travelTopology.containers}");
+    expect(chatComposerSource).toContain("edges={travelTopology.edges}");
   });
 });

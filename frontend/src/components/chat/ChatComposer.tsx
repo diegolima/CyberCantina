@@ -29,7 +29,10 @@ import {
   type SlashCommandAvailabilityContext,
   type SlashPickerItem,
 } from "../../utils/slashCommands";
-import { findUpcomingAppointmentConflict } from "../../utils/fastTravelRouting";
+import {
+  findUpcomingAppointmentConflict,
+  resolveCampaignFastTravelTopology,
+} from "../../utils/fastTravelRouting";
 import { useMagicWand } from "../../hooks/useMagicWand";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { ComposerDrawers } from "./composer/ComposerDrawers";
@@ -453,7 +456,12 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
         fastMove?.travelWorld &&
         fastMove.travelBundle &&
         fastMove.travelReachability &&
-        fastMove.onTravelToLocation && (
+        fastMove.onTravelToLocation && (() => {
+          const travelTopology = resolveCampaignFastTravelTopology(
+            fastMove.travelBundle,
+            fastMove.travelWorld
+          );
+          return (
           <MapLocationPickerModal
             isOpen={travelPickerOpen}
             pickerMode="single"
@@ -462,9 +470,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             disallowOriginConfirmation={true}
             originLocationId={fastMove.travelBundle.active_location.id}
             playerLocationId={fastMove.travelBundle.active_location.id}
-            locations={fastMove.travelWorld.locations}
-            containers={fastMove.travelWorld.containers ?? []}
-            edges={fastMove.travelWorld.edges}
+            locations={travelTopology.locations}
+            containers={travelTopology.containers}
+            edges={travelTopology.edges}
             unlockLore={Boolean(
               fastMove.travelBundle.campaign.world_settings?.unlock_lore
             )}
@@ -499,7 +507,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             }}
             onCancel={() => setTravelPickerOpen(false)}
           />
-        )}
+          );
+        })()}
     </form>
   );
 };
