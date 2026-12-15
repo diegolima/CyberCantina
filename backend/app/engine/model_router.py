@@ -30,7 +30,7 @@ from app.schemas.routing import (
     RuleClassificationSnapshot,
     TurnRoutingDecision,
 )
-from app.schemas.turn import TurnNodeRecord
+from app.schemas.turn import SYNTHETIC_WAYPOINT_ACTORS, TurnNodeRecord
 from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.model_router")
@@ -158,7 +158,7 @@ def build_recent_turns_excerpt(
     """Build a compact bounded excerpt of the last few turns for context-aware classification."""
     if not branch_turns or max_turns <= 0 or max_chars <= 0:
         return ""
-    tail = [t for t in branch_turns[-max_turns:] if t.actor_id != "__arrival__"]
+    tail = [t for t in branch_turns[-max_turns:] if t.actor_id not in SYNTHETIC_WAYPOINT_ACTORS]
     if not tail:
         return ""
     lines: list[str] = []

@@ -12,6 +12,7 @@ from app.db.repos.chapters import ChapterBoundaryConflictError
 from app.schemas.turn import (
     CampaignRecord,
     CampaignStateBundle,
+    SYNTHETIC_WAYPOINT_ACTORS,
     TurnDeleteBlockingChapter,
     TurnDeleteBookmarkSummary,
     TurnDeletePreviewResponse,
@@ -42,7 +43,7 @@ def _is_bookmark_eligible_row(row: sqlite3.Row) -> bool:
     return (
         bool(row["is_bookmarked"])
         and int(row["depth_index"] or 0) > 0
-        and str(row["actor_id"] or "") != "__arrival__"
+        and str(row["actor_id"] or "") not in SYNTHETIC_WAYPOINT_ACTORS
     )
 
 

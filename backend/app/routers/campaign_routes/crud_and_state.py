@@ -1018,9 +1018,9 @@ async def summarize_campaign_turn_for_bookmark(
         )
     if turn.depth_index == 0:
         raise HTTPException(status_code=400, detail="Turn #0 cannot be bookmarked.")
-    if turn.actor_id == "__arrival__":
+    if turn.actor_id in ("__arrival__", "__fast_travel__"):
         raise HTTPException(
-            status_code=400, detail="Map-move turns cannot be bookmarked."
+            status_code=400, detail="Map-move and fast-travel turns cannot be bookmarked."
         )
 
     previous_turn: TurnNodeRecord | None = None
@@ -1040,7 +1040,7 @@ async def summarize_campaign_turn_for_bookmark(
                 *(
                     [turn.actor_id]
                     if turn.actor_id
-                    not in ("__narrator__", "__arrival__", "__solo__")
+                    not in ("__narrator__", "__arrival__", "__solo__", "__fast_travel__")
                     else []
                 ),
             ]

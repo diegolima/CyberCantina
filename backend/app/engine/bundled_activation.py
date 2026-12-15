@@ -13,7 +13,7 @@ from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
 from app.schemas.turn import TurnNodeRecord
 
-_SENTINEL_ACTORS = frozenset({"__narrator__", "__solo__", "__arrival__"})
+_SENTINEL_ACTORS = frozenset({"__narrator__", "__solo__", "__arrival__", "__fast_travel__"})
 _ACTIVE_APPOINTMENT_STATUSES = frozenset({"pending", "ongoing_partial", "ongoing"})
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 

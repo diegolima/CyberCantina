@@ -22,9 +22,11 @@ from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn import (
     CharacterWhisper,
+    NON_CHARACTER_ACTORS,
     PostTurnStateDelta,
     PreTurnAnalysis,
     RecalledMemoryItem,
+    SYNTHETIC_WAYPOINT_ACTORS,
     SpawnedLocationProp,
     TurnNodeRecord,
     WorldStateSnapshot,
@@ -279,7 +281,7 @@ class TurnsHydrationMixin:
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
-                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
+                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__', '__fast_travel__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
                 WHERE t.id = ?
@@ -366,7 +368,7 @@ class TurnsHydrationMixin:
                 JOIN turn_nodes t ON t.id = bp.id
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
-                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
+                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__', '__fast_travel__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
                 ORDER BY t.depth_index ASC
@@ -423,7 +425,7 @@ class TurnsHydrationMixin:
                 FROM turn_nodes t
                 JOIN world_state_snapshots ws ON ws.turn_id = t.id
                 LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
-                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
+                    CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__', '__fast_travel__') THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
                     ELSE t.actor_id END
                 )
                 WHERE t.campaign_id = ?
@@ -466,8 +468,8 @@ class TurnsHydrationMixin:
             )
         if turn.depth_index == 0:
             raise DomainBadRequestError("Turn #0 cannot be bookmarked.")
-        if turn.actor_id == "__arrival__":
-            raise DomainBadRequestError("Map-move turns cannot be bookmarked.")
+        if turn.actor_id in SYNTHETIC_WAYPOINT_ACTORS:
+            raise DomainBadRequestError("Map-move and fast-travel turns cannot be bookmarked.")
 
         updates: list[str] = []
         params: list[Any] = []
@@ -531,7 +533,7 @@ class TurnsHydrationMixin:
                 cognitions_map = {}
         if (
             not cognitions_map
-            and r["actor_id"] not in ("__narrator__", "__arrival__", "__solo__")
+            and r["actor_id"] not in NON_CHARACTER_ACTORS
             and not base_cog.skipped
         ):
             cognitions_map = {r["actor_id"]: base_cog}

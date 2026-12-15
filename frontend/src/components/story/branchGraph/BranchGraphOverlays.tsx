@@ -412,7 +412,8 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
           ) : selectedNode.kind === "waypoint" ? (
             <span>
               <Compass size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />
-              Map Move to {selectedNode.locationName}
+              {selectedNode.turn.actor_id === "__fast_travel__" ? "Fast Move to " : "Map Move to "}
+              {selectedNode.locationName}
             </span>
           ) : (
             <span>

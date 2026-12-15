@@ -383,7 +383,7 @@ class CampaignItemsMixin:
             turn_actor = turn_row["actor_id"]
             default_actor = (
                 turn_actor
-                if turn_actor and turn_actor not in ("__narrator__", "__arrival__", "__solo__")
+                if turn_actor and turn_actor not in ("__narrator__", "__arrival__", "__solo__", "__fast_travel__")
                 else campaign.character_id
             )
             target_char_id = character_id or default_actor or campaign.character_id

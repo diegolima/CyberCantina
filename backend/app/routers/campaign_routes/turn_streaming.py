@@ -46,6 +46,9 @@ from app.routers.sse_keepalive import (
     stream_with_sse_keepalive,
 )
 from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
+from app.routers.campaign_routes.turn_exec.fast_travel_exec import (
+    try_execute_fast_travel_stage,
+)
 from app.routers.campaign_routes.turn_exec.phase1_to_3 import (
     run_phase1_and_discovery,
     run_phase3_cognition,
@@ -146,6 +149,7 @@ async def _execute_turn_stream_events_unlocked(
     )
     for stage_fn in (
         prepare_turn_context,
+        try_execute_fast_travel_stage,
         run_phase1_and_discovery,
         run_phase3_cognition,
         stream_phase4_and_persist_turn,
@@ -154,6 +158,8 @@ async def _execute_turn_stream_events_unlocked(
         async with contextlib.aclosing(stage_fn(ctx)) as stream:
             async for packet in stream:
                 yield packet
+        if ctx.fast_travel_completed:
+            return
 
 
 @router.post("/api/campaigns/{campaign_id}/turns/stream")

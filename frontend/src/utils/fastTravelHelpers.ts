@@ -1,0 +1,235 @@
+import type {
+  CampaignChapterRecord,
+  CampaignStateBundle,
+  NeighborLocationView,
+  TurnNodeRecord,
+  TurnTreeNodeSummary,
+} from "../types";
+import { resolvePlayerMapEdgeAccess } from "./spatialAccessHelpers";
+
+export const FAST_MOVE_EXITS_STORAGE_KEY = "cybercantina.fastMoveExits";
+
+export function isFastTravelTurn(
+  turn: Pick<TurnNodeRecord | TurnTreeNodeSummary, "actor_id">
+): boolean {
+  return turn.actor_id === "__fast_travel__";
+}
+
+export function isSyntheticWaypointTurn(
+  turn: Pick<TurnNodeRecord | TurnTreeNodeSummary, "actor_id">
+): boolean {
+  return turn.actor_id === "__arrival__" || turn.actor_id === "__fast_travel__";
+}
+
+export function resolveWaypointNodeDescription(
+  turn: Pick<TurnNodeRecord | TurnTreeNodeSummary, "actor_id">,
+  locationName: string
+): string {
+  if (isFastTravelTurn(turn)) {
+    return locationName ? `Fast Move: ${locationName}` : "Fast Move";
+  }
+  return locationName ? `Arrived: ${locationName}` : "Map Move";
+}
+
+export function loadFastMoveExitsPreference(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return true;
+    const raw = window.localStorage.getItem(FAST_MOVE_EXITS_STORAGE_KEY);
+    if (raw === "false" || raw === "0") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveFastMoveExitsPreference(enabled: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(FAST_MOVE_EXITS_STORAGE_KEY, enabled ? "true" : "false");
+  } catch {
+    // Ignore storage failures in private browsing or restricted contexts
+  }
+}
+
+export function isOriginClearForFastTravelCue(
+  bundle: CampaignStateBundle | null | undefined,
+  coLocatedPartyNpcIds: readonly string[]
+): boolean {
+  if (!bundle) return false;
+  const activeLocId = bundle.active_location?.id;
+  if (!activeLocId) return false;
+
+  const companionSet = new Set(coLocatedPartyNpcIds);
+  const presentIds = bundle.present_character_ids ?? [];
+  const charRecords = bundle.character_records ?? {};
+  const parentTurn = bundle.active_branch_turns?.[bundle.active_branch_turns.length - 1];
+  const stickyParentActor = parentTurn?.actor_id;
+  const hasLibraryPresent = presentIds.some(
+    (id) => charRecords[id]?.character_scope !== "world_bundled"
+  );
+
+  for (const cid of presentIds) {
+    if (companionSet.has(cid)) continue;
+    const rec = charRecords[cid];
+    if (!rec || rec.character_scope !== "world_bundled" || !hasLibraryPresent) {
+      return false;
+    }
+    if (stickyParentActor === cid) {
+      return false;
+    }
+    const st = bundle.character_states?.[cid];
+    if (
+      st?.movement_plan?.appointments?.some(
+        (a) => a.status === "ongoing" || a.status === "ongoing_partial"
+      )
+    ) {
+      return false;
+    }
+  }
+
+  const parties = bundle.current_world_snapshot?.parties ?? [];
+  for (const p of parties) {
+    if (p.member_ids.includes("user")) {
+      if (
+        p.movement_plan?.appointments?.some(
+          (a) => a.status === "ongoing" || a.status === "ongoing_partial"
+        )
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (p.location_id === activeLocId && !p.movement_plan?.in_transit) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Evaluate whether an exit row should display the spoiler-safe Fast Move cue.
+ * NEVER reads destination occupancy so hidden NPCs are never leaked.
+ */
+export function isExitFastTravelCueEligible(params: {
+  nb: NeighborLocationView;
+  bundle: CampaignStateBundle | null | undefined;
+  coLocatedPartyNpcIds: readonly string[];
+  fastMoveEnabled: boolean;
+  hasClientBypass: boolean;
+}): boolean {
+  const { nb, bundle, coLocatedPartyNpcIds, fastMoveEnabled, hasClientBypass } = params;
+  if (!fastMoveEnabled || hasClientBypass || !bundle) return false;
+  if (nb.destination.is_visited === false) return false;
+  if (!nb.is_blocked && (nb.obstacles?.length ?? 0) > 0) return false;
+  if (!isOriginClearForFastTravelCue(bundle, coLocatedPartyNpcIds)) return false;
+
+  const playerState = bundle.current_persona_turn_state;
+  const persona = bundle.campaign?.persona_snapshot;
+  const playerItems = [
+    ...(playerState?.equipped ?? persona?.equipped ?? []),
+    ...(playerState?.inventory ?? persona?.inventory ?? []),
+  ];
+  const playerBypass = playerState?.player_bypass_blocked_links ?? [];
+
+  const escortItems = [];
+  const escortBypass = [];
+  for (const cid of coLocatedPartyNpcIds) {
+    const st = bundle.character_states?.[cid];
+    if (!st) continue;
+    escortItems.push(...(st.equipped ?? []), ...(st.inventory ?? []));
+    if (st.movement_plan?.bypass_blocked_links) {
+      escortBypass.push(...st.movement_plan.bypass_blocked_links);
+    }
+  }
+
+  const access = resolvePlayerMapEdgeAccess({
+    fromLocationId: bundle.active_location.id,
+    toLocationId: nb.destination.id,
+    baseIsBlocked: Boolean(nb.is_blocked),
+    edgeBlockOverrides: bundle.current_world_snapshot?.edge_block_overrides,
+    playerItems,
+    playerBypassLinks: playerBypass,
+    activePartyEscortItems: escortItems,
+    activePartyEscortBypassLinks: escortBypass,
+  });
+  return access.traversable;
+}
+
+export type CoalescedTurnEntry =
+  | { kind: "single"; turn: TurnNodeRecord; turnIdx: number }
+  | { kind: "fast_travel_group"; turns: TurnNodeRecord[]; startTurnIdx: number };
+
+/**
+ * Group contiguous `__fast_travel__` turns inside an ordered turn list into collapsible runs.
+ */
+export function groupTurnsWithFastTravelRuns(
+  items: readonly { turn: TurnNodeRecord; turnIdx: number }[]
+): CoalescedTurnEntry[] {
+  const out: CoalescedTurnEntry[] = [];
+  let ftBuffer: TurnNodeRecord[] = [];
+  let ftStartIdx = 0;
+
+  const flush = () => {
+    if (ftBuffer.length === 0) return;
+    out.push({
+      kind: "fast_travel_group",
+      turns: ftBuffer,
+      startTurnIdx: ftStartIdx,
+    });
+    ftBuffer = [];
+  };
+
+  for (const item of items) {
+    if (isFastTravelTurn(item.turn)) {
+      if (ftBuffer.length === 0) ftStartIdx = item.turnIdx;
+      ftBuffer.push(item.turn);
+    } else {
+      flush();
+      out.push({ kind: "single", turn: item.turn, turnIdx: item.turnIdx });
+    }
+  }
+  flush();
+  return out;
+}
+
+export type CoalescedFeedItem =
+  | { kind: "chapter"; chapter: CampaignChapterRecord; turns: { turn: TurnNodeRecord; turnIdx: number }[] }
+  | { kind: "turn"; turn: TurnNodeRecord; turnIdx: number }
+  | { kind: "fast_travel_group"; turns: TurnNodeRecord[]; startTurnIdx: number };
+
+/**
+ * Coalesce unchaptered contiguous `__fast_travel__` turns inside top-level feed segments.
+ */
+export function coalesceFeedSegments(
+  feedSegments: readonly (
+    | { kind: "chapter"; chapter: CampaignChapterRecord; turns: { turn: TurnNodeRecord; turnIdx: number }[] }
+    | { kind: "turn"; turn: TurnNodeRecord; turnIdx: number }
+  )[]
+): CoalescedFeedItem[] {
+  const coalescedFeed: CoalescedFeedItem[] = [];
+  let ftBuf: TurnNodeRecord[] = [];
+  let ftStartIdx = 0;
+
+  const flushFt = () => {
+    if (ftBuf.length === 0) return;
+    coalescedFeed.push({ kind: "fast_travel_group", turns: ftBuf, startTurnIdx: ftStartIdx });
+    ftBuf = [];
+  };
+
+  for (const seg of feedSegments) {
+    if (seg.kind === "turn" && isFastTravelTurn(seg.turn)) {
+      if (ftBuf.length === 0) ftStartIdx = seg.turnIdx;
+      ftBuf.push(seg.turn);
+    } else {
+      flushFt();
+      if (seg.kind === "chapter") {
+        coalescedFeed.push({ kind: "chapter", chapter: seg.chapter, turns: seg.turns });
+      } else {
+        coalescedFeed.push({ kind: "turn", turn: seg.turn, turnIdx: seg.turnIdx });
+      }
+    }
+  }
+  flushFt();
+  return coalescedFeed;
+}

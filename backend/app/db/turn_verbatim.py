@@ -9,6 +9,8 @@ import re
 import sqlite3
 from typing import Any
 
+from app.schemas.turn import NON_CHARACTER_ACTORS, SYNTHETIC_WAYPOINT_ACTORS
+
 _SMART_DOUBLE_QUOTES = ("“", "”", "„", "‟", "«", "»")
 _SMART_SINGLE_QUOTES = ("‘", "’", "‚", "‛")
 _MENTION_LINE_RE = re.compile(r"^@(?P<name>[^:\n]+):(?P<content>.*)$")
@@ -219,7 +221,7 @@ def build_turn_verbatim_index_specs(
       ``turn_priv_{turn_id}`` (or ``turn_priv_{turn_id}_{cid}``) rows so co-present peers can never
       retrieve or score private whispers.
     """
-    if actor_id == "__arrival__":
+    if actor_id in SYNTHETIC_WAYPOINT_ACTORS:
         return []
 
     raw_user = user_message or ""
@@ -241,7 +243,7 @@ def build_turn_verbatim_index_specs(
     # Mixed (recap-only for remote targets) when a physical cast shared the room or several
     # remote targets shared the turn; a lone remote target on a solo turn keeps raw prose (FR-9).
     remote_mixed = bool(remote_id_set) and (
-        actor_id not in ("__solo__", "__narrator__", "__arrival__") or len(remote_id_set) > 1
+        actor_id not in NON_CHARACTER_ACTORS or len(remote_id_set) > 1
     )
 
     def _mk(entry_id: str, character_id: str | None, user_text: str) -> TurnVerbatimIndexSpec | None:
@@ -277,7 +279,7 @@ def build_turn_verbatim_index_specs(
             max_chars=max_chars,
         )
 
-    is_physical_actor = actor_id not in ("__solo__", "__narrator__", "__arrival__")
+    is_physical_actor = actor_id not in NON_CHARACTER_ACTORS
     if not is_scene_start and not public_text and whisper_order:
         has_mixed_remote = remote_mixed or (
             bool(remote_id_set) and any(cid not in remote_id_set for cid in whisper_order)
@@ -399,7 +401,7 @@ def collect_missing_turn_verbatim_rows(
             FROM turn_nodes t
             JOIN campaigns c ON c.id = t.campaign_id
             WHERE t.campaign_id = ?
-              AND t.actor_id != '__arrival__'
+              AND t.actor_id NOT IN ('__arrival__', '__fast_travel__')
               AND NOT EXISTS (
                   SELECT 1 FROM vector_entries v
                   WHERE v.campaign_id = t.campaign_id
@@ -418,7 +420,7 @@ def collect_missing_turn_verbatim_rows(
                    t.post_turn_json, t.cognitions_json
             FROM turn_nodes t
             JOIN campaigns c ON c.id = t.campaign_id
-            WHERE t.actor_id != '__arrival__'
+            WHERE t.actor_id NOT IN ('__arrival__', '__fast_travel__')
               AND NOT EXISTS (
                   SELECT 1 FROM vector_entries v
                   WHERE v.campaign_id = t.campaign_id

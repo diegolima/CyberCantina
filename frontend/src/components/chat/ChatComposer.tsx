@@ -10,6 +10,7 @@ import {
   ComposerTrayId,
   DecomposedUserMessage,
   DiceMode,
+  FastMoveComposerProps,
   MechanicsTopicId,
   ModelRoutingConfig,
   NarrativeMode,
@@ -121,6 +122,7 @@ export interface ChatComposerProps {
   searchCooldownRemaining?: number;
   isGmMode?: boolean;
   handleQuickExit: (nb: NeighborLocationView) => void;
+  fastMove?: FastMoveComposerProps;
   handleSendCustomDirective: () => void;
   handleClearAllChoices: () => void;
   handleClearCharChoices: (charId: string) => void;
@@ -223,6 +225,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   searchCooldownRemaining = 0,
   isGmMode = false,
   handleQuickExit,
+  fastMove,
   handleSendCustomDirective,
   handleClearAllChoices,
   handleClearCharChoices,
@@ -406,6 +409,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           editingTurn={editingTurn}
           neighborLocations={neighborLocations}
           handleQuickExit={handleQuickExit}
+          fastMove={fastMove}
           presentCharacters={presentCharacters}
           totalStagedOptionsCount={totalStagedOptionsCount}
           showRouteControls={showRouteControls}

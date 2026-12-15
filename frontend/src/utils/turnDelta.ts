@@ -24,6 +24,7 @@ function extractSpeakerDisplay(turn: TurnNodeRecord): TurnSpeakerDisplay | undef
   if (
     turn.actor_id === "__narrator__" ||
     turn.actor_id === "__arrival__" ||
+    turn.actor_id === "__fast_travel__" ||
     turn.actor_id === "__solo__"
   ) {
     return undefined;

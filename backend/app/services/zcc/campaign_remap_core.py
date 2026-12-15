@@ -12,7 +12,7 @@ import numpy as np
 from app.db.vector_math import combine_entry_text, embed_text_sync
 from app.schemas.spatial_links import directed_edge_key, parse_directed_edge_key
 
-SPECIAL_ACTOR_IDS = frozenset({"__solo__", "__narrator__", "__arrival__", "user"})
+SPECIAL_ACTOR_IDS = frozenset({"__solo__", "__narrator__", "__arrival__", "__fast_travel__", "user"})
 
 
 @dataclass

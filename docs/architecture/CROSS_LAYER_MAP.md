@@ -541,6 +541,12 @@ erDiagram
 | `backend/app/engine/appointment_extractor/__init__.py` | Opt-in Phase 5 Clerk extraction for explicitly agreed dialogue appointments. |
 | `backend/app/engine/appointment_extractor/matching.py` | Pre-filters, attendee token resolution, plan rebuild, and co-present mirroring. |
 
+#### `app.engine.appointment_outcome_effects`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/appointment_outcome_effects.py` | Shared pure appointment-outcome side-effect computation (history rows, no-show memories, CARE). |
+
 #### `app.engine.bundled_activation`
 
 | File | Summary |
@@ -635,9 +641,16 @@ erDiagram
 | `backend/app/engine/context/lore_scope.py` | Token budget estimation, actor context ceilings, working windows, container chains, and lore scoping. |
 | `backend/app/engine/context/prompt_blocks.py` | Extracted Zone 2/3/4 and container-chain prompt formatting helpers. |
 | `backend/app/engine/context/remote_comms.py` | Phase 2 remote_comms resolution, isolated recall, transit grounding, and Zone 4 rendering. |
+| `backend/app/engine/context/transit_cue.py` | Compact Zone 4 / Phase 3 <recent_transit> cue builder for trailing fast-travel runs. |
 | `backend/app/engine/context/zone1_static.py` | Zone 1 KV-cached static system prompt assembly and discovered-persona views. |
 | `backend/app/engine/context/zone2_episodic.py` | Zone 2 LOD episodic memory rendering, vector recall packing, and compacted turn elevation. |
 | `backend/app/engine/context/zone4_ephemeral.py` | Zone 4 ephemeral tail frame and elapsed snapshot state projection. |
+
+#### `app.engine.fast_travel`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/fast_travel.py` | Pure fast-track exit eligibility evaluation and deterministic in-memory simulation. |
 
 #### `app.engine.game_mechanics`
 
@@ -953,6 +966,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
 | `backend/app/routers/campaign_routes/turn_exec/context_helpers.py` | Extracted helper functions for turn execution context setup and Phase 1 prep. |
 | `backend/app/routers/campaign_routes/turn_exec/context_setup.py` | Campaign turn execution setup: branch/room loading, slash commands, and message validation. |
+| `backend/app/routers/campaign_routes/turn_exec/fast_travel_exec.py` | Fast-track exit execution stage inside the campaign turn SSE/sync pipeline. |
 | `backend/app/routers/campaign_routes/turn_exec/phase1_to_3.py` | Campaign turn execution Phases 1-3: routing, pre-analysis, discovery, RAG context, and cognition. |
 | `backend/app/routers/campaign_routes/turn_exec/phase4_stream.py` | Campaign turn execution Phase 4: prose streaming, content-filter fallback, and turn save. |
 | `backend/app/routers/campaign_routes/turn_exec/phase5_dispatch.py` | Campaign turn execution Phase 5: shielded post-turn clerk worker and Phase 5 retry. |
@@ -1206,6 +1220,7 @@ erDiagram
 | `frontend/src/components/chat/ContextHealthRoutingTab.tsx` |
 | `frontend/src/components/chat/ContextHealthZoneBar.tsx` |
 | `frontend/src/components/chat/DirectorChoicesDrawer.tsx` |
+| `frontend/src/components/chat/FastTravelBannerCard.tsx` |
 | `frontend/src/components/chat/GmAppointmentsProposalSection.tsx` |
 | `frontend/src/components/chat/GmChapterProposalCard.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
@@ -1644,6 +1659,7 @@ erDiagram
 | `frontend/src/types/auth.ts` |
 | `frontend/src/types/chapter.ts` |
 | `frontend/src/types/character.ts` |
+| `frontend/src/types/fastTravel.ts` |
 | `frontend/src/types/gm.ts` |
 | `frontend/src/types/importExport.ts` |
 | `frontend/src/types/index.ts` |
@@ -1684,6 +1700,7 @@ erDiagram
 | `frontend/src/utils/documentTitle.ts` |
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |
+| `frontend/src/utils/fastTravelHelpers.ts` |
 | `frontend/src/utils/gmChapterDiff.ts` |
 | `frontend/src/utils/gmErrorHelpers.ts` |
 | `frontend/src/utils/gmMarkdown.ts` |

@@ -28,6 +28,7 @@ from app.schemas.turn import (
     CharacterBondHistoryPoint,
     CharacterBondHistoryResponse,
     MajorEventRecord,
+    SYNTHETIC_WAYPOINT_ACTORS,
     TurnInspectionDetailResponse,
     TurnNodeRecord,
     TurnTreeNodeSummary,
@@ -85,7 +86,7 @@ _TURN_HYDRATE_SELECT = """
     FROM turn_nodes t
     JOIN world_state_snapshots ws ON ws.turn_id = t.id
     LEFT JOIN character_states cs ON cs.turn_id = t.id AND cs.character_id = (
-        CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__')
+        CASE WHEN t.actor_id IN ('__narrator__', '__arrival__', '__solo__', '__fast_travel__')
              THEN (SELECT character_id FROM campaigns WHERE id = t.campaign_id)
              ELSE t.actor_id END
     )
@@ -727,7 +728,7 @@ class TurnsSlimBundleMixin:
 
         series_by_target: dict[str, list[CharacterBondHistoryPoint]] = {}
         for r in rows:
-            if str(r["actor_id"]) == "__arrival__":
+            if str(r["actor_id"]) in SYNTHETIC_WAYPOINT_ACTORS:
                 continue
             raw_care = r["affective_state_json"]
             if not raw_care:

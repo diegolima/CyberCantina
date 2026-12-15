@@ -63,6 +63,7 @@ from app.schemas.turn.post_turn_deltas import (
     DisputedItemDecision,
     ArbitrationRulingRecord,
     InventoryArbitrationResult,
+    FastTravelSummary,
     PostTurnStateDelta,
     build_remote_character_agent_json_schema,
 )
@@ -83,6 +84,8 @@ from app.schemas.turn.progress_and_episodes import (
     EpisodicChunkRecord,
 )
 from app.schemas.turn.records_and_requests import (
+    SYNTHETIC_WAYPOINT_ACTORS,
+    NON_CHARACTER_ACTORS,
     ActiveBranchMajorEventRecord,
     TurnNodeRecord,
     CampaignRecord,
@@ -164,6 +167,7 @@ __all__ = [
     "DisputedItemDecision",
     "ArbitrationRulingRecord",
     "InventoryArbitrationResult",
+    "FastTravelSummary",
     "PostTurnStateDelta",
     "build_remote_character_agent_json_schema",
     "CharacterSpotlightRole",
@@ -180,6 +184,8 @@ __all__ = [
     "Phase4ProgressCallback",
     "EpisodicChunkLLMOutput",
     "EpisodicChunkRecord",
+    "SYNTHETIC_WAYPOINT_ACTORS",
+    "NON_CHARACTER_ACTORS",
     "ActiveBranchMajorEventRecord",
     "TurnNodeRecord",
     "CampaignRecord",

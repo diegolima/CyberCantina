@@ -38,6 +38,7 @@ from app.engine.parties import (
 )
 from app.engine.phase2_context import (
     append_pending_join_arrival_cues,
+    append_recent_fast_travel_cue,
     resolve_remote_comms_targets,
 )
 from app.engine.world_clock import (
@@ -291,11 +292,15 @@ def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
         location_names={loc.id: loc.name for loc in world.locations},
         active_location_id=active_location.id,
     )
-    ctx.recent_arrivals_cue = append_pending_join_arrival_cues(
+    base_join_cue = append_pending_join_arrival_cues(
         recent_arrivals_cue,
         leaf_turn=parent_turn,
         active_location=active_location,
         present_characters=present_characters,
+    )
+    ctx.recent_arrivals_cue = append_recent_fast_travel_cue(
+        base_join_cue,
+        branch_turns=ctx.branch_turns,
     )
     _collect_scene_and_world_entities(ctx)
 

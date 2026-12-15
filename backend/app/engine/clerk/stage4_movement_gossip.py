@@ -656,7 +656,7 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
     if ctx.persona_snapshot is not None:
         gossip_speaker_id = (
             ctx.completed_turn.actor_id
-            if ctx.completed_turn.actor_id not in ("__narrator__", "__solo__", "__arrival__")
+            if ctx.completed_turn.actor_id not in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
             else None
         )
         ctx.verified_gossip = verify_prose_gossip_exchanges(

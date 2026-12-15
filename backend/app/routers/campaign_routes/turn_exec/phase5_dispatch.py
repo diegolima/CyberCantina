@@ -332,7 +332,7 @@ def _resolve_retry_participants_and_room(
 
     character = (
         primary_character
-        if saved_turn.actor_id in ("__narrator__", "__solo__", "__arrival__")
+        if saved_turn.actor_id in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
         else (participants_by_id.get(saved_turn.actor_id) or primary_character)
     )
     persona_snapshot: PersonaRecord | None = campaign.persona_snapshot

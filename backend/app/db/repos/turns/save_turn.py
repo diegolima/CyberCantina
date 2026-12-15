@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping, Sequence
+from typing import Any
 
+from app.db.repos.appointment_history import AppointmentHistoryMixin
 from app.db.repos.base import (
     _dump_arc_objective_json,
     _dump_care_state_json,
@@ -22,12 +25,14 @@ from app.schemas.character import (
     CognitionBlock,
     dump_items_json,
 )
+from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.spatial_links import coerce_edge_block_overrides
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.telemetry import TurnTelemetry
 from app.schemas.turn import (
     CharacterWhisper,
+    NON_CHARACTER_ACTORS,
     PostTurnStateDelta,
     PreTurnAnalysis,
     RecalledMemoryItem,
@@ -344,7 +349,7 @@ class TurnsSaveMixin:
             if cognitions is not None
             else (
                 {actor_id: cognition}
-                if actor_id not in ("__narrator__", "__arrival__", "__solo__") and not cognition.skipped
+                if actor_id not in NON_CHARACTER_ACTORS and not cognition.skipped
                 else {}
             )
         )
@@ -400,6 +405,123 @@ class TurnsSaveMixin:
                 (turn_id, campaign_id),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+        return self.get_turn_node(turn_id)
+
+    def save_fast_travel_turn(
+        self,
+        *,
+        turn_id: str,
+        campaign_id: str,
+        parent_turn_id: str,
+        depth_index: int,
+        user_message: str,
+        pre_turn: PreTurnAnalysis,
+        post_turn: PostTurnStateDelta,
+        world_snapshot: WorldStateSnapshot,
+        extra_character_states: list[CharacterStateSnapshot],
+        updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
+        appointment_history_rows: Sequence[Mapping[str, Any]] | None = None,
+    ) -> TurnNodeRecord:
+        """Atomically persist a finalized `__fast_travel__` turn node and all side-effect rows."""
+        now = utc_now_iso()
+        cognition = CognitionBlock(
+            feeling="Neutral",
+            want="Complete fast-track exit traversal",
+            plan="Bypass LLM turn generation.",
+            skipped=True,
+        )
+        cognitions_payload = {"cognitions": {}, "character_names": {}}
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO turn_nodes (
+                    id, campaign_id, parent_turn_id, depth_index, user_message,
+                    actor_id, raw_prose, cognition_json, cognitions_json, whispers_json,
+                    pre_turn_json, post_turn_json, recalled_items_json,
+                    telemetry_json, routing_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn_id,
+                    campaign_id,
+                    parent_turn_id,
+                    depth_index,
+                    user_message,
+                    "__fast_travel__",
+                    "",
+                    cognition.model_dump_json(),
+                    json.dumps(cognitions_payload),
+                    None,
+                    pre_turn.model_dump_json(),
+                    post_turn.model_dump_json(),
+                    "[]",
+                    None,
+                    None,
+                    now,
+                ),
+            )
+            self._build_turn_world_snapshot_row_conn(
+                conn, turn_id=turn_id, parent_turn_id=parent_turn_id, world_snapshot=world_snapshot
+            )
+            self._persist_turn_persona_and_character_states_conn(
+                conn,
+                turn_id=turn_id,
+                campaign_id=campaign_id,
+                parent_turn_id=parent_turn_id,
+                character_state=None,
+                extra_character_states=extra_character_states,
+                now=now,
+            )
+            if updated_persona_turn_state is not None:
+                conn.execute(
+                    """
+                    INSERT INTO persona_turn_states (
+                        turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                        player_bypass_blocked_links_json
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(turn_id) DO UPDATE SET
+                        equipped_json = excluded.equipped_json,
+                        inventory_json = excluded.inventory_json,
+                        physical_stance = excluded.physical_stance,
+                        physical_context = excluded.physical_context,
+                        player_bypass_blocked_links_json = excluded.player_bypass_blocked_links_json
+                    """,
+                    (
+                        turn_id,
+                        json.dumps([it.model_dump() for it in updated_persona_turn_state.equipped]),
+                        json.dumps([it.model_dump() for it in updated_persona_turn_state.inventory]),
+                        normalize_physical_stance(updated_persona_turn_state.physical_stance),
+                        sanitize_physical_context(updated_persona_turn_state.physical_context),
+                        json.dumps(
+                            [
+                                ov.model_dump()
+                                for ov in (updated_persona_turn_state.player_bypass_blocked_links or [])
+                            ]
+                        ),
+                    ),
+                )
+            if appointment_history_rows:
+                AppointmentHistoryMixin.upsert_appointment_history_rows_conn(
+                    conn,
+                    campaign_id=campaign_id,
+                    turn_id=turn_id,
+                    rows=appointment_history_rows,
+                )
+            conn.execute(
+                "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
+                (turn_id, campaign_id),
+            )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 

@@ -435,6 +435,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   });
 
   const turnSubmission = useTurnSubmission({
+    bundle,
     isBusy,
     nextTurnRouteOverride,
     setNextTurnRouteOverride,
@@ -672,6 +673,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         searchCooldownRemaining={slashMentions.searchCooldownRemaining}
         isGmMode={slashMentions.unlockLore}
         handleQuickExit={turnSubmission.handleQuickExit}
+        fastMove={turnSubmission.fastMove}
         handleSendCustomDirective={turnSubmission.handleSendCustomDirective}
         handleClearAllChoices={choicesState.handleClearAllChoices}
         handleClearCharChoices={choicesState.handleClearCharChoices}

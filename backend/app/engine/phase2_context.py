@@ -126,6 +126,10 @@ from app.engine.context.assembler import (  # noqa: F401
     resolve_phase2_turn_context,
     assemble_four_zone_messages,
 )
+from app.engine.context.transit_cue import (  # noqa: F401
+    append_recent_fast_travel_cue,
+    format_recent_fast_travel_cue,
+)
 from app.engine.context.remote_comms import (  # noqa: F401
     build_zone4_remote_comms_block,
     extract_remote_whisper_queries,
@@ -188,6 +192,8 @@ __all__ = [
     "resolve_character_previous_state",
     "build_zone4_ephemeral_tail_frame",
     "append_pending_join_arrival_cues",
+    "append_recent_fast_travel_cue",
+    "format_recent_fast_travel_cue",
     "resolve_phase2_turn_context",
     "assemble_four_zone_messages",
     "build_zone4_remote_comms_block",

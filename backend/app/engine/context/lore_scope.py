@@ -17,7 +17,7 @@ from app.schemas.character import (
 from app.schemas.turn import (
     EpisodicChunkRecord,
     PreTurnAnalysis,
-    TurnNodeRecord,
+    SYNTHETIC_WAYPOINT_ACTORS, TurnNodeRecord,
 )
 from app.schemas.world import (
     LocationContainer,
@@ -317,7 +317,7 @@ def did_character_witness_turn(
 ) -> bool:
     """Return True if character_id witnessed turn physically or via remote comms, honoring join cutoffs."""
     is_phys_or_remote = was_character_present_on_turn(turn, character_id) or (
-        turn.actor_id != "__arrival__" and _did_character_witness_remotely(turn, character_id)
+        turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and _did_character_witness_remotely(turn, character_id)
     )
     if join_meta is None:
         return is_phys_or_remote
@@ -334,10 +334,10 @@ def did_character_witness_turn(
     ):
         return (
             (
-                turn.actor_id != "__arrival__"
+                turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
                 and turn.world_snapshot.active_location_id == join_meta.join_location_id
             )
-            or (turn.actor_id != "__arrival__" and _did_character_witness_remotely(turn, character_id))
+            or (turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and _did_character_witness_remotely(turn, character_id))
         )
     return False
 
@@ -361,7 +361,7 @@ def did_character_witness_turn_physically(
         and join_meta.witness_from_depth <= turn.depth_index <= join_meta.joined_at_depth
     ):
         return (
-            turn.actor_id != "__arrival__"
+            turn.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
             and turn.world_snapshot.active_location_id == join_meta.join_location_id
         )
     return False

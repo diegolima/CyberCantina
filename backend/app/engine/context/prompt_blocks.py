@@ -244,13 +244,13 @@ def _is_physically_present_fallback(turn: TurnNodeRecord, character_id: str) -> 
 
 
 def _turn_had_physical_cast_presence(turn: TurnNodeRecord, was_present_fn: Any) -> bool:
-    if turn.actor_id not in ("__solo__", "__narrator__", "__arrival__"):
+    if turn.actor_id not in ("__solo__", "__narrator__", "__arrival__", "__fast_travel__"):
         return True
     state_ids = list((turn.character_states or {}).keys())
     if not state_ids and turn.character_state is not None and turn.character_state.character_id:
         state_ids = [turn.character_state.character_id]
     return any(
-        cid not in ("__solo__", "__narrator__", "__arrival__") and was_present_fn(turn, cid)
+        cid not in ("__solo__", "__narrator__", "__arrival__", "__fast_travel__") and was_present_fn(turn, cid)
         for cid in state_ids
     )
 
@@ -403,7 +403,7 @@ def format_zone3_working_window_entries(
         else:
             is_pov_anchored_turn = (
                 narrative_voice == "first_person"
-                and turn.actor_id not in ("__narrator__", "__solo__", "__arrival__")
+                and turn.actor_id not in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
                 and was_present_fn(turn, zone_pov_char.id)
             )
             if (

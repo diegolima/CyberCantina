@@ -76,7 +76,7 @@ def compute_continuous_stay_start(
         earliest = branch_turns[-1]
         return earliest.id, int(earliest.depth_index)
     suffix.reverse()
-    non_arrival = [t for t in suffix if t.actor_id != "__arrival__"]
+    non_arrival = [t for t in suffix if t.actor_id not in ("__arrival__", "__fast_travel__")]
     earliest = non_arrival[0] if non_arrival else suffix[0]
     return earliest.id, int(earliest.depth_index)
 

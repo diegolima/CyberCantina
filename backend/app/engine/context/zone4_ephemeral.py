@@ -153,10 +153,11 @@ def resolve_character_previous_state(
     # Only rewind across narrator turns if current_state holds a detached narrator placeholder
     # or lacks a self-contained CARE snapshot (never overwrite valid narrator-decayed CARE states).
     if current_state.mood_label == "Objective / Detached" or (
-        parent_turn.actor_id in ("__narrator__", "__arrival__", "__solo__") and current_state.care_state is None
+        parent_turn.actor_id in ("__narrator__", "__arrival__", "__solo__", "__fast_travel__")
+        and current_state.care_state is None
     ):
         for turn in reversed(branch_turns):
-            if turn.actor_id in ("__narrator__", "__arrival__", "__solo__"):
+            if turn.actor_id in ("__narrator__", "__arrival__", "__solo__", "__fast_travel__"):
                 continue
             hist_state = turn.character_states.get(
                 character.id,

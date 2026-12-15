@@ -1,4 +1,5 @@
 import type { EpisodicChunkRecord } from "../../types";
+import { isSyntheticWaypointTurn, resolveWaypointNodeDescription } from "../../utils/fastTravelHelpers";
 import { getSwipeGroupKey, getTurnActiveLocationId, getTurnFirstVisitLocationTitle, getTurnNotableSummary, getTurnUserPreview, type TurnTreeNodeLike } from "../../utils/turnTree";
 
 export const TURN_CARD_W = 228;
@@ -200,7 +201,7 @@ function resolveTurnLocationName(turn: TurnTreeNodeLike, locationNamesById: Reco
 }
 
 function isTurnBookmarkEligible(turn: TurnTreeNodeLike): boolean {
-  return Boolean(turn.is_bookmarked) && turn.depth_index > 0 && turn.actor_id !== "__arrival__";
+  return Boolean(turn.is_bookmarked) && turn.depth_index > 0 && !isSyntheticWaypointTurn(turn);
 }
 
 function resolveNodeDescription(
@@ -238,13 +239,8 @@ function resolveNodeDescription(
       descriptionSource: "fallback",
     };
   }
-  if (turn.actor_id === "__arrival__") {
-    return {
-      description: locationName ? `Arrived: ${locationName}` : "Map Move",
-      hasNotableSummary: false,
-      hasUserNote: false,
-      descriptionSource: "fallback",
-    };
+  if (isSyntheticWaypointTurn(turn)) {
+    return { description: resolveWaypointNodeDescription(turn, locationName), hasNotableSummary: false, hasUserNote: false, descriptionSource: "fallback" };
   }
   const msg = getTurnUserPreview(turn).trim();
   if (msg) {
@@ -641,7 +637,7 @@ export function buildBranchGraphModel({
       const turnIdSet = new Set(turnIds);
       const startDepth = run[0].depth_index;
       const endDepth = run[run.length - 1].depth_index;
-      const narrativeTurnCount = run.filter((t) => t.actor_id !== "__arrival__").length;
+      const narrativeTurnCount = run.filter((t) => !isSyntheticWaypointTurn(t)).length;
       const waypointCount = run.length - narrativeTurnCount;
       const intersectsActiveBranch = run.some((t) => activeBranchSet.has(t.id));
       const containsActiveLeaf =
@@ -765,7 +761,7 @@ export function buildBranchGraphModel({
 
     const kind: BranchGraphNodeKind = isExpandedSwipe
       ? "swipe"
-      : turn.actor_id === "__arrival__"
+      : isSyntheticWaypointTurn(turn)
       ? "waypoint"
       : turn.depth_index === 0
       ? "opening"

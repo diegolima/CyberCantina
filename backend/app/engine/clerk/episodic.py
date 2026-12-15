@@ -23,6 +23,7 @@ from app.schemas.character import CharacterJoinMetadata, CharacterRecord
 from app.schemas.turn import (
     EpisodicChunkLLMOutput,
     ExtractedCharacterMemory,
+    NON_CHARACTER_ACTORS,
     TurnNodeRecord,
 )
 from collections.abc import Mapping, Sequence
@@ -45,18 +46,18 @@ def compute_episodic_chunk_witnesses(
     candidate_ids: list[str] = []
     seen: set[str] = set()
     for t in turns:
-        if t.actor_id and t.actor_id not in ("__narrator__", "__arrival__", "__solo__") and t.actor_id not in seen:
+        if t.actor_id and t.actor_id not in NON_CHARACTER_ACTORS and t.actor_id not in seen:
             seen.add(t.actor_id)
             candidate_ids.append(t.actor_id)
         if (
             t.character_state
-            and t.character_state.character_id not in ("__narrator__", "__arrival__", "__solo__")
+            and t.character_state.character_id not in NON_CHARACTER_ACTORS
             and t.character_state.character_id not in seen
         ):
             seen.add(t.character_state.character_id)
             candidate_ids.append(t.character_state.character_id)
         for cid in (t.character_states or {}):
-            if cid and cid not in ("__narrator__", "__arrival__", "__solo__") and cid not in seen:
+            if cid and cid not in NON_CHARACTER_ACTORS and cid not in seen:
                 seen.add(cid)
                 candidate_ids.append(cid)
 
@@ -399,6 +400,8 @@ def _format_turn_speaker_label(
         return "Solo Scene"
     if turn.actor_id == "__arrival__":
         return "Scene Arrival"
+    if turn.actor_id == "__fast_travel__":
+        return "Fast Move"
     if character_name_map and turn.actor_id in character_name_map:
         return character_name_map[turn.actor_id]
     return "Character"
@@ -466,6 +469,8 @@ async def summarize_turn_for_bookmark(
             prev_prompt = "[Opening Scene]"
         elif previous_turn.actor_id == "__arrival__":
             prev_prompt = "[Map Move]"
+        elif previous_turn.actor_id == "__fast_travel__":
+            prev_prompt = "[Fast Move]"
         else:
             prev_prompt = sanitize_history_for_episodic_summary(
                 previous_turn.user_message, char_list

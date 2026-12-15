@@ -16,7 +16,10 @@ import {
   applyPhase5StartProgress,
   buildPhase3StartProgress,
 } from "../utils/turnStreamProgress";
-import { buildTurnSubmitPayload } from "../utils/turnSubmitPayload";
+import {
+  buildInitialLiveStreamState,
+  buildTurnSubmitPayload,
+} from "../utils/turnSubmitPayload";
 import type {
   CampaignMajorEventUpdatePayload,
   CampaignRoutingMode,
@@ -119,13 +122,6 @@ export function useCampaignTurnActions({
     setIsStreaming(true);
     setStreamError(null);
     setPhase3Progress(null);
-    const isNarrator = Boolean(
-      opts.narrativeMode && opts.narrativeMode !== "standard"
-    );
-    const isInitialSolo =
-      !isNarrator &&
-      Array.isArray(bundle.present_character_ids) &&
-      bundle.present_character_ids.length === 0;
     const extracted = extractClientNarratorGuidance(opts.userMessage);
     const effectiveProseGuidance =
       [extracted.proseGuidance, opts.proseGuidance?.trim() || null]
@@ -137,26 +133,14 @@ export function useCampaignTurnActions({
     const cleanUserMessage =
       extracted.narratorLines.length > 0 ? extracted.cleanText : opts.userMessage;
 
-    setLiveStream({
-      userMessage: cleanUserMessage,
-      proseGuidance: effectiveProseGuidance,
-      appliedProseHints: effectiveProseGuidance
-        ? opts.appliedProseHints
-        : undefined,
-      preTurn: null,
-      recalledItems: [],
-      cognitionRaw: "",
-      cognitionParsed: null,
-      proseText: "",
-      isNarrator,
-      isSolo: isInitialSolo,
-      phaseStatus:
-        isNarrator
-          ? "Invoking Neutral Scene Narrator..."
-          : isInitialSolo
-          ? "Phase 1: Analyzing Solo Action & GraphRAG..."
-          : "Phase 1: Pre-Turn Analysis & GraphRAG...",
-    });
+    setLiveStream(
+      buildInitialLiveStreamState({
+        opts,
+        bundle,
+        cleanUserMessage,
+        effectiveProseGuidance,
+      })
+    );
 
     try {
       await streamCampaignTurn(

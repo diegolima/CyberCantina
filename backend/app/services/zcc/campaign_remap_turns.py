@@ -237,6 +237,17 @@ def _remap_post_turn_json(raw_json: Any, id_remap: dict[str, str]) -> Any:
                 ch_copy["item_id"] = _remap_id(ch_copy["item_id"], id_remap)
             remapped_sac.append(ch_copy)
         out["spatial_access_changes"] = remapped_sac
+    ft = out.get("fast_travel")
+    if isinstance(ft, dict):
+        ft_copy = dict(ft)
+        for ft_key in ("from_location_id", "to_location_id", "edge_id"):
+            if isinstance(ft_copy.get(ft_key), str) and ft_copy[ft_key]:
+                ft_copy[ft_key] = _remap_id(ft_copy[ft_key], id_remap)
+        if isinstance(ft_copy.get("companion_ids"), list):
+            ft_copy["companion_ids"] = [
+                _remap_id(cid, id_remap) for cid in ft_copy["companion_ids"]
+            ]
+        out["fast_travel"] = ft_copy
 
     return raw_json if out == parsed else json.dumps(out)
 

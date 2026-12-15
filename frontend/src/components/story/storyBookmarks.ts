@@ -1,3 +1,4 @@
+import { isSyntheticWaypointTurn } from "../../utils/fastTravelHelpers";
 import {
   getSwipeGroupKey,
   getTurnActiveLocationId,
@@ -59,7 +60,7 @@ export function buildStoryBookmarkItems(
   // Group siblings sharing (parent_turn_id, user_message) to derive v1/v2 swipe indices
   const swipeGroups = new Map<string, TurnTreeNodeLike[]>();
   for (const t of allTurns) {
-    if (t.depth_index <= 0 || t.actor_id === "__arrival__") continue;
+    if (t.depth_index <= 0 || isSyntheticWaypointTurn(t)) continue;
     const key = getSwipeGroupKey(t);
     const list = swipeGroups.get(key) ?? [];
     list.push(t);
@@ -84,7 +85,7 @@ export function buildStoryBookmarkItems(
 
   const items: StoryBookmarkItem[] = [];
   for (const turn of allTurns) {
-    if (!turn.is_bookmarked || turn.depth_index <= 0 || turn.actor_id === "__arrival__") {
+    if (!turn.is_bookmarked || turn.depth_index <= 0 || isSyntheticWaypointTurn(turn)) {
       continue;
     }
     const swipeMeta = swipeMetaById.get(turn.id) ?? { index: null, total: 1 };

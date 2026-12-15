@@ -7,6 +7,8 @@ import type {
   RelationalEventSpec,
   ThreatLevel,
 } from "./affective";
+import type { FastTravelSummary } from "./fastTravel";
+export type { FastMoveComposerProps, FastTravelSummary } from "./fastTravel";
 import type { CampaignChapterRecord } from "./chapter";
 import type {
   CharacterJoinEntryMode,
@@ -325,6 +327,7 @@ export interface PostTurnStateDelta {
   physical_state_reset_reasons?: Record<string, PhysicalStateResetReason>;
   objective_transitions?: Record<string, ObjectiveTransitionRecord>;
   remote_comms_recaps?: Record<string, string>;
+  fast_travel?: FastTravelSummary | null;
 }
 
 export type Phase5AgentKind = "world_clerk" | "character";
@@ -538,6 +541,7 @@ export interface TurnSubmitOptions {
   release_sticky_route?: boolean;
   prose_guidance?: string | null;
   applied_prose_hints?: AppliedProseHintRecord[];
+  fast_travel_edge_id?: string | null;
 }
 
 export type MentionTargetScope = "local" | "remote";
@@ -729,6 +733,7 @@ export interface LiveStreamState {
   phaseStatus: string;
   isNarrator?: boolean;
   isSolo?: boolean;
+  isFastTravelPending?: boolean;
 }
 
 export type CampaignStreamErrorKind =
@@ -759,6 +764,7 @@ export interface CampaignTurnSendOptions {
   releaseStickyRoute?: boolean;
   proseGuidance?: string | null;
   appliedProseHints?: AppliedProseHintRecord[];
+  fastTravelEdgeId?: string | null;
 }
 
 export interface AddCampaignCharacterPayload {

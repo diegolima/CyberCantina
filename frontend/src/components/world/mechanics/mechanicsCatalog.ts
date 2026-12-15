@@ -1413,6 +1413,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "spatial anchor",
       "consistency",
       "reconcile",
+      "fast move",
+      "fast travel",
+      "connected exits",
+      "exits",
     ],
     inOneLine:
       "Every map connection carries a metric distance, Distance Rule (Flexible, Locked, or Non-Euclidean), optional Vertical transition flag, speed modifier, obstacles/blocked flags, and optional Secret gating.",
@@ -1462,10 +1466,12 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Props and inventory items (on library Characters, Campaign NPCs, or your Persona) can carry `unlocks_links` bindings to specific blocked passages (one-way or bidirectional), enabling NPC/party schedule planning and player passage without manually clearing the edge lock for everyone.",
       "In play, succeeding on a discovery roll or searching when dice are Disabled reveals both directions of a Secret Link on the active timeline branch.",
       "Visible non-secret passages display mid-link emerald in-transit pins for traveling solo NPCs and NPC parties during live campaigns (without exposing GM-only route lines), while unrevealed secret passages and secret-only rooms omit occupant badges, Elsewhere names, and Codex map-jump targets until discovered or unlocked in GM Mode.",
+      "Fast Move via Connected Exits (toggle in the Exits popover header, on by default) moves you directly into visited, accessible exits without calling an LLM when the origin room is clear, the destination has no awake non-party NPCs or NPC parties (and nobody arrives mid-transit), no unblocked physical hazards exist on the link, and no draft text, prose guidance, forced dice, /choice, /whisper, or slash command is active. Spoiler-safe exit cues rely solely on visited state, access/clearance, hazards, and origin occupancy—never destination occupancy—and any encounter, obstacle, or override falls back seamlessly to full prose narration while preserving World Clock, CARE decay, off-screen movement, and appointment outcomes across coalesced chat banners (with Undo on the latest hop).",
     ],
     effectOnPlay: [
       "Travel time derived from a link prevents instant cross-city teleports from passing 0 minutes—long transit visibly advances the clock and decays CARE states.",
       "Even when GM Mode shows secret ghost links visually on your map, AI characters still cannot use or mention unrevealed passages.",
+      "Fast Move lets you backtrack quickly through cleared corridors across consecutive turns (coalesced into one compact summary banner in chat) without breaking timeline continuity or missing off-screen arrivals and appointments.",
     ],
     underTheHood: {
       summary:

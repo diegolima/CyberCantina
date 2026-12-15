@@ -18,9 +18,11 @@ import type {
 } from "../../types";
 import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
+import { isFastTravelTurn } from "../../utils/fastTravelHelpers";
 import { isSoloTurnNode } from "../../utils/narratorCognition";
 import type { ActiveAgentModalTarget } from "../inspector/AgentChangesModal";
 import type { ContextHealthTab } from "./ContextHealthModal";
+import { FastTravelBannerCard } from "./FastTravelBannerCard";
 import { StandaloneArrivalCard } from "./StandaloneArrivalCard";
 import { ProseGuidancePill } from "./ProseGuidancePill";
 import { renderFormattedProse, renderUserMessageBubble } from "./chatHelpers";
@@ -246,6 +248,22 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
             : undefined
         }
         onDelete={onDeleteLast}
+      />
+    );
+  }
+
+  if (isFastTravelTurn(turn)) {
+    return (
+      <FastTravelBannerCard
+        turns={[turn]}
+        lastTurnId={effectiveLastTurnId}
+        highlightedTurnId={isHighlighted ? turn.id : null}
+        hasDeleteLastHandler={hasDeleteLastHandler}
+        isBusy={isBusy}
+        isDeletingTurn={isDeletingTurn}
+        lastHopHasDescendants={hasDescendants}
+        lastHopChapterLocked={isInsideClosedChapter}
+        onDeleteLast={onDeleteLast}
       />
     );
   }

@@ -24,7 +24,7 @@ from app.schemas.chapter import (
     ChapterTagStreamFilter,
     strip_chapter_reasoning_tags,
 )
-from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
+from app.schemas.turn import CampaignStateBundle, SYNTHETIC_WAYPOINT_ACTORS, TurnNodeRecord
 from app.security.log_sanitize import sanitize_log_value
 
 logger = logging.getLogger("cybercantina.engine.chapter_novelizer")
@@ -65,6 +65,8 @@ def _resolve_speaker_label(turn: TurnNodeRecord, bundle: CampaignStateBundle) ->
         return "Narrator"
     if turn.actor_id == "__arrival__":
         return "Scene Transition"
+    if turn.actor_id == "__fast_travel__":
+        return "Fast Move"
     rec = bundle.character_records.get(turn.actor_id)
     if rec and rec.name:
         return rec.name
@@ -117,18 +119,22 @@ def build_chapter_transcript_blocks(
             prose = strip_chapter_reasoning_tags(turn.raw_prose)
             if prose:
                 lines.append(prose)
-        elif turn.actor_id == "__arrival__":
-            arrival_cards = turn.post_turn.first_visit_cards if turn.post_turn else []
-            card_summaries = [
-                f"{c.title}: {c.description.strip()}"
-                for c in arrival_cards
-                if c.description and c.description.strip()
-            ]
-            loc_label = loc_name or "a new area"
-            if card_summaries:
-                lines.append(f"[Scene Transition -> {loc_label}] " + " ".join(card_summaries))
+        elif turn.actor_id in SYNTHETIC_WAYPOINT_ACTORS:
+            if turn.actor_id == "__fast_travel__":
+                loc_label = loc_name or "a destination"
+                lines.append(f"[Fast Move -> {loc_label}]")
             else:
-                lines.append(f"[Scene Transition -> {loc_label}]")
+                arrival_cards = turn.post_turn.first_visit_cards if turn.post_turn else []
+                card_summaries = [
+                    f"{c.title}: {c.description.strip()}"
+                    for c in arrival_cards
+                    if c.description and c.description.strip()
+                ]
+                loc_label = loc_name or "a new area"
+                if card_summaries:
+                    lines.append(f"[Scene Transition -> {loc_label}] " + " ".join(card_summaries))
+                else:
+                    lines.append(f"[Scene Transition -> {loc_label}]")
         else:
             if prev_loc_id and loc_id != prev_loc_id and loc_name:
                 loc_header = f"[Location Shift: {loc_name}" + (f" · {timestamp}]" if timestamp else "]")

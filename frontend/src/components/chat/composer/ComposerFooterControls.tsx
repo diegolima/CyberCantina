@@ -13,6 +13,7 @@ import {
   Signpost,
   Sparkles,
   Square,
+  Zap,
 } from "lucide-react";
 import {
   ActiveSlashCommand,
@@ -21,6 +22,7 @@ import {
   ComposerPopoverId,
   ComposerTrayId,
   DiceMode,
+  FastMoveComposerProps,
   MechanicsTopicId,
   ModelRoutingConfig,
   NarrativeMode,
@@ -59,6 +61,7 @@ export interface ComposerFooterControlsProps {
   editingTurn: TurnNodeRecord | null;
   neighborLocations: NeighborLocationView[];
   handleQuickExit: (nb: NeighborLocationView) => void;
+  fastMove?: FastMoveComposerProps;
   presentCharacters: CharacterRecord[];
   totalStagedOptionsCount: number;
   showRouteControls: boolean;
@@ -108,6 +111,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
   editingTurn,
   neighborLocations,
   handleQuickExit,
+  fastMove,
   presentCharacters,
   totalStagedOptionsCount,
   showRouteControls,
@@ -408,11 +412,32 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
 
           {activePopover === "exits" && neighborLocations.length > 0 && (
             <div className="composer-flyout-menu exits-menu" role="menu">
-              <div className="composer-flyout-header">
-                <Signpost size={11} />
-                <span>Connected Paths (Click to Travel)</span>
+              <div className="composer-flyout-header exits-flyout-header">
+                <span className="exits-flyout-title">
+                  <Signpost size={11} />
+                  <span>Connected Paths (Click to Travel)</span>
+                </span>
+                {fastMove && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={fastMove.enabled}
+                    className={`exits-fast-move-toggle ${
+                      fastMove.enabled ? "exits-fast-move-toggle--on" : ""
+                    }`}
+                    onClick={fastMove.onToggle}
+                    title="Skip narration when clicking visited, unobstructed, empty exits"
+                  >
+                    <Zap size={10} />
+                    <span>Fast Move</span>
+                  </button>
+                )}
               </div>
-              {neighborLocations.map((nb) => (
+              {neighborLocations.map((nb) => {
+                const isFastEligible = Boolean(
+                  fastMove?.enabled && fastMove.eligibleEdgeIds.has(nb.edge_id)
+                );
+                return (
                 <button
                   key={nb.edge_id}
                   type="button"
@@ -441,6 +466,14 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                         }`}
                     </span>
                   </div>
+                  {isFastEligible && (
+                    <span
+                      className="badge exits-fast-move-badge"
+                      title="Eligible for instant Fast Move (falls back to narration if occupied)"
+                    >
+                      <Zap size={10} />
+                    </span>
+                  )}
                   {nb.is_blocked && (
                     <span
                       className="badge badge-locked"
@@ -454,7 +487,8 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                     </span>
                   )}
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

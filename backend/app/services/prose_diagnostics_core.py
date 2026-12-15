@@ -16,7 +16,7 @@ from app.schemas.prose_diagnostics import (
     RepeatedPhraseItem,
     SentenceOpenerItem,
 )
-from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
+from app.schemas.turn import CampaignStateBundle, SYNTHETIC_WAYPOINT_ACTORS, TurnNodeRecord
 from app.services.prose_diagnostics_lexicon import (
     ABBREVIATIONS as _ABBREVIATIONS,
     MANNERISM_FAMILIES as _MANNERISM_FAMILIES,
@@ -148,7 +148,7 @@ def resolve_branch_prose_turns(
     generated = [
         t
         for t in chain
-        if t.depth_index > 0 and t.actor_id != "__arrival__" and (t.raw_prose or "").strip()
+        if t.depth_index > 0 and t.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and (t.raw_prose or "").strip()
     ]
     return resolved_leaf, generated[-window:]
 
@@ -162,7 +162,7 @@ def filter_generated_prose_turns(
     generated = [
         t
         for t in branch_turns
-        if t.depth_index > 0 and t.actor_id != "__arrival__" and (t.raw_prose or "").strip()
+        if t.depth_index > 0 and t.actor_id not in SYNTHETIC_WAYPOINT_ACTORS and (t.raw_prose or "").strip()
     ]
     return generated[-window:]
 
@@ -195,7 +195,7 @@ def build_proper_noun_tokens(
 
 def resolve_speaker_name(turn: TurnNodeRecord, character_names_by_id: dict[str, str]) -> str:
     """Resolve a human-readable speaker label for a turn."""
-    if turn.actor_id in ("__narrator__", "__solo__"):
+    if turn.actor_id in ("__narrator__", "__solo__", "__fast_travel__"):
         return "Narrator"
     rec_name = character_names_by_id.get(turn.actor_id)
     if rec_name:

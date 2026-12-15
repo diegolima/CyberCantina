@@ -564,7 +564,7 @@ def build_cognition_recent_turns_tail(
         t
         for t in branch_turns
         if t.depth_index > max_sum_depth
-        and t.actor_id != "__arrival__"
+        and t.actor_id not in ("__arrival__", "__fast_travel__")
         and did_character_witness_turn(t, character_id, join_meta)
     ][-max_turns:]
     if not witnessed_recent:

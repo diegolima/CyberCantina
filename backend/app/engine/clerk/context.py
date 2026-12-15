@@ -123,7 +123,7 @@ def should_fast_path_passive_bystander(
     """Return True when a co-present bystander was completely unengaged and needs only deterministic CARE math."""
     if dormant_bundled_character_ids and character.id in dormant_bundled_character_ids:
         return True
-    if completed_turn.actor_id in ("__narrator__", "__solo__"):
+    if completed_turn.actor_id in ("__narrator__", "__solo__", "__fast_travel__"):
         return True
     if character.id == completed_turn.actor_id:
         return False

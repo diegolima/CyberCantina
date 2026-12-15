@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { ArrowDown, ChevronUp, GitBranch, Loader2, RefreshCw, X } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../../hooks/useCampaignLazyTurns";
-import type { TurnInspectionDetailResponse } from "../../../types";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -16,6 +15,7 @@ import type {
   ModelRoutingConfig,
   Phase3TurnProgress,
   Phase4TurnProgress,
+  TurnInspectionDetailResponse,
   TurnNodeRecord,
 } from "../../../types";
 import type { TurnTreeNodeLike } from "../../../utils/turnTree";
@@ -26,6 +26,11 @@ import {
   isTurnProtectedByChapterBoundary,
 } from "../../story/chapterHelpers";
 import { ChapterCard } from "../ChapterCard";
+import { FastTravelBannerCard } from "../FastTravelBannerCard";
+import {
+  coalesceFeedSegments,
+  groupTurnsWithFastTravelRuns,
+} from "../../../utils/fastTravelHelpers";
 import {
   type ChatStageProps,
   isTurnFeedScrolledAwayFromBottom,
@@ -184,9 +189,11 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     isSlimMode && bundle.turn_window?.has_more_earlier
   );
   const hiddenEarlierCount = bundle.turn_window?.hidden_unchaptered_count ?? 0;
-  const firstTurnSegmentIdx = feedSegments.findIndex((s) => s.kind === "turn");
-  const unchapteredCount = feedSegments.reduce(
-    (acc, s) => acc + (s.kind === "turn" ? 1 : 0),
+  const coalescedFeed = coalesceFeedSegments(feedSegments);
+
+  const firstTurnSegmentIdx = coalescedFeed.findIndex((s) => s.kind !== "chapter");
+  const unchapteredCount = coalescedFeed.reduce(
+    (acc, s) => acc + (s.kind === "chapter" ? 0 : s.kind === "fast_travel_group" ? s.turns.length : 1),
     0
   );
   let unchapteredCursor = 0;
@@ -398,11 +405,41 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     );
   };
 
+  const renderFastTravelGroup = (
+    turns: readonly TurnNodeRecord[],
+    insideChapter: boolean
+  ) => {
+    const lastHop = turns[turns.length - 1];
+    const hasDescendants = (childCountByParent[lastHop.id] ?? 0) > 0;
+    const isChapterLocked =
+      insideChapter || isTurnProtectedByChapterBoundary(lastHop.id, bundle.chapters);
+    return (
+      <FastTravelBannerCard
+        key={lastHop.id}
+        turns={turns}
+        lastTurnId={lastTurnId}
+        highlightedTurnId={highlightedTurnId}
+        hasDeleteLastHandler={hasDeleteLastHandler}
+        isBusy={isBusy}
+        isDeletingTurn={isDeletingTurn}
+        lastHopHasDescendants={hasDescendants}
+        lastHopChapterLocked={isChapterLocked}
+        onDeleteLast={onDeleteLast}
+      />
+    );
+  };
+
   const { error: normalizedError, isPersistedPending } = resolveEffectiveTurnError(
     streamError,
     bundle.active_branch_turns,
     bundle.campaign.active_leaf_turn_id,
     isBusy || Boolean(liveStream)
+  );
+  const hidePendingFastTravelStream = Boolean(
+    liveStream?.isFastTravelPending &&
+      !liveStream.routingDecision &&
+      !liveStream.preTurn &&
+      !liveStream.proseText
   );
 
   return (
@@ -421,7 +458,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           setShowJumpToLatest((prev) => (prev === away ? prev : away));
         }}
       >
-        {feedSegments.map((seg, segIdx) => {
+        {coalescedFeed.map((seg, segIdx) => {
           if (seg.kind === "turn") {
             const segIdxInUnchaptered = unchapteredCursor++;
             return (
@@ -437,7 +474,18 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
               </React.Fragment>
             );
           }
+          if (seg.kind === "fast_travel_group") {
+            unchapteredCursor += seg.turns.length;
+            const lastHop = seg.turns[seg.turns.length - 1];
+            return (
+              <React.Fragment key={lastHop.id}>
+                {segIdx === firstTurnSegmentIdx && renderLoadEarlierBar()}
+                {renderFastTravelGroup(seg.turns, false)}
+              </React.Fragment>
+            );
+          }
           const isExpanded = Boolean(expandedChapterIds[seg.chapter.id]);
+          const chapterItems = isExpanded ? groupTurnsWithFastTravelRuns(seg.turns) : [];
           return (
             <ChapterCard
               key={seg.chapter.id}
@@ -457,14 +505,16 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
               onAskNeuromancer={(ch) => gmTalk.openWithChapter(ch)}
             >
               {isExpanded
-                ? seg.turns.map((item, chapterTurnIdx) =>
-                    renderTurnItem(
-                      item.turn,
-                      item.turnIdx,
-                      true,
-                      chapterTurnIdx,
-                      seg.turns.length
-                    )
+                ? chapterItems.map((cItem, cIdx) =>
+                    cItem.kind === "fast_travel_group"
+                      ? renderFastTravelGroup(cItem.turns, true)
+                      : renderTurnItem(
+                          cItem.turn,
+                          cItem.turnIdx,
+                          true,
+                          cIdx,
+                          chapterItems.length
+                        )
                   )
                 : null}
             </ChapterCard>
@@ -499,7 +549,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         )}
 
         {/* Active Streaming Turn Preview */}
-        {liveStream && (
+        {liveStream && !hidePendingFastTravelStream && (
           <LiveStreamingTurnCard
             liveStream={liveStream}
             bundle={bundle}

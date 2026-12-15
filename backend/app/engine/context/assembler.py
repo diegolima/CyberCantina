@@ -29,6 +29,7 @@ from app.schemas.turn import (
     NarrativeVoice,
     PreTurnAnalysis,
     RecalledMemoryItem,
+    SYNTHETIC_WAYPOINT_ACTORS,
     TurnNodeRecord,
 )
 from app.schemas.world import (
@@ -62,6 +63,7 @@ from app.engine.context.remote_comms import (
     elevate_and_recall_remote_context,
     project_remote_character_states,
 )
+from app.engine.context.transit_cue import append_recent_fast_travel_cue
 from app.engine.context.zone1_static import resolve_zone1_system_prompt
 from app.engine.context.zone2_episodic import (
     TurnContextBundle,
@@ -105,6 +107,7 @@ def _safe_recent_arrivals_cue(
     leaf_turn: TurnNodeRecord,
     active_location: LocationNode,
     present_characters: Sequence[CharacterRecord],
+    branch_turns: Sequence[TurnNodeRecord] = (),
 ) -> str:
     raw_events = (
         leaf_turn.post_turn.party_event_delta.movement_events
@@ -153,12 +156,10 @@ def _safe_recent_arrivals_cue(
             location_names={loc.id: loc.name for loc in world.locations},
             active_location_id=active_location.id,
         )
-    return append_pending_join_arrival_cues(
-        base_cue,
-        leaf_turn=leaf_turn,
-        active_location=active_location,
-        present_characters=present_characters,
+    cue = append_pending_join_arrival_cues(
+        base_cue, leaf_turn=leaf_turn, active_location=active_location, present_characters=present_characters
     )
+    return append_recent_fast_travel_cue(cue, branch_turns=branch_turns)
 
 
 async def resolve_phase2_turn_context(
@@ -355,13 +356,9 @@ async def resolve_phase2_turn_context(
     )
 
     eff_arrivals_cue = (
-        recent_arrivals_cue
-        if recent_arrivals_cue is not None
-        else _safe_recent_arrivals_cue(
-            world=world,
-            leaf_turn=leaf_turn,
-            active_location=active_location,
-            present_characters=present_characters,
+        recent_arrivals_cue if recent_arrivals_cue is not None else _safe_recent_arrivals_cue(
+            world=world, leaf_turn=leaf_turn, active_location=active_location,
+            present_characters=present_characters, branch_turns=branch_turns,
         )
     )
 
@@ -492,7 +489,7 @@ def assemble_four_zone_messages(
         t
         for t in branch_turns
         if t.depth_index > max_summarized_depth
-        and t.actor_id != "__arrival__"
+        and t.actor_id not in SYNTHETIC_WAYPOINT_ACTORS
         and (
             is_narrator
             or eff_is_solo
@@ -573,13 +570,9 @@ def assemble_four_zone_messages(
     )
 
     eff_arrivals_cue = (
-        recent_arrivals_cue
-        if recent_arrivals_cue is not None
-        else _safe_recent_arrivals_cue(
-            world=world,
-            leaf_turn=leaf_turn,
-            active_location=active_location,
-            present_characters=present_characters,
+        recent_arrivals_cue if recent_arrivals_cue is not None else _safe_recent_arrivals_cue(
+            world=world, leaf_turn=leaf_turn, active_location=active_location,
+            present_characters=present_characters, branch_turns=branch_turns,
         )
     )
     zone4_content = build_zone4_ephemeral_tail_frame(

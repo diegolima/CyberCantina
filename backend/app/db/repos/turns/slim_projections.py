@@ -13,6 +13,7 @@ from app.schemas.turn import (
     ActiveBranchMajorEventRecord,
     CampaignStateBundle,
     CampaignTurnWindowMeta,
+    NON_CHARACTER_ACTORS,
     TurnNodeRecord,
     TurnSpeakerDisplay,
     TurnTreeNodeSummary,
@@ -85,7 +86,7 @@ def build_turn_tree_summary(
 def _extract_speaker_display(turn: TurnNodeRecord) -> TurnSpeakerDisplay | None:
     if turn.speaker_display is not None:
         return turn.speaker_display
-    if turn.actor_id in ("__narrator__", "__arrival__", "__solo__"):
+    if turn.actor_id in NON_CHARACTER_ACTORS:
         return None
     snap = turn.character_states.get(turn.actor_id)
     if snap is None and turn.character_state and turn.character_state.character_id == turn.actor_id:

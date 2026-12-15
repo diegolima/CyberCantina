@@ -4,6 +4,7 @@ import type {
   CharacterStateSnapshot,
   TurnNodeRecord,
 } from "../types";
+import { isSyntheticWaypointTurn } from "./fastTravelHelpers";
 import { isWorldClockParseable } from "./movementHelpers";
 import { getTurnActiveLocationId, type TurnTreeNodeLike } from "./turnTree";
 
@@ -34,7 +35,7 @@ export function computeContinuousStayInfo(
     suffix.push(turn);
   }
   suffix.reverse();
-  const playableTurns = suffix.filter((t) => t.actor_id !== "__arrival__");
+  const playableTurns = suffix.filter((t) => !isSyntheticWaypointTurn(t));
   if (playableTurns.length === 0) {
     return null;
   }

@@ -136,7 +136,7 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
 
     cogs_for_resolution = dict(ctx.completed_turn.cognitions or {})
     if (
-        ctx.completed_turn.actor_id not in ("__narrator__", "__arrival__", "__solo__")
+        ctx.completed_turn.actor_id not in ("__narrator__", "__arrival__", "__solo__", "__fast_travel__")
         and ctx.completed_turn.actor_id not in cogs_for_resolution
     ):
         cogs_for_resolution[ctx.completed_turn.actor_id] = ctx.completed_turn.cognition

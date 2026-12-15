@@ -27,6 +27,7 @@ from app.schemas.turn import (
     ItemTransferSpec,
     PreTurnAnalysis,
     ResolvedItemTransfer,
+    SYNTHETIC_WAYPOINT_ACTORS,
     SpawnedLocationProp,
     TurnNodeRecord,
 )
@@ -143,7 +144,7 @@ def build_previous_turn_disambiguation_block(
 ) -> str:
     """Return a short read-only previous-turn snippet skipping synthetic __arrival__ rows."""
     for turn in reversed(prior_branch_turns):
-        if turn.actor_id == "__arrival__":
+        if turn.actor_id in SYNTHETIC_WAYPOINT_ACTORS:
             continue
         u_msg = (turn.user_message or "").strip()
         prose = (turn.raw_prose or "").strip()

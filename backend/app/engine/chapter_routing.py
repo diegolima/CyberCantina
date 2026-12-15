@@ -19,7 +19,7 @@ from app.schemas.routing import (
     RuleClassificationSnapshot,
     TurnRoutingDecision,
 )
-from app.schemas.turn import TurnNodeRecord
+from app.schemas.turn import SYNTHETIC_WAYPOINT_ACTORS, TurnNodeRecord
 
 
 def build_chapter_default_execution(
@@ -285,7 +285,7 @@ def build_chapter_routing_digest(
         lines.append(f"Author Steering: {steering_note.strip()[:240]}")
     used = sum(len(line) for line in lines)
     for t in turns:
-        if t.actor_id == "__arrival__":
+        if t.actor_id in SYNTHETIC_WAYPOINT_ACTORS:
             continue
         u = " ".join((t.user_message or "").split())[:140]
         p = " ".join((t.raw_prose or "").split())[:200]

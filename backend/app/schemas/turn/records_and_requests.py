@@ -49,6 +49,14 @@ from app.schemas.world import (
 )
 
 
+SYNTHETIC_WAYPOINT_ACTORS: frozenset[str] = frozenset(
+    {"__arrival__", "__fast_travel__"}
+)
+NON_CHARACTER_ACTORS: frozenset[str] = frozenset(
+    {"__narrator__", "__solo__", "__arrival__", "__fast_travel__"}
+)
+
+
 class TurnNodeRecord(BaseModel):
     """Single exchange node in the branching conversation tree."""
 
@@ -308,6 +316,11 @@ class TurnSubmitRequest(BaseModel):
         default_factory=list,
         max_length=12,
         description="Optional structured attribution metadata for diagnostic hints active on this turn.",
+    )
+    fast_travel_edge_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional directed edge ID requesting zero-LLM fast-track exit travel when eligible.",
     )
 
     @field_validator("prose_guidance", mode="before")

@@ -323,6 +323,7 @@ class TurnExecutionContext:
     established_cognitions: dict[str, CognitionBlock] = field(default_factory=dict)
 
     # Phase 4 saved turn & canonical rollback outputs
+    fast_travel_completed: bool = False
     saved_turn: TurnNodeRecord = None  # type: ignore[assignment]
     canonical_primary_state: CharacterStateSnapshot | None = None
     canonical_extra_states: list[CharacterStateSnapshot] = field(default_factory=list)

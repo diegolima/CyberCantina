@@ -232,6 +232,7 @@ class TurnsBundlesMixin:
         *,
         gm_lore_unlocked: bool,
         non_secret_reachable_ids: set[str] | None = None,
+        secret_location_names: list[str] | None = None,
     ) -> None:
         if gm_lore_unlocked:
             return
@@ -310,6 +311,27 @@ class TurnsBundlesMixin:
                         )
                     }
                 )
+            if (
+                t.post_turn
+                and t.post_turn.fast_travel is not None
+                and t.post_turn.fast_travel.missed_appointment_notes
+                and secret_location_names
+            ):
+                masked_notes = []
+                for note in t.post_turn.fast_travel.missed_appointment_notes:
+                    clean_note = note
+                    for s_name in secret_location_names:
+                        if s_name and s_name in clean_note:
+                            clean_note = clean_note.replace(s_name, "a private venue")
+                    masked_notes.append(clean_note)
+                if masked_notes != t.post_turn.fast_travel.missed_appointment_notes:
+                    t.post_turn = t.post_turn.model_copy(
+                        update={
+                            "fast_travel": t.post_turn.fast_travel.model_copy(
+                                update={"missed_appointment_notes": masked_notes}
+                            )
+                        }
+                    )
 
     def _mask_secret_movement_for_branch(
         self,
@@ -345,6 +367,15 @@ class TurnsBundlesMixin:
             visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
             current_location_id=leaf_turn.world_snapshot.active_location_id,
         )
+        secret_loc_names = sorted(
+            {
+                loc.name
+                for loc in world.locations
+                if loc.id not in non_secret_reachable_ids and loc.name
+            },
+            key=len,
+            reverse=True,
+        )
         self._filter_turns_secret_movement_state(
             turns_to_mask,
             world.edges,
@@ -352,6 +383,7 @@ class TurnsBundlesMixin:
             revealed_pairs,
             gm_lore_unlocked=False,
             non_secret_reachable_ids=non_secret_reachable_ids,
+            secret_location_names=secret_loc_names,
         )
 
     def mask_turn_node_for_player(

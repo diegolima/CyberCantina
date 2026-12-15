@@ -1,7 +1,9 @@
+import { useMemo, useState } from "react";
 import type React from "react";
 import type {
   ActiveSlashCommand,
   AppliedProseHintRecord,
+  CampaignStateBundle,
   CampaignTurnSendOptions,
   CharacterChoiceSet,
   CharacterRecord,
@@ -9,11 +11,17 @@ import type {
   ComposerTrayId,
   DecomposedUserMessage,
   DiceMode,
+  FastMoveComposerProps,
   NarrativeMode,
   NeighborLocationView,
   ProseGuidanceEntry,
   TurnNodeRecord,
 } from "../../../types";
+import {
+  isExitFastTravelCueEligible,
+  loadFastMoveExitsPreference,
+  saveFastMoveExitsPreference,
+} from "../../../utils/fastTravelHelpers";
 import { parseChoiceSlashCommand } from "../../../utils/choiceCommand";
 import {
   extractClientNarratorGuidance,
@@ -35,6 +43,7 @@ import {
 } from "../stage/chatStageHelpers";
 
 export interface UseTurnSubmissionParams {
+  bundle?: CampaignStateBundle | null;
   isBusy: boolean;
   nextTurnRouteOverride: string | null;
   setNextTurnRouteOverride: React.Dispatch<React.SetStateAction<string | null>>;
@@ -96,6 +105,7 @@ export interface UseTurnSubmissionParams {
 }
 
 export function useTurnSubmission({
+  bundle = null,
   isBusy,
   nextTurnRouteOverride,
   setNextTurnRouteOverride,
@@ -148,6 +158,49 @@ export function useTurnSubmission({
   getMergedProseGuidanceForSend,
   getAppliedProseHintsForSend,
 }: UseTurnSubmissionParams) {
+  const [fastMoveEnabled, setFastMoveEnabled] = useState<boolean>(() =>
+    loadFastMoveExitsPreference()
+  );
+  const toggleFastMove = () => {
+    setFastMoveEnabled((prev) => {
+      const next = !prev;
+      saveFastMoveExitsPreference(next);
+      return next;
+    });
+  };
+  const hasQuickExitBypass =
+    cleanEffectiveRawInput.trim().length > 0 ||
+    Boolean(getMergedProseGuidanceForSend(decomposedInput.prose_guidance)) ||
+    diceMode === "forced" ||
+    totalStagedOptionsCount > 0 ||
+    decomposedInput.whispers.length > 0 ||
+    activeSlash !== null;
+
+  const eligibleFastMoveEdgeIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>();
+    if (!bundle || !fastMoveEnabled || hasQuickExitBypass) return ids;
+    for (const nb of bundle.neighbor_locations ?? []) {
+      if (
+        isExitFastTravelCueEligible({
+          nb,
+          bundle,
+          coLocatedPartyNpcIds: coLocatedPartyNpcs,
+          fastMoveEnabled,
+          hasClientBypass: hasQuickExitBypass,
+        })
+      ) {
+        ids.add(nb.edge_id);
+      }
+    }
+    return ids;
+  }, [bundle, coLocatedPartyNpcs, fastMoveEnabled, hasQuickExitBypass]);
+
+  const fastMove: FastMoveComposerProps = {
+    enabled: fastMoveEnabled,
+    onToggle: toggleFastMove,
+    eligibleEdgeIds: eligibleFastMoveEdgeIds,
+  };
+
   const buildGuidanceFields = (inlineGuidance: string | null | undefined) => {
     const effectiveGuidance = getMergedProseGuidanceForSend(inlineGuidance);
     const appliedHints =
@@ -281,6 +334,10 @@ export function useTurnSubmission({
       inputTextRef.current
     ).proseGuidance;
     const guidanceFields = buildGuidanceFields(inlineGuidance);
+    const canFastTravel =
+      fastMoveEnabled &&
+      !hasQuickExitBypass &&
+      (bundle ? eligibleFastMoveEdgeIds.has(nb.edge_id) : true);
     clearStagedProseGuidance();
     setActivePopover("none");
     setActiveTray("none");
@@ -304,6 +361,7 @@ export function useTurnSubmission({
         diceMode === "forced" && forcedVal && !isNaN(forcedVal)
           ? forcedVal
           : null,
+      ...(canFastTravel ? { fastTravelEdgeId: nb.edge_id } : {}),
       ...guidanceFields,
     });
   };
@@ -568,6 +626,7 @@ export function useTurnSubmission({
   };
 
   return {
+    fastMove,
     sendTurnWithRouting,
     handleInvokeNarrator,
     handleInvokeSearch,

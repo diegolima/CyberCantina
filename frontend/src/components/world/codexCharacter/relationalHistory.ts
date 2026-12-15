@@ -1,4 +1,5 @@
 import type { CharacterStateSnapshot, TurnNodeRecord } from "../../../types";
+import { isSyntheticWaypointTurn } from "../../../utils/fastTravelHelpers";
 
 export type RelationalMetricKey =
   | "warmth"
@@ -100,7 +101,7 @@ export function extractBondHistorySeries(opts: {
   const seenTurnIds = new Set<string>();
 
   for (const turn of activeBranchTurns) {
-    if (turn.actor_id === "__arrival__") continue;
+    if (isSyntheticWaypointTurn(turn)) continue;
     const snap = resolveTurnCharacterSnapshot(turn, characterId);
     const edge = snap?.care_state?.relations?.[targetId];
     if (!snap || !edge) continue;

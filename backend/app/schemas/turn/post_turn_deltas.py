@@ -419,6 +419,32 @@ class InventoryArbitrationResult(BaseModel):
     decisions: list[DisputedItemDecision] = Field(default_factory=list)
 
 
+class FastTravelSummary(BaseModel):
+    """Deterministic metadata for a fast-track exit movement turn (`__fast_travel__`)."""
+
+    from_location_id: str
+    from_location_name: str
+    to_location_id: str
+    to_location_name: str
+    edge_id: str
+    direction_label: str
+    compass_direction: str | None = None
+    elapsed_minutes: int = Field(ge=1, le=MAX_TURN_ELAPSED_MINUTES_SANITY)
+    prev_world_timestamp: str
+    new_world_timestamp: str
+    access_status: Literal[
+        "open",
+        "branch_unlocked",
+        "accessible_item",
+        "accessible_clearance",
+        "accessible_escort",
+    ] = "open"
+    via_item_name: str | None = None
+    companion_ids: list[str] = Field(default_factory=list)
+    companion_names: list[str] = Field(default_factory=list)
+    missed_appointment_notes: list[str] = Field(default_factory=list)
+
+
 class PostTurnStateDelta(BaseModel):
     """Composite post-turn state record combining Global World Clerk output and reconciled Character Agent deltas."""
 
@@ -550,6 +576,10 @@ class PostTurnStateDelta(BaseModel):
     remote_comms_recaps: dict[str, str] = Field(
         default_factory=dict,
         description="Per-character 1-2 sentence remote comms recaps keyed by character_id for anti-leak cross-turn memory.",
+    )
+    fast_travel: FastTravelSummary | None = Field(
+        default=None,
+        description="Structured transit metadata when this turn was executed via zero-LLM fast-track exit movement.",
     )
 
 

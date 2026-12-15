@@ -508,7 +508,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     unsummarized = [
         t
         for t in branch_turns
-        if t.depth_index > max_summarized_depth and t.actor_id != "__arrival__"
+        if t.depth_index > max_summarized_depth and t.actor_id not in ("__arrival__", "__fast_travel__")
     ]
     wm_limit = (
         ctx.working_memory_turns

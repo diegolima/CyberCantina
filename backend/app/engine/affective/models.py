@@ -180,7 +180,7 @@ _USER_ALIASES: Final[frozenset[str]] = frozenset(
 
 
 _NARRATOR_ALIASES: Final[frozenset[str]] = frozenset(
-    {"__narrator__", "__solo__", "narrator", "system", "gm", "director"}
+    {"__narrator__", "__solo__", "__fast_travel__", "narrator", "system", "gm", "director"}
 )
 
 

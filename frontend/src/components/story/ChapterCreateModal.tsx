@@ -11,6 +11,7 @@ import type {
   ChapterRoutingMode,
   ModelRoutingConfig,
 } from "../../types";
+import { isFastTravelTurn, isSyntheticWaypointTurn } from "../../utils/fastTravelHelpers";
 import {
   getTurnProsePreview,
   getTurnUserPreview,
@@ -321,8 +322,10 @@ export const ChapterCreateModal: React.FC<ChapterCreateModalProps> = ({
                 >
                   {eligibleEndTurns.map((t) => {
                     const snippet =
-                      t.actor_id === "__arrival__"
-                        ? "Scene arrival"
+                      isSyntheticWaypointTurn(t)
+                        ? isFastTravelTurn(t)
+                          ? "Fast move"
+                          : "Scene arrival"
                         : (getTurnUserPreview(t) || getTurnProsePreview(t))
                             .replace(/\s+/g, " ")
                             .trim()

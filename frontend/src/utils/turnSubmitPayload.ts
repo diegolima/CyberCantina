@@ -1,4 +1,9 @@
-import type { CampaignTurnSendOptions, TurnSubmitOptions } from "../types";
+import type {
+  CampaignStateBundle,
+  CampaignTurnSendOptions,
+  LiveStreamState,
+  TurnSubmitOptions,
+} from "../types";
 
 /**
  * Assemble the REST/SSE `TurnSubmitOptions` payload from UI `CampaignTurnSendOptions`.
@@ -42,5 +47,46 @@ export function buildTurnSubmitPayload(
     ...(sanitizedHints && sanitizedHints.length > 0
       ? { applied_prose_hints: sanitizedHints }
       : {}),
+    ...(opts.fastTravelEdgeId
+      ? { fast_travel_edge_id: opts.fastTravelEdgeId }
+      : {}),
+  };
+}
+
+/**
+ * Build initial optimistic `LiveStreamState` for SSE turn streaming (including fast-track suppression flag).
+ */
+export function buildInitialLiveStreamState(params: {
+  opts: CampaignTurnSendOptions;
+  bundle: CampaignStateBundle;
+  cleanUserMessage: string;
+  effectiveProseGuidance: string | null;
+}): LiveStreamState {
+  const { opts, bundle, cleanUserMessage, effectiveProseGuidance } = params;
+  const isNarrator = Boolean(opts.narrativeMode && opts.narrativeMode !== "standard");
+  const isInitialSolo =
+    !isNarrator &&
+    Array.isArray(bundle.present_character_ids) &&
+    bundle.present_character_ids.length === 0;
+  const isFastTravelPending = Boolean(opts.fastTravelEdgeId);
+  return {
+    userMessage: cleanUserMessage,
+    proseGuidance: effectiveProseGuidance,
+    appliedProseHints: effectiveProseGuidance ? opts.appliedProseHints : undefined,
+    preTurn: null,
+    recalledItems: [],
+    cognitionRaw: "",
+    cognitionParsed: null,
+    proseText: "",
+    isNarrator,
+    isSolo: isInitialSolo,
+    isFastTravelPending,
+    phaseStatus: isFastTravelPending
+      ? "Moving via exit..."
+      : isNarrator
+      ? "Invoking Neutral Scene Narrator..."
+      : isInitialSolo
+      ? "Phase 1: Analyzing Solo Action & GraphRAG..."
+      : "Phase 1: Pre-Turn Analysis & GraphRAG...",
   };
 }
