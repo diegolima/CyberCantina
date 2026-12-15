@@ -633,6 +633,12 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
                       {activeSlash.subcommand}
                     </span>
                   )}
+                  {activeSlash.targetLocationId &&
+                    activeSlash.targetLocationBreadcrumb && (
+                      <span className="composer-slash-subpill">
+                        {activeSlash.targetLocationBreadcrumb}
+                      </span>
+                    )}
                   <button
                     type="button"
                     className="composer-slash-pill-clear"

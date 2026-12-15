@@ -19,6 +19,7 @@ import { SlashCommandPicker } from "../chat/SlashCommandPicker";
 import { ComposerFooterControls } from "../chat/composer/ComposerFooterControls";
 import { ComposerInputArea } from "../chat/composer/ComposerInputArea";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
+import { CanvasNodesLayer } from "../map/canvas/CanvasNodesLayer";
 
 const CONTAINERS: LocationContainer[] = [
   {
@@ -173,37 +174,65 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
   });
 
   it("drives /travel live destination filter, duplicate-name disambiguation, and pill locationId binding", () => {
-    const dests = [
-      {
-        locationId: "loc_hall_a",
-        locationName: "Hallway",
-        containerBreadcrumb: "North Spire",
-        pathLocationIds: ["loc_origin", "loc_hall_a"],
-        pathEdgeIds: ["e1"],
-        travelMinutes: 2,
-        weightMinutes: 2,
-        hops: 1,
-        etaLabel: "~2 min · 1 hop",
+    const world = {
+      id: "w1",
+      name: "W",
+      global_rules: {
+        genre: "Sci-Fi",
+        tone: "Grounded",
+        setting_overview: "",
+        tech_or_magic_rules: "",
+        starting_timestamp: "2026-06-15 10:00",
       },
-      {
-        locationId: "loc_hall_b",
-        locationName: "Hallway",
-        containerBreadcrumb: "",
-        pathLocationIds: ["loc_origin", "loc_hall_b"],
-        pathEdgeIds: ["e2"],
-        travelMinutes: 5,
-        weightMinutes: 5,
-        hops: 1,
-        etaLabel: "~5 min · 1 hop",
+      locations: LOCATIONS,
+      containers: CONTAINERS,
+      edges: EDGES,
+      lore_nodes: [],
+      media: [],
+      created_at: "2026-06-15T10:00:00Z",
+    };
+    const bundle = {
+      campaign: {
+        id: "c1",
+        name: "C",
+        world_id: "w1",
+        world_settings: { unlock_lore: false },
+        persona_snapshot: { id: "p1", name: "P", equipped: [], inventory: [] },
       },
-    ];
+      active_location: LOCATIONS[0],
+      present_character_ids: [],
+      character_states: {},
+      character_records: {},
+      current_world_snapshot: {
+        turn_id: "t0",
+        world_timestamp: "2026-06-15 10:00",
+        active_location_id: "loc_origin",
+        visited_location_ids: ["loc_origin", "loc_hall_a", "loc_hall_b", "loc_secret"],
+        revealed_edge_ids: [],
+        edge_block_overrides: {},
+        parties: [],
+      },
+      current_persona_turn_state: {
+        turn_id: "t0",
+        equipped: [],
+        inventory: [],
+        physical_stance: "standing",
+        physical_context: "",
+        player_bypass_blocked_links: [],
+      },
+    } as unknown as Parameters<typeof computeFastTravelReachabilityMap>[0]["bundle"];
+    const reachability = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
     const ctx: SlashCommandAvailabilityContext = {
       presentCharacterCount: 0,
       eligiblePartyInviteCount: 0,
       inPlayerParty: false,
       isEditingTurn: false,
       travelUnavailableReason: null,
-      travelDestinations: dests,
+      travelDestinations: reachability.destinations,
     };
 
     const auto = detectSlashAutocompleteContext(
@@ -227,7 +256,7 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
     );
     expect(pickerHtml).toContain("Travel Destinations");
     expect(pickerHtml).toContain("North Spire");
-    expect(pickerHtml).toContain("~2 min · 1 hop");
+    expect(pickerHtml).toContain("~2m · 1 hop");
 
     // Duplicate untagged name errors cleanly, while staged targetLocationId passes
     expect(
@@ -246,13 +275,14 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
           subcommand: null,
           targetLocationId: "loc_hall_a",
           targetLocationLabel: "Hallway",
+          targetLocationBreadcrumb: "North Spire",
         },
         ctx,
         { isSubmitting: true }
       )
     ).toBeNull();
 
-    // Unavailable upfront reasons disable /travel
+    // Unavailable upfront reasons disable /travel (appointment, editing, zero destinations)
     expect(
       getCommandAvailability("travel", {
         ...ctx,
@@ -262,8 +292,14 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
       available: false,
       reason: "Cannot fast travel while an appointment is ongoing",
     });
+    expect(
+      getCommandAvailability("travel", { ...ctx, isEditingTurn: true })
+    ).toEqual({ available: false, reason: "Unavailable while editing" });
+    expect(
+      getCommandAvailability("travel", { ...ctx, travelDestinations: [] })
+    ).toEqual({ available: false, reason: "No reachable fast-travel destinations" });
 
-    // Bound pill renders data-target-location-id
+    // Bound pill renders data-target-location-id AND container breadcrumb badge
     const inputHtml = renderToStaticMarkup(
       <ComposerInputArea
         textareaRef={{ current: null } as unknown as React.RefObject<HTMLTextAreaElement>}
@@ -312,6 +348,7 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
           subcommand: null,
           targetLocationId: "loc_hall_a",
           targetLocationLabel: "Hallway",
+          targetLocationBreadcrumb: "North Spire",
         }}
         slashSyntaxHint={null}
         effectiveSlashAvailability={ctx}
@@ -343,6 +380,7 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
     );
     expect(inputHtml).toContain('data-command="travel"');
     expect(inputHtml).toContain('data-target-location-id="loc_hall_a"');
+    expect(inputHtml).toContain("North Spire");
   });
 
   it("renders Travel to… in Exits even when Fast Move is OFF, and disables cleanly when blocked", () => {
@@ -535,6 +573,87 @@ describe("travelCommand UX, MapLocationPickerModal & SSE stream", () => {
     );
     expect(disabledHtml).toContain("No fast-travel route");
     expect(disabledHtml).toMatch(/disabled=""[^>]*>.*Travel Here/s);
+
+    // Cross-boundary ghost external nodes render greyed/disabled with static tooltip & selection highlight
+    const ghostHtml = renderToStaticMarkup(
+      <svg>
+        <CanvasNodesLayer
+          projectedTopology={{
+            breadcrumbs: [],
+            currentContainer: null,
+            visibleLocations: [],
+            visibleSupernodes: [],
+            projectedEdges: [],
+            dynamicPortalIds: new Set(),
+            externalPortalsByLocationId: {},
+            ghostExternalNodes: [
+              {
+                destination: LOCATIONS[4], // loc_secret (disabled)
+                destinationContainerName: "Top Level",
+                connectedPortalIds: ["loc_hall_a"],
+              },
+              {
+                destination: LOCATIONS[2], // loc_hall_b (selected enabled ghost)
+                destinationContainerName: "Top Level",
+                connectedPortalIds: ["loc_hall_a"],
+              },
+            ],
+            ghostEdges: [],
+            anchorNodeId: "loc_hall_a",
+            locationVisibleNodeId: {},
+          }}
+          fullMapCoords={{}}
+          ghostCoords={{
+            loc_secret: { x: 200, y: 100 },
+            loc_hall_b: { x: 200, y: 220 },
+          }}
+          effectiveLocationMap={new Map(LOCATIONS.map((l) => [l.id, l]))}
+          activeLoc={LOCATIONS[0]}
+          activeNeighborIds={new Set()}
+          selectedContainer={null}
+          selectedLocation={LOCATIONS[2]}
+          selectedGhostLocId={null}
+          nodeDrag={null}
+          linkDrag={null}
+          portReassignDrag={null}
+          hoveredNodeKey={null}
+          setHoveredNodeKey={() => {}}
+          activePortPreview={null}
+          unreachableSet={new Set()}
+          mode="campaign"
+          unlockLore={true}
+          isPanning={false}
+          isMutatingLocked={true}
+          occupiedSlotsByLocId={new Map()}
+          outgoingEdgeByLocSlot={new Map()}
+          armedTouchPort={null}
+          setArmedTouchPort={() => {}}
+          hoveredPort={null}
+          setHoveredPort={() => {}}
+          isMobileViewport={false}
+          portHitCircleRadius={12}
+          pendingTapTargetRef={{ current: null }}
+          setNodeDrag={() => {}}
+          setLinkDrag={() => {}}
+          svgRef={{ current: null } as unknown as React.RefObject<SVGSVGElement>}
+          viewportGroupRef={{ current: null } as unknown as React.RefObject<SVGGElement>}
+          pan={{ x: 0, y: 0 }}
+          zoom={1}
+          viewBox={{ x: 0, y: 0, width: 800, height: 600 }}
+          handleSvgContextMenu={() => {}}
+          setStatusNotice={() => {}}
+          drillIntoContainer={() => {}}
+          pickerMode={true}
+          pickerDisabledLocationIds={map.disabledLocationIds}
+          pickerDisabledReasonByLocationId={map.disabledReasonByLocationId}
+          pickerDimmedContainerIds={map.dimmedContainerIds}
+        />
+      </svg>
+    );
+    expect(ghostHtml).toContain('data-node-kind="ghost" data-node-id="loc_secret" data-picker-disabled="true"');
+    expect(ghostHtml).toContain("<title>No fast-travel route</title>");
+    // Selected enabled ghost node loc_hall_b highlights with #22d3ee stroke via props.selectedLocation in pickerMode
+    expect(ghostHtml).toContain('stroke="#22d3ee"');
   });
 
   it("parses fast_travel_hop and fast_travel_fallthrough SSE frames and reveals streaming card", async () => {

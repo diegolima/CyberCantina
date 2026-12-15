@@ -143,6 +143,7 @@ def _collect_request_purity_violations(
     has_whispers: bool | None = None,
     is_search_action: bool | None = None,
     is_narrator: bool | None = None,
+    has_party_action: bool | None = None,
 ) -> str | None:
     if is_narrator or req.narrative_mode != "standard":
         return "Fast travel is not available in narrator modes."
@@ -152,7 +153,7 @@ def _collect_request_purity_violations(
         return "Fast travel cannot include character whispers."
     if req.character_choices:
         return "Fast travel cannot include staged Director choices."
-    if req.party_action is not None:
+    if has_party_action or req.party_action is not None:
         return "Fast travel cannot be combined with party commands."
     if is_search_action or req.search_action:
         return "Fast travel cannot be combined with /search."
@@ -174,6 +175,7 @@ def validate_multi_hop_fast_travel_request(
     has_whispers: bool | None = None,
     is_search_action: bool | None = None,
     is_narrator: bool | None = None,
+    has_party_action: bool | None = None,
 ) -> str:
     """Validate a multi-hop fast-travel request, raising FastTravelValidationError on conflicts."""
     target_id = (req.fast_travel_target_location_id or "").strip()
@@ -189,6 +191,7 @@ def validate_multi_hop_fast_travel_request(
         has_whispers=has_whispers,
         is_search_action=is_search_action,
         is_narrator=is_narrator,
+        has_party_action=has_party_action,
     )
     if violation is not None:
         raise FastTravelValidationError(violation)
@@ -237,6 +240,7 @@ def is_fast_travel_request_eligible(
     has_whispers: bool | None = None,
     is_search_action: bool | None = None,
     is_narrator: bool | None = None,
+    has_party_action: bool | None = None,
 ) -> bool:
     """Return True iff the request payload has no narration/override/mechanics flags blocking fast-track."""
     if not (req.fast_travel_edge_id and req.fast_travel_edge_id.strip()):
@@ -250,6 +254,7 @@ def is_fast_travel_request_eligible(
             has_whispers=has_whispers,
             is_search_action=is_search_action,
             is_narrator=is_narrator,
+            has_party_action=has_party_action,
         )
         is None
     )
@@ -345,7 +350,7 @@ def _has_ongoing_appointment_at_location(
                 continue
             if appt.location_id == location_id or is_player_unit:
                 return True
-            if any(
+            if p.location_id == location_id and any(
                 a.kind == "player"
                 or (a.kind == "character" and a.id in companion_ids)
                 or (a.kind == "party" and a.id == player_party_id)
@@ -676,6 +681,7 @@ def simulate_fast_travel_turn(
     has_whispers: bool | None = None,
     is_search_action: bool | None = None,
     is_narrator: bool | None = None,
+    has_party_action: bool | None = None,
     load_raw_shards_fn: Callable[[str], Sequence[MemoryShard]] | None = None,
     load_char_fn: Callable[[str], CharacterRecord | None] | None = None,
 ) -> FastTravelAttemptResult:
@@ -686,6 +692,7 @@ def simulate_fast_travel_turn(
         has_whispers=has_whispers,
         is_search_action=is_search_action,
         is_narrator=is_narrator,
+        has_party_action=has_party_action,
     ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="request_ineligible")
 

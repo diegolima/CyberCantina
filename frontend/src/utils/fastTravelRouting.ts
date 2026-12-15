@@ -108,8 +108,8 @@ interface HeapItem {
 }
 
 function compareHeapItems(a: HeapItem, b: HeapItem): number {
-  const diff = a.weight - b.weight;
-  if (Math.abs(diff) > 1e-12) return diff;
+  const diff = Math.round(a.weight * 1e9) - Math.round(b.weight * 1e9);
+  if (diff !== 0) return diff;
   if (a.hops !== b.hops) return a.hops - b.hops;
   return compareStringTuples(a.edgeIds, b.edgeIds);
 }
@@ -246,7 +246,7 @@ export function computeFastTravelReachabilityMap(params: {
         travelMinutes,
         weightMinutes: curr.weight,
         hops: curr.hops,
-        etaLabel: `${formatTravelMinutesCompact(travelMinutes)} · ${curr.hops} ${curr.hops === 1 ? "hop" : "hops"}`,
+        etaLabel: `~${formatTravelMinutesCompact(travelMinutes)} · ${curr.hops} ${curr.hops === 1 ? "hop" : "hops"}`,
       });
     }
 

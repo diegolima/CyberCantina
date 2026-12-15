@@ -518,6 +518,7 @@ export interface ActiveSlashCommand {
   subcommand: PartySubcommandId | null;
   targetLocationId?: string | null;
   targetLocationLabel?: string | null;
+  targetLocationBreadcrumb?: string | null;
 }
 
 export type {

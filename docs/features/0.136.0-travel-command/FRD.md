@@ -1,15 +1,15 @@
 ---
 feature: travel-command
-target_version: TBD
+target_version: 0.136.0
 document_type: frd
-status: proposed
+status: completed
 last_updated: 2026-12-15
 ---
 
 # Feature Requirements Document (FRD)
 ## Multi-Hop `/travel` Command & `Travel to…` Map Picker
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.136.0`)  
 **Builds on:** [0.135.0 Fast-Track Movement via Connected Exits](../0.135.0-fast-track-exits/FRD.md)
 
 ---

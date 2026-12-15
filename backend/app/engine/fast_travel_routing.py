@@ -145,14 +145,14 @@ def compute_fast_travel_shortest_path(
     if target_id not in visited_ids:
         raise FastTravelValidationError("Destination must be visited before fast travel.")
 
-    # Priority tuple: (total_weight_minutes, hop_count, tuple_of_edge_ids, current_loc_id, edge_tuple)
-    heap: list[tuple[float, int, tuple[str, ...], str, tuple[LocationEdge, ...]]] = [
-        (0.0, 0, (), origin_location_id, ())
+    # Priority tuple: (quantized_weight_minutes, hop_count, tuple_of_edge_ids, current_loc_id, edge_tuple, raw_weight)
+    heap: list[tuple[float, int, tuple[str, ...], str, tuple[LocationEdge, ...], float]] = [
+        (0.0, 0, (), origin_location_id, (), 0.0)
     ]
     min_hops_seen: dict[str, int] = {}
 
     while heap:
-        weight, hops, edge_ids, u, edges_acc = heapq.heappop(heap)
+        _, hops, edge_ids, u, edges_acc, raw_weight = heapq.heappop(heap)
         if hops >= min_hops_seen.get(u, max_hops + 1):
             continue
         min_hops_seen[u] = hops
@@ -164,7 +164,7 @@ def compute_fast_travel_shortest_path(
             return FastTravelRoutePlan(
                 edges=edges_acc,
                 destinations=destinations,
-                total_weight_minutes=weight,
+                total_weight_minutes=raw_weight,
                 total_minutes=total_minutes,
                 hops=hops,
             )
@@ -175,15 +175,16 @@ def compute_fast_travel_shortest_path(
             next_hops = hops + 1
             if next_hops >= min_hops_seen.get(v, max_hops + 1):
                 continue
-            step_weight = compute_edge_routing_weight(edge, 1.0)
+            next_weight = raw_weight + compute_edge_routing_weight(edge, 1.0)
             heapq.heappush(
                 heap,
                 (
-                    weight + step_weight,
+                    round(next_weight, 9),
                     next_hops,
                     (*edge_ids, edge.id),
                     v,
                     (*edges_acc, edge),
+                    next_weight,
                 ),
             )
 

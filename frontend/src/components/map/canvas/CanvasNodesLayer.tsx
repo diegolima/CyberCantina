@@ -480,7 +480,9 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
               {projectedTopology.ghostExternalNodes.map((ghost) => {
                 const pt = ghostCoords[ghost.destination.id];
                 if (!pt) return null;
-                const isSelected = selectedGhostLocId === ghost.destination.id;
+                const isSelected = props.pickerMode
+                  ? props.selectedLocation?.id === ghost.destination.id
+                  : selectedGhostLocId === ghost.destination.id;
                 const isPortPreviewTarget = Boolean(
                   activePortPreview &&
                     (activePortPreview.targetNodeIds?.includes(ghost.destination.id) ||
@@ -524,7 +526,9 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                     data-port-preview-target={isPortPreviewTarget ? "ghost" : undefined}
                     style={{
                       opacity: isGhostDisabled
-                        ? 0.36
+                        ? isSelected
+                          ? 0.58
+                          : 0.36
                         : isPortPreviewTarget
                           ? 1
                           : isSelected

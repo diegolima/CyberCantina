@@ -181,6 +181,7 @@ async def _execute_single_edge_fast_travel(
         has_whispers=bool(ctx.req.whispers or (ctx.decomposed_msg and ctx.decomposed_msg.whispers)),
         is_search_action=bool(ctx.req.search_action or ctx.is_search_action),
         is_narrator=bool(ctx.req.narrative_mode != "standard" or ctx.is_narrator),
+        has_party_action=bool(ctx.req.party_action is not None or ctx.effective_party_action is not None),
         load_raw_shards_fn=lambda cid: ctx.repo.get_raw_campaign_character_memories(
             ctx.campaign.id, cid
         ),
@@ -219,6 +220,7 @@ async def _execute_multi_hop_fast_travel(
         has_whispers=bool(ctx.req.whispers or (ctx.decomposed_msg and ctx.decomposed_msg.whispers)),
         is_search_action=bool(ctx.req.search_action or ctx.is_search_action),
         is_narrator=bool(ctx.req.narrative_mode != "standard" or ctx.is_narrator),
+        has_party_action=bool(ctx.req.party_action is not None or ctx.effective_party_action is not None),
     )
     if ctx.current_player_state is None:
         raise FastTravelValidationError("Player state is unavailable for fast travel.")

@@ -212,7 +212,10 @@ export function useTurnSubmission({
   const travelUnavailableReason = travelContext?.unavailableReason ?? null;
   const travelWorld = travelContext?.world ?? null;
 
-  const handleTravelToLocation = (targetLocationId: string) => {
+  const handleTravelToLocation = (
+    targetLocationId: string,
+    travelOpts?: { clearSlashInput?: boolean }
+  ) => {
     if (isBusy) return;
     const route = travelReachability?.routesByLocationId.get(targetLocationId);
     const destName =
@@ -224,7 +227,10 @@ export function useTurnSubmission({
     setActivePopover("none");
     setMentionPickerOpen(false);
     setSlashPickerDismissed(false);
-    if (activeSlashRef.current?.command === "travel") {
+    if (
+      travelOpts?.clearSlashInput ||
+      activeSlashRef.current?.command === "travel"
+    ) {
       setActiveSlash(null);
       setInputText("");
       setSlashCursorPos(0);
@@ -515,7 +521,7 @@ export function useTurnSubmission({
           setSubmitSlashError("Choose a reachable destination.");
           return;
         }
-        handleTravelToLocation(resolvedTargetId);
+        handleTravelToLocation(resolvedTargetId, { clearSlashInput: true });
         return;
       }
       if (cmdSpec?.id === "gm") {

@@ -527,6 +527,7 @@ export function useComposerSlashAndMentions({
         subcommand: null,
         targetLocationId: item.locationId,
         targetLocationLabel: boundLabel,
+        targetLocationBreadcrumb: item.breadcrumb ?? null,
       });
       setInputText(boundLabel);
       setSlashCursorPos(boundLabel.length);

@@ -275,13 +275,108 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
     expect(map.dimmedContainerIds.has("cont_valid")).toBe(false);
   });
 
-  it("enforces MAX_FAST_TRAVEL_HOPS = 32 cleanly", () => {
-    const locations = Array.from({ length: MAX_FAST_TRAVEL_HOPS + 2 }, (_, i) =>
+  it("matches backend tie-breakers, Pareto <=32-hop alternate route, float quantization, and escort/override unlocks", () => {
+    // Build:
+    // - loc_0 -> loc_f1 (10m) -> loc_float (60m): IEEE-754 sum < 70/70, direct loc_0->loc_float (70m) must win (1 hop)
+    // - loc_0 -> loc_tie_b -> loc_tie_end (140+140) vs loc_0 -> loc_tie_a -> loc_tie_end (140+140): smaller edge.id wins
+    // - loc_0 -> loc_escort (is_blocked=true, unlocked via escort companion item)
+    // - loc_0 -> loc_override (is_blocked=true, unlocked via edge_block_overrides["e_ov": false])
+    const compItem = {
+      id: "item_key",
+      name: "Passkey",
+      unlocks_links: [
+        {
+          from_location_id: "loc_0",
+          to_location_id: "loc_escort",
+          bidirectional: true,
+        },
+      ],
+    };
+    const locations = [
+      makeLoc("loc_0", "Origin"),
+      makeLoc("loc_f1", "FloatMid"),
+      makeLoc("loc_float", "FloatGoal"),
+      makeLoc("loc_tie_a", "TieA"),
+      makeLoc("loc_tie_b", "TieB"),
+      makeLoc("loc_tie_end", "TieEnd"),
+      makeLoc("loc_escort", "EscortRoom"),
+      makeLoc("loc_override", "OverrideRoom"),
+    ];
+    const edges = [
+      makeEdge("e_f1", "loc_0", "loc_f1", { distance_meters: 10 }),
+      makeEdge("e_f2", "loc_f1", "loc_float", { distance_meters: 60 }),
+      makeEdge("e_f_direct", "loc_0", "loc_float", { distance_meters: 70 }),
+      makeEdge("e_tb1", "loc_0", "loc_tie_b", { distance_meters: 140 }),
+      makeEdge("e_tb2", "loc_tie_b", "loc_tie_end", { distance_meters: 140 }),
+      makeEdge("e_ta1", "loc_0", "loc_tie_a", { distance_meters: 140 }),
+      makeEdge("e_ta2", "loc_tie_a", "loc_tie_end", { distance_meters: 140 }),
+      makeEdge("e_esc", "loc_0", "loc_escort", { is_blocked: true }),
+      makeEdge("e_ov", "loc_0", "loc_override", { is_blocked: true }),
+    ];
+    const { bundle, world } = makeBundleAndWorld({
+      locations,
+      edges,
+      characterStates: {
+        char_comp: {
+          turn_id: "turn_0",
+          character_id: "char_comp",
+          current_location_id: "loc_0",
+          equipped: [compItem],
+          inventory: [],
+          emotions: {},
+          physical_stance: "standing",
+          physical_context: "",
+        } as unknown as NonNullable<CampaignStateBundle["character_states"]>[string],
+      },
+    });
+    bundle.current_world_snapshot.edge_block_overrides = {
+      "loc_0->loc_override": false,
+    };
+
+    const map = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: ["char_comp"],
+    });
+    // Quantized equal-time tie prefers 1 hop + has leading ~ in etaLabel
+    expect(map.routesByLocationId.get("loc_float")?.hops).toBe(1);
+    expect(map.routesByLocationId.get("loc_float")?.etaLabel).toBe("~1m · 1 hop");
+    // Equal time & equal hops chooses smaller edge.id ("e_ta1" < "e_tb1")
+    expect(map.routesByLocationId.get("loc_tie_end")?.pathLocationIds).toEqual([
+      "loc_0",
+      "loc_tie_a",
+      "loc_tie_end",
+    ]);
+    expect(map.routesByLocationId.has("loc_escort")).toBe(true);
+    expect(map.routesByLocationId.has("loc_override")).toBe(true);
+  });
+
+  it("enforces MAX_FAST_TRAVEL_HOPS = 32 cleanly and preserves Pareto <=32-hop alternate route", () => {
+    const locations = Array.from({ length: MAX_FAST_TRAVEL_HOPS + 4 }, (_, i) =>
       makeLoc(`loc_${i}`, `Room ${i}`)
     );
-    const edges = Array.from({ length: MAX_FAST_TRAVEL_HOPS + 1 }, (_, i) =>
-      makeEdge(`e_${i}`, `loc_${i}`, `loc_${i + 1}`, { distance_meters: 70 })
-    );
+    const edges = [
+      ...Array.from({ length: MAX_FAST_TRAVEL_HOPS + 1 }, (_, i) =>
+        makeEdge(`e_${i}`, `loc_${i}`, `loc_${i + 1}`, { distance_meters: 70 })
+      ),
+      // Dead-end 33rd hop from loc_32 -> loc_34 (not connected via loc_33)
+      makeEdge(
+        "e_deadend_33",
+        `loc_${MAX_FAST_TRAVEL_HOPS}`,
+        `loc_${MAX_FAST_TRAVEL_HOPS + 2}`,
+        { distance_meters: 70 }
+      ),
+      // Slow 2-hop alternate to loc_33 (MAX+1): loc_0 -> loc_alt (7000m) -> loc_33 (7000m)
+      makeEdge("e_alt_1", "loc_0", `loc_${MAX_FAST_TRAVEL_HOPS + 3}`, {
+        distance_meters: 7000,
+      }),
+      makeEdge(
+        "e_alt_2",
+        `loc_${MAX_FAST_TRAVEL_HOPS + 3}`,
+        `loc_${MAX_FAST_TRAVEL_HOPS + 1}`,
+        { distance_meters: 7000 }
+      ),
+    ];
     const { bundle, world } = makeBundleAndWorld({ locations, edges });
     const map = computeFastTravelReachabilityMap({
       bundle,
@@ -289,8 +384,17 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
       coLocatedPartyNpcIds: [],
     });
     expect(map.routesByLocationId.has(`loc_${MAX_FAST_TRAVEL_HOPS}`)).toBe(true);
-    expect(map.routesByLocationId.has(`loc_${MAX_FAST_TRAVEL_HOPS + 1}`)).toBe(false);
-    expect(map.disabledReasonByLocationId.get(`loc_${MAX_FAST_TRAVEL_HOPS + 1}`)).toBe(
+    // loc_33 picks Pareto 2-hop alternate despite faster 33-hop path exceeding limit
+    expect(
+      map.routesByLocationId.get(`loc_${MAX_FAST_TRAVEL_HOPS + 1}`)?.pathLocationIds
+    ).toEqual([
+      "loc_0",
+      `loc_${MAX_FAST_TRAVEL_HOPS + 3}`,
+      `loc_${MAX_FAST_TRAVEL_HOPS + 1}`,
+    ]);
+    // loc_34 has no <=32-hop route at all -> disabled with 32-hop limit reason
+    expect(map.routesByLocationId.has(`loc_${MAX_FAST_TRAVEL_HOPS + 2}`)).toBe(false);
+    expect(map.disabledReasonByLocationId.get(`loc_${MAX_FAST_TRAVEL_HOPS + 2}`)).toBe(
       `Exceeds ${MAX_FAST_TRAVEL_HOPS}-hop limit`
     );
   });
@@ -399,6 +503,90 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
       })
     ).toBe("Unavailable while editing");
 
+    // Origin active NPC / stationary party / ongoing appointment block reasons
+    const occBundle = {
+      ...bundle,
+      present_character_ids: ["char_npc"],
+      character_states: {
+        ...bundle.character_states,
+        char_npc: {
+          ...bundle.character_states!.char_npc,
+          current_location_id: "loc_0",
+        },
+      },
+    } as unknown as CampaignStateBundle;
+    expect(
+      resolveOriginFastTravelBlockReason({
+        bundle: occBundle,
+        world,
+        coLocatedPartyNpcIds: [],
+        isEditingTurn: false,
+      })
+    ).toBe("Cannot fast travel while characters are active here");
+
+    const ongoingApptBundle = {
+      ...bundle,
+      current_world_snapshot: {
+        ...bundle.current_world_snapshot,
+        parties: [
+          {
+            ...bundle.current_world_snapshot.parties![0],
+            movement_plan: {
+              ...bundle.current_world_snapshot.parties![0].movement_plan!,
+              appointments: [
+                {
+                  id: "appt_now",
+                  location_id: "loc_0",
+                  scheduled_arrival_at: "2026-06-15 10:00",
+                  status: "ongoing",
+                  label: "Active",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    } as unknown as CampaignStateBundle;
+    expect(
+      resolveOriginFastTravelBlockReason({
+        bundle: ongoingApptBundle,
+        world,
+        coLocatedPartyNpcIds: [],
+        isEditingTurn: false,
+      })
+    ).toBe("Cannot fast travel while an appointment is ongoing");
+
+    // Non-pending appointments are ignored, while player-facing NPC pending appointments trigger warning
+    const mixedApptBundle = {
+      ...bundle,
+      character_states: {
+        char_npc: {
+          ...bundle.character_states!.char_npc,
+          movement_plan: {
+            ...bundle.character_states!.char_npc.movement_plan!,
+            appointments: [
+              {
+                id: "appt_done",
+                location_id: "loc_h1",
+                scheduled_arrival_at: "2026-06-15 10:01",
+                status: "completed",
+                label: "Already Completed",
+                meeting_with: [{ kind: "player", id: "user" }],
+              },
+              {
+                id: "appt_npc_with_player",
+                location_id: "loc_h2",
+                scheduled_arrival_at: "2026-06-15 10:03",
+                status: "pending",
+                label: "Dockside Meet",
+                meeting_with: [{ kind: "player", id: "user" }],
+              },
+            ],
+          },
+        },
+      },
+    } as unknown as CampaignStateBundle;
+
     const map = computeFastTravelReachabilityMap({
       bundle,
       world,
@@ -425,6 +613,18 @@ describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
     });
     expect(warn).toContain("Briefing");
     expect(warn).not.toContain("NPC Private Secret");
+
+    const npcMeetWarn = findUpcomingAppointmentConflict({
+      bundle: mixedApptBundle,
+      route: computeFastTravelReachabilityMap({
+        bundle,
+        world,
+        coLocatedPartyNpcIds: [],
+      }).routesByLocationId.get("loc_h2"),
+      coLocatedPartyNpcIds: [],
+    });
+    expect(npcMeetWarn).toContain("Dockside Meet");
+    expect(npcMeetWarn).not.toContain("Already Completed");
 
     // Payload omits override_location_id and sets isFastTravelPending on fastTravelTargetLocationId
     const payload = buildTurnSubmitPayload(
