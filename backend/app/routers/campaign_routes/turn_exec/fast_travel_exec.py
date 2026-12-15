@@ -1,26 +1,162 @@
-"""Fast-track exit execution stage inside the campaign turn SSE/sync pipeline."""
+"""Fast-track exit & multi-hop `/travel` execution stage inside the turn pipeline."""
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 import uuid
 
-from app.engine.fast_travel import simulate_fast_travel_turn
+from app.engine.fast_travel import (
+    FastTravelSimulationPlan,
+    check_origin_fast_travel_readiness,
+    simulate_fast_travel_turn,
+    validate_multi_hop_fast_travel_request,
+)
+from app.engine.fast_travel_routing import (
+    FastTravelValidationError,
+    compute_fast_travel_shortest_path,
+)
+from app.engine.movement import get_in_transit_character_ids
 from app.routers.campaign_routes.prose_diagnostics_routes import (
     attach_delta_prose_variety_summary,
 )
 from app.routers.campaign_routes.slim_context import project_turn_delta_for_slim
+from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
+from app.schemas.party import USER_PARTY_MEMBER_ID
+from app.schemas.turn import TurnNodeRecord, TurnSubmitRequest
+from app.schemas.world import LocationEdge, LocationNode
 
 
-async def try_execute_fast_travel_stage(
+def _has_co_located_companions(
+    *,
+    location_id: str,
+    parent_turn: TurnNodeRecord,
+) -> bool:
+    parties = parent_turn.world_snapshot.parties or ()
+    char_states = parent_turn.character_states or {}
+    player_party = next((p for p in parties if USER_PARTY_MEMBER_ID in p.member_ids), None)
+    if player_party is None or player_party.location_id != location_id:
+        return False
+    in_transit = get_in_transit_character_ids(parties, char_states)
+    return any(
+        mid != USER_PARTY_MEMBER_ID
+        and mid not in in_transit
+        and (st := char_states.get(mid)) is not None
+        and st.current_location_id == location_id
+        for mid in player_party.member_ids
+    )
+
+
+def _format_hop_message(
+    *,
+    edge: LocationEdge,
+    dest: LocationNode,
+    has_companions: bool,
+) -> str:
+    pronoun = "We" if has_companions else "I"
+    return f"{pronoun} head through the {edge.direction_label.lower()} into {dest.name}."
+
+
+async def _commit_fast_travel_hop(
+    ctx: TurnExecutionContext,
+    *,
+    turn_id: str,
+    parent_turn_id: str,
+    depth_index: int,
+    user_message: str,
+    plan: FastTravelSimulationPlan,
+) -> TurnNodeRecord:
+    saved_turn = ctx.repo.save_fast_travel_turn(
+        turn_id=turn_id,
+        campaign_id=ctx.campaign.id,
+        parent_turn_id=parent_turn_id,
+        depth_index=depth_index,
+        user_message=user_message,
+        pre_turn=plan.pre_turn,
+        post_turn=plan.post_turn,
+        world_snapshot=plan.world_snapshot,
+        extra_character_states=plan.updated_character_states,
+        updated_persona_turn_state=plan.updated_persona_turn_state,
+        appointment_history_rows=plan.appointment_history_rows,
+    )
+    for cid in sorted(plan.modified_memory_char_ids):
+        shards = plan.updated_raw_shards_by_char.get(cid)
+        if shards is not None:
+            await ctx.repo.aupdate_campaign_character_memories(
+                ctx.campaign.id,
+                cid,
+                list(shards),
+                owner_id=ctx.owner_id,
+            )
+    return saved_turn
+
+
+def _build_terminal_fast_travel_packets(
+    ctx: TurnExecutionContext,
+    *,
+    saved_turn: TurnNodeRecord,
+    branch_turns: list[TurnNodeRecord],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    state_delta = ctx.repo.get_campaign_turn_delta(
+        ctx.campaign.id, owner_id=ctx.owner_id
+    )
+    state_delta = attach_delta_prose_variety_summary(
+        state_delta,
+        branch_turns=[*branch_turns, state_delta.turn],
+    )
+    state_delta = project_turn_delta_for_slim(state_delta)
+    masked_saved_turn = ctx.repo.mask_turn_node_for_player(
+        ctx.campaign,
+        saved_turn,
+        branch_turns=[*branch_turns, saved_turn],
+    )
+    ctx.saved_turn = masked_saved_turn
+    ctx.fast_travel_completed = True
+    return (
+        {"event": "turn_saved", "data": masked_saved_turn.model_dump()},
+        {
+            "event": "phase5_complete",
+            "data": {
+                "turn": state_delta.turn.model_dump(),
+                "state_delta": state_delta.model_dump(),
+            },
+        },
+    )
+
+
+async def _prepare_fallthrough_context(
+    ctx: TurnExecutionContext,
+    *,
+    hop_msg: str,
+    edge: LocationEdge,
+    latest_parent_id: str,
+) -> AsyncIterator[dict[str, Any]]:
+    ctx.locked_wait_minutes = None
+    ctx.locked_wait_target_timestamp = None
+    ctx.origin_location_id = None
+    ctx.applied_choices = {}
+    ctx.effective_prose_guidance = None
+    ctx.effective_applied_prose_hints = []
+    ctx.effective_narrator_directive = None
+    ctx.is_search_action = False
+    ctx.search_focus = None
+    ctx.effective_party_action = None
+    ctx.fast_travel_completed = False
+    ctx.req = TurnSubmitRequest(
+        user_message=hop_msg,
+        parent_turn_id=latest_parent_id,
+        dice_mode="auto" if (edge.is_blocked or bool(edge.obstacles)) else "disabled",
+    )
+    async with contextlib.aclosing(prepare_turn_context(ctx)) as prep_stream:
+        async for pkt in prep_stream:
+            yield pkt
+
+
+async def _execute_single_edge_fast_travel(
     ctx: TurnExecutionContext,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Attempt zero-LLM fast-track exit travel; fall back silently when ineligible."""
-    if not (ctx.req.fast_travel_edge_id and ctx.req.fast_travel_edge_id.strip()):
-        return
-
     def _safe_load_char(cid: str):
         try:
             return ctx.repo.get_character(
@@ -57,50 +193,181 @@ async def try_execute_fast_travel_stage(
     user_message = (ctx.req.user_message or "").strip() or (
         f"I head through the {plan.edge.direction_label.lower()} into {plan.destination.name}."
     )
-    saved_turn = ctx.repo.save_fast_travel_turn(
+    saved_turn = await _commit_fast_travel_hop(
+        ctx,
         turn_id=turn_id,
-        campaign_id=ctx.campaign.id,
         parent_turn_id=ctx.parent_turn.id,
         depth_index=ctx.next_depth,
         user_message=user_message,
-        pre_turn=plan.pre_turn,
-        post_turn=plan.post_turn,
-        world_snapshot=plan.world_snapshot,
-        extra_character_states=plan.updated_character_states,
-        updated_persona_turn_state=plan.updated_persona_turn_state,
-        appointment_history_rows=plan.appointment_history_rows,
+        plan=plan,
     )
-    for cid in sorted(plan.modified_memory_char_ids):
-        shards = plan.updated_raw_shards_by_char.get(cid)
-        if shards is not None:
-            await ctx.repo.aupdate_campaign_character_memories(
-                ctx.campaign.id,
-                cid,
-                list(shards),
-                owner_id=ctx.owner_id,
+    saved_pkt, complete_pkt = _build_terminal_fast_travel_packets(
+        ctx,
+        saved_turn=saved_turn,
+        branch_turns=ctx.branch_turns,
+    )
+    yield saved_pkt
+    yield complete_pkt
+
+
+async def _execute_multi_hop_fast_travel(
+    ctx: TurnExecutionContext,
+) -> AsyncIterator[dict[str, Any]]:
+    target_loc_id = validate_multi_hop_fast_travel_request(
+        ctx.req,
+        effective_prose_guidance=ctx.effective_prose_guidance,
+        has_whispers=bool(ctx.req.whispers or (ctx.decomposed_msg and ctx.decomposed_msg.whispers)),
+        is_search_action=bool(ctx.req.search_action or ctx.is_search_action),
+        is_narrator=bool(ctx.req.narrative_mode != "standard" or ctx.is_narrator),
+    )
+    if ctx.current_player_state is None:
+        raise FastTravelValidationError("Player state is unavailable for fast travel.")
+    block_reason = check_origin_fast_travel_readiness(
+        location_id=ctx.active_location.id,
+        parent_turn=ctx.parent_turn,
+        participants=ctx.participants,
+        world_snapshot=ctx.parent_turn.world_snapshot,
+    )
+    if block_reason == "ongoing_appointment":
+        raise FastTravelValidationError(
+            "Cannot fast travel while an appointment is ongoing here."
+        )
+    if block_reason == "origin_occupied":
+        raise FastTravelValidationError(
+            "Cannot fast travel while characters or parties are active in this location."
+        )
+
+    route = compute_fast_travel_shortest_path(
+        origin_location_id=ctx.active_location.id,
+        target_location_id=target_loc_id,
+        world=ctx.world,
+        world_snapshot=ctx.parent_turn.world_snapshot,
+        player_state=ctx.current_player_state,
+        char_states=ctx.parent_turn.character_states,
+    )
+
+    def _safe_load_char(cid: str):
+        try:
+            return ctx.repo.get_character(
+                cid, campaign_id=ctx.campaign.id, valid_turn_ids=ctx.valid_turn_ids
             )
+        except KeyError:
+            return None
 
-    state_delta = ctx.repo.get_campaign_turn_delta(
-        ctx.campaign.id, owner_id=ctx.owner_id
-    )
-    state_delta = attach_delta_prose_variety_summary(
-        state_delta,
-        branch_turns=[*ctx.branch_turns, state_delta.turn],
-    )
-    state_delta = project_turn_delta_for_slim(state_delta)
-    masked_saved_turn = ctx.repo.mask_turn_node_for_player(
-        ctx.campaign,
-        saved_turn,
-        branch_turns=[*ctx.branch_turns, saved_turn],
-    )
+    total_hops = len(route.edges)
+    for idx, edge in enumerate(route.edges):
+        next_dest = route.destinations[idx]
+        hop_msg = _format_hop_message(
+            edge=edge,
+            dest=next_dest,
+            has_companions=_has_co_located_companions(
+                location_id=ctx.active_location.id,
+                parent_turn=ctx.parent_turn,
+            ),
+        )
+        hop_req = TurnSubmitRequest(
+            user_message=hop_msg,
+            parent_turn_id=ctx.parent_turn.id,
+            fast_travel_edge_id=edge.id,
+            dice_mode="disabled",
+        )
+        turn_id = f"turn_{uuid.uuid4().hex[:10]}"
+        res = simulate_fast_travel_turn(
+            req=hop_req,
+            effective_prose_guidance=None,
+            turn_id=turn_id,
+            next_depth=ctx.next_depth,
+            parent_turn=ctx.parent_turn,
+            world=ctx.world,
+            active_location=ctx.active_location,
+            participants=ctx.participants,
+            persona_snapshot=ctx.persona_snapshot,
+            player_state=ctx.current_player_state,
+            gm_unlocked_spatial=bool(ctx.campaign.world_settings.unlock_lore),
+            has_whispers=False,
+            is_search_action=False,
+            is_narrator=False,
+            load_raw_shards_fn=lambda cid: ctx.repo.get_raw_campaign_character_memories(
+                ctx.campaign.id, cid
+            ),
+            load_char_fn=_safe_load_char,
+        )
+        if not res.eligible or res.plan is None:
+            yield {
+                "event": "fast_travel_fallthrough",
+                "data": {
+                    "user_message": hop_msg,
+                    "from_location_id": ctx.active_location.id,
+                    "to_location_id": next_dest.id,
+                    "edge_id": edge.id,
+                    "completed_hops": idx,
+                },
+            }
+            async with contextlib.aclosing(
+                _prepare_fallthrough_context(
+                    ctx,
+                    hop_msg=hop_msg,
+                    edge=edge,
+                    latest_parent_id=ctx.parent_turn.id,
+                )
+            ) as prep_stream:
+                async for pkt in prep_stream:
+                    yield pkt
+            return
 
-    ctx.saved_turn = masked_saved_turn
-    ctx.fast_travel_completed = True
-    yield {"event": "turn_saved", "data": masked_saved_turn.model_dump()}
-    yield {
-        "event": "phase5_complete",
-        "data": {
-            "turn": state_delta.turn.model_dump(),
-            "state_delta": state_delta.model_dump(),
-        },
-    }
+        plan = res.plan
+        prior_branch_turns = list(ctx.branch_turns)
+        saved_turn = await _commit_fast_travel_hop(
+            ctx,
+            turn_id=turn_id,
+            parent_turn_id=ctx.parent_turn.id,
+            depth_index=ctx.next_depth,
+            user_message=hop_msg,
+            plan=plan,
+        )
+        ctx.parent_turn = saved_turn
+        ctx.current_player_state = plan.updated_persona_turn_state
+        ctx.active_location = plan.destination
+        ctx.next_depth += 1
+        ctx.valid_turn_ids = set(ctx.valid_turn_ids) | {saved_turn.id}
+        ctx.branch_turns = [*prior_branch_turns, saved_turn]
+
+        if idx < total_hops - 1:
+            masked_hop = ctx.repo.mask_turn_node_for_player(
+                ctx.campaign,
+                saved_turn,
+                branch_turns=ctx.branch_turns,
+            )
+            yield {"event": "fast_travel_hop", "data": {"turn": masked_hop.model_dump()}}
+            continue
+
+        saved_pkt, complete_pkt = _build_terminal_fast_travel_packets(
+            ctx,
+            saved_turn=saved_turn,
+            branch_turns=prior_branch_turns,
+        )
+        yield saved_pkt
+        yield complete_pkt
+        return
+
+
+async def try_execute_fast_travel_stage(
+    ctx: TurnExecutionContext,
+) -> AsyncIterator[dict[str, Any]]:
+    """Attempt zero-LLM single-edge or multi-hop fast travel before Phase 1."""
+    has_target = bool(
+        ctx.req.fast_travel_target_location_id
+        and ctx.req.fast_travel_target_location_id.strip()
+    )
+    has_edge = bool(ctx.req.fast_travel_edge_id and ctx.req.fast_travel_edge_id.strip())
+    if not has_target and not has_edge:
+        return
+
+    stream = (
+        _execute_multi_hop_fast_travel(ctx)
+        if has_target
+        else _execute_single_edge_fast_travel(ctx)
+    )
+    async with contextlib.aclosing(stream) as inner:
+        async for pkt in inner:
+            yield pkt

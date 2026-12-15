@@ -19,6 +19,7 @@ from app.engine.bundled_activation import (
     evaluate_bundled_character_activations,
     is_bundled_character_promoted,
 )
+from app.engine.fast_travel_routing import FastTravelValidationError
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.movement import (
     AppointmentOutcome,
@@ -135,6 +136,100 @@ class _SimContext:
     outcomes: list[AppointmentOutcome] = field(default_factory=list)
 
 
+def _collect_request_purity_violations(
+    req: TurnSubmitRequest,
+    *,
+    effective_prose_guidance: str | None = None,
+    has_whispers: bool | None = None,
+    is_search_action: bool | None = None,
+    is_narrator: bool | None = None,
+) -> str | None:
+    if is_narrator or req.narrative_mode != "standard":
+        return "Fast travel is not available in narrator modes."
+    if req.override_location_id:
+        return "Fast travel cannot be combined with a map location override."
+    if has_whispers or req.whispers:
+        return "Fast travel cannot include character whispers."
+    if req.character_choices:
+        return "Fast travel cannot include staged Director choices."
+    if req.party_action is not None:
+        return "Fast travel cannot be combined with party commands."
+    if is_search_action or req.search_action:
+        return "Fast travel cannot be combined with /search."
+    if req.dice_mode == "forced":
+        return "Fast travel cannot use forced dice rolls."
+    if (
+        effective_prose_guidance
+        or (req.prose_guidance and req.prose_guidance.strip())
+        or (req.narrator_directive and req.narrator_directive.strip())
+    ):
+        return "Fast travel cannot be combined with narrator guidance or directives."
+    return None
+
+
+def validate_multi_hop_fast_travel_request(
+    req: TurnSubmitRequest,
+    *,
+    effective_prose_guidance: str | None = None,
+    has_whispers: bool | None = None,
+    is_search_action: bool | None = None,
+    is_narrator: bool | None = None,
+) -> str:
+    """Validate a multi-hop fast-travel request, raising FastTravelValidationError on conflicts."""
+    target_id = (req.fast_travel_target_location_id or "").strip()
+    if not target_id:
+        raise FastTravelValidationError("Choose a destination location before traveling.")
+    if req.fast_travel_edge_id and req.fast_travel_edge_id.strip():
+        raise FastTravelValidationError(
+            "Specify either a connected exit edge or a fast-travel destination, not both."
+        )
+    violation = _collect_request_purity_violations(
+        req,
+        effective_prose_guidance=effective_prose_guidance,
+        has_whispers=has_whispers,
+        is_search_action=is_search_action,
+        is_narrator=is_narrator,
+    )
+    if violation is not None:
+        raise FastTravelValidationError(violation)
+    return target_id
+
+
+def check_origin_fast_travel_readiness(
+    *,
+    location_id: str,
+    parent_turn: TurnNodeRecord,
+    participants: Sequence[CharacterRecord],
+    world_snapshot: WorldStateSnapshot,
+) -> Literal["ongoing_appointment", "origin_occupied"] | None:
+    """Return block reason when origin room blocks fast travel, or None when clear."""
+    base_states = dict(parent_turn.character_states or {})
+    participants_by_id = {c.id: c for c in participants}
+    parties = [p.model_copy() for p in (world_snapshot.parties or ())]
+    player_party, companion_ids = _find_player_party_and_companions(
+        parties, base_states, location_id=location_id
+    )
+    companion_set = set(companion_ids)
+    if _has_ongoing_appointment_at_location(
+        location_id=location_id,
+        parties=parties,
+        char_states=base_states,
+        player_party_id=player_party.id if player_party else None,
+        companion_ids=companion_set,
+    ):
+        return "ongoing_appointment"
+    if _room_has_awake_non_party_cast(
+        location_id=location_id,
+        participants_by_id=participants_by_id,
+        parties=parties,
+        char_states=base_states,
+        companion_ids=companion_set,
+        parent_turn=parent_turn,
+    ):
+        return "origin_occupied"
+    return None
+
+
 def is_fast_travel_request_eligible(
     req: TurnSubmitRequest,
     *,
@@ -146,19 +241,18 @@ def is_fast_travel_request_eligible(
     """Return True iff the request payload has no narration/override/mechanics flags blocking fast-track."""
     if not (req.fast_travel_edge_id and req.fast_travel_edge_id.strip()):
         return False
-    if is_narrator or req.narrative_mode != "standard":
+    if req.fast_travel_target_location_id and req.fast_travel_target_location_id.strip():
         return False
-    if has_whispers or req.whispers or req.character_choices or req.party_action is not None:
-        return False
-    if is_search_action or req.search_action or req.dice_mode == "forced":
-        return False
-    if (
-        effective_prose_guidance
-        or (req.prose_guidance and req.prose_guidance.strip())
-        or (req.narrator_directive and req.narrator_directive.strip())
-    ):
-        return False
-    return not req.override_location_id
+    return (
+        _collect_request_purity_violations(
+            req,
+            effective_prose_guidance=effective_prose_guidance,
+            has_whispers=has_whispers,
+            is_search_action=is_search_action,
+            is_narrator=is_narrator,
+        )
+        is None
+    )
 
 
 def _find_player_party_and_companions(
@@ -678,6 +772,14 @@ def simulate_fast_travel_turn(
 
     if any(ev.kind == "arrived_at_player_location" and ev.to_location_id == dest.id for ev in sc.movement_events):
         return FastTravelAttemptResult(eligible=False, fallback_reason="destination_arrival")
+    if _has_ongoing_appointment_at_location(
+        location_id=dest.id,
+        parties=sc.sim_parties,
+        char_states=sc.sim_states,
+        player_party_id=player_party.id if player_party else None,
+        companion_ids=companion_set,
+    ):
+        return FastTravelAttemptResult(eligible=False, fallback_reason="destination_appointment")
     if _room_has_awake_non_party_cast(
         location_id=dest.id, participants_by_id=participants_by_id, parties=sc.sim_parties,
         char_states=sc.sim_states, companion_ids=companion_set, parent_turn=None,

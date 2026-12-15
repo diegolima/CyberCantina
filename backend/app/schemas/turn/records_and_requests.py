@@ -322,6 +322,11 @@ class TurnSubmitRequest(BaseModel):
         max_length=128,
         description="Optional directed edge ID requesting zero-LLM fast-track exit travel when eligible.",
     )
+    fast_travel_target_location_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional visited destination location ID requesting multi-hop zero-LLM fast-track travel when eligible.",
+    )
 
     @field_validator("prose_guidance", mode="before")
     @classmethod

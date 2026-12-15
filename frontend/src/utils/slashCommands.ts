@@ -1,11 +1,16 @@
 import type {
   ActiveSlashCommand,
+  FastTravelRouteSummary,
   PartySubcommandId,
   SlashCommandAccent,
   SlashCommandIconKey,
   SlashCommandId,
   WorldStateSnapshot,
 } from "../types";
+import {
+  buildTravelDestinationChoices,
+  validateTravelDestinationSelection,
+} from "./fastTravelRouting";
 
 export const SEARCH_COOLDOWN_TURNS = 5;
 
@@ -63,6 +68,8 @@ export interface SlashCommandAvailabilityContext {
   inPlayerParty: boolean;
   isEditingTurn: boolean;
   searchCooldownRemaining?: number;
+  travelUnavailableReason?: string | null;
+  travelDestinations?: readonly FastTravelRouteSummary[];
 }
 
 export interface SlashCommandAvailability {
@@ -72,9 +79,12 @@ export interface SlashCommandAvailability {
 
 export interface SlashPickerItem {
   key: string;
-  stage: "command" | "subcommand";
+  stage: "command" | "subcommand" | "location";
   commandId: SlashCommandId;
   subcommandId: PartySubcommandId | null;
+  locationId?: string | null;
+  breadcrumb?: string | null;
+  etaLabel?: string | null;
   label: string;
   syntax: string;
   description: string;
@@ -86,7 +96,7 @@ export interface SlashPickerItem {
 }
 
 export interface SlashAutocompleteContext {
-  stage: "command" | "subcommand";
+  stage: "command" | "subcommand" | "location";
   query: string;
   tokenStart: number;
   tokenEnd: number;
@@ -248,6 +258,20 @@ export const SLASH_COMMANDS: readonly SlashCommandSpec[] = Object.freeze([
     acceptsArgs: true,
   },
   {
+    id: "travel",
+    name: "travel",
+    aliases: Object.freeze(["goto"]),
+    iconKey: "signpost",
+    accent: "cyan",
+    syntax: "/travel <visited destination>",
+    shortSyntax: "<destination>",
+    description:
+      "Fast-travel across visited, clear corridors to a known location",
+    placeholder: "Filter or type a visited destination...",
+    example: "/travel Secret Vault",
+    acceptsArgs: true,
+  },
+  {
     id: "wait",
     name: "wait",
     aliases: Object.freeze(["pass"]),
@@ -339,6 +363,16 @@ export function getCommandAvailability(
         available: false,
         reason: `Room searched recently (${remaining} turn${remaining === 1 ? "" : "s"} remaining)`,
       };
+    }
+  } else if (id === "travel") {
+    if (ctx.isEditingTurn) {
+      return { available: false, reason: "Unavailable while editing" };
+    }
+    if (ctx.travelUnavailableReason) {
+      return { available: false, reason: ctx.travelUnavailableReason };
+    }
+    if (ctx.travelDestinations && ctx.travelDestinations.length === 0) {
+      return { available: false, reason: "No reachable fast-travel destinations" };
     }
   }
   return { available: true, reason: null };
@@ -566,6 +600,22 @@ export function detectSlashAutocompleteContext(
     };
   }
 
+  if (activeSlash.command === "travel" && !activeSlash.targetLocationId) {
+    if (!getCommandAvailability("travel", ctx).available) return null;
+    const items = buildTravelDestinationChoices(
+      ctx.travelDestinations ?? [],
+      beforeCursor
+    );
+    if (items.length === 0) return null;
+    return {
+      stage: "location",
+      query: beforeCursor,
+      tokenStart: 0,
+      tokenEnd: inputText.length,
+      items,
+    };
+  }
+
   return null;
 }
 
@@ -688,6 +738,14 @@ export function validateSlashCommandInput(
         return `/party ${activeSlash.subcommand}: ${subAvail.reason}`;
       }
     }
+    if (activeSlash.command === "travel" && opts?.isSubmitting) {
+      const query = effectiveRawInput.replace(/^\/(?:travel|goto)(?:\s+|$)/i, "");
+      return validateTravelDestinationSelection(
+        query,
+        activeSlash.targetLocationId,
+        ctx.travelDestinations
+      );
+    }
     return null;
   }
 
@@ -711,6 +769,10 @@ export function validateSlashCommandInput(
     const cmdAvail = getCommandAvailability(exact.id, ctx);
     if (!cmdAvail.available && cmdAvail.reason) {
       return `/${exact.name}: ${cmdAvail.reason}`;
+    }
+    if (exact.id === "travel" && opts?.isSubmitting) {
+      const arg = trimmed.slice(rawToken.length + 1).trim();
+      return validateTravelDestinationSelection(arg, null, ctx.travelDestinations);
     }
     return null;
   }

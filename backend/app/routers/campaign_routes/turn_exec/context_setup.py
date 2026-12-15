@@ -518,6 +518,9 @@ def _validate_and_finalize_user_message(
             )
         elif ctx.req.narrative_mode == "custom":
             effective_user_message = ctx.req.narrator_directive or "[Director request]"
+        elif (ctx.req.fast_travel_target_location_id or "").strip():
+            effective_user_message = "[Fast travel]"
+            message_is_synthetic = True
         elif ctx.effective_prose_guidance or saw_narrator_line:
             raise HTTPException(
                 status_code=422,

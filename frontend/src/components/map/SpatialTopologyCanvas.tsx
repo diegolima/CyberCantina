@@ -98,6 +98,9 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
   onPickerLocationClick,
   onPickerLocationDoubleClick,
   pickerPreviewOverlay,
+  pickerDisabledLocationIds,
+  pickerDisabledReasonByLocationId,
+  pickerDimmedContainerIds,
   spatialAccessContext = null,
 }) => {
   const {
@@ -421,6 +424,9 @@ export const SpatialTopologyCanvas: React.FC<SpatialTopologyCanvasProps> = ({
             externalFocusHighlight={externalFocusHighlight}
             pickerMode={pickerMode}
             onPickerLocationDoubleClick={onPickerLocationDoubleClick}
+            pickerDisabledLocationIds={pickerDisabledLocationIds}
+            pickerDisabledReasonByLocationId={pickerDisabledReasonByLocationId}
+            pickerDimmedContainerIds={pickerDimmedContainerIds}
           />
 
           <CanvasEdgeQuickDeleteLayer

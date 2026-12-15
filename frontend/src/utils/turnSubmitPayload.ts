@@ -26,7 +26,9 @@ export function buildTurnSubmitPayload(
     parent_turn_id: opts.parentTurnId ?? activeLeafTurnId,
     dice_mode: opts.diceMode ?? "auto",
     manual_dice_override: opts.manualDiceOverride ?? null,
-    override_location_id: pendingLocationOverrideId,
+    override_location_id: opts.fastTravelTargetLocationId
+      ? null
+      : pendingLocationOverrideId,
     narrative_mode: opts.narrativeMode,
     narrator_directive: opts.narratorDirective,
     duration_minutes: opts.durationMinutes,
@@ -50,7 +52,32 @@ export function buildTurnSubmitPayload(
     ...(opts.fastTravelEdgeId
       ? { fast_travel_edge_id: opts.fastTravelEdgeId }
       : {}),
+    ...(opts.fastTravelTargetLocationId
+      ? { fast_travel_target_location_id: opts.fastTravelTargetLocationId }
+      : {}),
   };
+}
+
+/**
+ * Resolve clean user message and merged prose guidance from composer turn options.
+ */
+export function resolveTurnMessageAndGuidance(
+  userMessage: string,
+  extraGuidance: string | null | undefined,
+  maxChars: number,
+  extractGuidance: (raw: string) => { cleanText: string; proseGuidance: string | null; narratorLines: string[] }
+): { cleanUserMessage: string; effectiveProseGuidance: string | null } {
+  const extracted = extractGuidance(userMessage);
+  const effectiveProseGuidance =
+    [extracted.proseGuidance, extraGuidance?.trim() || null]
+      .filter((part, idx, arr): part is string => Boolean(part) && arr.indexOf(part) === idx)
+      .join("\n")
+      .trim()
+      .slice(0, maxChars)
+      .trim() || null;
+  const cleanUserMessage =
+    extracted.narratorLines.length > 0 ? extracted.cleanText : userMessage;
+  return { cleanUserMessage, effectiveProseGuidance };
 }
 
 /**
@@ -68,7 +95,9 @@ export function buildInitialLiveStreamState(params: {
     !isNarrator &&
     Array.isArray(bundle.present_character_ids) &&
     bundle.present_character_ids.length === 0;
-  const isFastTravelPending = Boolean(opts.fastTravelEdgeId);
+  const isFastTravelPending = Boolean(
+    opts.fastTravelEdgeId || opts.fastTravelTargetLocationId
+  );
   return {
     userMessage: cleanUserMessage,
     proseGuidance: effectiveProseGuidance,
@@ -82,11 +111,29 @@ export function buildInitialLiveStreamState(params: {
     isSolo: isInitialSolo,
     isFastTravelPending,
     phaseStatus: isFastTravelPending
-      ? "Moving via exit..."
+      ? opts.fastTravelTargetLocationId
+        ? "Traveling along route..."
+        : "Moving via exit..."
       : isNarrator
       ? "Invoking Neutral Scene Narrator..."
       : isInitialSolo
       ? "Phase 1: Analyzing Solo Action & GraphRAG..."
       : "Phase 1: Pre-Turn Analysis & GraphRAG...",
+  };
+}
+
+/**
+ * Reveal live narration card when multi-hop fast travel encounters an obstacle or NPC mid-route.
+ */
+export function applyFastTravelFallthroughState(
+  prev: LiveStreamState | null,
+  userMessage: string
+): LiveStreamState | null {
+  if (!prev) return null;
+  return {
+    ...prev,
+    userMessage,
+    isFastTravelPending: false,
+    phaseStatus: "Arriving at destination...",
   };
 }

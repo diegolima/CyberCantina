@@ -9,6 +9,7 @@ import type {
   TurnSpeakerDisplay,
   TurnTelemetry,
   TurnTreeNodeSummary,
+  WorldRecord,
 } from "../types";
 import { turnRecordToTreeSummary } from "./turnTree";
 
@@ -437,5 +438,30 @@ export function patchTurnBookmarkInBundle(
           }
         : node,
     ),
+  };
+}
+
+/**
+ * Commit an intermediate `/travel` fast-track hop to the live campaign bundle without ending SSE streaming.
+ */
+export function applyFastTravelHop(
+  prev: CampaignStateBundle | null,
+  hopTurn: TurnNodeRecord,
+  world?: WorldRecord | null,
+): CampaignStateBundle | null {
+  const updated = applyProvisionalTurnSaved(prev, hopTurn);
+  if (!updated) return updated;
+  const nextLocId = hopTurn.world_snapshot?.active_location_id;
+  const nextLoc = nextLocId
+    ? (world?.locations.find((l) => l.id === nextLocId) ??
+      updated.visible_locations.find((l) => l.id === nextLocId) ??
+      updated.active_location)
+    : updated.active_location;
+  const hasStates =
+    hopTurn.character_states && Object.keys(hopTurn.character_states).length > 0;
+  return {
+    ...updated,
+    active_location: nextLoc,
+    ...(hasStates ? { character_states: hopTurn.character_states } : {}),
   };
 }

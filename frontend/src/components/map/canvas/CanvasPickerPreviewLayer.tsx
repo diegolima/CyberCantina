@@ -1,5 +1,9 @@
 import React, { useCallback, useMemo } from "react";
-import type { LocationEdge, MovementLinkOverride } from "../../../types";
+import type {
+  FastTravelRouteSummary,
+  LocationEdge,
+  MovementLinkOverride,
+} from "../../../types";
 import { computeRouteLegEstimate } from "../../../utils/scheduleHelpers";
 import {
   resolveUnitTraversableEdges,
@@ -18,6 +22,7 @@ export interface CanvasPickerPreviewLayerProps {
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   unitKeyItems?: readonly AccessCapableItem[];
   unitSpeedModifier?: number;
+  fastTravelRoutesByLocationId?: ReadonlyMap<string, FastTravelRouteSummary>;
   projectedTopology: ProjectedDepthTopology;
   fullMapCoords: Record<string, { x: number; y: number }>;
   ghostCoords: Record<string, { x: number; y: number }>;
@@ -34,6 +39,7 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
   edgeBlockOverrides,
   unitKeyItems,
   unitSpeedModifier = 1.0,
+  fastTravelRoutesByLocationId,
   projectedTopology,
   fullMapCoords,
   ghostCoords,
@@ -69,20 +75,30 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
       const fromId = chain[i];
       const toId = chain[i + 1];
       if (!fromId || !toId || fromId === toId) continue;
-      const estimate = computeRouteLegEstimate({
-        fromId,
-        toId,
-        edges: traversableEdges,
-        unlockLore,
-        revealedEdgeIds,
-        knownSecretLinks,
-        bypassBlockedLinks,
-        unitSpeedModifier,
-      });
-      const stepSeq =
-        estimate.reachable && estimate.pathLocationIds.length >= 2
-          ? estimate.pathLocationIds
-          : [fromId, toId];
+      let stepSeq: string[];
+      let reachable: boolean;
+      if (fastTravelRoutesByLocationId && i === 0 && fromId === originLocationId) {
+        const ftRoute = fastTravelRoutesByLocationId.get(toId);
+        if (!ftRoute || ftRoute.pathLocationIds.length < 2) continue;
+        stepSeq = ftRoute.pathLocationIds;
+        reachable = true;
+      } else {
+        const estimate = computeRouteLegEstimate({
+          fromId,
+          toId,
+          edges: traversableEdges,
+          unlockLore,
+          revealedEdgeIds,
+          knownSecretLinks,
+          bypassBlockedLinks,
+          unitSpeedModifier,
+        });
+        stepSeq =
+          estimate.reachable && estimate.pathLocationIds.length >= 2
+            ? estimate.pathLocationIds
+            : [fromId, toId];
+        reachable = estimate.reachable;
+      }
       for (let j = 0; j < stepSeq.length - 1; j++) {
         const p1 = resolvePoint(stepSeq[j]);
         const p2 = resolvePoint(stepSeq[j + 1]);
@@ -94,7 +110,7 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
           y1: p1.y,
           x2: p2.x,
           y2: p2.y,
-          reachable: estimate.reachable,
+          reachable,
         });
       }
     }
@@ -110,6 +126,7 @@ export const CanvasPickerPreviewLayer: React.FC<CanvasPickerPreviewLayerProps> =
     unitSpeedModifier,
     edgeBlockOverrides,
     unitKeyItems,
+    fastTravelRoutesByLocationId,
     resolvePoint,
   ]);
 

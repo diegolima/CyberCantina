@@ -12,11 +12,14 @@ import type {
   DecomposedUserMessage,
   DiceMode,
   FastMoveComposerProps,
+  FastTravelReachabilityMap,
   NarrativeMode,
   NeighborLocationView,
   ProseGuidanceEntry,
   TurnNodeRecord,
+  WorldRecord,
 } from "../../../types";
+import { resolveTravelTargetFromQuery } from "../../../utils/fastTravelRouting";
 import {
   hasFastMoveClientBypass,
   isExitFastTravelCueEligible,
@@ -87,6 +90,11 @@ export interface UseTurnSubmissionParams {
   partyCommandState: { action: CampaignTurnSendOptions["partyAction"] | null; error: string | null };
   presentCharacters: CharacterRecord[];
   coLocatedPartyNpcs: string[];
+  travelContext?: {
+    world?: WorldRecord | null;
+    reachability: FastTravelReachabilityMap;
+    unavailableReason: string | null;
+  };
   worldTimestamp?: string | null;
   resetMagicWand: () => void;
   openGmTalk: (initialPrompt?: string | null) => void;
@@ -149,6 +157,7 @@ export function useTurnSubmission({
   partyCommandState,
   presentCharacters,
   coLocatedPartyNpcs,
+  travelContext,
   worldTimestamp = null,
   resetMagicWand,
   openGmTalk,
@@ -199,10 +208,55 @@ export function useTurnSubmission({
     return ids;
   }, [bundle, coLocatedPartyNpcs, fastMoveEnabled, hasQuickExitBypass]);
 
+  const travelReachability = travelContext?.reachability ?? null;
+  const travelUnavailableReason = travelContext?.unavailableReason ?? null;
+  const travelWorld = travelContext?.world ?? null;
+
+  const handleTravelToLocation = (targetLocationId: string) => {
+    if (isBusy) return;
+    const route = travelReachability?.routesByLocationId.get(targetLocationId);
+    const destName =
+      route?.locationName ||
+      travelWorld?.locations.find((l) => l.id === targetLocationId)?.name ||
+      bundle?.visible_locations.find((l) => l.id === targetLocationId)?.name ||
+      "destination";
+    const prefix = coLocatedPartyNpcs.length > 0 ? "We" : "I";
+    setActivePopover("none");
+    setMentionPickerOpen(false);
+    setSlashPickerDismissed(false);
+    if (activeSlashRef.current?.command === "travel") {
+      setActiveSlash(null);
+      setInputText("");
+      setSlashCursorPos(0);
+    }
+    setSubmitSlashError(null);
+    resetMagicWand();
+    void onSendTurn({
+      userMessage: `${prefix} head toward ${destName}.`,
+      fastTravelTargetLocationId: targetLocationId,
+      diceMode: "disabled",
+    });
+  };
+
   const fastMove: FastMoveComposerProps = {
     enabled: fastMoveEnabled,
     onToggle: toggleFastMove,
     eligibleEdgeIds: eligibleFastMoveEdgeIds,
+    travelToDisabled: Boolean(
+      travelUnavailableReason ||
+        !travelReachability ||
+        travelReachability.destinations.length === 0
+    ),
+    travelToDisabledReason:
+      travelUnavailableReason ??
+      (travelReachability && travelReachability.destinations.length === 0
+        ? "No reachable fast-travel destinations"
+        : null),
+    travelReachability,
+    travelBundle: bundle,
+    travelWorld,
+    coLocatedPartyNpcIds: coLocatedPartyNpcs,
+    onTravelToLocation: handleTravelToLocation,
   };
 
   const buildGuidanceFields = (inlineGuidance: string | null | undefined) => {
@@ -443,6 +497,27 @@ export function useTurnSubmission({
       const cmdSpec = resolveSlashCommandToken(parts[0] || "");
       const arg = parts.slice(1).join(" ").trim();
 
+      if (cmdSpec?.id === "travel") {
+        let resolvedTargetId =
+          activeSlash?.command === "travel"
+            ? (activeSlash.targetLocationId ?? null)
+            : null;
+        if (!resolvedTargetId && travelReachability) {
+          const match = resolveTravelTargetFromQuery(
+            arg,
+            travelReachability.destinations
+          );
+          if (match.kind === "resolved") {
+            resolvedTargetId = match.dest.locationId;
+          }
+        }
+        if (!resolvedTargetId) {
+          setSubmitSlashError("Choose a reachable destination.");
+          return;
+        }
+        handleTravelToLocation(resolvedTargetId);
+        return;
+      }
       if (cmdSpec?.id === "gm") {
         resetSlashUiFields(true);
         openGmTalk(arg || null);
@@ -635,6 +710,7 @@ export function useTurnSubmission({
     handleInvokeNarrator,
     handleInvokeSearch,
     handleQuickExit,
+    handleTravelToLocation,
     handleSendCustomDirective,
     handleSend,
   };

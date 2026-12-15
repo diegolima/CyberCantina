@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowRight, Check, ChevronRight, FolderOpen, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type {
   CompassDirection,
+  FastTravelRouteSummary,
   LocationContainer,
   LocationEdge,
   LocationNode,
@@ -53,6 +54,11 @@ export interface MapLocationPickerModalProps {
   bypassBlockedLinks?: MovementLinkOverride[];
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   unitKeyItems?: readonly AccessCapableItem[];
+  disabledLocationIds?: ReadonlySet<string>;
+  disabledReasonByLocationId?: ReadonlyMap<string, string>;
+  dimmedContainerIds?: ReadonlySet<string>;
+  fastTravelRoutesByLocationId?: ReadonlyMap<string, FastTravelRouteSummary>;
+  getSelectionWarning?: (locationId: string) => string | null;
   onConfirmSingle?: (locationId: string) => void;
   onConfirmMulti?: (locationIds: string[]) => void;
   onCancel: () => void;
@@ -81,6 +87,11 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
   bypassBlockedLinks = [],
   edgeBlockOverrides = null,
   unitKeyItems = [],
+  disabledLocationIds,
+  disabledReasonByLocationId,
+  dimmedContainerIds,
+  fastTravelRoutesByLocationId,
+  getSelectionWarning,
   onConfirmSingle,
   onConfirmMulti,
   onCancel,
@@ -292,6 +303,17 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       : safeOriginLocationId;
   const singleEstimate = useMemo(() => {
     if (pickerMode !== "single" || !selectedLocId) return null;
+    if (fastTravelRoutesByLocationId) {
+      const route = fastTravelRoutesByLocationId.get(selectedLocId);
+      return route
+        ? {
+            reachable: true,
+            travelMinutes: route.travelMinutes,
+            hops: route.hops,
+            pathLocationIds: route.pathLocationIds,
+          }
+        : { reachable: false, travelMinutes: 0, hops: 0, pathLocationIds: [] };
+    }
     return computeRouteLegEstimate({
       fromId: safeOriginLocationId,
       toId: selectedLocId,
@@ -302,7 +324,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       bypassBlockedLinks,
       unitSpeedModifier,
     });
-  }, [pickerMode, safeOriginLocationId, selectedLocId, effectiveFilteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
+  }, [pickerMode, safeOriginLocationId, selectedLocId, fastTravelRoutesByLocationId, effectiveFilteredEdges, unlockLore, revealedEdgeIds, knownSecretLinks, bypassBlockedLinks, unitSpeedModifier]);
 
   const multiEstimate = useMemo(() => {
     if (pickerMode !== "multi" || pickedIds.length === 0) return null;
@@ -358,9 +380,10 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       Boolean(
         locId &&
           locById.has(locId) &&
-          (!disallowOriginConfirmation || locId !== safeOriginLocationId)
+          (!disallowOriginConfirmation || locId !== safeOriginLocationId) &&
+          !disabledLocationIds?.has(locId)
       ),
-    [locById, disallowOriginConfirmation, safeOriginLocationId]
+    [locById, disallowOriginConfirmation, safeOriginLocationId, disabledLocationIds]
   );
 
   useEffect(() => {
@@ -393,6 +416,18 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
       selectedSingleLoc &&
       selectedSingleLoc.id === safeOriginLocationId
   );
+  const selectedDisabledReason =
+    pickerMode === "single" &&
+    selectedSingleLoc &&
+    disabledLocationIds?.has(selectedSingleLoc.id)
+      ? disabledReasonByLocationId?.get(selectedSingleLoc.id) ?? "Unavailable"
+      : null;
+  const selectionWarning =
+    pickerMode === "single" &&
+    selectedSingleLoc &&
+    !disabledLocationIds?.has(selectedSingleLoc.id)
+      ? (getSelectionWarning?.(selectedSingleLoc.id) ?? null)
+      : null;
 
   const modalMarkup = (
     <div
@@ -449,19 +484,29 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
               />
               {searchResults.length > 0 && (
                 <div className="map-picker-search-results" role="listbox">
-                  {searchResults.slice(0, 12).map((res) => (
-                    <button
-                      key={res.key}
-                      type="button"
-                      className="map-picker-search-item"
-                      onClick={() => handlePickSearchResult(res.id)}
-                    >
-                      <span className="map-picker-search-name">{res.name}</span>
-                      {res.breadcrumb && (
-                        <span className="map-picker-search-crumb">{res.breadcrumb}</span>
-                      )}
-                    </button>
-                  ))}
+                  {searchResults.slice(0, 12).map((res) => {
+                    const isDisabled = Boolean(disabledLocationIds?.has(res.id));
+                    const disabledReason = isDisabled
+                      ? (disabledReasonByLocationId?.get(res.id) ?? "Unavailable")
+                      : null;
+                    return (
+                      <button
+                        key={res.key}
+                        type="button"
+                        aria-disabled={isDisabled || undefined}
+                        className={`map-picker-search-item${isDisabled ? " map-picker-search-item--disabled" : ""}`}
+                        onClick={() => handlePickSearchResult(res.id)}
+                      >
+                        <span className="map-picker-search-name">{res.name}</span>
+                        {res.breadcrumb && (
+                          <span className="map-picker-search-crumb">{res.breadcrumb}</span>
+                        )}
+                        {disabledReason && (
+                          <span className="map-picker-search-reason">{disabledReason}</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -546,6 +591,9 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
             isMobileViewport={isMobileViewport}
             unlockLore={unlockLore}
             pickerMode={true}
+            pickerDisabledLocationIds={disabledLocationIds}
+            pickerDisabledReasonByLocationId={disabledReasonByLocationId}
+            pickerDimmedContainerIds={dimmedContainerIds}
             onPickerLocationClick={handleSelectOrAppendLocation}
             onPickerLocationDoubleClick={
               pickerMode === "single"
@@ -566,6 +614,7 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 edgeBlockOverrides={edgeBlockOverrides}
                 unitKeyItems={unitKeyItems}
                 unitSpeedModifier={unitSpeedModifier}
+                fastTravelRoutesByLocationId={fastTravelRoutesByLocationId}
                 projectedTopology={projectedTopology}
                 fullMapCoords={fullMapCoords}
                 ghostCoords={ghostCoords}
@@ -588,19 +637,29 @@ export const MapLocationPickerModal: React.FC<MapLocationPickerModalProps> = ({
                 {singleEstimate && selectedSingleLoc && (
                   <span
                     className={`map-picker-meta-eta${
-                      isSameAsOriginBlocked ? " map-picker-meta-eta--blocked" : ""
+                      isSameAsOriginBlocked || selectedDisabledReason
+                        ? " map-picker-meta-eta--blocked"
+                        : ""
                     }`}
                   >
                     {selectedSingleLoc.id === safeOriginLocationId
                       ? disallowOriginConfirmation
                         ? "Already here — select another location"
                         : "Same location"
-                      : singleEstimate.reachable
-                      ? `~${formatTravelMinutesCompact(singleEstimate.travelMinutes)} · ${singleEstimate.hops} ${singleEstimate.hops === 1 ? "hop" : "hops"}`
-                      : "No open passage (may block)"}
+                      : selectedDisabledReason
+                        ? selectedDisabledReason
+                        : singleEstimate.reachable
+                          ? `~${formatTravelMinutesCompact(singleEstimate.travelMinutes)} · ${singleEstimate.hops} ${singleEstimate.hops === 1 ? "hop" : "hops"}`
+                          : "No open passage (may block)"}
                   </span>
                 )}
               </div>
+              {selectionWarning && (
+                <div className="map-picker-soft-warning" role="note">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>{selectionWarning}</span>
+                </div>
+              )}
               <div className="map-picker-actions">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={requestClose}>
                   Cancel

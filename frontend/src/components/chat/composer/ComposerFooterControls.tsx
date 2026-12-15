@@ -61,6 +61,7 @@ export interface ComposerFooterControlsProps {
   editingTurn: TurnNodeRecord | null;
   neighborLocations: NeighborLocationView[];
   handleQuickExit: (nb: NeighborLocationView) => void;
+  onOpenTravelPicker?: () => void;
   fastMove?: FastMoveComposerProps;
   presentCharacters: CharacterRecord[];
   totalStagedOptionsCount: number;
@@ -111,6 +112,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
   editingTurn,
   neighborLocations,
   handleQuickExit,
+  onOpenTravelPicker,
   fastMove,
   presentCharacters,
   totalStagedOptionsCount,
@@ -433,6 +435,30 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                   </button>
                 )}
               </div>
+              {onOpenTravelPicker && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="composer-flyout-item exits-travel-to-item"
+                  disabled={isBusy || Boolean(fastMove?.travelToDisabled)}
+                  title={
+                    fastMove?.travelToDisabled
+                      ? (fastMove.travelToDisabledReason ?? "Fast travel unavailable")
+                      : "Pick any visited location on the map to fast travel"
+                  }
+                  onClick={() => onOpenTravelPicker()}
+                >
+                  <Signpost size={13} className="exits-travel-to-icon" />
+                  <div className="composer-flyout-item-text">
+                    <strong>Travel to…</strong>
+                    <span>
+                      {fastMove?.travelToDisabled
+                        ? (fastMove.travelToDisabledReason ?? "Unavailable from here")
+                        : "Pick any visited destination on map"}
+                    </span>
+                  </div>
+                </button>
+              )}
               {neighborLocations.map((nb) => {
                 const isFastEligible = Boolean(
                   fastMove?.enabled && fastMove.eligibleEdgeIds.has(nb.edge_id)

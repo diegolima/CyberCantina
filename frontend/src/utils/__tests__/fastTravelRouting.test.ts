@@ -1,0 +1,472 @@
+import { describe, expect, it } from "vitest";
+import type {
+  CampaignStateBundle,
+  LocationContainer,
+  LocationEdge,
+  LocationNode,
+  WorldRecord,
+} from "../../types";
+import { USER_PARTY_MEMBER_ID } from "../../types";
+import {
+  computeFastTravelReachabilityMap,
+  filterTravelDestinations,
+  findUpcomingAppointmentConflict,
+  MAX_FAST_TRAVEL_HOPS,
+  resolveOriginFastTravelBlockReason,
+  resolveTravelTargetFromQuery,
+} from "../fastTravelRouting";
+import {
+  applyFastTravelHop,
+} from "../turnDelta";
+import {
+  buildInitialLiveStreamState,
+  buildTurnSubmitPayload,
+} from "../turnSubmitPayload";
+
+function makeLoc(
+  id: string,
+  name: string,
+  container_id: string | null = null
+): LocationNode {
+  return {
+    id,
+    world_id: "w1",
+    name,
+    summary: name,
+    description: name,
+    environmental_tags: [],
+    is_starting_location: id === "loc_0",
+    container_id,
+    is_visited: true,
+  };
+}
+
+function makeEdge(
+  id: string,
+  from_location_id: string,
+  to_location_id: string,
+  overrides: Partial<LocationEdge> = {}
+): LocationEdge {
+  return {
+    id,
+    world_id: "w1",
+    from_location_id,
+    to_location_id,
+    direction_label: `${from_location_id}->${to_location_id}`,
+    distance_meters: 140,
+    speed_modifier: 1,
+    is_blocked: false,
+    is_secret: false,
+    obstacles: [],
+    ...overrides,
+  };
+}
+
+function makeBundleAndWorld(opts: {
+  locations: LocationNode[];
+  edges: LocationEdge[];
+  containers?: LocationContainer[];
+  visitedIds?: string[];
+  revealedEdgeIds?: string[];
+  unlockLore?: boolean;
+  presentIds?: string[];
+  characterStates?: CampaignStateBundle["character_states"];
+  parties?: CampaignStateBundle["current_world_snapshot"]["parties"];
+  playerItems?: { id: string; name: string; unlocks_links?: LocationEdge[] }[];
+}) {
+  const visitedIds = opts.visitedIds ?? opts.locations.map((l) => l.id);
+  const visitedSet = new Set(visitedIds);
+  const locsWithVisited = opts.locations.map((l) => ({
+    ...l,
+    is_visited: visitedSet.has(l.id),
+  }));
+  const world: WorldRecord = {
+    id: "w1",
+    name: "Test World",
+    global_rules: {
+      genre: "Sci-Fi",
+      tone: "Grounded",
+      setting_overview: "",
+      tech_or_magic_rules: "",
+      starting_timestamp: "2026-06-15 10:00",
+    },
+    locations: locsWithVisited,
+    containers: opts.containers ?? [],
+    edges: opts.edges,
+    lore_nodes: [],
+    media: [],
+    created_at: "2026-06-15T10:00:00Z",
+  };
+
+  const bundle = {
+    campaign: {
+      id: "camp_1",
+      name: "Campaign",
+      world_id: "w1",
+      character_id: "char_comp",
+      active_leaf_turn_id: "turn_0",
+      world_settings: {
+        unlock_lore: Boolean(opts.unlockLore),
+      },
+      persona_snapshot: {
+        id: "pers_1",
+        name: "Player",
+        equipped: [],
+        inventory: [],
+        created_at: "2026-06-15T10:00:00Z",
+      },
+    },
+    active_branch_turns: [
+      {
+        id: "turn_0",
+        campaign_id: "camp_1",
+        parent_turn_id: null,
+        depth_index: 0,
+        actor_id: "__narrator__",
+        user_message: "Start",
+        raw_prose: "Start",
+        cognition: { feeling: "Calm", want: "", plan: "" },
+        pre_turn: {
+          user_sentiment: "neutral",
+          subtext_interpretation: "",
+          mentioned_entities: [],
+          spatial_intent: "none",
+          active_speaker_id: "__narrator__",
+          speaker_order: [],
+          dice_mode: "disabled",
+        },
+        post_turn: {},
+        recalled_items: [],
+        world_snapshot: {
+          turn_id: "turn_0",
+          world_timestamp: "2026-06-15 10:00",
+          active_location_id: locsWithVisited[0].id,
+          scene_flags: [],
+          visited_location_ids: visitedIds,
+          revealed_edge_ids: opts.revealedEdgeIds ?? [],
+          edge_block_overrides: {},
+          parties: opts.parties ?? [],
+        },
+        character_states: opts.characterStates ?? {},
+        created_at: "2026-06-15T10:00:00Z",
+      },
+    ],
+    all_turn_nodes: [],
+    character_states: opts.characterStates ?? {},
+    character_records: {
+      char_npc: {
+        id: "char_npc",
+        name: "Julian",
+        character_scope: "library",
+      },
+      char_comp: {
+        id: "char_comp",
+        name: "Iris",
+        character_scope: "library",
+      },
+    },
+    present_character_ids: opts.presentIds ?? [],
+    active_location: locsWithVisited[0],
+    neighbor_locations: [],
+    visible_locations: locsWithVisited,
+    visible_edges: opts.edges,
+    containers: opts.containers ?? [],
+    current_world_snapshot: {
+      turn_id: "turn_0",
+      world_timestamp: "2026-06-15 10:00",
+      active_location_id: locsWithVisited[0].id,
+      scene_flags: [],
+      visited_location_ids: visitedIds,
+      revealed_edge_ids: opts.revealedEdgeIds ?? [],
+      edge_block_overrides: {},
+      parties: opts.parties ?? [],
+    },
+    current_persona_turn_state: {
+      turn_id: "turn_0",
+      equipped: [],
+      inventory: [],
+      physical_stance: "standing",
+      physical_context: "",
+      player_bypass_blocked_links: [],
+    },
+  } as unknown as CampaignStateBundle;
+
+  return { bundle, world };
+}
+
+describe("fastTravelRouting parity, anti-radar, and conflict checks", () => {
+  it("optimizes fastest travel time, enforces visited/secret(even GM)/hazard/lock/32-hop rules, and dims 0-valid containers", () => {
+    const containers: LocationContainer[] = [
+      { id: "cont_valid", world_id: "w1", name: "Spire", description: "", depth: 1, environmental_tags: [] },
+      { id: "cont_empty", world_id: "w1", name: "Sublevel", description: "", depth: 1, environmental_tags: [] },
+    ];
+    const locations = [
+      makeLoc("loc_0", "Lobby"),
+      makeLoc("loc_1", "Hallway", "cont_valid"),
+      makeLoc("loc_2", "Gallery", "cont_valid"),
+      makeLoc("loc_3", "Destination", "cont_valid"),
+      makeLoc("loc_rail", "Rail Hub"),
+      makeLoc("loc_unvis", "Unvisited Room", "cont_empty"),
+      makeLoc("loc_sec", "Secret Room"),
+      makeLoc("loc_obs", "Broken Bridge"),
+      makeLoc("loc_locked", "Vault"),
+    ];
+    const edges = [
+      makeEdge("e01", "loc_0", "loc_1", { distance_meters: 140 }), // 2m
+      makeEdge("e12", "loc_1", "loc_2", { distance_meters: 140 }), // 2m
+      makeEdge("e23", "loc_2", "loc_3", { distance_meters: 140 }), // 2m (walk total 6m)
+      makeEdge("e0r", "loc_0", "loc_rail", { distance_meters: 700, speed_modifier: 10 }), // 1m
+      makeEdge("er3", "loc_rail", "loc_3", { distance_meters: 700, speed_modifier: 10 }), // 1m (rail total 2m)
+      makeEdge("e0u", "loc_0", "loc_unvis"),
+      makeEdge("e0s", "loc_0", "loc_sec", { is_secret: true }),
+      makeEdge("e0o", "loc_0", "loc_obs", { obstacles: ["Rubble"] }),
+      makeEdge("e0l", "loc_0", "loc_locked", { is_blocked: true, obstacles: ["Keycard"] }),
+    ];
+
+    // Even with GM unlock_lore=true AND NPC occupying loc_rail/loc_3, static route obeys revealed secrets & zero anti-radar leak
+    const { bundle, world } = makeBundleAndWorld({
+      locations,
+      edges,
+      containers,
+      visitedIds: [
+        "loc_0",
+        "loc_1",
+        "loc_2",
+        "loc_3",
+        "loc_rail",
+        "loc_sec",
+        "loc_obs",
+        "loc_locked",
+      ],
+      unlockLore: true,
+      characterStates: {
+        char_npc: {
+          turn_id: "turn_0",
+          character_id: "char_npc",
+          current_location_id: "loc_3",
+          emotions: {},
+          physical_stance: "standing",
+          physical_context: "",
+        } as unknown as NonNullable<CampaignStateBundle["character_states"]>[string],
+      },
+    });
+
+    const map = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
+
+    expect(map.routesByLocationId.get("loc_3")?.pathLocationIds).toEqual([
+      "loc_0",
+      "loc_rail",
+      "loc_3",
+    ]);
+    expect(map.routesByLocationId.get("loc_3")?.hops).toBe(2);
+    expect(map.routesByLocationId.get("loc_3")?.containerBreadcrumb).toBe("Spire");
+
+    expect(map.disabledLocationIds.has("loc_0")).toBe(true);
+    expect(map.disabledReasonByLocationId.get("loc_0")).toBe("Current location");
+    expect(map.disabledReasonByLocationId.get("loc_unvis")).toBe("Not yet visited");
+    expect(map.disabledReasonByLocationId.get("loc_sec")).toBe("No fast-travel route");
+    expect(map.disabledReasonByLocationId.get("loc_obs")).toBe("Obstacle on route");
+    expect(map.disabledReasonByLocationId.get("loc_locked")).toBe("Blocked passage");
+    expect(map.dimmedContainerIds.has("cont_empty")).toBe(true);
+    expect(map.dimmedContainerIds.has("cont_valid")).toBe(false);
+  });
+
+  it("enforces MAX_FAST_TRAVEL_HOPS = 32 cleanly", () => {
+    const locations = Array.from({ length: MAX_FAST_TRAVEL_HOPS + 2 }, (_, i) =>
+      makeLoc(`loc_${i}`, `Room ${i}`)
+    );
+    const edges = Array.from({ length: MAX_FAST_TRAVEL_HOPS + 1 }, (_, i) =>
+      makeEdge(`e_${i}`, `loc_${i}`, `loc_${i + 1}`, { distance_meters: 70 })
+    );
+    const { bundle, world } = makeBundleAndWorld({ locations, edges });
+    const map = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
+    expect(map.routesByLocationId.has(`loc_${MAX_FAST_TRAVEL_HOPS}`)).toBe(true);
+    expect(map.routesByLocationId.has(`loc_${MAX_FAST_TRAVEL_HOPS + 1}`)).toBe(false);
+    expect(map.disabledReasonByLocationId.get(`loc_${MAX_FAST_TRAVEL_HOPS + 1}`)).toBe(
+      `Exceeds ${MAX_FAST_TRAVEL_HOPS}-hop limit`
+    );
+  });
+
+  it("checks origin block states, world=null, isEditingTurn, duplicate name disambiguation, and pending appointment warnings", () => {
+    const locations = [
+      makeLoc("loc_0", "Lobby"),
+      makeLoc("loc_h1", "Hallway", "c1"),
+      makeLoc("loc_h2", "Hallway", "c2"),
+    ];
+    const containers: LocationContainer[] = [
+      { id: "c1", world_id: "w1", name: "Deck 1", description: "", depth: 1, environmental_tags: [] },
+      { id: "c2", world_id: "w1", name: "Deck 2", description: "", depth: 1, environmental_tags: [] },
+    ];
+    const edges = [
+      makeEdge("e1", "loc_0", "loc_h1", { distance_meters: 140 }), // 2m
+      makeEdge("e2", "loc_0", "loc_h2", { distance_meters: 350 }), // 5m
+    ];
+    const { bundle, world } = makeBundleAndWorld({
+      locations,
+      edges,
+      containers,
+      parties: [
+        {
+          id: "party_user",
+          name: "Player Party",
+          leader_id: USER_PARTY_MEMBER_ID,
+          member_ids: [USER_PARTY_MEMBER_ID],
+          location_id: "loc_0",
+          movement_plan: {
+            mode: "manual",
+            status: "dwelling",
+            loop: false,
+            dwell_minutes: 0,
+            unit_speed_modifier: 1,
+            target_location_ids: [],
+            waypoints: [],
+            target_index: 0,
+            leg_elapsed_minutes: 0,
+            dwell_remaining_minutes: 0,
+            in_transit: false,
+            known_secret_links: [],
+            bypass_blocked_links: [],
+            appointments: [
+              {
+                id: "appt_pending",
+                location_id: "loc_0",
+                scheduled_arrival_at: "2026-06-15 10:04",
+                status: "pending",
+                label: "Briefing",
+              },
+            ],
+          },
+        },
+      ],
+      characterStates: {
+        char_npc: {
+          turn_id: "turn_0",
+          character_id: "char_npc",
+          current_location_id: "loc_h2",
+          emotions: {},
+          physical_stance: "standing",
+          physical_context: "",
+          movement_plan: {
+            mode: "routine",
+            status: "dwelling",
+            loop: false,
+            dwell_minutes: 0,
+            unit_speed_modifier: 1,
+            target_location_ids: [],
+            waypoints: [],
+            target_index: 0,
+            leg_elapsed_minutes: 0,
+            dwell_remaining_minutes: 0,
+            in_transit: false,
+            known_secret_links: [],
+            bypass_blocked_links: [],
+            appointments: [
+              {
+                id: "appt_secret_npc",
+                location_id: "loc_h2",
+                scheduled_arrival_at: "2026-06-15 10:01",
+                status: "pending",
+                label: "NPC Private Secret",
+              },
+            ],
+          },
+        } as unknown as NonNullable<CampaignStateBundle["character_states"]>[string],
+      },
+    });
+
+    expect(
+      resolveOriginFastTravelBlockReason({
+        bundle,
+        world: null,
+        coLocatedPartyNpcIds: [],
+        isEditingTurn: false,
+      })
+    ).toBe("Map data loading");
+    expect(
+      resolveOriginFastTravelBlockReason({
+        bundle,
+        world,
+        coLocatedPartyNpcIds: [],
+        isEditingTurn: true,
+      })
+    ).toBe("Unavailable while editing");
+
+    const map = computeFastTravelReachabilityMap({
+      bundle,
+      world,
+      coLocatedPartyNpcIds: [],
+    });
+    expect(filterTravelDestinations(map.destinations, "deck 2").map((d) => d.locationId)).toEqual([
+      "loc_h2",
+    ]);
+    expect(resolveTravelTargetFromQuery("Hallway", map.destinations).kind).toBe("ambiguous");
+
+    // 2m trip avoids 10:04 pending appointment (and ignores NPC private 10:01 appointment!)
+    expect(
+      findUpcomingAppointmentConflict({
+        bundle,
+        route: map.routesByLocationId.get("loc_h1"),
+        coLocatedPartyNpcIds: [],
+      })
+    ).toBeNull();
+    // 5m trip triggers Briefing warning
+    const warn = findUpcomingAppointmentConflict({
+      bundle,
+      route: map.routesByLocationId.get("loc_h2"),
+      coLocatedPartyNpcIds: [],
+    });
+    expect(warn).toContain("Briefing");
+    expect(warn).not.toContain("NPC Private Secret");
+
+    // Payload omits override_location_id and sets isFastTravelPending on fastTravelTargetLocationId
+    const payload = buildTurnSubmitPayload(
+      {
+        userMessage: "I head toward Hallway.",
+        fastTravelTargetLocationId: "loc_h2",
+        diceMode: "disabled",
+      },
+      "turn_0",
+      "loc_other_pin",
+      null
+    );
+    expect(payload.fast_travel_target_location_id).toBe("loc_h2");
+    expect(payload.override_location_id).toBeNull();
+
+    const live = buildInitialLiveStreamState({
+      opts: {
+        userMessage: "I head toward Hallway.",
+        fastTravelTargetLocationId: "loc_h2",
+        diceMode: "disabled",
+      },
+      bundle,
+      cleanUserMessage: "I head toward Hallway.",
+      effectiveProseGuidance: null,
+    });
+    expect(live.isFastTravelPending).toBe(true);
+
+    // applyFastTravelHop advances active_leaf_turn_id and active_location incrementally
+    const hopTurn = {
+      ...bundle.active_branch_turns[0],
+      id: "turn_hop1",
+      parent_turn_id: "turn_0",
+      depth_index: 1,
+      actor_id: "__fast_travel__",
+      world_snapshot: {
+        ...bundle.current_world_snapshot,
+        turn_id: "turn_hop1",
+        active_location_id: "loc_h1",
+      },
+    };
+    const nextBundle = applyFastTravelHop(bundle, hopTurn, world);
+    expect(nextBundle?.campaign.active_leaf_turn_id).toBe("turn_hop1");
+    expect(nextBundle?.active_location.id).toBe("loc_h1");
+  });
+});

@@ -20,6 +20,7 @@ from app.dependencies import (
     resolve_effective_models,
 )
 
+from app.engine.fast_travel_routing import FastTravelValidationError
 from app.engine.llm_client import ContentFilterBlockedError, EmptyTruncatedOutputError
 from app.engine.model_router import (
     StrictRoutingUnavailableError,
@@ -280,6 +281,11 @@ async def submit_campaign_turn_sync(
             detail=exc.user_message,
         ) from exc
     except WaitValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=exc.user_message,
+        ) from exc
+    except FastTravelValidationError as exc:
         raise HTTPException(
             status_code=422,
             detail=exc.user_message,

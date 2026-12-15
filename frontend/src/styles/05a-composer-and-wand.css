@@ -496,3 +496,18 @@
   border-color: rgba(34, 211, 238, 0.35);
   background: rgba(34, 211, 238, 0.1);
 }
+
+.exits-travel-to-item {
+  border-bottom: 1px solid var(--border-glass-subtle);
+  background: rgba(34, 211, 238, 0.06);
+}
+
+.exits-travel-to-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.exits-travel-to-icon {
+  color: var(--accent-cyan);
+  flex-shrink: 0;
+}

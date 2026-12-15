@@ -73,6 +73,7 @@ describe("slashCommands registry & autocomplete", () => {
       "narrate",
       "party",
       "search",
+      "travel",
       "wait",
     ]);
     const partySpec = SLASH_COMMANDS.find((c) => c.id === "party");
@@ -96,6 +97,7 @@ describe("slashCommands registry & autocomplete", () => {
       "narrate",
       "party",
       "search",
+      "travel",
       "wait",
     ]);
 

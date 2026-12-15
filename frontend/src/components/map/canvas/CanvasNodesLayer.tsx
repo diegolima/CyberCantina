@@ -94,6 +94,9 @@ export interface CanvasNodesLayerProps {
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
   pickerMode?: boolean;
   onPickerLocationDoubleClick?: (locationId: string) => void;
+  pickerDisabledLocationIds?: ReadonlySet<string>;
+  pickerDisabledReasonByLocationId?: ReadonlyMap<string, string>;
+  pickerDimmedContainerIds?: ReadonlySet<string>;
 }
 
 export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
@@ -173,13 +176,19 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                   externalFocusHighlight?.kind === "location" &&
                   projectedTopology.locationVisibleNodeId?.[externalFocusHighlight.id] ===
                     sn.container.id;
+                const isContainerDimmed = Boolean(
+                  props.pickerMode &&
+                    props.pickerDimmedContainerIds?.has(sn.container.id)
+                );
 
                 return (
                   <g
                     key={sn.container.id}
                     data-node-kind="container"
                     data-node-id={sn.container.id}
+                    data-picker-dimmed={isContainerDimmed ? "true" : undefined}
                     data-port-preview-target={isPortPreviewTarget ? "container" : undefined}
+                    style={{ opacity: isContainerDimmed ? 0.42 : 1 }}
                     onMouseEnter={() => setHoveredNodeKey(`cont:${sn.container.id}`)}
                     onMouseLeave={() =>
                       setHoveredNodeKey((curr) =>
@@ -254,6 +263,9 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                       }
                     >
                       {/* Layered stacked card back-border */}
+                      {isContainerDimmed && (
+                        <title>No reachable fast-travel destinations inside (click to inspect)</title>
+                      )}
                       <rect
                         x={pt.x - cardW / 2 + 4}
                         y={pt.y - cardH / 2 - 4}
@@ -460,6 +472,8 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
         externalFocusHighlight={externalFocusHighlight}
         pickerMode={props.pickerMode}
         onPickerLocationDoubleClick={props.onPickerLocationDoubleClick}
+        pickerDisabledLocationIds={props.pickerDisabledLocationIds}
+        pickerDisabledReasonByLocationId={props.pickerDisabledReasonByLocationId}
       />
 
               {/* Shared External Ghost Nodes (Cross-Boundary Portal Destinations) */}
@@ -490,15 +504,32 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                 const isGhostFocusHighlighted =
                   externalFocusHighlight?.kind === "location" &&
                   externalFocusHighlight.id === ghost.destination.id;
+                const isGhostDisabled = Boolean(
+                  props.pickerMode &&
+                    props.pickerDisabledLocationIds?.has(ghost.destination.id)
+                );
+                const ghostDisabledTooltip = isGhostDisabled
+                  ? props.pickerDisabledReasonByLocationId?.get(
+                      ghost.destination.id
+                    ) ?? "Unavailable"
+                  : undefined;
 
                 return (
                   <g
                     key={`ghost-node-${ghost.destination.id}`}
                     data-node-kind="ghost"
                     data-node-id={ghost.destination.id}
+                    data-picker-disabled={isGhostDisabled ? "true" : undefined}
+                    aria-disabled={isGhostDisabled || undefined}
                     data-port-preview-target={isPortPreviewTarget ? "ghost" : undefined}
                     style={{
-                      opacity: isPortPreviewTarget ? 1 : isSelected ? 0.94 : 0.72,
+                      opacity: isGhostDisabled
+                        ? 0.36
+                        : isPortPreviewTarget
+                          ? 1
+                          : isSelected
+                            ? 0.94
+                            : 0.72,
                       cursor: isPanning ? "grabbing" : "pointer",
                     }}
                     onPointerDown={(e) => {
@@ -545,6 +576,12 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
+                      if (props.pickerMode) {
+                        if (!isGhostDisabled) {
+                          props.onPickerLocationDoubleClick?.(ghost.destination.id);
+                        }
+                        return;
+                      }
                       onJumpToContainer?.(
                         ghost.destination.container_id ?? null,
                         ghost.destination.id
@@ -558,6 +595,7 @@ export const CanvasNodesLayer: React.FC<CanvasNodesLayerProps> = (props) => {
                       });
                     }}
                   >
+                    {ghostDisabledTooltip && <title>{ghostDisabledTooltip}</title>}
                     <rect
                       x={pt.x - GHOST_CARD_W / 2}
                       y={pt.y - GHOST_CARD_H / 2}

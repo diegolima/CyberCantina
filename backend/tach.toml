@@ -122,11 +122,20 @@ depends_on = [
     "app.engine.affective_engine",
     "app.engine.appointment_outcome_effects",
     "app.engine.bundled_activation",
+    "app.engine.fast_travel_routing",
     "app.engine.mentions",
     "app.engine.movement",
     "app.engine.parties",
     "app.engine.spatial_access",
     "app.engine.world_clock",
+    "app.schemas",
+]
+
+[[modules]]
+path = "app.engine.fast_travel_routing"
+depends_on = [
+    "app.engine.movement",
+    "app.engine.spatial_access",
     "app.schemas",
 ]
 
@@ -564,6 +573,7 @@ depends_on = [
     "app.engine.choices",
     "app.engine.clerk_placement",
     "app.engine.fast_travel",
+    "app.engine.fast_travel_routing",
     "app.engine.gm_codex",
     "app.engine.gm_talk",
     "app.engine.gm_tools",

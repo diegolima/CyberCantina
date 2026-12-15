@@ -6,6 +6,7 @@ import {
   HelpCircle,
   ListChecks,
   Search,
+  Signpost,
   Sparkles,
   Users,
   Zap,
@@ -41,6 +42,8 @@ export const SlashCommandIcon: React.FC<SlashCommandIconProps> = ({
       return <Users size={size} className={className} />;
     case "search":
       return <Search size={size} className={className} />;
+    case "signpost":
+      return <Signpost size={size} className={className} />;
     case "clock":
       return <Clock size={size} className={className} />;
   }
@@ -48,7 +51,7 @@ export const SlashCommandIcon: React.FC<SlashCommandIconProps> = ({
 
 export interface SlashCommandPickerProps {
   isOpen: boolean;
-  stage: "command" | "subcommand";
+  stage: "command" | "subcommand" | "location";
   items: SlashPickerItem[];
   selectedIndex: number;
   onSelect: (item: SlashPickerItem) => void;
@@ -95,9 +98,15 @@ export const SlashCommandPicker: React.FC<SlashCommandPickerProps> = ({
     >
       <div className="mention-picker-header">
         <span className="mention-picker-title">
-          {stage === "subcommand" ? "/party Subcommands" : "Slash Commands"}
+          {stage === "location"
+            ? "Travel Destinations"
+            : stage === "subcommand"
+              ? "/party Subcommands"
+              : "Slash Commands"}
         </span>
-        <span className="mention-picker-shortcut">Tab or Enter to select</span>
+        <span className="mention-picker-shortcut">
+          {stage === "location" ? "Tab or Enter to stage" : "Tab or Enter to select"}
+        </span>
       </div>
       <div className="mention-picker-list slash-picker-list" role="listbox">
         {items.map((item, idx) => {

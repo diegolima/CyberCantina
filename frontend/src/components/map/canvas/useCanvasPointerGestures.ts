@@ -378,8 +378,14 @@ export function useCanvasPointerGestures({
             }
           } else if (pendingTap.kind === "ghost") {
             setSelectedContainerId(null);
-            setSelectedLocId(null);
-            setSelectedGhostLocId?.(pendingTap.id);
+            if (pickerMode) {
+              setSelectedLocId(pendingTap.id);
+              setSelectedGhostLocId?.(null);
+              onPickerLocationClick?.(pendingTap.id);
+            } else {
+              setSelectedLocId(null);
+              setSelectedGhostLocId?.(pendingTap.id);
+            }
           } else if (pendingTap.kind === "edge-select") {
             pendingTap.select();
           } else if (pendingTap.kind === "edge-preview") {

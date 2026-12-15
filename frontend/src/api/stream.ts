@@ -37,7 +37,17 @@ export interface Phase4ProgressEventPayload {
   error?: string | null;
 }
 
+export interface FastTravelFallthroughPayload {
+  user_message: string;
+  from_location_id: string;
+  to_location_id: string;
+  edge_id: string;
+  completed_hops: number;
+}
+
 export interface TurnStreamCallbacks {
+  onFastTravelHop?: (data: { turn: TurnNodeRecord }) => void;
+  onFastTravelFallthrough?: (data: FastTravelFallthroughPayload) => void;
   onChoicesAdjusted?: (data: { dropped_character_ids: string[] }) => void;
   onRoutingDecision?: (decision: TurnRoutingDecision) => void;
   onPhase1Complete?: (data: {
@@ -117,6 +127,12 @@ export async function streamCampaignTurn(
       const parsed = JSON.parse(dataJson);
 
       switch (eventName) {
+        case "fast_travel_hop":
+          callbacks.onFastTravelHop?.(parsed);
+          break;
+        case "fast_travel_fallthrough":
+          callbacks.onFastTravelFallthrough?.(parsed);
+          break;
         case "choices_adjusted":
           callbacks.onChoicesAdjusted?.(parsed);
           break;

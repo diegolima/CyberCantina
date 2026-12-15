@@ -277,6 +277,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const slashMentions = useComposerSlashAndMentions({
     bundle,
+    world,
     pendingLocationOverrideId,
     presentCharacters,
     allCampaignCharacters,
@@ -478,6 +479,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
     partyCommandState: slashMentions.partyCommandState,
     presentCharacters,
     coLocatedPartyNpcs: slashMentions.coLocatedPartyNpcs,
+    travelContext: slashMentions.travelContext,
     worldTimestamp: bundle.current_world_snapshot.world_timestamp,
     resetMagicWand: magicWand.reset,
     openGmTalk: gmTalk.open,

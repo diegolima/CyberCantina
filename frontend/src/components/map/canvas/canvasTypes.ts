@@ -139,6 +139,9 @@ export interface SpatialTopologyCanvasProps {
   onPickerLocationClick?: (locationId: string) => void;
   onPickerLocationDoubleClick?: (locationId: string) => void;
   pickerPreviewOverlay?: React.ReactNode;
+  pickerDisabledLocationIds?: ReadonlySet<string>;
+  pickerDisabledReasonByLocationId?: ReadonlyMap<string, string>;
+  pickerDimmedContainerIds?: ReadonlySet<string>;
   spatialAccessContext?: CampaignSpatialAccessContext | null;
 }
 

@@ -1,4 +1,5 @@
-import type { CompassDirection } from "./world";
+import type { CampaignStateBundle } from "./turn";
+import type { CompassDirection, WorldRecord } from "./world";
 
 export interface FastTravelSummary {
   from_location_id: string;
@@ -23,8 +24,36 @@ export interface FastTravelSummary {
   missed_appointment_notes?: string[];
 }
 
+export interface FastTravelRouteSummary {
+  locationId: string;
+  locationName: string;
+  containerBreadcrumb: string;
+  pathLocationIds: string[];
+  pathEdgeIds: string[];
+  travelMinutes: number;
+  weightMinutes: number;
+  hops: number;
+  etaLabel: string;
+}
+
+export interface FastTravelReachabilityMap {
+  originLocationId: string | null;
+  routesByLocationId: ReadonlyMap<string, FastTravelRouteSummary>;
+  destinations: readonly FastTravelRouteSummary[];
+  disabledLocationIds: ReadonlySet<string>;
+  disabledReasonByLocationId: ReadonlyMap<string, string>;
+  dimmedContainerIds: ReadonlySet<string>;
+}
+
 export interface FastMoveComposerProps {
   enabled: boolean;
   onToggle: () => void;
   eligibleEdgeIds: ReadonlySet<string>;
+  travelToDisabled?: boolean;
+  travelToDisabledReason?: string | null;
+  travelReachability?: FastTravelReachabilityMap | null;
+  travelBundle?: CampaignStateBundle | null;
+  travelWorld?: WorldRecord | null;
+  coLocatedPartyNpcIds?: readonly string[];
+  onTravelToLocation?: (locationId: string) => void;
 }

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 import httpx
 
 from app.config import AgentDispatchMode, ModelProfile
+from app.engine.fast_travel_routing import FastTravelValidationError
 from app.engine.llm_client import ContentFilterBlockedError, EmptyTruncatedOutputError
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.model_router import (
@@ -173,6 +174,12 @@ def format_sse_error_event(campaign_id: str, exc: BaseException) -> str | None:
     elif isinstance(exc, WaitValidationError):
         logger.warning(
             "Turn stream wait validation failed for campaign '%s'",
+            sanitize_log_value(campaign_id),
+        )
+        msg = exc.user_message
+    elif isinstance(exc, FastTravelValidationError):
+        logger.warning(
+            "Turn stream fast travel validation failed for campaign '%s'",
             sanitize_log_value(campaign_id),
         )
         msg = exc.user_message

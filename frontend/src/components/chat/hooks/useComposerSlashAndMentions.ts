@@ -6,7 +6,12 @@ import type {
   ComposerPopoverId,
   ComposerTrayId,
   TurnNodeRecord,
+  WorldRecord,
 } from "../../../types";
+import {
+  computeFastTravelReachabilityMap,
+  resolveOriginFastTravelBlockReason,
+} from "../../../utils/fastTravelRouting";
 import {
   buildMentionPickerItems,
   decomposeClientUserMessage,
@@ -44,6 +49,7 @@ import { isBundledCharacterEligibleForRemoteMention } from "../../../utils/bundl
 
 export interface UseComposerSlashAndMentionsParams {
   bundle: CampaignStateBundle;
+  world?: WorldRecord | null;
   pendingLocationOverrideId?: string | null;
   presentCharacters: CharacterRecord[];
   allCampaignCharacters: CharacterRecord[];
@@ -70,6 +76,7 @@ const EMPTY_SLASH_PICKER_ITEMS: SlashPickerItem[] = [];
 
 export function useComposerSlashAndMentions({
   bundle,
+  world = null,
   pendingLocationOverrideId,
   presentCharacters,
   allCampaignCharacters,
@@ -107,6 +114,11 @@ export function useComposerSlashAndMentions({
     () => getPlayerParty(activeParties),
     [activeParties]
   );
+  const coLocatedPartyNpcs = useMemo(
+    () =>
+      getCoLocatedPlayerPartyNpcs(activeParties, bundle.active_location.id),
+    [activeParties, bundle.active_location.id]
+  );
   const eligiblePartyInviteCount = useMemo(() => {
     const partyMemberIds = new Set(playerParty?.member_ids ?? []);
     return presentCharacterIds.filter((cid) => !partyMemberIds.has(cid)).length;
@@ -125,6 +137,27 @@ export function useComposerSlashAndMentions({
     unlockLore
   );
 
+  const travelUnavailableReason = useMemo(
+    () =>
+      resolveOriginFastTravelBlockReason({
+        bundle,
+        world,
+        coLocatedPartyNpcIds: coLocatedPartyNpcs,
+        isEditingTurn: Boolean(editingTurn),
+      }),
+    [bundle, world, coLocatedPartyNpcs, editingTurn]
+  );
+
+  const travelReachability = useMemo(
+    () =>
+      computeFastTravelReachabilityMap({
+        bundle,
+        world,
+        coLocatedPartyNpcIds: coLocatedPartyNpcs,
+      }),
+    [bundle, world, coLocatedPartyNpcs]
+  );
+
   const slashAvailabilityContext: SlashCommandAvailabilityContext = useMemo(
     () => ({
       presentCharacterCount: presentCharacters.length,
@@ -132,6 +165,8 @@ export function useComposerSlashAndMentions({
       inPlayerParty: Boolean(playerParty),
       isEditingTurn: Boolean(editingTurn),
       searchCooldownRemaining,
+      travelUnavailableReason,
+      travelDestinations: world ? travelReachability.destinations : undefined,
     }),
     [
       presentCharacters.length,
@@ -139,6 +174,9 @@ export function useComposerSlashAndMentions({
       playerParty,
       editingTurn,
       searchCooldownRemaining,
+      travelUnavailableReason,
+      world,
+      travelReachability.destinations,
     ]
   );
 
@@ -216,12 +254,6 @@ export function useComposerSlashAndMentions({
   const slashSyntaxHint = useMemo(
     () => getActiveSlashHint(activeSlash),
     [activeSlash]
-  );
-
-  const coLocatedPartyNpcs = useMemo(
-    () =>
-      getCoLocatedPlayerPartyNpcs(activeParties, bundle.active_location.id),
-    [activeParties, bundle.active_location.id]
   );
 
   const locationNameById = useMemo(
@@ -441,6 +473,22 @@ export function useComposerSlashAndMentions({
     setSubmitSlashError(null);
     setSlashPickerDismissed(false);
 
+    if (
+      activeSlash?.command === "travel" &&
+      activeSlash.targetLocationId &&
+      nextVal !== (activeSlash.targetLocationLabel ?? "")
+    ) {
+      const unboundTravel: ActiveSlashCommand = {
+        command: "travel",
+        subcommand: null,
+      };
+      setActiveSlash(unboundTravel);
+      setInputText(nextVal);
+      setSlashCursorPos(cursorPos);
+      checkAndTriggerMention(nextVal, cursorPos, unboundTravel);
+      return;
+    }
+
     const promoted = tryPromoteSlashInput(
       nextVal,
       cursorPos,
@@ -472,6 +520,22 @@ export function useComposerSlashAndMentions({
 
   const handleSelectSlashItem = (item: SlashPickerItem) => {
     if (!item.available) return;
+    if (item.stage === "location" && item.locationId) {
+      const boundLabel = item.label;
+      setActiveSlash({
+        command: "travel",
+        subcommand: null,
+        targetLocationId: item.locationId,
+        targetLocationLabel: boundLabel,
+      });
+      setInputText(boundLabel);
+      setSlashCursorPos(boundLabel.length);
+      setSubmitSlashError(null);
+      setSlashPickerDismissed(true);
+      setMentionPickerOpen(false);
+      focusTextareaAt(boundLabel.length);
+      return;
+    }
     const start = slashAutocomplete?.tokenStart ?? 0;
     const end = slashAutocomplete?.tokenEnd ?? inputText.length;
     const before = inputText.slice(0, start);
@@ -630,9 +694,19 @@ export function useComposerSlashAndMentions({
     setSubmitSlashError(null);
   };
 
+  const travelContext = useMemo(
+    () => ({
+      world,
+      reachability: travelReachability,
+      unavailableReason: travelUnavailableReason,
+    }),
+    [world, travelReachability, travelUnavailableReason]
+  );
+
   return {
     unlockLore,
     searchCooldownRemaining,
+    travelContext,
     slashAvailabilityContext,
     effectiveRawInput,
     cleanEffectiveRawInput,

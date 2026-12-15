@@ -88,6 +88,8 @@ export interface CanvasLocationNodesProps {
   externalFocusHighlight?: ExternalMapFocusHighlight | null;
   pickerMode?: boolean;
   onPickerLocationDoubleClick?: (locationId: string) => void;
+  pickerDisabledLocationIds?: ReadonlySet<string>;
+  pickerDisabledReasonByLocationId?: ReadonlyMap<string, string>;
 }
 
 export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
@@ -101,6 +103,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
   onReassignEdgeSlot, onSelectEdgePair, selectedEdgeId, setStatusNotice,
   locationOccupantsById, externalFocusHighlight,
   pickerMode = false, onPickerLocationDoubleClick,
+  pickerDisabledLocationIds, pickerDisabledReasonByLocationId,
 }) => (
   <>
               {/* Visible Level 0 Location & Passage Hub Nodes */}
@@ -114,6 +117,12 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                   !selectedContainer && loc.id === selectedLocation?.id;
                 const isPortal = projectedTopology.dynamicPortalIds.has(loc.id);
                 const isUnreachable = unreachableSet.has(loc.id);
+                const isPickerDisabled = Boolean(
+                  pickerMode && pickerDisabledLocationIds?.has(loc.id)
+                );
+                const pickerTooltip = isPickerDisabled
+                  ? pickerDisabledReasonByLocationId?.get(loc.id) ?? "Unavailable"
+                  : undefined;
                 const isDropHover =
                   nodeDrag?.hoverTarget?.kind === "location" &&
                   nodeDrag.hoverTarget.id === loc.id;
@@ -187,9 +196,14 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                     data-node-kind="location"
                     data-node-id={loc.id}
                     data-port-preview-target={isPortPreviewTarget ? "location" : undefined}
+                    data-picker-disabled={isPickerDisabled ? "true" : undefined}
+                    aria-disabled={isPickerDisabled || undefined}
                     style={{
-                      opacity:
-                        mode === "campaign" && !loc.is_visited && !isSelected
+                      opacity: isPickerDisabled
+                        ? isSelected
+                          ? 0.58
+                          : 0.36
+                        : mode === "campaign" && !loc.is_visited && !isSelected
                           ? 0.85
                           : 1,
                     }}
@@ -299,6 +313,7 @@ export const CanvasLocationNodes: React.FC<CanvasLocationNodesProps> = ({
                       )}
 
                       {/* Node Body: Opaque backing + Rounded Tile Location */}
+                      {pickerTooltip && <title>{pickerTooltip}</title>}
                       <rect
                         x={pt.x - LOCATION_TILE_HALF}
                         y={pt.y - LOCATION_TILE_HALF}

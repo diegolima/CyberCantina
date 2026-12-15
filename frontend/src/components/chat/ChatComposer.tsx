@@ -29,7 +29,9 @@ import {
   type SlashCommandAvailabilityContext,
   type SlashPickerItem,
 } from "../../utils/slashCommands";
+import { findUpcomingAppointmentConflict } from "../../utils/fastTravelRouting";
 import { useMagicWand } from "../../hooks/useMagicWand";
+import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { ComposerDrawers } from "./composer/ComposerDrawers";
 import { ComposerFooterControls } from "./composer/ComposerFooterControls";
 import { ComposerInputArea } from "./composer/ComposerInputArea";
@@ -84,7 +86,7 @@ export interface ChatComposerProps {
   proseGuidance?: ChatComposerProseGuidanceProps;
   activeSlash?: ActiveSlashCommand | null;
   slashPickerOpen?: boolean;
-  slashPickerStage?: "command" | "subcommand";
+  slashPickerStage?: "command" | "subcommand" | "location";
   slashPickerItems?: SlashPickerItem[];
   slashSelectedIndex?: number;
   setSlashSelectedIndex?: React.Dispatch<React.SetStateAction<number>>;
@@ -250,6 +252,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   gmMode,
 }) => {
   const [routeMenuOpen, setRouteMenuOpen] = React.useState(false);
+  const [travelPickerOpen, setTravelPickerOpen] = React.useState(false);
   const enabledRoutingRules = React.useMemo(
     () => getEnabledRoutingRules(routingConfig),
     [routingConfig]
@@ -409,6 +412,14 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           editingTurn={editingTurn}
           neighborLocations={neighborLocations}
           handleQuickExit={handleQuickExit}
+          onOpenTravelPicker={
+            fastMove?.onTravelToLocation
+              ? () => {
+                  setActivePopover("none");
+                  setTravelPickerOpen(true);
+                }
+              : undefined
+          }
           fastMove={fastMove}
           presentCharacters={presentCharacters}
           totalStagedOptionsCount={totalStagedOptionsCount}
@@ -438,6 +449,57 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           onOpenProseGuidance={proseGuidance?.onOpenForNewEntry}
         />
       </div>
+      {travelPickerOpen &&
+        fastMove?.travelWorld &&
+        fastMove.travelBundle &&
+        fastMove.travelReachability &&
+        fastMove.onTravelToLocation && (
+          <MapLocationPickerModal
+            isOpen={travelPickerOpen}
+            pickerMode="single"
+            title="Fast Travel to Destination"
+            confirmLabel="Travel Here"
+            disallowOriginConfirmation={true}
+            originLocationId={fastMove.travelBundle.active_location.id}
+            playerLocationId={fastMove.travelBundle.active_location.id}
+            locations={fastMove.travelWorld.locations}
+            containers={fastMove.travelWorld.containers ?? []}
+            edges={fastMove.travelWorld.edges}
+            unlockLore={Boolean(
+              fastMove.travelBundle.campaign.world_settings?.unlock_lore
+            )}
+            revealedEdgeIds={
+              fastMove.travelBundle.current_world_snapshot?.revealed_edge_ids ?? []
+            }
+            visitedLocationIds={
+              fastMove.travelBundle.current_world_snapshot?.visited_location_ids ?? []
+            }
+            edgeBlockOverrides={
+              fastMove.travelBundle.current_world_snapshot?.edge_block_overrides ??
+              null
+            }
+            disabledLocationIds={fastMove.travelReachability.disabledLocationIds}
+            disabledReasonByLocationId={
+              fastMove.travelReachability.disabledReasonByLocationId
+            }
+            dimmedContainerIds={fastMove.travelReachability.dimmedContainerIds}
+            fastTravelRoutesByLocationId={
+              fastMove.travelReachability.routesByLocationId
+            }
+            getSelectionWarning={(locId) =>
+              findUpcomingAppointmentConflict({
+                bundle: fastMove.travelBundle,
+                route: fastMove.travelReachability?.routesByLocationId.get(locId),
+                coLocatedPartyNpcIds: fastMove.coLocatedPartyNpcIds ?? [],
+              })
+            }
+            onConfirmSingle={(locId) => {
+              setTravelPickerOpen(false);
+              fastMove.onTravelToLocation?.(locId);
+            }}
+            onCancel={() => setTravelPickerOpen(false)}
+          />
+        )}
     </form>
   );
 };

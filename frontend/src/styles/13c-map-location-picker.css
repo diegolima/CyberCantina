@@ -245,3 +245,25 @@
   color: var(--accent-cyan);
   margin-left: 4px;
 }
+
+.map-picker-search-item--disabled {
+  opacity: 0.6;
+}
+
+.map-picker-search-reason {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: var(--amber-fg);
+}
+
+.map-picker-soft-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--amber-border);
+  background: var(--amber-bg-subtle);
+  color: var(--amber-fg);
+  font-size: 0.72rem;
+}

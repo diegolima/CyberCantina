@@ -3,6 +3,7 @@ import { api, streamCampaignTurn } from "../api";
 import { extractClientNarratorGuidance, PROSE_GUIDANCE_MAX_CHARS } from "../utils/mentions";
 import { formatTurnStreamError } from "../utils/gmErrorHelpers";
 import {
+  applyFastTravelHop,
   applyPhase5TurnDelta,
   applyProvisionalTurnSaved,
   patchTurnBookmarkInBundle,
@@ -17,8 +18,10 @@ import {
   buildPhase3StartProgress,
 } from "../utils/turnStreamProgress";
 import {
+  applyFastTravelFallthroughState,
   buildInitialLiveStreamState,
   buildTurnSubmitPayload,
+  resolveTurnMessageAndGuidance,
 } from "../utils/turnSubmitPayload";
 import type {
   CampaignMajorEventUpdatePayload,
@@ -122,16 +125,13 @@ export function useCampaignTurnActions({
     setIsStreaming(true);
     setStreamError(null);
     setPhase3Progress(null);
-    const extracted = extractClientNarratorGuidance(opts.userMessage);
-    const effectiveProseGuidance =
-      [extracted.proseGuidance, opts.proseGuidance?.trim() || null]
-        .filter((part, idx, arr): part is string => Boolean(part) && arr.indexOf(part) === idx)
-        .join("\n")
-        .trim()
-        .slice(0, PROSE_GUIDANCE_MAX_CHARS)
-        .trim() || null;
-    const cleanUserMessage =
-      extracted.narratorLines.length > 0 ? extracted.cleanText : opts.userMessage;
+    const { cleanUserMessage, effectiveProseGuidance } =
+      resolveTurnMessageAndGuidance(
+        opts.userMessage,
+        opts.proseGuidance,
+        PROSE_GUIDANCE_MAX_CHARS,
+        extractClientNarratorGuidance
+      );
 
     setLiveStream(
       buildInitialLiveStreamState({
@@ -152,6 +152,14 @@ export function useCampaignTurnActions({
           effectiveProseGuidance
         ),
         {
+          onFastTravelHop: (data) => {
+            setBundle((prev) => applyFastTravelHop(prev, data.turn));
+          },
+          onFastTravelFallthrough: (data) => {
+            setLiveStream((prev) =>
+              applyFastTravelFallthroughState(prev, data.user_message)
+            );
+          },
           onChoicesAdjusted: (data) => {
             console.warn(
               "Director choices adjusted - dropped characters:",
@@ -238,7 +246,9 @@ export function useCampaignTurnActions({
           onTurnSaved: (savedTurn) => {
             hasTurnSavedRef.current = true;
             savedTurnIdRef.current = savedTurn.id;
-            setPendingLocationOverrideId(null);
+            if (!opts.fastTravelTargetLocationId) {
+              setPendingLocationOverrideId(null);
+            }
             setBundle((prev) => applyProvisionalTurnSaved(prev, savedTurn));
             setLiveStream(null);
             setPhase3Progress(null);
@@ -274,7 +284,9 @@ export function useCampaignTurnActions({
             setPhase4ProgressByTurn((prev) =>
               applyPhase5CompleteProgress(prev, data.turn.id)
             );
-            setPendingLocationOverrideId(null);
+            if (!opts.fastTravelTargetLocationId) {
+              setPendingLocationOverrideId(null);
+            }
             if (data.state_delta) {
               const delta = data.state_delta;
               setBundle((prev) => applyPhase5TurnDelta(prev, delta) ?? prev);

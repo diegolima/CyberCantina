@@ -8,7 +8,12 @@ import type {
   ThreatLevel,
 } from "./affective";
 import type { FastTravelSummary } from "./fastTravel";
-export type { FastMoveComposerProps, FastTravelSummary } from "./fastTravel";
+export type {
+  FastMoveComposerProps,
+  FastTravelReachabilityMap,
+  FastTravelRouteSummary,
+  FastTravelSummary,
+} from "./fastTravel";
 import type { CampaignChapterRecord } from "./chapter";
 import type {
   CharacterJoinEntryMode,
@@ -489,6 +494,7 @@ export type SlashCommandId =
   | "narrate"
   | "party"
   | "search"
+  | "travel"
   | "wait";
 
 export type PartySubcommandId = "disband" | "invite" | "kick" | "leave";
@@ -502,6 +508,7 @@ export type SlashCommandIconKey =
   | "sparkles"
   | "users"
   | "search"
+  | "signpost"
   | "clock";
 
 export type SlashCommandAccent = "emerald" | "amber" | "cyan" | "violet";
@@ -509,6 +516,8 @@ export type SlashCommandAccent = "emerald" | "amber" | "cyan" | "violet";
 export interface ActiveSlashCommand {
   command: SlashCommandId;
   subcommand: PartySubcommandId | null;
+  targetLocationId?: string | null;
+  targetLocationLabel?: string | null;
 }
 
 export type {
@@ -542,6 +551,7 @@ export interface TurnSubmitOptions {
   prose_guidance?: string | null;
   applied_prose_hints?: AppliedProseHintRecord[];
   fast_travel_edge_id?: string | null;
+  fast_travel_target_location_id?: string | null;
 }
 
 export type MentionTargetScope = "local" | "remote";
@@ -765,6 +775,7 @@ export interface CampaignTurnSendOptions {
   proseGuidance?: string | null;
   appliedProseHints?: AppliedProseHintRecord[];
   fastTravelEdgeId?: string | null;
+  fastTravelTargetLocationId?: string | null;
 }
 
 export interface AddCampaignCharacterPayload {

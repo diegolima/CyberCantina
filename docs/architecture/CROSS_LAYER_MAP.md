@@ -652,6 +652,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/fast_travel.py` | Pure fast-track exit eligibility evaluation and deterministic in-memory simulation. |
 
+#### `app.engine.fast_travel_routing`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/fast_travel_routing.py` | Static fast-travel subgraph filtering and shortest-path Dijkstra planning. |
+
 #### `app.engine.game_mechanics`
 
 | File | Summary |
@@ -966,7 +972,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/turn_exec/__init__.py` | Submodules for decomposed campaign turn execution Stages 0-5. |
 | `backend/app/routers/campaign_routes/turn_exec/context_helpers.py` | Extracted helper functions for turn execution context setup and Phase 1 prep. |
 | `backend/app/routers/campaign_routes/turn_exec/context_setup.py` | Campaign turn execution setup: branch/room loading, slash commands, and message validation. |
-| `backend/app/routers/campaign_routes/turn_exec/fast_travel_exec.py` | Fast-track exit execution stage inside the campaign turn SSE/sync pipeline. |
+| `backend/app/routers/campaign_routes/turn_exec/fast_travel_exec.py` | Fast-track exit & multi-hop `/travel` execution stage inside the turn pipeline. |
 | `backend/app/routers/campaign_routes/turn_exec/phase1_to_3.py` | Campaign turn execution Phases 1-3: routing, pre-analysis, discovery, RAG context, and cognition. |
 | `backend/app/routers/campaign_routes/turn_exec/phase4_stream.py` | Campaign turn execution Phase 4: prose streaming, content-filter fallback, and turn save. |
 | `backend/app/routers/campaign_routes/turn_exec/phase5_dispatch.py` | Campaign turn execution Phase 5: shielded post-turn clerk worker and Phase 5 retry. |
@@ -1701,6 +1707,7 @@ erDiagram
 | `frontend/src/utils/drawerSwipe.ts` |
 | `frontend/src/utils/entityImages.ts` |
 | `frontend/src/utils/fastTravelHelpers.ts` |
+| `frontend/src/utils/fastTravelRouting.ts` |
 | `frontend/src/utils/gmChapterDiff.ts` |
 | `frontend/src/utils/gmErrorHelpers.ts` |
 | `frontend/src/utils/gmMarkdown.ts` |

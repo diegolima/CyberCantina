@@ -64,7 +64,7 @@ export interface ComposerInputAreaProps {
   handleSelectMention: (char: CharacterRecord) => void;
   handleSelectNarratorFallback: () => void;
   slashPickerOpen: boolean;
-  slashPickerStage: "command" | "subcommand";
+  slashPickerStage: "command" | "subcommand" | "location";
   slashPickerItems: SlashPickerItem[];
   slashSelectedIndex: number;
   setSlashSelectedIndex?: React.Dispatch<React.SetStateAction<number>>;
@@ -620,6 +620,9 @@ export const ComposerInputArea: React.FC<ComposerInputAreaProps> = ({
                 <span
                   className={`composer-slash-pill composer-slash-pill--${activeSlashSpec.accent}`}
                   data-command={activeSlashSpec.id}
+                  data-target-location-id={
+                    activeSlash.targetLocationId ?? undefined
+                  }
                 >
                   <SlashCommandIcon iconKey={activeSlashSpec.iconKey} size={13} />
                   <span className="composer-slash-pill-label">
