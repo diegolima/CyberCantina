@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
+
 from app.schemas.chapter import CampaignChapterRecord, ChapterMarkdownExportResponse
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.telemetry import (
@@ -294,3 +297,45 @@ def format_chapters_markdown_text(
         filename=f"{slug or 'campaign'}-story.md",
         markdown="\n".join(lines).rstrip() + "\n",
     )
+
+
+def apply_slim_world_prop_visibility(
+    world_filtered: Any,
+    active_loc: Any,
+    neighbors: Sequence[Any],
+    leaf_snap: Any,
+    *,
+    gm_lore_unlocked: bool,
+) -> tuple[Any, Any]:
+    """Project effective hidden/revealed location props on slim bundle locations and neighbors."""
+    from app.db.repos.turns.props_and_hydration import resolve_effective_location_props
+
+    world_filtered.locations = [
+        loc.model_copy(
+            update={
+                "props": resolve_effective_location_props(
+                    loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                )
+            }
+        )
+        for loc in world_filtered.locations
+    ]
+    updated_active = active_loc.model_copy(
+        update={
+            "props": resolve_effective_location_props(
+                active_loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+            )
+        }
+    )
+    for nb in neighbors:
+        nb.destination = nb.destination.model_copy(
+            update={
+                "props": resolve_effective_location_props(
+                    nb.destination,
+                    leaf_snap,
+                    include_hidden=gm_lore_unlocked,
+                    preserve_hidden_flag=True,
+                )
+            }
+        )
+    return world_filtered, updated_active

@@ -1274,20 +1274,28 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       },
       {
         label: "POV Cut & Offscreen Digests",
-        rangeOrTag: "Player Mode · Spoiler-Safe",
+        rangeOrTag: "Player Mode · Default",
         meaning:
           "Collapses earlier witnessed turns into a [Viewed as Original POV] archive and replaces unwitnessed spans with deterministic location and travel digests.",
         accent: "cyan",
+      },
+      {
+        label: "POV Turn Replay Rewriter",
+        rangeOrTag: "Replay Mode · Prefix-Cached",
+        meaning:
+          "Rewrites the recent 20 witnessed turns from the active protagonist's perspective via live SSE progress ([Pause] / [Resume] / [Switch to POV Cut]), with on-demand backfill for earlier turns and Multi-POV chapter tracking.",
+        accent: "violet",
       },
     ],
     howItChanges: [
       "Click the active POV switcher in the campaign header to open the slide-up Viewpoint Switch drawer without polluting GM Talk history.",
       "If switching away from a Player Persona that lacks a minimum Autonomous Profile (Core Demeanor, Communication Style, CARE Baseline Psyche), an inline quick-setup card with 1-Click AI Draft and optional master save unlocks handover right in place.",
-      "Review or refine the target-independent handover mood, bonds, want, and plan—or choose Skip / Keep Baseline—then pick Hold Position / Cautious and POV Cut before confirming.",
+      "Review or refine the target-independent handover mood, bonds, want, and plan—or choose Skip / Keep Baseline—then pick Hold Position / Cautious and either POV Cut or Replay Turns before confirming.",
+      "In Replay Turns mode, witnessed turns stream rewritten prose and action summaries into a cached per-(turn, viewer) view while canonical turns stay untouched; you can also click Rewrite POV now from POV Cut or Rewrite earlier turns to backfill older witnessed history.",
       "Switching mid-journey pauses the newly controlled actor's autonomous MovementPlan (anchoring mid-leg travel at their current location) and adopts any NPC party they belong to as your active controlled party.",
     ],
     effectOnPlay: [
-      "Map, World Codex, and Chat immediately switch to the new POV actor's Fog-of-War, disclosures, and relationships; Branch Graph badges every turn by its POV actor, and GM Mode unlocks canonical unwitnessed turns.",
+      "Map, World Codex, and Chat immediately switch to the new POV actor's Fog-of-War, disclosures, and relationships; Multi-POV Chapter cards and Branch Graph badge turns by their original POV actor, and GM Mode unlocks canonical unwitnessed turns.",
     ],
     relatedTopicIds: [
       "care-overview",

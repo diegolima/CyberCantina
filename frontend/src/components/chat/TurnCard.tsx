@@ -21,6 +21,7 @@ import {
   resolveActivePovDisplayName,
   resolveActivePovPortraitUrl,
 } from "../../utils/actorIdentity";
+import { resolveEffectiveTurnPovDisplay } from "../../utils/povFeedHelpers";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
 import { isFastTravelTurn } from "../../utils/fastTravelHelpers";
 import { isSoloTurnNode } from "../../utils/narratorCognition";
@@ -232,6 +233,14 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   const isSoloTurn = isSoloTurnNode(turn);
   const firstVisitCards = turn.post_turn?.first_visit_cards ?? [];
   const firstVisitMedia = turn.post_turn?.first_visit_media ?? [];
+  const gmUnlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
+  const povDisplay = resolveEffectiveTurnPovDisplay({
+    turn,
+    bundle,
+    gmUnlockLore,
+    allCharacters: allCampaignCharacters,
+  });
+  const effectiveUserMessage = povDisplay.displayUserMessage;
 
   if (isArrivalTurn) {
     return (
@@ -289,7 +298,8 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
       onToggleCard={onToggleArrivalCard}
     />
   ) : null;
-  const isCueMessage = turn.user_message.startsWith("[") && turn.user_message.endsWith("]");
+  const isCueMessage =
+    effectiveUserMessage.startsWith("[") && effectiveUserMessage.endsWith("]");
 
   const handleToggleBookmark = async () => {
     if (isRoot || isArrivalTurn || isTogglingBookmark || !onUpdateTurnBookmark) return;
@@ -453,28 +463,28 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
                 </div>
               )}
               {isCueMessage ? (
-                turn.user_message.toLowerCase().includes("advance the story") ||
-                turn.user_message.toLowerCase().includes("wait for") ||
-                turn.user_message.toLowerCase().includes("minutes elapse") ? (
+                effectiveUserMessage.toLowerCase().includes("advance the story") ||
+                effectiveUserMessage.toLowerCase().includes("wait for") ||
+                effectiveUserMessage.toLowerCase().includes("minutes elapse") ? (
                   <div className="user-bubble user-bubble-narrator-time">
                     <Clock size={12} color="var(--accent-amber)" />
-                    <span>{turn.user_message.replace(/^\[|\]$/g, "")}</span>
+                    <span>{effectiveUserMessage.replace(/^\[|\]$/g, "")}</span>
                   </div>
-                ) : turn.user_message.toLowerCase().includes("complication") ? (
+                ) : effectiveUserMessage.toLowerCase().includes("complication") ? (
                   <div className="user-bubble user-bubble-narrator-complication">
                     <AlertTriangle size={12} color="var(--accent-rose)" />
-                    <span>{turn.user_message.replace(/^\[|\]$/g, "")}</span>
+                    <span>{effectiveUserMessage.replace(/^\[|\]$/g, "")}</span>
                   </div>
                 ) : (
                   <div className="user-bubble user-bubble-narrator-cue">
                     <Sparkles size={12} color="var(--accent-cyan)" />
-                    <span>{turn.user_message}</span>
+                    <span>{effectiveUserMessage}</span>
                   </div>
                 )
               ) : showPersonaPortrait ? (
                 <div className="user-prompt-row">
                   {renderUserMessageBubble(
-                    turn.user_message,
+                    effectiveUserMessage,
                     allCampaignCharacters,
                     presentCharacterIds,
                     turn.whispers,
@@ -492,7 +502,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
                 </div>
               ) : (
                 renderUserMessageBubble(
-                  turn.user_message,
+                  effectiveUserMessage,
                   allCampaignCharacters,
                   presentCharacterIds,
                   turn.whispers,
@@ -542,7 +552,32 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
         />
 
         {renderSpeakerPortraitHeader()}
-        <div className="prose-body">{renderFormattedProse(turn.raw_prose)}</div>
+        {povDisplay.isRewrittenView ? (
+          <div className="pov-turn-provenance-row" data-pov-rewritten="true">
+            <span className="pov-pill pov-pill--emerald">
+              POV Replay · {activePovName}
+            </span>
+            {povDisplay.originalPovLabel && (
+              <span className="pov-turn-provenance-note">
+                Rewritten from {povDisplay.originalPovLabel}&apos;s turn
+              </span>
+            )}
+          </div>
+        ) : (
+          !gmUnlockLore &&
+          povDisplay.witnessMode === "witnessed" &&
+          (bundle.campaign.pov_replay_mode ?? "cut") === "replay" && (
+            <div className="pov-turn-provenance-row" data-pov-unrewritten="true">
+              <span className="pov-pill pov-pill--cyan">
+                Viewed as {povDisplay.originalPovLabel || "Original POV"}
+              </span>
+              <span className="pov-turn-provenance-note">
+                Original POV prose (not yet rewritten)
+              </span>
+            </div>
+          )
+        )}
+        <div className="prose-body">{renderFormattedProse(povDisplay.displayProse)}</div>
 
         <TurnFooterBar
           turn={turn}

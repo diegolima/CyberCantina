@@ -6,6 +6,11 @@ import type {
   Phase4AgentKind,
   Phase5CompletePayload,
   Phase5ProgressEventPayload,
+  PovReplayCompleteEvent,
+  PovReplayErrorEvent,
+  PovReplayStartEvent,
+  PovReplayStreamRequest,
+  PovReplayTurnCommittedEvent,
   PreTurnAnalysis,
   RecalledMemoryItem,
   TurnNodeRecord,
@@ -78,13 +83,20 @@ export interface TurnStreamCallbacks {
   onError?: (err: string) => void;
 }
 
-export async function streamCampaignTurn(
-  campaignId: string,
-  payload: TurnSubmitOptions,
-  callbacks: TurnStreamCallbacks,
+export interface PovReplayStreamCallbacks {
+  onStart?: (data: PovReplayStartEvent) => void;
+  onTurnCommitted?: (data: PovReplayTurnCommittedEvent) => void;
+  onComplete?: (data: PovReplayCompleteEvent) => void;
+  onError?: (data: PovReplayErrorEvent) => void;
+}
+
+async function postSseJsonStream(
+  url: string,
+  payload: unknown,
+  onEvent: (eventName: string, parsed: any) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const response = await fetch(`${API_BASE}/campaigns/${campaignId}/turns/stream`, {
+  const response = await fetch(url, {
     method: "POST",
     credentials: "include",
     headers: buildAuthHeaders(),
@@ -109,14 +121,14 @@ export async function streamCampaignTurn(
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
 
-    const blocks = buffer.split("\n\n");
+    const blocks = buffer.split(/\r?\n\r?\n/);
     buffer = blocks.pop() ?? "";
 
     for (const block of blocks) {
       if (!block.trim()) continue;
       let eventName = "message";
       let dataJson = "";
-      for (const line of block.split("\n")) {
+      for (const line of block.split(/\r?\n/)) {
         if (line.startsWith("event:")) {
           eventName = line.slice("event:".length).trim();
         } else if (line.startsWith("data:")) {
@@ -124,8 +136,50 @@ export async function streamCampaignTurn(
         }
       }
       if (!dataJson) continue;
-      const parsed = JSON.parse(dataJson);
+      onEvent(eventName, JSON.parse(dataJson));
+    }
+  }
+}
 
+export async function streamPovReplay(
+  campaignId: string,
+  payload: PovReplayStreamRequest,
+  callbacks: PovReplayStreamCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  await postSseJsonStream(
+    `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/replay/stream`,
+    payload,
+    (eventName, parsed) => {
+      switch (eventName) {
+        case "start":
+          callbacks.onStart?.(parsed as PovReplayStartEvent);
+          break;
+        case "turn_committed":
+          callbacks.onTurnCommitted?.(parsed as PovReplayTurnCommittedEvent);
+          break;
+        case "complete":
+          callbacks.onComplete?.(parsed as PovReplayCompleteEvent);
+          break;
+        case "error":
+          callbacks.onError?.(parsed as PovReplayErrorEvent);
+          break;
+      }
+    },
+    signal
+  );
+}
+
+export async function streamCampaignTurn(
+  campaignId: string,
+  payload: TurnSubmitOptions,
+  callbacks: TurnStreamCallbacks,
+  signal?: AbortSignal
+): Promise<void> {
+  await postSseJsonStream(
+    `${API_BASE}/campaigns/${campaignId}/turns/stream`,
+    payload,
+    (eventName, parsed) => {
       switch (eventName) {
         case "fast_travel_hop":
           callbacks.onFastTravelHop?.(parsed);
@@ -257,6 +311,7 @@ export async function streamCampaignTurn(
           callbacks.onError?.(parsed.error || "Unknown stream error");
           break;
       }
-    }
-  }
+    },
+    signal
+  );
 }

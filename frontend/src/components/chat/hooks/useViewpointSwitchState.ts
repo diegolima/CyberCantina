@@ -8,18 +8,26 @@ import type {
   PovHandoverDraft,
   PovReplayMode,
 } from "../../../types";
+import { usePovReplayState } from "./usePovReplayState";
 
 export interface UseViewpointSwitchStateOptions {
   campaignId: string;
   activeLeafTurnId?: string | null;
+  bundle?: CampaignStateBundle | null;
   onCampaignBundleChange?: (bundle: CampaignStateBundle) => void;
 }
 
 export function useViewpointSwitchState({
   campaignId,
   activeLeafTurnId = null,
+  bundle = null,
   onCampaignBundleChange,
 }: UseViewpointSwitchStateOptions) {
+  const replay = usePovReplayState({
+    campaignId,
+    bundle,
+    onCampaignBundleChange,
+  });
   const [isOpen, setIsOpen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
 
@@ -287,6 +295,8 @@ export function useViewpointSwitchState({
     );
   }, []);
 
+  const { startReplay } = replay;
+
   const handleConfirmSwitch = useCallback(
     async (skipHandover = false) => {
       if (!selectedTargetActorId || isSwitching) return;
@@ -306,6 +316,13 @@ export function useViewpointSwitchState({
         onCampaignBundleChange?.(updatedBundle);
         setIsOpen(false);
         setIsClosing(false);
+        if (replayMode === "replay") {
+          void startReplay({
+            scope: "recent_window",
+            recentLimit: 20,
+            bundleOverride: updatedBundle,
+          });
+        }
       } catch (err: unknown) {
         setSwitchError(
           err instanceof Error ? err.message : "Failed to switch viewpoint."
@@ -314,7 +331,7 @@ export function useViewpointSwitchState({
         setIsSwitching(false);
       }
     },
-    [selectedTargetActorId, isSwitching, handoverDraft, replayMode, onCampaignBundleChange]
+    [selectedTargetActorId, isSwitching, handoverDraft, replayMode, onCampaignBundleChange, startReplay]
   );
 
   return {
@@ -363,5 +380,6 @@ export function useViewpointSwitchState({
     isSwitching,
     switchError,
     handleConfirmSwitch,
+    replay,
   };
 }

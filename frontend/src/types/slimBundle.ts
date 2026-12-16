@@ -1,4 +1,5 @@
 import type { CharacterStateSnapshot } from "./character";
+import type { TurnPovViewRecord } from "./pov";
 import type { MajorEventRecord, TurnNodeRecord, WorldStateSnapshot } from "./turn";
 
 export interface TurnSpeakerDisplay {
@@ -61,11 +62,13 @@ export interface CharacterBondHistoryResponse {
 export interface ChapterTurnsResponse {
   chapter_id: string;
   turns: TurnNodeRecord[];
+  pov_views_by_turn_id?: Record<string, TurnPovViewRecord>;
 }
 
 export interface UnchapteredTurnsWindowResponse {
   turns: TurnNodeRecord[];
   turn_window: CampaignTurnWindowMeta;
+  pov_views_by_turn_id?: Record<string, TurnPovViewRecord>;
 }
 
 export interface TurnInspectionDetailResponse {

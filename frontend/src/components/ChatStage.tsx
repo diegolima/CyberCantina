@@ -193,7 +193,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   });
   const povSwitch = useViewpointSwitchState({
     campaignId: bundle.campaign.id, activeLeafTurnId: bundle.campaign.active_leaf_turn_id ?? null,
-    onCampaignBundleChange,
+    bundle, onCampaignBundleChange,
   });
   const activePovDisplayName = resolveActivePovDisplayName(bundle, "");
 

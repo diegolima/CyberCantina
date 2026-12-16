@@ -9,12 +9,14 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { CampaignChapterRecord } from "../../types";
+import type { PovActorBadgeMeta } from "../../utils/povFeedHelpers";
 
 export interface ChapterCardProps {
   chapter: CampaignChapterRecord;
   isExpanded: boolean;
   isLoading?: boolean;
   loadError?: string | null;
+  povBadges?: readonly PovActorBadgeMeta[];
   onToggleExpand: (chapterId: string) => void;
   onRetry?: (chapterId: string) => void;
   onOpenInStory: (chapterId: string) => void;
@@ -27,6 +29,7 @@ export const ChapterCard: React.FC<ChapterCardProps> = ({
   isExpanded,
   isLoading = false,
   loadError = null,
+  povBadges = [],
   onToggleExpand,
   onRetry,
   onOpenInStory,
@@ -60,6 +63,21 @@ export const ChapterCard: React.FC<ChapterCardProps> = ({
             </span>
             <h3 className="chapter-card-title">{displayTitle}</h3>
             <span className="chapter-span-badge">{spanLabel}</span>
+            {povBadges.length > 1 && (
+              <span className="pov-pill pov-pill--violet" title="Multiple protagonists lead scenes in this chapter">
+                Multi-POV ({povBadges.length})
+              </span>
+            )}
+            {povBadges.length > 1 &&
+              povBadges.map((b) => (
+                <span
+                  key={b.actorId}
+                  className="pov-pill"
+                  style={{ color: b.color, background: b.bgColor, borderColor: b.borderColor }}
+                >
+                  {b.label}
+                </span>
+              ))}
             {chapter.status === "generating" && (
               <span className="chapter-status-pill chapter-status-pill--generating">
                 <Loader2 size={11} className="spin" />

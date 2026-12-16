@@ -2,18 +2,25 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   EyeOff,
+  Loader2,
   MapPin,
+  Pause,
   PauseCircle,
+  Play,
+  Sparkles,
+  X,
 } from "lucide-react";
 import type { LocationNode, TurnNodeRecord } from "../../../types";
 import type {
   PovFeedProjection,
   PovOffscreenDigest,
 } from "../../../utils/povFeedHelpers";
+import type { PovReplayController } from "../hooks/usePovReplayState";
 
 export const PovOffscreenDigestCard: React.FC<{
   digest: PovOffscreenDigest;
@@ -108,8 +115,17 @@ export const PovCutArchiveShell: React.FC<{
   archiveOriginalPovLabels: readonly string[];
   turnCount: number;
   digestCount: number;
+  onRewritePovNow?: () => void;
+  isRewritingNow?: boolean;
   children: React.ReactNode;
-}> = ({ archiveOriginalPovLabels, turnCount, digestCount, children }) => {
+}> = ({
+  archiveOriginalPovLabels,
+  turnCount,
+  digestCount,
+  onRewritePovNow,
+  isRewritingNow = false,
+  children,
+}) => {
   const [expanded, setExpanded] = useState(false);
   const labelText =
     archiveOriginalPovLabels.length > 0
@@ -118,30 +134,46 @@ export const PovCutArchiveShell: React.FC<{
 
   return (
     <div className="pov-cut-archive" data-pov-cut-archive="true">
-      <button
-        type="button"
-        className="pov-cut-archive-toggle"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <span className="pov-cut-archive-left">
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="pov-pill pov-pill--cyan">
-            Viewed as {labelText}
+      <div className="pov-cut-archive-bar">
+        <button
+          type="button"
+          className="pov-cut-archive-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className="pov-cut-archive-left">
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <span className="pov-pill pov-pill--cyan">
+              Viewed as {labelText}
+            </span>
+            <span className="pov-cut-archive-counts">
+              {turnCount} witnessed {turnCount === 1 ? "turn" : "turns"}
+              {digestCount > 0
+                ? ` · ${digestCount} offscreen ${
+                    digestCount === 1 ? "span" : "spans"
+                  }`
+                : ""}
+            </span>
           </span>
-          <span className="pov-cut-archive-counts">
-            {turnCount} witnessed {turnCount === 1 ? "turn" : "turns"}
-            {digestCount > 0
-              ? ` · ${digestCount} offscreen ${
-                  digestCount === 1 ? "span" : "spans"
-                }`
-              : ""}
+          <span className="pov-cut-archive-hint">
+            {expanded ? "Collapse archive" : "Expand read-only archive"}
           </span>
-        </span>
-        <span className="pov-cut-archive-hint">
-          {expanded ? "Collapse archive" : "Expand read-only archive"}
-        </span>
-      </button>
+        </button>
+
+        {onRewritePovNow && turnCount > 0 && (
+          <button
+            type="button"
+            className="btn pov-cut-rewrite-btn"
+            data-pov-rewrite-now="true"
+            disabled={isRewritingNow}
+            onClick={onRewritePovNow}
+            title="Switch out of POV Cut and rewrite recent witnessed turns for your active protagonist"
+          >
+            <Sparkles size={12} color="var(--accent-amber)" />
+            <span>{isRewritingNow ? "Starting…" : "Rewrite POV now"}</span>
+          </button>
+        )}
+      </div>
 
       {expanded && (
         <div className="pov-cut-archive-body">
@@ -159,19 +191,257 @@ export const PovCutArchiveShell: React.FC<{
   );
 };
 
+export const PovReplayProgressBanner: React.FC<{
+  replay: PovReplayController;
+  activePovName: string;
+  variant?: "feed" | "drawer";
+}> = ({ replay, activePovName, variant = "feed" }) => {
+  const { status, completed, total, currentTurnDepth, error, isUpdatingMode } = replay;
+  if (status === "idle" && !isUpdatingMode) return null;
+  if (status === "completed" && total === 0) return null;
+
+  const pct =
+    total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+
+  return (
+    <div
+      className={`pov-replay-banner pov-replay-banner--${status} pov-replay-banner--${variant}`}
+      role="status"
+      data-pov-replay-banner={status}
+    >
+      <div className="pov-replay-banner-main">
+        <div className="pov-replay-banner-row">
+          <span className="pov-replay-banner-title">
+            {status === "streaming" ? (
+              <>
+                <Loader2 size={13} className="spin" />
+                <span>
+                  {total > 0
+                    ? `Rewriting witnessed turns ${completed}/${total}…`
+                    : `Preparing witnessed turns for ${activePovName}…`}
+                </span>
+                {currentTurnDepth !== null && (
+                  <span className="pov-pill pov-pill--cyan">
+                    Turn #{currentTurnDepth}
+                  </span>
+                )}
+              </>
+            ) : status === "paused" ? (
+              <>
+                <PauseCircle size={13} color="var(--accent-amber)" />
+                <span>
+                  POV rewrite paused ({completed}/{total} saved for {activePovName})
+                </span>
+              </>
+            ) : status === "error" ? (
+              <>
+                <AlertTriangle size={13} color="var(--accent-rose)" />
+                <span>
+                  {error || "POV rewrite interrupted"} ({completed}/{total} saved)
+                </span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={13} color="var(--accent-emerald)" />
+                <span>
+                  Rewrote {completed} witnessed{" "}
+                  {completed === 1 ? "turn" : "turns"} for {activePovName}
+                </span>
+              </>
+            )}
+          </span>
+
+          <div className="pov-replay-banner-actions">
+            {status === "streaming" && (
+              <button
+                type="button"
+                className="btn btn-sm pov-replay-action-btn"
+                data-pov-replay-pause="true"
+                onClick={replay.pauseReplay}
+              >
+                <Pause size={11} />
+                <span>Pause</span>
+              </button>
+            )}
+            {(status === "paused" || status === "error") && (
+              <button
+                type="button"
+                className="btn btn-sm pov-replay-action-btn"
+                data-pov-replay-resume="true"
+                onClick={() => void replay.resumeReplay()}
+              >
+                <Play size={11} />
+                <span>Resume</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm pov-replay-action-btn pov-replay-action-btn--cut"
+              data-pov-switch-to-cut="true"
+              disabled={isUpdatingMode}
+              onClick={() => void replay.switchToPovCut()}
+            >
+              <ArrowLeftRight size={11} />
+              <span>Switch to POV Cut</span>
+            </button>
+            {status !== "streaming" && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost pov-replay-dismiss-btn"
+                aria-label="Dismiss POV rewrite status"
+                onClick={replay.dismissReplayBanner}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(status === "streaming" || status === "paused") && total > 0 && (
+          <div className="pov-replay-progress-track" aria-hidden="true">
+            <div
+              className="pov-replay-progress-fill"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const PovReplayBackfillBanner: React.FC<{
+  activePovName: string;
+  unrewrittenWitnessedCount: number;
+  hasMoreUncachedHistory: boolean;
+  replay: PovReplayController;
+}> = ({
+  activePovName,
+  unrewrittenWitnessedCount,
+  hasMoreUncachedHistory,
+  replay,
+}) => {
+  if (
+    replay.status === "streaming" ||
+    (unrewrittenWitnessedCount <= 0 && !hasMoreUncachedHistory)
+  ) {
+    return null;
+  }
+
+  return (
+    <div
+      className="pov-replay-backfill-bar"
+      data-pov-backfill-bar="true"
+      role="region"
+      aria-label="POV replay backfill"
+    >
+      <div className="pov-replay-backfill-text">
+        <Sparkles size={13} color="var(--accent-amber)" />
+        <span>
+          {unrewrittenWitnessedCount > 0
+            ? `${unrewrittenWitnessedCount} witnessed ${
+                unrewrittenWitnessedCount === 1 ? "turn" : "turns"
+              } still ${
+                unrewrittenWitnessedCount === 1 ? "reads" : "read"
+              } from the original POV for ${activePovName}.`
+            : `Earlier chapters or hidden turns for ${activePovName} can be rewritten on demand.`}
+        </span>
+      </div>
+      <div className="pov-replay-banner-actions">
+        <button
+          type="button"
+          className="btn btn-sm pov-cut-rewrite-btn"
+          data-pov-rewrite-earlier="true"
+          disabled={replay.isUpdatingMode}
+          onClick={() =>
+            void replay.startReplay({
+              scope: "earlier_backfill",
+              recentLimit: 20,
+            })
+          }
+        >
+          <Sparkles size={11} color="var(--accent-amber)" />
+          <span>Rewrite earlier turns</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm pov-replay-action-btn pov-replay-action-btn--cut"
+          data-pov-switch-to-cut="true"
+          disabled={replay.isUpdatingMode}
+          onClick={() => void replay.switchToPovCut()}
+        >
+          <ArrowLeftRight size={11} />
+          <span>Switch to POV Cut</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const PovCutBannerAndArchive: React.FC<{
   projection: PovFeedProjection;
   renderArchivedTurn: (turn: TurnNodeRecord, idx: number, total: number) => React.ReactNode;
-}> = ({ projection, renderArchivedTurn }) => {
-  if (!projection.isPovCutActive) return null;
+  replay?: PovReplayController;
+  unrewrittenWitnessedCount?: number;
+  hasMoreUncachedHistory?: boolean;
+  gmUnlockLore?: boolean;
+}> = ({
+  projection,
+  renderArchivedTurn,
+  replay,
+  unrewrittenWitnessedCount = 0,
+  hasMoreUncachedHistory = false,
+  gmUnlockLore = false,
+}) => {
+  const showReplayBanner = Boolean(replay && replay.status !== "idle");
+  const showBackfillBanner = Boolean(
+    !gmUnlockLore &&
+      !projection.isPovCutActive &&
+      projection.hasCrossPovHistory &&
+      replay
+  );
+
+  if (!projection.isPovCutActive) {
+    if (!showReplayBanner && !showBackfillBanner) return null;
+    return (
+      <>
+        {replay && showReplayBanner && (
+          <PovReplayProgressBanner
+            replay={replay}
+            activePovName={projection.activePovName}
+          />
+        )}
+        {replay && showBackfillBanner && (
+          <PovReplayBackfillBanner
+            activePovName={projection.activePovName}
+            unrewrittenWitnessedCount={unrewrittenWitnessedCount}
+            hasMoreUncachedHistory={hasMoreUncachedHistory}
+            replay={replay}
+          />
+        )}
+      </>
+    );
+  }
   const turnCount = projection.archiveEntries.filter((e) => e.kind === "turn").length;
   const digestCount = projection.archiveEntries.filter((e) => e.kind === "digest").length;
   return (
     <>
+      {replay && showReplayBanner && (
+        <PovReplayProgressBanner
+          replay={replay}
+          activePovName={projection.activePovName}
+        />
+      )}
       <PovCutArchiveShell
         archiveOriginalPovLabels={projection.archiveOriginalPovLabels}
         turnCount={turnCount}
         digestCount={digestCount}
+        isRewritingNow={Boolean(replay?.isUpdatingMode)}
+        onRewritePovNow={
+          replay && !gmUnlockLore
+            ? () => void replay.switchToReplayNow("recent_window")
+            : undefined
+        }
       >
         {projection.archiveEntries.map((entry, idx) =>
           entry.kind === "digest" ? (

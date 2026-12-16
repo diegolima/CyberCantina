@@ -34,6 +34,7 @@ import type {
   PovHandoverRefineResponse,
   PovHandoverSynthesizeRequest,
   PovHandoverSynthesizeResponse,
+  PovReplayModeUpdateRequest,
   PovSwitchRequest,
   ProseDiagnosticsResponse,
   TurnBookmarkSummaryResponse,
@@ -738,6 +739,18 @@ export const campaignsApi = {
       `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/switch`,
       {
         method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateCampaignPovReplayMode: (
+    campaignId: string,
+    payload: PovReplayModeUpdateRequest
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/replay-mode`,
+      {
+        method: "PATCH",
         body: JSON.stringify(payload),
       }
     ),

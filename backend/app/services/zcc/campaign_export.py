@@ -210,6 +210,17 @@ def _extract_turn_state_tables(
         ]
     except Exception:
         appointment_history = []
+    try:
+        turn_pov_views = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT * FROM turn_pov_views WHERE turn_id IN ({placeholders})",
+                turn_params,
+            ).fetchall()
+            if str(r["viewer_actor_id"]) in included_char_set
+        ]
+    except Exception:
+        turn_pov_views = []
     return {
         "world_snapshots": world_snapshots,
         "char_states": char_states,
@@ -218,6 +229,7 @@ def _extract_turn_state_tables(
         "episodic_chunks": episodic_chunks,
         "campaign_chapters": campaign_chapters,
         "appointment_history": appointment_history,
+        "turn_pov_views": turn_pov_views,
     }
 
 
@@ -599,6 +611,7 @@ def extract_campaign_export_bundle(
         "episodic_chunks": scoped["episodic_chunks"],
         "campaign_chapters": scoped["campaign_chapters"],
         "campaign_appointment_history": scoped["appointment_history"],
+        "turn_pov_views": scoped.get("turn_pov_views") or [],
         "vector_entries": exported_vectors,
         "gm_chat_messages": gm_chat_messages,
     }

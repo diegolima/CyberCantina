@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+import json
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
 from app.dependencies import get_effective_user_model_settings
-from app.engine.llm_client import ContentFilterBlockedError
+from app.engine.llm_client import (
+    ContentFilterBlockedError,
+    EmptyTruncatedOutputError,
+    llm_client,
+)
 from app.engine.movement import get_in_transit_character_ids
 from app.engine.pov_handover import (
     _format_witnessed_turn_for_actor,
@@ -19,19 +27,44 @@ from app.engine.pov_handover import (
     resolve_outgoing_actor_identity,
     synthesize_handover_draft,
 )
+from app.engine.pov_rewriter import rewrite_turn_for_pov
+from app.providers.local_relay import (
+    RelayRemoteError,
+    RelayUnavailableError,
+    relay_tab_context,
+    relay_user_context,
+)
+from app.providers.resolver import ProviderUnavailableError
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
     owned_campaign_turn_lock,
     require_owned_campaign,
 )
 from app.routers.campaign_routes.prose_diagnostics_routes import attach_prose_variety_summary
-from app.routers.campaign_routes.schemas_and_gate import logger, router
-from app.routers.campaign_routes.turn_exec.types import assert_parent_turn_finalized
+from app.routers.campaign_routes.schemas_and_gate import (
+    _resolve_facade_attr,
+    logger,
+    router,
+)
+from app.routers.campaign_routes.turn_exec.types import (
+    RELAY_ERROR_MESSAGES as _RELAY_ERROR_MESSAGES,
+    assert_parent_turn_finalized,
+)
+from app.routers.sse_keepalive import (
+    DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+    stream_with_sse_keepalive,
+)
 from app.schemas.actor_identity import resolve_turn_pov_actor_id
 from app.schemas.auth import UserProfile
 from app.schemas.character import CharacterScope
 from app.schemas.persona import PersonaAutonomousProfile, has_minimum_autonomous_profile
-from app.schemas.pov import AutonomyStance, PovHandoverDraft, PovReplayMode
+from app.schemas.pov import (
+    AutonomyStance,
+    PovHandoverDraft,
+    PovReplayMode,
+    PovReplayScope,
+    compute_pov_view_source_hash,
+)
 from app.schemas.turn import CampaignStateBundle
 from app.security.log_sanitize import sanitize_log_value
 from app.wizards.persona_profile_wizard import draft_persona_autonomous_profile
@@ -106,6 +139,29 @@ class PovSwitchExecuteRequest(BaseModel):
     autonomy_stance: AutonomyStance | None = None
     skip_handover: bool = False
     replay_mode: PovReplayMode | None = "cut"
+
+
+class PovReplayModeUpdateRequest(BaseModel):
+    replay_mode: PovReplayMode
+    cut_anchor_turn_id: str | None = None
+
+
+class PovReplayStreamRequest(BaseModel):
+    scope: PovReplayScope = "recent_window"
+    recent_limit: int = Field(default=20, ge=1, le=50)
+    before_turn_id: str | None = None
+    viewer_actor_id: str | None = None
+
+
+_POV_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
+def _pov_sse_packet(event: str, data: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def _resolve_active_pov(bundle: CampaignStateBundle) -> str | None:
@@ -472,3 +528,246 @@ async def switch_campaign_pov_endpoint(
                 owner_id=current_user.id,
             )
             return attach_prose_variety_summary(switched)
+
+
+@router.patch(
+    "/api/campaigns/{campaign_id}/pov/replay-mode",
+    response_model=CampaignStateBundle,
+)
+async def set_campaign_pov_replay_mode_endpoint(
+    campaign_id: str,
+    req: PovReplayModeUpdateRequest,
+    current_user: UserProfile = Depends(get_current_user),
+) -> CampaignStateBundle:
+    """Update `pov_replay_mode` ('cut' | 'replay') and optional cut anchor turn ID."""
+    async with owned_campaign_turn_lock(campaign_id, current_user.id) as (repo, _camp):
+        with campaign_error_boundary(
+            not_found_detail="Campaign not found.",
+            bad_request_detail="Invalid replay mode settings.",
+        ):
+            await asyncio.to_thread(
+                repo.set_campaign_pov_replay_mode,
+                campaign_id,
+                req.replay_mode,
+                cut_anchor_turn_id=req.cut_anchor_turn_id,
+                owner_id=current_user.id,
+            )
+            bundle = await asyncio.to_thread(
+                repo.get_campaign_state_bundle,
+                campaign_id,
+                owner_id=current_user.id,
+            )
+            return attach_prose_variety_summary(bundle)
+
+
+async def _pov_replay_event_stream(
+    *,
+    request: Request,
+    repo: object,
+    campaign_id: str,
+    user_id: str,
+    tab_id: str | None,
+    bundle: CampaignStateBundle,
+    eff_viewer_id: str,
+    scope: PovReplayScope,
+    uncached_turns: list[object],
+    eff_actor: object,
+    active_llm: object,
+) -> AsyncIterator[str]:
+    user_tok = relay_user_context.set(user_id)
+    tab_tok = relay_tab_context.set(tab_id)
+    branch_idx_by_id = {t.id: i for i, t in enumerate(bundle.active_branch_turns)}
+    completed = 0
+    total = len(uncached_turns)
+    try:
+        yield _pov_sse_packet(
+            "start",
+            {
+                "viewer_actor_id": eff_viewer_id,
+                "scope": scope,
+                "total": total,
+                "turn_ids": [getattr(t, "id", "") for t in uncached_turns],
+            },
+        )
+        for turn in uncached_turns:
+            if await request.is_disconnected():
+                return
+            turn_id = str(getattr(turn, "id", ""))
+            idx = branch_idx_by_id.get(turn_id, 0)
+            ancestors = bundle.active_branch_turns[:idx]
+            result = await rewrite_turn_for_pov(
+                bundle,
+                turn,  # type: ignore[arg-type]
+                viewer_actor_id=eff_viewer_id,
+                ancestor_turns=ancestors,
+                profile=eff_actor,  # type: ignore[arg-type]
+                llm=active_llm,  # type: ignore[arg-type]
+            )
+            source_hash = compute_pov_view_source_hash(
+                turn,
+                eff_viewer_id,
+                witness_mode=result.witness_mode,
+                ancestor_turns=ancestors,
+                prompt_version=result.prompt_version,
+            )
+            saved = await asyncio.to_thread(
+                repo.upsert_turn_pov_view,  # type: ignore[attr-defined]
+                campaign_id,
+                turn_id=turn_id,
+                viewer_actor_id=eff_viewer_id,
+                witness_mode=result.witness_mode,
+                source_hash=source_hash,
+                pov_prose=result.pov_prose,
+                pov_action_summary=result.pov_action_summary,
+                prompt_version=result.prompt_version,
+                model_name=result.model_name,
+            )
+            completed += 1
+            yield _pov_sse_packet(
+                "turn_committed",
+                {
+                    "completed": completed,
+                    "total": total,
+                    "turn_id": turn_id,
+                    "depth_index": int(getattr(turn, "depth_index", 0) or 0),
+                    "view": saved.model_dump(),
+                },
+            )
+        yield _pov_sse_packet(
+            "complete",
+            {
+                "viewer_actor_id": eff_viewer_id,
+                "scope": scope,
+                "completed": completed,
+                "total": total,
+            },
+        )
+    except ContentFilterBlockedError:
+        logger.warning(
+            "POV turn replay blocked by content filter for campaign '%s'",
+            sanitize_log_value(campaign_id),
+        )
+        yield _pov_sse_packet(
+            "error",
+            {
+                "detail": "The selected model's safety filter blocked rewriting a turn. Already rewritten turns remain saved.",
+                "completed": completed,
+                "total": total,
+            },
+        )
+    except asyncio.CancelledError:
+        return
+    except RelayUnavailableError:
+        yield _pov_sse_packet(
+            "error",
+            {
+                "detail": "Browser inference relay is not connected. Keep this browser tab open and resume when ready.",
+                "completed": completed,
+                "total": total,
+            },
+        )
+    except RelayRemoteError as exc:
+        msg = _RELAY_ERROR_MESSAGES.get(exc.code, _RELAY_ERROR_MESSAGES["inference_failed"])
+        yield _pov_sse_packet("error", {"detail": msg, "completed": completed, "total": total})
+    except ProviderUnavailableError:
+        yield _pov_sse_packet(
+            "error",
+            {
+                "detail": "The configured Actor LLM provider is unavailable. Check your provider settings.",
+                "completed": completed,
+                "total": total,
+            },
+        )
+    except EmptyTruncatedOutputError as exc:
+        yield _pov_sse_packet(
+            "error",
+            {"detail": exc.user_message, "completed": completed, "total": total},
+        )
+    except (httpx.TimeoutException, TimeoutError):
+        yield _pov_sse_packet(
+            "error",
+            {
+                "detail": "POV replay timed out waiting for the model provider. Resume to continue from the last saved turn.",
+                "completed": completed,
+                "total": total,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "POV replay failed for campaign '%s': %s",
+            sanitize_log_value(campaign_id),
+            sanitize_log_value(type(exc).__name__),
+        )
+        yield _pov_sse_packet(
+            "error",
+            {
+                "detail": "POV replay failed before completion. Already rewritten turns remain saved.",
+                "completed": completed,
+                "total": total,
+            },
+        )
+    finally:
+        relay_tab_context.reset(tab_tok)
+        relay_user_context.reset(user_tok)
+
+
+@router.post("/api/campaigns/{campaign_id}/pov/replay/stream")
+async def stream_campaign_pov_replay_endpoint(
+    campaign_id: str,
+    request: Request,
+    req: PovReplayStreamRequest | None = None,
+    current_user: UserProfile = Depends(get_current_user),
+) -> StreamingResponse:
+    """Stream prefix-invariant POV rewrites for un-cached witnessed turns with per-turn commits."""
+    payload = req or PovReplayStreamRequest()
+    repo, _camp = require_owned_campaign(campaign_id, current_user.id)
+    with campaign_error_boundary(
+        not_found_detail="Campaign or branch turn not found.",
+        bad_request_detail="Invalid POV replay request.",
+    ):
+        bundle = await asyncio.to_thread(
+            repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
+        )
+        eff_viewer_id = (payload.viewer_actor_id or _resolve_active_pov(bundle) or "").strip()
+        if not eff_viewer_id or (
+            eff_viewer_id not in bundle.character_records
+            and eff_viewer_id != bundle.campaign.persona_character_id
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="No valid active viewpoint actor could be resolved for replay.",
+            )
+        uncached_turns = await asyncio.to_thread(
+            repo.list_uncached_pov_replay_turns,
+            campaign_id,
+            viewer_actor_id=eff_viewer_id,
+            scope=payload.scope,
+            recent_limit=payload.recent_limit,
+            before_turn_id=payload.before_turn_id,
+            owner_id=current_user.id,
+        )
+
+    eff_actor, *_ = get_effective_user_model_settings(current_user.id)
+    active_llm = _resolve_facade_attr("llm_client", llm_client)
+    tab_id = relay_tab_context.get()
+
+    return StreamingResponse(
+        stream_with_sse_keepalive(
+            _pov_replay_event_stream(
+                request=request,
+                repo=repo,
+                campaign_id=campaign_id,
+                user_id=current_user.id,
+                tab_id=tab_id,
+                bundle=bundle,
+                eff_viewer_id=eff_viewer_id,
+                scope=payload.scope,
+                uncached_turns=uncached_turns,  # type: ignore[arg-type]
+                eff_actor=eff_actor,
+                active_llm=active_llm,
+            ),
+            interval_seconds=DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS,
+        ),
+        media_type="text/event-stream",
+        headers=_POV_SSE_HEADERS,
+    )

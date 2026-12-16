@@ -16,6 +16,7 @@ from app.prompts.defaults import (
     PROMPT_KEY_CHAPTER_NOVELIZER,
 )
 from app.prompts.renderer import render_template
+from app.schemas.actor_identity import resolve_turn_pov_actor_id
 from app.schemas.chapter import (
     ChapterEstimateResponse,
     ChapterLengthPreset,
@@ -65,6 +66,47 @@ def _resolve_persona_label(bundle: CampaignStateBundle) -> tuple[str, str]:
     return "the protagonist", ""
 
 
+def _resolve_turn_pov_identity(
+    turn: TurnNodeRecord,
+    bundle: CampaignStateBundle,
+) -> tuple[str, str, str]:
+    """Return `(resolved_pov_id, display_name, pronouns)` for `turn`."""
+    eff_pov_id = (
+        resolve_turn_pov_actor_id(
+            getattr(turn, "pov_actor_id", None),
+            persona_character_id=bundle.campaign.persona_character_id,
+        )
+        or ""
+    )
+    snap = bundle.campaign.persona_snapshot
+    if (
+        eff_pov_id
+        and eff_pov_id == bundle.campaign.persona_character_id
+        and snap is not None
+        and snap.name.strip()
+    ):
+        return eff_pov_id, snap.name.strip(), (getattr(snap, "pronouns", None) or "").strip()
+    rec = bundle.character_records.get(eff_pov_id) if eff_pov_id else None
+    if rec is not None and rec.name.strip():
+        return eff_pov_id, rec.name.strip(), (getattr(rec, "pronouns", None) or "").strip()
+    fb_name, fb_pronouns = _resolve_persona_label(bundle)
+    return eff_pov_id or fb_name, fb_name, fb_pronouns
+
+
+def _collect_distinct_povs(
+    turns: list[TurnNodeRecord],
+    bundle: CampaignStateBundle,
+) -> list[tuple[str, str, str]]:
+    seen: set[str] = set()
+    ordered: list[tuple[str, str, str]] = []
+    for turn in turns:
+        pov_key, pov_name, pov_pronouns = _resolve_turn_pov_identity(turn, bundle)
+        if pov_key not in seen:
+            seen.add(pov_key)
+            ordered.append((pov_key, pov_name, pov_pronouns))
+    return ordered
+
+
 def _resolve_speaker_label(turn: TurnNodeRecord, bundle: CampaignStateBundle) -> str:
     if turn.actor_id == "__narrator__":
         return "Narrator"
@@ -104,15 +146,26 @@ def build_chapter_transcript_blocks(
     bundle: CampaignStateBundle,
 ) -> list[TranscriptBlock]:
     """Build clean chronological scene transcript blocks free of cognition, whispers, and dice banners."""
-    persona_name, _pronouns = _resolve_persona_label(bundle)
+    distinct_povs = _collect_distinct_povs(turns, bundle)
+    is_multi_pov = len(distinct_povs) > 1
     blocks: list[TranscriptBlock] = []
     prev_loc_id: str | None = None
+    prev_pov_key: str | None = None
 
     for turn in turns:
+        pov_key, pov_name, pov_pronouns = _resolve_turn_pov_identity(turn, bundle)
         loc_id = turn.world_snapshot.active_location_id
         loc_name = _resolve_location_name(loc_id, bundle)
         timestamp = (turn.world_snapshot.world_timestamp or "").strip()
         lines: list[str] = []
+
+        if is_multi_pov and pov_key != prev_pov_key:
+            pronoun_hint = f" ({pov_pronouns})" if pov_pronouns else ""
+            if prev_pov_key is None:
+                lines.append(f"[Active POV: {pov_name}{pronoun_hint}]")
+            else:
+                lines.append(f"[Viewpoint Shift -> Active POV: {pov_name}{pronoun_hint}]")
+            prev_pov_key = pov_key
 
         if turn.depth_index == 0:
             header_parts = ["[Opening Scene]"]
@@ -149,7 +202,7 @@ def build_chapter_transcript_blocks(
                 if is_cue:
                     lines.append(f"(Scene direction: {user_text})")
                 else:
-                    lines.append(f"{persona_name}: {user_text}")
+                    lines.append(f"{pov_name}: {user_text}")
             speaker = _resolve_speaker_label(turn, bundle)
             prose = strip_chapter_reasoning_tags(turn.raw_prose)
             if prose:
@@ -173,8 +226,40 @@ def build_chapter_transcript_blocks(
     return blocks
 
 
-def _pov_directive(pov_mode: ChapterPovMode, bundle: CampaignStateBundle) -> str:
-    persona_name, pronouns = _resolve_persona_label(bundle)
+def _pov_directive(
+    pov_mode: ChapterPovMode,
+    bundle: CampaignStateBundle,
+    *,
+    turns: list[TurnNodeRecord] | None = None,
+) -> str:
+    distinct_povs = _collect_distinct_povs(turns, bundle) if turns else []
+    if len(distinct_povs) > 1:
+        names = ", ".join(name for _, name, _ in distinct_povs)
+        if pov_mode == "first_person":
+            return (
+                f"This chapter rotates across multiple active viewpoints ({names}). "
+                "Write in 1st-person past tense anchored in whichever `[Active POV: ...]` / "
+                "`[Viewpoint Shift -> Active POV: ...]` character leads each section, separating "
+                "viewpoint transitions with `* * *`."
+            )
+        if pov_mode == "second_person":
+            return (
+                f"This chapter spans multiple viewpoints ({names}). "
+                "Address the currently active POV character indicated by `[Active POV: ...]` / "
+                "`[Viewpoint Shift -> Active POV: ...]` as 'you', marking viewpoint shifts cleanly "
+                "with `* * *` so it is always clear whose perspective leads."
+            )
+        return (
+            f"This chapter spans multiple rotating viewpoints ({names}). "
+            "Write in 3rd-person limited past tense, anchoring each section tightly in the "
+            "character named at each `[Active POV: ...]` / `[Viewpoint Shift -> Active POV: ...]` "
+            "marker and separating viewpoint shifts with `* * *`."
+        )
+
+    if len(distinct_povs) == 1:
+        _, persona_name, pronouns = distinct_povs[0]
+    else:
+        persona_name, pronouns = _resolve_persona_label(bundle)
     pronoun_hint = f" ({pronouns})" if pronouns else ""
     if pov_mode == "first_person":
         return (
@@ -378,7 +463,7 @@ async def stream_chapter_novelization(
     system_prompt = render_template(
         raw_novel_template,
         world_name=world_name or "this world",
-        pov_directive=_pov_directive(pov_mode, bundle),
+        pov_directive=_pov_directive(pov_mode, bundle, turns=turns),
         length_directive=_length_directive(length_preset),
         steering_directive=_steering_directive(combined_steering),
     )

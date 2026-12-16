@@ -249,6 +249,20 @@ export function useCampaignLazyTurns({
             ...prev,
             [chapterId]: res.turns,
           }));
+          if (res.pov_views_by_turn_id && Object.keys(res.pov_views_by_turn_id).length > 0) {
+            const incomingViews = res.pov_views_by_turn_id;
+            setBundle((prev) =>
+              prev && prev.campaign.id === reqCampaignId
+                ? {
+                    ...prev,
+                    pov_views_by_turn_id: {
+                      ...(prev.pov_views_by_turn_id ?? {}),
+                      ...incomingViews,
+                    },
+                  }
+                : prev
+            );
+          }
           setChapterLoadingIds((prev) => {
             const next = { ...prev };
             delete next[chapterId];
@@ -281,7 +295,7 @@ export function useCampaignLazyTurns({
       chapterInFlightPromisesRef.current.set(chapterId, promise);
       return promise;
     },
-    [],
+    [setBundle],
   );
 
   const toggleChapter = useCallback(
@@ -385,6 +399,12 @@ export function useCampaignLazyTurns({
           return {
             ...prev,
             active_branch_turns: nextBranch,
+            pov_views_by_turn_id: res.pov_views_by_turn_id
+              ? {
+                  ...(prev.pov_views_by_turn_id ?? {}),
+                  ...res.pov_views_by_turn_id,
+                }
+              : prev.pov_views_by_turn_id,
             turn_window: {
               unchaptered_total_count: hiddenCount + nextBranch.length,
               loaded_unchaptered_count: nextBranch.length,

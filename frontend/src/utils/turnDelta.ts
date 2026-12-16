@@ -291,6 +291,17 @@ export function applyPhase5TurnDelta(
         ? prevSecondLast.character_states
         : prev.previous_turn_character_states;
 
+    const sameActivePov =
+      (prev.campaign.active_pov_actor_id ?? null) ===
+      (delta.campaign.active_pov_actor_id ?? null);
+    const mergedPovViews =
+      sameActivePov && prev.pov_views_by_turn_id
+        ? {
+            ...prev.pov_views_by_turn_id,
+            ...(delta.pov_views_by_turn_id ?? {}),
+          }
+        : delta.pov_views_by_turn_id ?? {};
+
     return {
       ...prev,
       campaign: delta.campaign,
@@ -315,10 +326,22 @@ export function applyPhase5TurnDelta(
       episodic_chunks: delta.episodic_chunks,
       all_episodic_chunks: delta.all_episodic_chunks,
       chapters: delta.chapters,
+      pov_views_by_turn_id: mergedPovViews,
       prose_variety_summary:
         delta.prose_variety_summary ?? prev.prose_variety_summary,
     };
   }
+
+  const sameActivePov =
+    (prev.campaign.active_pov_actor_id ?? null) ===
+    (delta.campaign.active_pov_actor_id ?? null);
+  const mergedPovViews =
+    sameActivePov && prev.pov_views_by_turn_id
+      ? {
+          ...prev.pov_views_by_turn_id,
+          ...(delta.pov_views_by_turn_id ?? {}),
+        }
+      : delta.pov_views_by_turn_id ?? {};
 
   return {
     ...prev,
@@ -340,6 +363,7 @@ export function applyPhase5TurnDelta(
     episodic_chunks: delta.episodic_chunks,
     all_episodic_chunks: delta.all_episodic_chunks,
     chapters: delta.chapters,
+    pov_views_by_turn_id: mergedPovViews,
     prose_variety_summary:
       delta.prose_variety_summary ?? prev.prose_variety_summary,
   };

@@ -11,11 +11,20 @@ import {
 import type { MechanicsTopicId } from "../../types";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import type { useViewpointSwitchState } from "./hooks/useViewpointSwitchState";
+import type { PovReplayController } from "./hooks/usePovReplayState";
 import { PovAutonomousQuickSetupCard } from "./pov/PovAutonomousQuickSetupCard";
+import { PovReplayProgressBanner } from "./pov/PovCutFeedElements";
 import { PovHandoverCard } from "./pov/PovHandoverCard";
 
+export type ViewpointSwitchDrawerState = Omit<
+  ReturnType<typeof useViewpointSwitchState>,
+  "replay"
+> & {
+  replay?: PovReplayController;
+};
+
 export interface ViewpointSwitchDrawerProps {
-  povState: ReturnType<typeof useViewpointSwitchState>;
+  povState: ViewpointSwitchDrawerState;
   isCampaignBusy: boolean;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
 }
@@ -63,6 +72,7 @@ export const ViewpointSwitchDrawer: React.FC<ViewpointSwitchDrawerProps> = ({
     isSwitching,
     switchError,
     handleConfirmSwitch,
+    replay,
   } = povState;
 
   useEffect(() => {
@@ -126,6 +136,13 @@ export const ViewpointSwitchDrawer: React.FC<ViewpointSwitchDrawerProps> = ({
       </div>
 
       <div className="pov-drawer-body">
+        {replay && replay.status !== "idle" && (
+          <PovReplayProgressBanner
+            replay={replay}
+            activePovName={candidatesData?.outgoing_actor_name || "Active POV"}
+            variant="drawer"
+          />
+        )}
         {isLoadingCandidates && !candidatesData ? (
           <div className="pov-loading-state">
             <Loader2 size={15} className="spin" />

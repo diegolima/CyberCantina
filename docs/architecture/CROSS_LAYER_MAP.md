@@ -100,6 +100,8 @@
 | `POST` | `/api/campaigns/{campaign_id}/pov/handover-synthesize` | `app.routers.campaign_routes.pov_routes.synthesize_campaign_pov_handover` | `PovHandoverSynthesizeResponse` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/pov/persona-autonomous-profile` | `app.routers.campaign_routes.pov_routes.save_campaign_persona_autonomous_profile_endpoint` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/pov/persona-autonomous-profile/draft` | `app.routers.campaign_routes.pov_routes.draft_campaign_persona_autonomous_profile_endpoint` | `CampaignPersonaAutonomousProfileDraftResponse` | `frontend/src/api/campaigns.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/pov/replay-mode` | `app.routers.campaign_routes.pov_routes.set_campaign_pov_replay_mode_endpoint` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/pov/replay/stream` | `app.routers.campaign_routes.pov_routes.stream_campaign_pov_replay_endpoint` | — | `frontend/src/api/stream.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/pov/switch` | `app.routers.campaign_routes.pov_routes.switch_campaign_pov_endpoint` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -322,6 +324,8 @@ erDiagram
     campaigns ||--o{ turn_nodes : references
     characters ||--o{ turn_nodes : references
     turn_nodes ||--o{ turn_nodes : references
+    characters ||--o{ turn_pov_views : references
+    turn_nodes ||--o{ turn_pov_views : references
     prompt_presets ||--o{ user_model_settings : references
     users ||--o{ user_model_settings : references
     users ||--o{ user_notes : references
@@ -368,6 +372,7 @@ erDiagram
 | `campaign_spatial_overrides` | `campaigns`, `turn_nodes` |
 | `character_states` | `characters`, `location_nodes`, `turn_nodes` |
 | `pov_handover_cache` | `campaigns`, `characters`, `turn_nodes` |
+| `turn_pov_views` | `characters`, `turn_nodes` |
 | `persona_turn_states` | `turn_nodes` |
 | `episodic_chunks` | `campaigns`, `turn_nodes` |
 | `vector_entries` | — |
@@ -463,6 +468,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0014_unified_actors_and_fog_of_war.py` | Add campaign_persona scope, actor POV columns, retirement flags, and fog-of-war state. |
 | `backend/app/db/migrations/versions/m0015_persona_autonomous_profile.py` | Add personas.autonomous_profile_json column for autonomous Persona handover profiles. |
 | `backend/app/db/migrations/versions/m0016_live_viewpoint_switching.py` | Add live POV switching, autonomy stance, paused transit anchor, and handover cache. |
+| `backend/app/db/migrations/versions/m0017_turn_pov_views.py` | Add turn_pov_views prefix-invariant POV projection cache table. |
 
 #### `app.db.repos`
 
@@ -504,6 +510,7 @@ erDiagram
 | `backend/app/db/repos/persona_helpers.py` | SQLite row hydration and media-reference helpers for personas. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/pov_switch_helpers.py` | Transactional helpers for live POV switching, handover cache, and autonomous persona updates. |
+| `backend/app/db/repos/pov_view_helpers.py` | Prefix-invariant turn POV projection persistence and un-cached replay selection. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
 | `backend/app/db/repos/spatial_access_helpers.py` | Branch-scoped spatial edge lock overrides and standing access SQLite helpers. |
 | `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
@@ -848,6 +855,12 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/pov_handover.py` | CARE-v1 one-shot POV handover synthesis, stateless note refinement, and caching keys. |
+
+#### `app.engine.pov_rewriter`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/pov_rewriter.py` | Strict prefix-invariant POV turn rewriter with pre-LLM whisper/cognition/secret sanitization. |
 
 #### `app.engine.prop_spawn`
 
@@ -1315,6 +1328,7 @@ erDiagram
 | `frontend/src/components/chat/hooks/useComposerSlashAndMentions.ts` |
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
 | `frontend/src/components/chat/hooks/useLazyTurnInspection.ts` |
+| `frontend/src/components/chat/hooks/usePovReplayState.ts` |
 | `frontend/src/components/chat/hooks/useProseGuidanceState.ts` |
 | `frontend/src/components/chat/hooks/useProseVarietyAutoState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |

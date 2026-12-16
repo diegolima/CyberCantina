@@ -105,3 +105,62 @@ export interface PovSwitchRequest {
   skip_handover?: boolean;
   replay_mode?: PovReplayMode | null;
 }
+
+export type TurnWitnessMode = "native" | "witnessed" | "unwitnessed";
+
+export type PovReplayScope =
+  | "recent_window"
+  | "earlier_backfill"
+  | "all_from_cut";
+
+export interface TurnPovViewRecord {
+  turn_id: string;
+  viewer_actor_id: string;
+  witness_mode: TurnWitnessMode;
+  pov_prose: string;
+  pov_action_summary: string;
+  source_hash: string;
+  prompt_version: number;
+  model_name: string;
+  created_at: string;
+}
+
+export interface PovReplayModeUpdateRequest {
+  replay_mode: PovReplayMode;
+  cut_anchor_turn_id?: string | null;
+}
+
+export interface PovReplayStreamRequest {
+  scope?: PovReplayScope;
+  recent_limit?: number;
+  before_turn_id?: string | null;
+  viewer_actor_id?: string | null;
+}
+
+export interface PovReplayStartEvent {
+  viewer_actor_id: string;
+  scope: PovReplayScope | string;
+  total: number;
+  turn_ids: string[];
+}
+
+export interface PovReplayTurnCommittedEvent {
+  completed: number;
+  total: number;
+  turn_id: string;
+  depth_index: number;
+  view: TurnPovViewRecord;
+}
+
+export interface PovReplayCompleteEvent {
+  viewer_actor_id: string;
+  scope: PovReplayScope | string;
+  completed: number;
+  total: number;
+}
+
+export interface PovReplayErrorEvent {
+  detail: string;
+  completed: number;
+  total: number;
+}

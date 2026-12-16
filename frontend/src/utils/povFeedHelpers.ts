@@ -1,4 +1,5 @@
 import type {
+  CampaignChapterRecord,
   CampaignRecord,
   CampaignStateBundle,
   CharacterRecord,
@@ -6,10 +7,11 @@ import type {
   MovementEvent,
   PartyRecord,
   TurnNodeRecord,
+  TurnWitnessMode,
 } from "../types";
 import { resolveActivePovActorId } from "./actorIdentity";
 
-export type TurnWitnessMode = "native" | "witnessed" | "unwitnessed";
+export type { TurnWitnessMode };
 
 export interface PovActorBadgeMeta {
   actorId: string;
@@ -488,4 +490,143 @@ export function computePovFeedProjection(params: {
     digestByFirstTurnId,
     suppressedUnwitnessedTurnIds,
   };
+}
+
+export interface ResolvedTurnPovDisplay {
+  witnessMode: TurnWitnessMode;
+  isRewrittenView: boolean;
+  displayProse: string;
+  displayUserMessage: string;
+  originalPovLabel: string | null;
+  originalPovBadge: PovActorBadgeMeta | null;
+  hasCachedPovView: boolean;
+  povViewModelName: string | null;
+}
+
+/** Resolve active-POV display prose, action summary, and provenance badge for a TurnCard. */
+export function resolveEffectiveTurnPovDisplay(params: {
+  turn: TurnNodeRecord;
+  bundle: Pick<
+    CampaignStateBundle,
+    "campaign" | "character_records" | "pov_views_by_turn_id"
+  >;
+  gmUnlockLore: boolean;
+  allCharacters?: readonly CharacterRecord[];
+}): ResolvedTurnPovDisplay {
+  const { turn, bundle, gmUnlockLore, allCharacters = [] } = params;
+  const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  const witnessMode = classifyTurnWitnessMode(turn, activePovActorId);
+  const replayMode = bundle.campaign.pov_replay_mode ?? "cut";
+  const rawView = bundle.pov_views_by_turn_id?.[turn.id] ?? null;
+  const matchesActiveViewer = Boolean(
+    rawView &&
+      (!activePovActorId ||
+        !rawView.viewer_actor_id ||
+        rawView.viewer_actor_id === activePovActorId)
+  );
+  const povView = matchesActiveViewer ? rawView : null;
+  const hasCachedPovView = Boolean(povView && povView.pov_prose.trim());
+
+  const originalPovBadge = resolvePovActorBadge({
+    povActorId: turn.pov_actor_id,
+    campaign: bundle.campaign,
+    characterRecords: bundle.character_records,
+    allCharacters,
+  });
+  const originalPovLabel = originalPovBadge?.label ?? null;
+
+  const isRewrittenView =
+    !gmUnlockLore &&
+    Boolean(activePovActorId) &&
+    witnessMode === "witnessed" &&
+    replayMode === "replay" &&
+    hasCachedPovView;
+
+  return {
+    witnessMode,
+    isRewrittenView,
+    displayProse: isRewrittenView ? povView!.pov_prose : turn.raw_prose,
+    displayUserMessage:
+      isRewrittenView && povView!.pov_action_summary.trim()
+        ? povView!.pov_action_summary
+        : turn.user_message,
+    originalPovLabel,
+    originalPovBadge,
+    hasCachedPovView,
+    povViewModelName: isRewrittenView ? povView?.model_name || null : null,
+  };
+}
+
+/** Count loaded witnessed prose turns missing a cached `TurnPovViewRecord` for the active POV. */
+export function countUncachedWitnessedTurns(
+  bundle: Pick<
+    CampaignStateBundle,
+    "campaign" | "active_branch_turns" | "pov_views_by_turn_id"
+  >,
+  gmUnlockLore: boolean
+): number {
+  if (gmUnlockLore) return 0;
+  const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  if (!activePovActorId) return 0;
+  const views = bundle.pov_views_by_turn_id ?? {};
+  let missing = 0;
+  for (const t of bundle.active_branch_turns ?? []) {
+    if (
+      t.depth_index <= 0 ||
+      t.actor_id === "__arrival__" ||
+      t.actor_id === "__fast_travel__"
+    ) {
+      continue;
+    }
+    if (classifyTurnWitnessMode(t, activePovActorId) !== "witnessed") {
+      continue;
+    }
+    const existing = views[t.id];
+    if (
+      !existing ||
+      existing.viewer_actor_id !== activePovActorId ||
+      !existing.pov_prose.trim()
+    ) {
+      missing += 1;
+    }
+  }
+  return missing;
+}
+
+/** Resolve ordered unique POV actor badges represented inside a chapter's turn span. */
+export function resolveChapterPovBadges(params: {
+  chapter: Pick<CampaignChapterRecord, "start_turn_depth" | "end_turn_depth">;
+  bundle: Pick<
+    CampaignStateBundle,
+    "campaign" | "turn_tree" | "active_branch_turns" | "character_records"
+  >;
+  allCharacters?: readonly CharacterRecord[];
+}): PovActorBadgeMeta[] {
+  const { chapter, bundle, allCharacters = [] } = params;
+  const treeNodes = (bundle.turn_tree ?? []).filter((n) => n.is_on_active_branch);
+  const sourceTurns =
+    treeNodes.length > 0 ? treeNodes : bundle.active_branch_turns ?? [];
+  const seen = new Set<string>();
+  const out: PovActorBadgeMeta[] = [];
+
+  for (const node of sourceTurns) {
+    if (
+      node.depth_index === 0 ||
+      node.depth_index < chapter.start_turn_depth ||
+      node.depth_index > chapter.end_turn_depth
+    ) {
+      continue;
+    }
+    const povId = (node.pov_actor_id ?? "").trim();
+    if (!povId || seen.has(povId)) continue;
+    seen.add(povId);
+    const badge = resolvePovActorBadge({
+      povActorId: povId,
+      campaign: bundle.campaign,
+      characterRecords: bundle.character_records,
+      allCharacters,
+    });
+    if (badge) out.push(badge);
+  }
+  return out;
 }

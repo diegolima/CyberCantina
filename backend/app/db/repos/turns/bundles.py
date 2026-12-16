@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
+from app.db.repos.pov_view_helpers import (
+    get_turn_pov_views_conn,
+    get_turn_pov_views_for_turns_conn,
+    load_active_pov_views,
+    select_uncached_pov_replay_turns,
+    upsert_turn_pov_view_conn,
+)
 from app.db.repos.turns.props_and_hydration import resolve_effective_location_props
 from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
@@ -14,6 +22,12 @@ from app.engine.movement import (
 )
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.persona import PersonaTurnStateSnapshot
+from app.schemas.pov import (
+    POV_REWRITE_PROMPT_VERSION,
+    PovReplayScope,
+    TurnPovViewRecord,
+    TurnWitnessMode,
+)
 from app.schemas.turn import (
     CampaignRecord,
     CampaignStateBundle,
@@ -264,6 +278,10 @@ class TurnsBundlesMixin:
             }
         )
 
+        pov_views_by_turn_id = load_active_pov_views(
+            self._connect, campaign, branch_turns
+        )
+
         return {
             "campaign": campaign,
             "current_world_snapshot": projected_world_snapshot,
@@ -281,6 +299,7 @@ class TurnsBundlesMixin:
             "episodic_chunks": episodic_chunks,
             "all_episodic_chunks": all_episodic_chunks,
             "chapters": self.list_campaign_chapters_for_branch(campaign_id, branch_turns),
+            "pov_views_by_turn_id": pov_views_by_turn_id,
         }
 
     @staticmethod
@@ -540,10 +559,113 @@ class TurnsBundlesMixin:
             [*branch_turns, *all_turns],
         )
         fields = self._build_active_branch_state_fields(campaign, branch_turns)
+        if len(all_turns) > len(branch_turns):
+            fields["pov_views_by_turn_id"] = load_active_pov_views(
+                self._connect, campaign, all_turns
+            )
         return CampaignStateBundle(
             active_branch_turns=branch_turns,
             all_turn_nodes=all_turns,
             **fields,
+        )
+
+    def get_turn_pov_views(
+        self,
+        campaign_id: str,
+        viewer_actor_id: str | None = None,
+        *,
+        turn_ids: Sequence[str] | None = None,
+        owner_id: str | None = None,
+    ) -> dict[str, TurnPovViewRecord]:
+        """Return cached TurnPovViewRecords keyed by turn_id for a campaign and viewer."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        eff_viewer = (
+            viewer_actor_id or campaign.active_pov_actor_id or campaign.persona_character_id or ""
+        ).strip()
+        if not eff_viewer:
+            return {}
+        conn = self._connect()
+        try:
+            return get_turn_pov_views_conn(
+                conn,
+                campaign_id=campaign_id,
+                viewer_actor_id=eff_viewer,
+                turn_ids=turn_ids,
+            )
+        finally:
+            conn.close()
+
+    def upsert_turn_pov_view(
+        self,
+        campaign_id: str,
+        *,
+        turn_id: str,
+        viewer_actor_id: str,
+        witness_mode: TurnWitnessMode,
+        source_hash: str,
+        pov_prose: str | None = None,
+        pov_action_summary: str | None = None,
+        prompt_version: int = POV_REWRITE_PROMPT_VERSION,
+        model_name: str | None = None,
+    ) -> TurnPovViewRecord:
+        """Persist a single turn_pov_views row atomically for partial-failure resumability."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            record = upsert_turn_pov_view_conn(
+                conn,
+                campaign_id=campaign_id,
+                turn_id=turn_id,
+                viewer_actor_id=viewer_actor_id,
+                witness_mode=witness_mode,
+                source_hash=source_hash,
+                pov_prose=pov_prose,
+                pov_action_summary=pov_action_summary,
+                prompt_version=prompt_version,
+                model_name=model_name,
+            )
+            conn.commit()
+            return record
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_uncached_pov_replay_turns(
+        self,
+        campaign_id: str,
+        *,
+        viewer_actor_id: str | None = None,
+        scope: PovReplayScope = "recent_window",
+        recent_limit: int = 20,
+        before_turn_id: str | None = None,
+        owner_id: str | None = None,
+    ) -> list[TurnNodeRecord]:
+        """Return chronological un-cached witnessed turns on the active branch for POV replay."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            return []
+        eff_viewer = (
+            viewer_actor_id or campaign.active_pov_actor_id or campaign.persona_character_id or ""
+        ).strip()
+        if not eff_viewer:
+            return []
+        branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
+        conn = self._connect()
+        try:
+            existing = get_turn_pov_views_for_turns_conn(
+                conn, eff_viewer, [t.id for t in branch_turns]
+            )
+        finally:
+            conn.close()
+        return select_uncached_pov_replay_turns(
+            branch_turns,
+            existing,
+            eff_viewer,
+            scope=scope,
+            recent_limit=recent_limit,
+            before_turn_id=before_turn_id,
         )
 
     def get_campaign_turn_delta(

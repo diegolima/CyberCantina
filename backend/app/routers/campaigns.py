@@ -199,6 +199,8 @@ from app.routers.campaign_routes.pov_routes import (  # noqa: F401
     get_campaign_pov_candidates,
     refine_campaign_pov_handover,
     save_campaign_persona_autonomous_profile_endpoint,
+    set_campaign_pov_replay_mode_endpoint,
+    stream_campaign_pov_replay_endpoint,
     switch_campaign_pov_endpoint,
     synthesize_campaign_pov_handover,
 )

@@ -15,7 +15,7 @@ export type {
   FastTravelSummary,
 } from "./fastTravel";
 import type { CampaignChapterRecord } from "./chapter";
-import type { PovReplayMode } from "./pov";
+import type { PovReplayMode, TurnPovViewRecord } from "./pov";
 import type {
   CharacterJoinEntryMode,
   CharacterObjective,
@@ -704,6 +704,7 @@ export interface CampaignStateBundle {
   episodic_chunks: EpisodicChunkRecord[];
   all_episodic_chunks?: EpisodicChunkRecord[];
   chapters?: CampaignChapterRecord[];
+  pov_views_by_turn_id?: Record<string, TurnPovViewRecord>;
   prose_variety_summary?: ProseVarietySummary | null;
 }
 
@@ -725,6 +726,7 @@ export interface CampaignTurnDelta {
   episodic_chunks: EpisodicChunkRecord[];
   all_episodic_chunks?: EpisodicChunkRecord[];
   chapters?: CampaignChapterRecord[];
+  pov_views_by_turn_id?: Record<string, TurnPovViewRecord>;
   prose_variety_summary?: ProseVarietySummary | null;
 }
 

@@ -6,8 +6,10 @@ import json
 import sqlite3
 from typing import Any
 
+from app.db.repos.pov_view_helpers import load_active_pov_views
 from app.db.repos.turns.slim_projections import (
     _truncate_preview,
+    apply_slim_world_prop_visibility,
     build_turn_tree_summary,
     compute_swipe_group_key,
     compute_unchaptered_slice_start,
@@ -355,34 +357,16 @@ class TurnsSlimBundleMixin:
         present_ids, char_records, persona_turn_state = self._load_branch_characters_and_persona(
             campaign, leaf_turn, active_loc.id, valid_turn_ids
         )
-        from app.db.repos.turns.props_and_hydration import resolve_effective_location_props
-
-        leaf_snap = leaf_turn.world_snapshot
-        world_filtered.locations = [
-            loc.model_copy(
-                update={
-                    "props": resolve_effective_location_props(
-                        loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
-                    )
-                }
-            )
-            for loc in world_filtered.locations
-        ]
-        active_loc = active_loc.model_copy(
-            update={
-                "props": resolve_effective_location_props(
-                    active_loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
-                )
-            }
+        world_filtered, active_loc = apply_slim_world_prop_visibility(
+            world_filtered,
+            active_loc,
+            neighbors,
+            leaf_turn.world_snapshot,
+            gm_lore_unlocked=gm_lore_unlocked,
         )
-        for nb in neighbors:
-            nb.destination = nb.destination.model_copy(
-                update={
-                    "props": resolve_effective_location_props(
-                        nb.destination, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
-                    )
-                }
-            )
+        pov_views_by_turn_id = load_active_pov_views(
+            self._connect, campaign, slimmed_loaded
+        )
 
         return CampaignStateBundle(
             campaign=campaign,
@@ -411,6 +395,7 @@ class TurnsSlimBundleMixin:
             episodic_chunks=episodic_chunks,
             all_episodic_chunks=all_episodic_chunks,
             chapters=[slim_chapter_record(ch) for ch in chapters_full],
+            pov_views_by_turn_id=pov_views_by_turn_id,
         )
 
     def get_recent_branch_turns_for_summary(
@@ -481,7 +466,11 @@ class TurnsSlimBundleMixin:
             t if t.id in full_tail_ids else slim_turn_node(t)
             for t in span_turns
         ]
-        return ChapterTurnsResponse(chapter_id=chapter_id, turns=out_turns)
+        return ChapterTurnsResponse(
+            chapter_id=chapter_id,
+            turns=out_turns,
+            pov_views_by_turn_id=load_active_pov_views(self._connect, campaign, out_turns),
+        )
 
     def get_unchaptered_turns_window(
         self,
@@ -571,6 +560,7 @@ class TurnsSlimBundleMixin:
                 oldest_loaded_turn_id=oldest_id,
                 has_more_earlier=hidden_after > 0,
             ),
+            pov_views_by_turn_id=load_active_pov_views(self._connect, campaign, out_turns),
         )
 
     def get_turn_inspection_detail(

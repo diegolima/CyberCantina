@@ -25,7 +25,9 @@ export {
 } from "./client";
 export {
   streamCampaignTurn,
+  streamPovReplay,
   type Phase4ProgressEventPayload,
+  type PovReplayStreamCallbacks,
   type TurnStreamCallbacks,
 } from "./stream";
 

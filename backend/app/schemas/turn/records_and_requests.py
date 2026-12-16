@@ -16,7 +16,7 @@ from app.schemas.character import (
 )
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
-from app.schemas.pov import PovReplayMode
+from app.schemas.pov import PovReplayMode, TurnPovViewRecord
 from app.schemas.prose_diagnostics import (
     AppliedProseHintRecord,
     ProseVarietySummary,
@@ -162,6 +162,7 @@ class CampaignStateBundle(BaseModel):
     episodic_chunks: list[EpisodicChunkRecord]
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
+    pov_views_by_turn_id: dict[str, TurnPovViewRecord] = Field(default_factory=dict)
     prose_variety_summary: ProseVarietySummary | None = None
 
 
@@ -170,6 +171,7 @@ class ChapterTurnsResponse(BaseModel):
 
     chapter_id: str
     turns: list[TurnNodeRecord] = Field(default_factory=list)
+    pov_views_by_turn_id: dict[str, TurnPovViewRecord] = Field(default_factory=dict)
 
 
 class UnchapteredTurnsWindowResponse(BaseModel):
@@ -177,6 +179,7 @@ class UnchapteredTurnsWindowResponse(BaseModel):
 
     turns: list[TurnNodeRecord] = Field(default_factory=list)
     turn_window: CampaignTurnWindowMeta
+    pov_views_by_turn_id: dict[str, TurnPovViewRecord] = Field(default_factory=dict)
 
 
 class TurnInspectionDetailResponse(BaseModel):
@@ -210,6 +213,7 @@ class CampaignTurnDelta(BaseModel):
     episodic_chunks: list[EpisodicChunkRecord]
     all_episodic_chunks: list[EpisodicChunkRecord] = Field(default_factory=list)
     chapters: list[CampaignChapterRecord] = Field(default_factory=list)
+    pov_views_by_turn_id: dict[str, TurnPovViewRecord] = Field(default_factory=dict)
     prose_variety_summary: ProseVarietySummary | None = None
 
 

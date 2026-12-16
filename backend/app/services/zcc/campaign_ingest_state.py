@@ -229,6 +229,40 @@ def _insert_character_and_persona_states(
             ),
         )
 
+    for pv in camp.get("turn_pov_views") or []:
+        if not isinstance(pv, dict):
+            continue
+        mapped_tid = id_remap.get(str(pv.get("turn_id") or ""))
+        mapped_viewer = id_remap.get(str(pv.get("viewer_actor_id") or ""))
+        witness_mode = str(pv.get("witness_mode") or "").strip()
+        if (
+            not mapped_tid
+            or not mapped_viewer
+            or witness_mode not in ("native", "witnessed", "unwitnessed")
+        ):
+            continue
+        eff_prose = None if witness_mode == "unwitnessed" else pv.get("pov_prose")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO turn_pov_views (
+                turn_id, viewer_actor_id, witness_mode, pov_prose, pov_action_summary,
+                source_hash, prompt_version, model_name, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                mapped_tid,
+                mapped_viewer,
+                witness_mode,
+                eff_prose,
+                pv.get("pov_action_summary"),
+                str(pv.get("source_hash") or ""),
+                int(pv.get("prompt_version") or 1),
+                pv.get("model_name"),
+                str(pv.get("created_at") or utc_now_iso()),
+            ),
+        )
+
 
 def _insert_episodic_and_chapters(
     conn: sqlite3.Connection,

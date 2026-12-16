@@ -35,7 +35,11 @@ import {
   resolveActivePovDisplayName,
   resolveBundleDiscoveredState,
 } from "../../../utils/actorIdentity";
-import { computePovFeedProjection } from "../../../utils/povFeedHelpers";
+import {
+  computePovFeedProjection,
+  countUncachedWitnessedTurns,
+  resolveChapterPovBadges,
+} from "../../../utils/povFeedHelpers";
 import {
   type ChatStageProps,
   isTurnFeedScrolledAwayFromBottom,
@@ -501,9 +505,13 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
       >
         <PovCutBannerAndArchive
           projection={povProjection}
-          renderArchivedTurn={(turn, idx, total) =>
-            renderTurnItem(turn, idx, false, idx, total, true)
-          }
+          replay={povSwitch?.replay}
+          unrewrittenWitnessedCount={countUncachedWitnessedTurns(bundle, gmUnlockLore)}
+          hasMoreUncachedHistory={Boolean(
+            isSlimMode && (bundle.turn_window?.has_more_earlier || (bundle.chapters?.length ?? 0) > 0)
+          )}
+          gmUnlockLore={gmUnlockLore}
+          renderArchivedTurn={(turn, idx, total) => renderTurnItem(turn, idx, false, idx, total, true)}
         />
 
         {coalescedFeed.map((seg, segIdx) => {
@@ -538,6 +546,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
             <ChapterCard
               key={seg.chapter.id}
               chapter={seg.chapter}
+              povBadges={resolveChapterPovBadges({ chapter: seg.chapter, bundle, allCharacters: allCampaignCharacters })}
               isExpanded={isExpanded}
               isLoading={Boolean(lazyTurns?.chapterLoadingIds[seg.chapter.id])}
               loadError={lazyTurns?.chapterErrorsById[seg.chapter.id] ?? null}

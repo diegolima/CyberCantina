@@ -540,6 +540,21 @@ CREATE TABLE IF NOT EXISTS pov_handover_cache (
 
 CREATE INDEX IF NOT EXISTS idx_pov_handover_cache_turn ON pov_handover_cache(turn_id);
 
+CREATE TABLE IF NOT EXISTS turn_pov_views (
+    turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+    viewer_actor_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    witness_mode TEXT NOT NULL CHECK (witness_mode IN ('native', 'witnessed', 'unwitnessed')),
+    pov_prose TEXT NULL,
+    pov_action_summary TEXT NULL,
+    source_hash TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL DEFAULT 1,
+    model_name TEXT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (turn_id, viewer_actor_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_turn_pov_views_viewer ON turn_pov_views(viewer_actor_id, turn_id);
+
 CREATE TABLE IF NOT EXISTS persona_turn_states (
     turn_id TEXT PRIMARY KEY REFERENCES turn_nodes(id) ON DELETE CASCADE,
     equipped_json TEXT NOT NULL DEFAULT '[]',
