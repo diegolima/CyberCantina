@@ -618,7 +618,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, character_scope, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, character_scope, origin_campaign_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -630,7 +630,7 @@ class CharacterVersionsMixin:
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -643,50 +643,18 @@ class CharacterVersionsMixin:
                     )
                     """,
                     (
-                        target_char_id,
-                        effective_owner_id,
-                        orig.character_scope,
-                        target_world_id,
-                        target_default_loc_id,
-                        target_default_routine_json,
-                        payload.name,
-                        payload.tagline,
-                        payload.species,
-                        payload.sex,
-                        payload.pronouns,
-                        payload.age,
-                        payload.character_bio,
-                        clean_phys,
-                        payload.build_and_height,
-                        distinctive_features_json,
-                        payload.posture,
-                        mannerisms_json,
-                        modifications_json,
-                        payload.visual_aesthetic,
-                        personality_traits_json,
-                        payload.core_persona,
-                        moral_code_json,
-                        quirks_flaws_json,
-                        communication_style_json,
-                        payload.initial_message,
-                        equipped_json,
-                        inventory_json,
-                        voice_json,
-                        psyche_json,
-                        shards_json,
-                        tags_json,
-                        address_aliases_json,
-                        creator_str,
-                        creator_notes_str,
-                        portraits_json,
-                        gallery_json,
-                        unsupported_fields_json,
-                        seed_key,
-                        seed_version,
-                        next_seed_modified,
-                        dismissed_seed_version,
-                        new_version,
-                        now,
+                        target_char_id, effective_owner_id, orig.character_scope, orig.origin_campaign_id,
+                        target_world_id, target_default_loc_id, target_default_routine_json,
+                        payload.name, payload.tagline, payload.species, payload.sex, payload.pronouns,
+                        payload.age, payload.character_bio, clean_phys, payload.build_and_height,
+                        distinctive_features_json, payload.posture, mannerisms_json, modifications_json,
+                        payload.visual_aesthetic, personality_traits_json, payload.core_persona,
+                        moral_code_json, quirks_flaws_json, communication_style_json,
+                        payload.initial_message, equipped_json, inventory_json, voice_json,
+                        psyche_json, shards_json, tags_json, address_aliases_json,
+                        creator_str, creator_notes_str, portraits_json, gallery_json,
+                        unsupported_fields_json, seed_key, seed_version, next_seed_modified,
+                        dismissed_seed_version, new_version, now,
                     ),
                 )
 
@@ -1008,7 +976,7 @@ class CharacterVersionsMixin:
                 conn.execute(
                     """
                     INSERT INTO characters (
-                        id, owner_id, character_scope, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
+                        id, owner_id, character_scope, origin_campaign_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
                         character_bio, physical_appearance, build_and_height, distinctive_features_json,
                         posture, mannerisms_json, modifications_json, visual_aesthetic,
                         personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -1020,7 +988,7 @@ class CharacterVersionsMixin:
                         pending_deletion, created_at
                     )
                     VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
                         ?, ?, ?, ?,
@@ -1033,7 +1001,7 @@ class CharacterVersionsMixin:
                     )
                     """,
                     (
-                        target_char_id, effective_owner_id, current_char.character_scope, *core_snap_fields,
+                        target_char_id, effective_owner_id, current_char.character_scope, current_char.origin_campaign_id, *core_snap_fields,
                         portraits_json, gallery_json, unsupported_fields_json,
                         seed_key, seed_version, next_seed_modified, dismissed_seed_version, snap.version, now,
                     ),

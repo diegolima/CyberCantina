@@ -745,7 +745,7 @@ def update_seeded_world_for_user(
             SELECT id, seed_key, seed_modified, character_scope,
                    default_starting_location_id, default_routine_json, equipped_json, inventory_json
             FROM characters
-            WHERE world_id = ? AND pending_deletion = 0
+            WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0
             """,
             (world_id,),
         ).fetchall()

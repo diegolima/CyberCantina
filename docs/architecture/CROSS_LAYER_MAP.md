@@ -63,6 +63,8 @@
 | `POST` | `/api/campaigns/{campaign_id}/edges/{edge_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_edge_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_chapter_routes.update_campaign_gm_chapter_proposal` | `dict` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/gm/chapter-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_chapter_routes.confirm_campaign_gm_chapter_proposal` | `GmChapterProposalConfirmResponse` | *(backend-only / test / SSE)* |
+| `PATCH` | `/api/campaigns/{campaign_id}/gm/character-proposals/{proposal_id}` | `app.routers.campaign_routes.gm_character_routes.update_campaign_gm_character_proposal` | `dict` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/gm/character-proposals/{proposal_id}/confirm` | `app.routers.campaign_routes.gm_character_routes.confirm_campaign_gm_character_proposal` | `GmCharacterProposalConfirmResponse` | *(backend-only / test / SSE)* |
 | `POST` | `/api/campaigns/{campaign_id}/gm/chat` | `app.routers.campaign_routes.gm_routes.stream_campaign_gm_chat` | — | `frontend/src/api/gm.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/gm/codex-draft` | `app.routers.campaign_routes.gm_routes.draft_campaign_gm_codex_entry` | `GmCodexDraftResponse` | `frontend/src/api/gm.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/gm/mentions` | `app.routers.campaign_routes.gm_routes.search_campaign_gm_mentions` | `GmMentionsResponse` | *(backend-only / test / SSE)* |
@@ -276,6 +278,7 @@ erDiagram
     location_nodes ||--o{ character_states : references
     turn_nodes ||--o{ character_states : references
     characters ||--o{ character_versions : references
+    campaigns ||--o{ characters : references
     location_nodes ||--o{ characters : references
     users ||--o{ characters : references
     worlds ||--o{ characters : references
@@ -339,7 +342,7 @@ erDiagram
 | `location_nodes` | `location_containers`, `media_assets`, `worlds` |
 | `location_props` | `campaigns`, `location_nodes`, `worlds` |
 | `location_edges` | `location_nodes`, `worlds` |
-| `characters` | `location_nodes`, `users`, `worlds` |
+| `characters` | `campaigns`, `location_nodes`, `users`, `worlds` |
 | `character_versions` | `characters` |
 | `personas` | `users` |
 | `campaigns` | `characters`, `personas`, `prompt_presets`, `users`, `worlds` |
@@ -444,6 +447,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0010_world_bundled_characters.py` | Add world-bundled character scope, address aliases, met tracking, and nullable campaign character_id. |
 | `backend/app/db/migrations/versions/m0011_spatial_access_core.py` | Add unlocks_links_json, edge_block_overrides_json, and player_bypass_blocked_links_json columns. |
 | `backend/app/db/migrations/versions/m0012_gm_spatial_access_proposals.py` | Add spatial_access_proposals_json column to gm_chat_messages. |
+| `backend/app/db/migrations/versions/m0013_neuromancer_npc_creation.py` | Add characters.origin_campaign_id and gm_chat_messages.character_proposals_json. |
 
 #### `app.db.repos`
 
@@ -454,6 +458,7 @@ erDiagram
 | `backend/app/db/repos/arrival_descriptions.py` | Pure helpers for resolving cosmetic first-visit arrival description cards. |
 | `backend/app/db/repos/auth_users.py` | Users, passkeys, sessions, and per-user model settings persistence. |
 | `backend/app/db/repos/base.py` | Core SQLite connection, media helpers, and vector/provider bindings. |
+| `backend/app/db/repos/campaign_bundled_helpers.py` | Lifecycle, met-character tracking, and cleanup helpers for campaign-created bundled cast. |
 | `backend/app/db/repos/campaign_defaults.py` | Initial campaign defaults, persona resolution, party normalization, and Turn-0 prose helpers. |
 | `backend/app/db/repos/campaign_lore_items/__init__.py` | Campaign item, lore, and location prop repository mixins compatibility facade. |
 | `backend/app/db/repos/campaign_lore_items/items.py` | Campaign character/persona inventory item equip/add/update/remove mixin. |
@@ -690,6 +695,7 @@ erDiagram
 | `backend/app/engine/gm_tools/__init__.py` | Spoiler-gated read-only campaign tools, World Codex proposal tool, and bounded GM tool loop. |
 | `backend/app/engine/gm_tools/chapter_proposals.py` | Validation, snapshot hashing, and hunk application for Campaign Neuromancer chapter proposals. |
 | `backend/app/engine/gm_tools/chapter_tools.py` | Chapter reading and proposal-only editing tool handlers for Campaign Neuromancer. |
+| `backend/app/engine/gm_tools/character_tools.py` | Campaign GM Talk NPC creation proposal tool handler and Player-Mode masking. |
 | `backend/app/engine/gm_tools/definitions.py` | GM Talk tool schemas, prompt addenda, budgets, and status formatting. |
 | `backend/app/engine/gm_tools/loop.py` | Tool dispatch execution and bounded multi-round GM Talk tool orchestration loop. |
 | `backend/app/engine/gm_tools/movement_proposals.py` | Validation and draft generation for the `propose_movement_plan` GM tool. |
@@ -747,6 +753,12 @@ erDiagram
 | `backend/app/engine/movement/routines.py` | Mode 2 daily clock routine schedule evaluation and occurrence rolling. |
 | `backend/app/engine/movement/routing.py` | Leaf graph routing primitives, traversability rules, and unit representations. |
 | `backend/app/engine/movement/threshold.py` | Off-screen threshold approach routing, waiting-visitor projection, and binary-search /wait clamping. |
+
+#### `app.engine.npc_draft_hydration`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/npc_draft_hydration.py` | Pure schema-only compact NPC Quick-Edit normalization and WorldCastCreatePayload hydration. |
 
 #### `app.engine.parties`
 
@@ -864,6 +876,7 @@ erDiagram
 | `backend/app/engine/workspace_gm/proposals_common.py` | Shared snapshot hashing, CoW counters, inline-edit merging, and curated proposal errors. |
 | `backend/app/engine/workspace_gm/tool_schemas.py` | Role-scoped LLM function-tool definitions for Workspace Neuromancer. |
 | `backend/app/engine/workspace_gm/tools.py` | Compact read-only tool definitions, RBAC-enforced executors, and bounded tool loop for Workspace Neuromancer. |
+| `backend/app/engine/workspace_gm/world_cast_create_proposals.py` | Workspace Neuromancer world-bundled NPC creation proposal builder and atomic applier. |
 | `backend/app/engine/workspace_gm/world_container_depth.py` | Container layer-level (depth 1-4) validation, icon sync, and batch helpers for Workspace GM. |
 | `backend/app/engine/workspace_gm/world_proposals.py` | World sparse-patch proposal builder and atomic CoW applier for Workspace Neuromancer. |
 
@@ -962,6 +975,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/create_helpers.py` | Campaign creation validation helpers extracted from crud_and_state router. |
 | `backend/app/routers/campaign_routes/crud_and_state.py` | Campaign CRUD, branching, character membership, inventory equip, and turn deletion endpoints. |
 | `backend/app/routers/campaign_routes/gm_chapter_routes.py` | Confirm and cancel REST endpoints for Campaign Neuromancer chapter update proposals. |
+| `backend/app/routers/campaign_routes/gm_character_routes.py` | Confirm, cancel, and player-masking routes for GM Talk NPC creation proposals. |
 | `backend/app/routers/campaign_routes/gm_proposal_routes.py` | Extracted GM movement proposal masking, confirm, and cancel endpoints. |
 | `backend/app/routers/campaign_routes/gm_routes.py` | GM Talk ('Neuromancer') REST & SSE streaming routes. |
 | `backend/app/routers/campaign_routes/gm_spatial_access_routes.py` | Confirm, cancel, and player-masking routes for GM Talk spatial access proposals. |
@@ -1234,6 +1248,7 @@ erDiagram
 | `frontend/src/components/chat/FastTravelBannerCard.tsx` |
 | `frontend/src/components/chat/GmAppointmentsProposalSection.tsx` |
 | `frontend/src/components/chat/GmChapterProposalCard.tsx` |
+| `frontend/src/components/chat/GmCharacterProposalCard.tsx` |
 | `frontend/src/components/chat/GmCodexProposalCard.tsx` |
 | `frontend/src/components/chat/GmMarkdown.tsx` |
 | `frontend/src/components/chat/GmMentionPopover.tsx` |
@@ -1611,6 +1626,7 @@ erDiagram
 | `frontend/src/hooks/useDrawerSwipeDismiss.ts` |
 | `frontend/src/hooks/useGmChapterModelSwitch.ts` |
 | `frontend/src/hooks/useGmChapterProposals.ts` |
+| `frontend/src/hooks/useGmCharacterProposals.ts` |
 | `frontend/src/hooks/useGmCodexProposals.ts` |
 | `frontend/src/hooks/useGmMovementProposals.ts` |
 | `frontend/src/hooks/useGmSpatialAccessProposals.ts` |

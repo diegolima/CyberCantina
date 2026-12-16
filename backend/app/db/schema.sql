@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS characters (
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
     world_id TEXT NULL REFERENCES worlds(id) ON DELETE SET NULL,
     character_scope TEXT NOT NULL DEFAULT 'library' CHECK (character_scope IN ('library', 'world_bundled')),
+    origin_campaign_id TEXT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
     default_starting_location_id TEXT NULL REFERENCES location_nodes(id) ON DELETE SET NULL,
     default_routine_json TEXT NULL,
     address_aliases_json TEXT NOT NULL DEFAULT '[]',
@@ -284,10 +285,12 @@ CREATE TABLE IF NOT EXISTS characters (
     dismissed_seed_version INTEGER NULL,
     version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    CHECK (character_scope != 'world_bundled' OR world_id IS NOT NULL)
+    CHECK (character_scope != 'world_bundled' OR world_id IS NOT NULL),
+    CHECK (origin_campaign_id IS NULL OR character_scope = 'world_bundled')
 );
 
 CREATE INDEX IF NOT EXISTS idx_characters_scope_world ON characters(character_scope, world_id, pending_deletion);
+CREATE INDEX IF NOT EXISTS idx_characters_origin_campaign ON characters(origin_campaign_id);
 
 CREATE TABLE IF NOT EXISTS character_versions (
     id TEXT PRIMARY KEY,
@@ -668,6 +671,7 @@ CREATE TABLE IF NOT EXISTS gm_chat_messages (
     movement_proposals_json TEXT NOT NULL DEFAULT '[]',
     chapter_proposals_json TEXT NOT NULL DEFAULT '[]',
     spatial_access_proposals_json TEXT NOT NULL DEFAULT '[]',
+    character_proposals_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_gm_chat_messages_campaign

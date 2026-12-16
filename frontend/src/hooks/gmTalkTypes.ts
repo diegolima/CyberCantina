@@ -3,6 +3,7 @@ import type {
   CampaignChapterRecord,
   CampaignStateBundle,
   GmChapterProposal,
+  GmCharacterProposalDraft,
   GmChatMessage,
   GmMentionCandidate,
   GmMentionCategory,
@@ -144,4 +145,10 @@ export interface UseGmTalkReturn {
     draft: GmSpatialAccessProposalDraft
   ) => Promise<void>;
   cancelSpatialAccessProposal: (messageId: string, proposalId: string) => Promise<void>;
+  confirmCharacterProposal: (
+    messageId: string,
+    proposalId: string,
+    draft: GmCharacterProposalDraft
+  ) => Promise<void>;
+  cancelCharacterProposal: (messageId: string, proposalId: string) => Promise<void>;
 }

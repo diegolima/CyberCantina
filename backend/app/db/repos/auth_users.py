@@ -319,10 +319,13 @@ class AuthUsersMixin:
             camp_rows = conn.execute(
                 "SELECT id FROM campaigns WHERE owner_id = ?", (user_id,)
             ).fetchall()
+            deleted_origin_char_ids: list[str] = []
             for r in camp_rows:
-                _delete_campaign_rows(conn, r["id"])
+                deleted_origin_char_ids.extend(_delete_campaign_rows(conn, r["id"]))
 
             # 2. Delete user characters, associated shard vectors, and disk media
+            for oc_id in deleted_origin_char_ids:
+                self._delete_character_media(oc_id)
             char_rows = conn.execute(
                 "SELECT id FROM characters WHERE owner_id = ?", (user_id,)
             ).fetchall()

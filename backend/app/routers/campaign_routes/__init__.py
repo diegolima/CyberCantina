@@ -106,6 +106,11 @@ from app.routers.campaign_routes.gm_spatial_access_routes import (
     confirm_campaign_gm_spatial_access_proposal,
     update_campaign_gm_spatial_access_proposal,
 )
+from app.routers.campaign_routes.gm_character_routes import (
+    confirm_campaign_gm_character_proposal,
+    mask_gm_character_proposals_for_bundle,
+    update_campaign_gm_character_proposal,
+)
 from app.routers.campaign_routes.chapter_routes import (
     ChapterCreateResponse,
     estimate_campaign_chapter,
@@ -220,6 +225,9 @@ __all__ = [
     "update_campaign_gm_chapter_proposal",
     "confirm_campaign_gm_spatial_access_proposal",
     "update_campaign_gm_spatial_access_proposal",
+    "confirm_campaign_gm_character_proposal",
+    "mask_gm_character_proposals_for_bundle",
+    "update_campaign_gm_character_proposal",
     "ChapterCreateResponse",
     "estimate_campaign_chapter",
     "create_campaign_chapter",

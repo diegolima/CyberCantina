@@ -14,6 +14,7 @@ from app.engine.workspace_gm.persona_proposals import (
     build_persona_proposal,
 )
 from app.engine.workspace_gm.proposals_common import ProposalValidationError
+from app.engine.workspace_gm.world_cast_create_proposals import apply_world_cast_create_proposal
 from app.engine.workspace_gm.world_proposals import (
     apply_world_proposal,
     build_world_proposal,
@@ -63,6 +64,10 @@ async def apply_asset_proposal(
             repo, user, proposal, selected_items=selected_items, edited_values=edited_values
         )
     if proposal.target_kind == "character":
+        if proposal.operation == "create":
+            return await apply_world_cast_create_proposal(
+                repo, user, proposal, selected_items=selected_items, edited_values=edited_values
+            )
         return await apply_character_proposal(
             repo, user, proposal, selected_items=selected_items, edited_values=edited_values
         )

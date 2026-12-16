@@ -12,6 +12,7 @@ import {
   Pencil,
   RefreshCw,
   ScrollText,
+  Users,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -56,6 +57,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   useCurrentClock: boolean;
   allowFutureHistory?: boolean;
   bakeBranchLockOverrides?: boolean;
+  includeCampaignCreatedCast?: boolean;
   saving: boolean;
   submitError: string | null;
   onRetryLoad: () => void;
@@ -65,6 +67,7 @@ export interface SaveWorldFromCampaignModalContentProps {
   onChangeUseCurrentClock: (checked: boolean) => void;
   onChangeAllowFutureHistory?: (checked: boolean) => void;
   onChangeBakeBranchLockOverrides?: (checked: boolean) => void;
+  onChangeIncludeCampaignCreatedCast?: (checked: boolean) => void;
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
   onEditSavedWorld: (world: WorldRecord) => void;
@@ -86,6 +89,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   useCurrentClock,
   allowFutureHistory = false,
   bakeBranchLockOverrides = false,
+  includeCampaignCreatedCast = true,
   saving,
   submitError,
   onRetryLoad,
@@ -95,6 +99,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   onChangeUseCurrentClock,
   onChangeAllowFutureHistory,
   onChangeBakeBranchLockOverrides,
+  onChangeIncludeCampaignCreatedCast,
   onSubmit,
   onClose,
   onEditSavedWorld,
@@ -106,6 +111,7 @@ export const SaveWorldFromCampaignModalContent: React.FC<
   const branchLockChanges = preview?.branch_lock_changes ?? [];
   const branchLockCount =
     preview?.branch_lock_override_count ?? branchLockChanges.length;
+  const campaignCreatedCastCount = preview?.campaign_created_cast_count ?? 0;
   const excludedFutureHistoryCount = resolveExcludedFutureHistoryCount(
     preview,
     includeMajorEvents,
@@ -421,6 +427,22 @@ export const SaveWorldFromCampaignModalContent: React.FC<
                 {preview.current_world_timestamp})
               </span>
             </label>
+            {campaignCreatedCastCount > 0 && (
+              <label className="save-world-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(includeCampaignCreatedCast)}
+                  disabled={saving}
+                  onChange={(e) =>
+                    onChangeIncludeCampaignCreatedCast?.(e.target.checked)
+                  }
+                />
+                <Users size={13} color="var(--accent-emerald)" />
+                <span>
+                  Include campaign-created cast ({campaignCreatedCastCount})
+                </span>
+              </label>
+            )}
             {excludedFutureHistoryCount > 0 && (
               <div className="save-world-time-travel-wrap">
                 <label className="save-world-checkbox-row">
@@ -559,6 +581,8 @@ export const SaveWorldFromCampaignModal: React.FC<
   const [useCurrentClock, setUseCurrentClock] = useState(false);
   const [allowFutureHistory, setAllowFutureHistory] = useState(false);
   const [bakeBranchLockOverrides, setBakeBranchLockOverrides] = useState(false);
+  const [includeCampaignCreatedCast, setIncludeCampaignCreatedCast] =
+    useState(true);
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -598,6 +622,7 @@ export const SaveWorldFromCampaignModal: React.FC<
     setUseCurrentClock(false);
     setAllowFutureHistory(false);
     setBakeBranchLockOverrides(false);
+    setIncludeCampaignCreatedCast(true);
 
     void api
       .getCampaignSaveWorldPreview(campaignId, ctrl.signal)
@@ -661,6 +686,7 @@ export const SaveWorldFromCampaignModal: React.FC<
         use_current_clock: useCurrentClock,
         allow_future_history: allowFutureHistory,
         bake_branch_lock_overrides: bakeBranchLockOverrides,
+        include_campaign_created_cast: includeCampaignCreatedCast,
       });
       setSavedResult(res);
       try {
@@ -704,6 +730,7 @@ export const SaveWorldFromCampaignModal: React.FC<
           useCurrentClock={useCurrentClock}
           allowFutureHistory={allowFutureHistory}
           bakeBranchLockOverrides={bakeBranchLockOverrides}
+          includeCampaignCreatedCast={includeCampaignCreatedCast}
           saving={saving}
           submitError={submitError}
           onRetryLoad={() => setReloadNonce((n) => n + 1)}
@@ -713,6 +740,7 @@ export const SaveWorldFromCampaignModal: React.FC<
           onChangeUseCurrentClock={setUseCurrentClock}
           onChangeAllowFutureHistory={setAllowFutureHistory}
           onChangeBakeBranchLockOverrides={setBakeBranchLockOverrides}
+          onChangeIncludeCampaignCreatedCast={setIncludeCampaignCreatedCast}
           onSubmit={handleSubmit}
           onClose={onClose}
           onEditSavedWorld={onEditSavedWorld}

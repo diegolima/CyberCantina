@@ -55,11 +55,17 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         owner_id: str | None = None,
         *,
         character_scope: CharacterScope = "library",
+        origin_campaign_id: str | None = None,
     ) -> CharacterRecord:
         """Persist a CharacterWizardDraft and embed its backstory shards into the VectorStore."""
         clean_world_id = str(world_id).strip() or None if isinstance(world_id, str) else world_id
+        clean_origin_campaign_id = (
+            str(origin_campaign_id).strip() or None if isinstance(origin_campaign_id, str) else origin_campaign_id
+        )
         if character_scope == "world_bundled" and not clean_world_id:
             raise DomainBadRequestError("World-bundled characters require a non-null world_id.")
+        if clean_origin_campaign_id is not None and character_scope != "world_bundled":
+            raise DomainBadRequestError("Campaign-created characters require character_scope='world_bundled'.")
         c_id = (
             validate_safe_character_id(character_id)
             if character_id is not None
@@ -118,6 +124,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                 character_id=c_id,
                 owner_id=owner_id,
                 character_scope=character_scope,
+                origin_campaign_id=clean_origin_campaign_id,
                 world_id=clean_world_id,
                 default_loc_id=default_loc_id,
                 default_routine_json=default_routine_json,
@@ -195,6 +202,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         owner_id: str | None = None,
         *,
         character_scope: CharacterScope = "library",
+        origin_campaign_id: str | None = None,
     ) -> CharacterRecord:
         """Asynchronously pre-compute shard embeddings using embed_text and persist CharacterWizardDraft."""
         if character_id is not None:
@@ -218,6 +226,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
             shard_embeddings=embeddings,
             owner_id=owner_id,
             character_scope=character_scope,
+            origin_campaign_id=origin_campaign_id,
         )
 
     def list_characters(
@@ -227,6 +236,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         *,
         character_scope: CharacterScope | None = "library",
         world_id: str | None = None,
+        include_campaign_created: bool = False,
     ) -> list[CharacterRecord]:
         clauses: list[str] = []
         params: list[object] = []
@@ -239,6 +249,8 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         if world_id is not None:
             clauses.append("world_id = ?")
             params.append(world_id)
+        if not include_campaign_created:
+            clauses.append("origin_campaign_id IS NULL")
         if not include_pending_deletion:
             clauses.append("pending_deletion = 0")
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""

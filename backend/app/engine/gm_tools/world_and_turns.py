@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 import uuid
 
@@ -160,6 +161,96 @@ def _tool_get_world_codex_entry(
     )
 
 
+def _build_turn_search_haystack(turn: Any, *, include_cognition: bool) -> str:
+    sections: list[str] = []
+    if (turn.user_message or "").strip():
+        sections.append(f"Player: {(turn.user_message or '').strip()}")
+    if (turn.raw_prose or "").strip():
+        sections.append(f"Narrative: {(turn.raw_prose or '').strip()}")
+    if (turn.user_note or "").strip():
+        sections.append(f"Player Note: {(turn.user_note or '').strip()}")
+    if include_cognition:
+        cog_parts: list[str] = []
+        if turn.cognitions:
+            for cid, cog in turn.cognitions.items():
+                cname = turn.cognition_character_names.get(cid, cid)
+                cog_parts.append(f"{cname}: want='{cog.want}' feeling='{cog.feeling}' recall='{cog.recall}'")
+        elif turn.cognition and (turn.cognition.want or turn.cognition.feeling or turn.cognition.recall):
+            cog_parts.append(
+                f"want='{turn.cognition.want}' feeling='{turn.cognition.feeling}' recall='{turn.cognition.recall}'"
+            )
+        if cog_parts:
+            sections.append("Cognition (GM Mode): " + " | ".join(cog_parts))
+    return "\n".join(sections)
+
+
+def _format_kwic_windows(
+    haystack: str,
+    patterns: list[re.Pattern[str]],
+    *,
+    max_total_chars: int = 650,
+    window_radius: int = 110,
+    max_windows: int = 3,
+) -> str:
+    if not haystack:
+        return ""
+    spans: list[tuple[int, int]] = []
+    for pat in patterns:
+        for match in pat.finditer(haystack):
+            start = max(0, match.start() - window_radius)
+            end = min(len(haystack), match.end() + window_radius)
+            spans.append((start, end))
+            if len(spans) >= 24:
+                break
+    if not spans:
+        return haystack[:max_total_chars].rstrip() + ("…" if len(haystack) > max_total_chars else "")
+
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1] + 24:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+
+    chunks: list[str] = []
+    used = 0
+    for s, e in merged[:max_windows]:
+        prefix = "…" if s > 0 else ""
+        suffix = "…" if e < len(haystack) else ""
+        frag = f"{prefix}{haystack[s:e].strip()}{suffix}"
+        if used + len(frag) + 3 > max_total_chars and chunks:
+            break
+        if len(frag) > max_total_chars and not chunks:
+            frag = frag[: max_total_chars - 1].rstrip() + "…"
+        chunks.append(frag)
+        used += len(frag) + 3
+    return " ... ".join(chunks)
+
+
+def _format_turn_search_entry(
+    turn: Any,
+    *,
+    vis: _BranchVisibility,
+    patterns: list[re.Pattern[str]],
+    haystack: str,
+) -> dict[str, Any]:
+    loc_obj = vis.loc_by_id.get(turn.world_snapshot.active_location_id)
+    loc_name = loc_obj.name if loc_obj else turn.world_snapshot.active_location_id
+    snippet = (
+        _format_kwic_windows(haystack, patterns, max_total_chars=650)
+        if patterns
+        else _format_turn_prose_snippet(turn, include_cognition=vis.unlock_lore, max_chars=550)
+    )
+    return {
+        "turn_number": turn.depth_index,
+        "turn_id": turn.id,
+        "timestamp": turn.world_snapshot.world_timestamp,
+        "location": loc_name,
+        "snippet": snippet,
+    }
+
+
 def _tool_search_campaign_turns(
     *,
     bundle: CampaignStateBundle,
@@ -168,41 +259,76 @@ def _tool_search_campaign_turns(
 ) -> ToolResult:
     sources: list[GmSourceRef] = []
     query = str(args.get("query") or "").strip()
+    order_raw = str(args.get("order") or "relevance").strip().lower()
+    order = "chronological" if order_raw == "chronological" else "relevance"
+    exact_phrase = bool(args.get("exact_phrase", False))
     try:
-        limit = max(1, min(8, int(args.get("limit") or 5)))
+        limit = max(1, min(10, int(args.get("limit") or 5)))
     except (TypeError, ValueError):
         limit = 5
-    q_tokens = [tok for tok in query.lower().split() if len(tok) >= 2]
-    matches: list[tuple[int, Any]] = []
+
+    q_tokens = [tok for tok in re.findall(r"[^\W_]+", query) if len(tok) >= 2]
+    phrase_pat = (
+        re.compile(rf"(?<!\w){re.escape(query)}(?!\w)", re.IGNORECASE)
+        if query and len(query) >= 2
+        else None
+    )
+    token_pats = [re.compile(rf"(?<!\w){re.escape(tok)}(?!\w)", re.IGNORECASE) for tok in q_tokens]
+    active_pats = ([phrase_pat] if (exact_phrase and phrase_pat is not None) else []) or (
+        ([phrase_pat] if phrase_pat is not None else []) + token_pats
+    )
+
+    matches: list[tuple[int, Any, str]] = []
     for turn in bundle.active_branch_turns:
-        parts = [turn.user_message or "", turn.raw_prose or "", turn.user_note or ""]
-        if vis.unlock_lore:
-            if turn.cognitions:
-                parts.extend(f"{c.want} {c.feeling} {c.recall}" for c in turn.cognitions.values())
-            elif turn.cognition:
-                parts.append(f"{turn.cognition.want} {turn.cognition.feeling} {turn.cognition.recall}")
-        hay = " ".join(parts).lower()
-        score = sum(1 for tok in q_tokens if tok in hay)
-        if query and query.lower() in hay:
-            score += 4
-        if not query or score > 0:
-            matches.append((score, turn))
-    matches.sort(key=lambda item: (-item[0], -item[1].depth_index))
+        haystack = _build_turn_search_haystack(turn, include_cognition=vis.unlock_lore)
+        if not query:
+            matches.append((0, turn, haystack))
+            continue
+        if exact_phrase and phrase_pat is not None:
+            hits = len(phrase_pat.findall(haystack))
+            if hits > 0:
+                matches.append((hits + 4, turn, haystack))
+            continue
+        tok_hits = sum(1 for pat in token_pats if pat.search(haystack))
+        phrase_bonus = 4 if (phrase_pat is not None and phrase_pat.search(haystack)) else 0
+        score = tok_hits + phrase_bonus
+        if score > 0:
+            matches.append((score, turn, haystack))
+
+    if not matches:
+        return {"turns": [], "total_matches": 0, "first_matching_turn": None}, sources, None
+
+    earliest_item = min(matches, key=lambda item: item[1].depth_index)
+    earliest_turn = earliest_item[1]
+    earliest_loc = vis.loc_by_id.get(earliest_turn.world_snapshot.active_location_id)
+    first_meta = {
+        "turn_number": earliest_turn.depth_index,
+        "turn_id": earliest_turn.id,
+        "timestamp": earliest_turn.world_snapshot.world_timestamp,
+        "location": earliest_loc.name if earliest_loc else earliest_turn.world_snapshot.active_location_id,
+    }
+
+    if order == "chronological":
+        matches.sort(key=lambda item: item[1].depth_index)
+        selected = matches[:limit]
+    else:
+        matches.sort(key=lambda item: (-item[0], -item[1].depth_index))
+        selected = matches[:limit]
+        if len(matches) > limit and all(item[1].id != earliest_turn.id for item in selected):
+            selected = [*selected[:-1], earliest_item]
+            selected.sort(key=lambda item: (-item[0], item[1].depth_index))
+
     turns_out = []
-    for _, turn in matches[:limit]:
-        loc_obj = vis.loc_by_id.get(turn.world_snapshot.active_location_id)
-        loc_name = loc_obj.name if loc_obj else turn.world_snapshot.active_location_id
+    for _, turn, hay in selected:
         turns_out.append(
-            {
-                "turn_number": turn.depth_index,
-                "turn_id": turn.id,
-                "timestamp": turn.world_snapshot.world_timestamp,
-                "location": loc_name,
-                "snippet": _format_turn_prose_snippet(turn, include_cognition=vis.unlock_lore, max_chars=550),
-            }
+            _format_turn_search_entry(turn, vis=vis, patterns=active_pats, haystack=hay)
         )
         sources.append(GmSourceRef(kind="turn", id=turn.id, label=f"Turn {turn.depth_index}"))
-    return {"turns": turns_out}, sources, None
+    return {
+        "turns": turns_out,
+        "total_matches": len(matches),
+        "first_matching_turn": first_meta,
+    }, sources, None
 
 
 def _tool_get_campaign_turns(

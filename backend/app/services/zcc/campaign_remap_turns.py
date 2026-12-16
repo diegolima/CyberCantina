@@ -546,6 +546,41 @@ def _remap_gm_spatial_access_proposals_json(
     return json.dumps(remapped)
 
 
+def _remap_gm_character_proposals_json(
+    raw_json: Any, id_remap: dict[str, str]
+) -> str:
+    """Remap GmCharacterProposal entries across `.zcc` import."""
+    if isinstance(raw_json, str):
+        try:
+            parsed = json.loads(raw_json)
+        except Exception:
+            return "[]"
+    elif isinstance(raw_json, list):
+        parsed = raw_json
+    else:
+        return "[]"
+    if not isinstance(parsed, list):
+        return "[]"
+    remapped: list[Any] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        draft_obj = item.get("draft")
+        if not isinstance(draft_obj, dict):
+            continue
+        copy_item = dict(item)
+        copy_item["id"] = f"cprop_{uuid.uuid4().hex[:12]}"
+        if isinstance(copy_item.get("created_character_id"), str) and copy_item["created_character_id"]:
+            copy_item["created_character_id"] = _remap_id(copy_item["created_character_id"], id_remap)
+        draft_copy = dict(draft_obj)
+        raw_loc = str(draft_copy.get("location_id") or "")
+        if raw_loc:
+            draft_copy["location_id"] = id_remap.get(raw_loc, "")
+        copy_item["draft"] = draft_copy
+        remapped.append(copy_item)
+    return json.dumps(remapped)
+
+
 def _remap_cognitions_json(raw_json: Any, id_remap: dict[str, str]) -> str | None:
     if raw_json is None:
         return None

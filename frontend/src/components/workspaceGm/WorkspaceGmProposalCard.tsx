@@ -13,6 +13,8 @@ import {
   clearSelectedChangeIds,
   formatProposalTargetKindLabel,
   getDefaultSelectedChangeIds,
+  getLockedRequiredChangeIds,
+  isRequiredCreateChangeItem,
   selectAllChangeIds,
   toggleChangeId,
 } from "../../utils/workspaceGmProposalHelpers";
@@ -113,8 +115,9 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
 
   const handleToggle = (changeId: string) => {
     onClearError?.(proposal.proposal_id);
-    setSelectedIds((prev) => toggleChangeId(prev, changeId));
+    setSelectedIds((prev) => toggleChangeId(prev, changeId, proposal));
   };
+  const lockedIds = getLockedRequiredChangeIds(proposal);
 
   const handleEdit = (changeId: string, nextValue: unknown) => {
     onClearError?.(proposal.proposal_id);
@@ -228,8 +231,8 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
                 <button
                   type="button"
                   className="wgm-prop-text-btn"
-                  disabled={isBusy || selectedIds.length === 0}
-                  onClick={() => setSelectedIds(clearSelectedChangeIds())}
+                  disabled={isBusy || selectedIds.length <= lockedIds.length}
+                  onClick={() => setSelectedIds(clearSelectedChangeIds(proposal))}
                 >
                   Clear
                 </button>
@@ -244,6 +247,7 @@ export const WorkspaceGmProposalCard: React.FC<WorkspaceGmProposalCardProps> = (
                 change={chg}
                 isPendingCard={isPending}
                 isSelected={selectedIds.includes(chg.change_id)}
+                isRequiredLocked={isRequiredCreateChangeItem(proposal, chg)}
                 isBusy={isBusy}
                 editedMap={editedMap}
                 onToggleSelected={handleToggle}

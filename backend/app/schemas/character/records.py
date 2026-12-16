@@ -259,6 +259,7 @@ CANONICAL_CHARACTER_RECORD_KEYS: frozenset[str] = frozenset(
         "id",
         "world_id",
         "character_scope",
+        "origin_campaign_id",
         "address_aliases",
         "default_starting_location_id",
         "default_routine",
@@ -603,6 +604,7 @@ class CharacterRecord(_CharacterFieldsBase):
     id: str
     world_id: str | None = None
     character_scope: CharacterScope = "library"
+    origin_campaign_id: str | None = None
     pending_deletion: bool = False
     version: int = Field(
         default=1,
@@ -618,6 +620,11 @@ class CharacterRecord(_CharacterFieldsBase):
     def _clear_unlinked_default_routine(self) -> CharacterRecord:
         if self.character_scope == "world_bundled" and not (self.world_id and str(self.world_id).strip()):
             raise ValueError("world_bundled characters require a non-null world_id.")
+        if self.origin_campaign_id is not None:
+            clean_origin = str(self.origin_campaign_id).strip() or None
+            self.origin_campaign_id = clean_origin
+            if clean_origin is not None and self.character_scope != "world_bundled":
+                raise ValueError("origin_campaign_id is only allowed when character_scope == 'world_bundled'.")
         if not (self.world_id and str(self.world_id).strip()):
             self.default_routine = None
         return self

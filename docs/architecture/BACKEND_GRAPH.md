@@ -30,14 +30,15 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.game_mechanics` | *(leaf / none)* |
 | `app.engine.gm_codex` | `app.config`, `app.db`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.gm_talk` | `app.config`, `app.db`, `app.engine.bundled_activation`, `app.engine.game_mechanics`, `app.engine.movement`, `app.engine.parties`, `app.prompts`, `app.schemas`, `app.security` |
-| `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.movement`, `app.engine.parties`, `app.engine.spatial_access`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.gm_tools` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.movement`, `app.engine.npc_draft_hydration`, `app.engine.parties`, `app.engine.spatial_access`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm` | `app.config`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.llm_client` | `app.config`, `app.engine.llm`, `app.engine.telemetry`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.mentions` | `app.schemas` |
 | `app.engine.model_router` | `app.config`, `app.engine.chapter_routing`, `app.engine.llm_client`, `app.engine.telemetry`, `app.prompts`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.movement` | `app.engine.spatial_access`, `app.engine.world_clock`, `app.schemas` |
+| `app.engine.npc_draft_hydration` | `app.schemas` |
 | `app.engine.parties` | `app.engine.movement`, `app.engine.spatial_access`, `app.schemas` |
-| `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.spatial_access`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
+| `app.engine.phase1_pre` | `app.config`, `app.engine.affective_engine`, `app.engine.choices`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.npc_draft_hydration`, `app.engine.parties`, `app.engine.spatial_access`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.prompts`, `app.schemas` |
 | `app.engine.phase2_context` | `app.config`, `app.db`, `app.engine.affective_engine`, `app.engine.context`, `app.engine.mentions`, `app.engine.parties`, `app.engine.world_clock`, `app.prompts`, `app.schemas` |
 | `app.engine.phase3_actor` | `app.engine.llm_client`, `app.engine.phase3_cognition`, `app.engine.phase4_prose`, `app.schemas` |
 | `app.engine.phase3_cognition` | `app.config`, `app.engine.affective_engine`, `app.engine.cognition`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase2_context`, `app.prompts`, `app.schemas` |
@@ -49,14 +50,14 @@ Source of truth: [backend/tach.toml](../../backend/tach.toml) validated by `tach
 | `app.engine.spatial_access` | `app.schemas` |
 | `app.engine.spatial_geometry` | `app.schemas` |
 | `app.engine.telemetry` | `app.schemas` |
-| `app.engine.workspace_gm` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.providers`, `app.schemas`, `app.security` |
+| `app.engine.workspace_gm` | `app.config`, `app.db`, `app.engine.game_mechanics`, `app.engine.gm_talk`, `app.engine.llm_client`, `app.engine.npc_draft_hydration`, `app.providers`, `app.schemas`, `app.security` |
 | `app.engine.world_clock` | `app.schemas` |
 | `app.errors` | *(leaf / none)* |
 | `app.housekeeping` | `app.config`, `app.db`, `app.errors`, `app.schemas`, `app.security` |
 | `app.main` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.llm_client`, `app.errors`, `app.housekeeping`, `app.providers`, `app.routers`, `app.security` |
 | `app.prompts` | *(leaf / none)* |
 | `app.providers` | `app.config`, `app.db`, `app.schemas`, `app.security` |
-| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.bundled_activation`, `app.engine.chapter_novelizer`, `app.engine.chapter_routing`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.fast_travel`, `app.engine.fast_travel_routing`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.routine_extractor`, `app.engine.spatial_access`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.workspace_gm`, `app.engine.world_clock`, `app.errors`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
+| `app.routers` | `app.auth`, `app.config`, `app.db`, `app.dependencies`, `app.engine.affective_engine`, `app.engine.bundled_activation`, `app.engine.chapter_novelizer`, `app.engine.chapter_routing`, `app.engine.choices`, `app.engine.clerk_placement`, `app.engine.fast_travel`, `app.engine.fast_travel_routing`, `app.engine.gm_codex`, `app.engine.gm_talk`, `app.engine.gm_tools`, `app.engine.llm_client`, `app.engine.mentions`, `app.engine.model_router`, `app.engine.movement`, `app.engine.npc_draft_hydration`, `app.engine.parties`, `app.engine.phase1_pre`, `app.engine.phase2_context`, `app.engine.phase3_actor`, `app.engine.phase3_cognition`, `app.engine.phase4_clerk`, `app.engine.phase4_prose`, `app.engine.phase5_clerk`, `app.engine.prop_spawn`, `app.engine.routine_extractor`, `app.engine.spatial_access`, `app.engine.spatial_geometry`, `app.engine.telemetry`, `app.engine.workspace_gm`, `app.engine.world_clock`, `app.errors`, `app.housekeeping`, `app.prompts`, `app.providers`, `app.schemas`, `app.security`, `app.services`, `app.wizards` |
 | `app.schemas` | `app.config` |
 | `app.security` | *(leaf / none)* |
 | `app.services` | `app.config`, `app.db`, `app.dependencies`, `app.schemas`, `app.security`, `app.wizards` |
@@ -221,6 +222,7 @@ graph TD
     app.engine.gm_tools --> app.engine.gm_talk
     app.engine.gm_tools --> app.engine.llm_client
     app.engine.gm_tools --> app.engine.movement
+    app.engine.gm_tools --> app.engine.npc_draft_hydration
     app.engine.gm_tools --> app.engine.parties
     app.engine.gm_tools --> app.engine.spatial_access
     app.engine.gm_tools --> app.providers
@@ -249,6 +251,7 @@ graph TD
     app.engine.movement --> app.engine.spatial_access
     app.engine.movement --> app.engine.world_clock
     app.engine.movement --> app.schemas
+    app.engine.npc_draft_hydration --> app.schemas
     app.engine.parties --> app.engine.movement
     app.engine.parties --> app.engine.spatial_access
     app.engine.parties --> app.schemas
@@ -259,6 +262,7 @@ graph TD
     app.engine.phase1_pre --> app.engine.mentions
     app.engine.phase1_pre --> app.engine.model_router
     app.engine.phase1_pre --> app.engine.movement
+    app.engine.phase1_pre --> app.engine.npc_draft_hydration
     app.engine.phase1_pre --> app.engine.parties
     app.engine.phase1_pre --> app.engine.spatial_access
     app.engine.phase1_pre --> app.engine.spatial_geometry
@@ -332,6 +336,7 @@ graph TD
     app.engine.workspace_gm --> app.engine.game_mechanics
     app.engine.workspace_gm --> app.engine.gm_talk
     app.engine.workspace_gm --> app.engine.llm_client
+    app.engine.workspace_gm --> app.engine.npc_draft_hydration
     app.engine.workspace_gm --> app.providers
     app.engine.workspace_gm --> app.schemas
     app.engine.workspace_gm --> app.security
@@ -376,6 +381,7 @@ graph TD
     app.routers --> app.engine.mentions
     app.routers --> app.engine.model_router
     app.routers --> app.engine.movement
+    app.routers --> app.engine.npc_draft_hydration
     app.routers --> app.engine.parties
     app.routers --> app.engine.phase1_pre
     app.routers --> app.engine.phase2_context

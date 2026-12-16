@@ -238,6 +238,7 @@ depends_on = [
     "app.engine.mentions",
     "app.engine.model_router",
     "app.engine.movement",
+    "app.engine.npc_draft_hydration",
     "app.engine.parties",
     "app.engine.spatial_access",
     "app.engine.spatial_geometry",
@@ -499,6 +500,12 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.npc_draft_hydration"
+depends_on = [
+    "app.schemas",
+]
+
+[[modules]]
 path = "app.engine.gm_tools"
 depends_on = [
     "app.config",
@@ -508,6 +515,7 @@ depends_on = [
     "app.engine.gm_talk",
     "app.engine.llm_client",
     "app.engine.movement",
+    "app.engine.npc_draft_hydration",
     "app.engine.parties",
     "app.engine.spatial_access",
     "app.providers",
@@ -523,6 +531,7 @@ depends_on = [
     "app.engine.game_mechanics",
     "app.engine.gm_talk",
     "app.engine.llm_client",
+    "app.engine.npc_draft_hydration",
     "app.providers",
     "app.schemas",
     "app.security",
@@ -582,6 +591,7 @@ depends_on = [
     "app.engine.mentions",
     "app.engine.model_router",
     "app.engine.movement",
+    "app.engine.npc_draft_hydration",
     "app.engine.parties",
     "app.engine.phase1_pre",
     "app.engine.phase2_context",

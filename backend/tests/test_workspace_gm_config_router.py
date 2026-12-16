@@ -54,8 +54,9 @@ def test_tool_schema_omits_admin_sections_for_standard_user() -> None:
     user_tools = {t.name: t for t in build_workspace_gm_tool_definitions(is_admin=False)}
     admin_tools = {t.name: t for t in build_workspace_gm_tool_definitions(is_admin=True)}
 
-    assert len(user_tools) == 7
-    assert len(admin_tools) == 7
+    assert len(user_tools) == 8
+    assert len(admin_tools) == 8
+    assert "propose_world_cast_create" in user_tools
 
     user_enum = user_tools["propose_config_changes"].parameters["properties"]["section"]["enum"]
     admin_enum = admin_tools["propose_config_changes"].parameters["properties"]["section"]["enum"]

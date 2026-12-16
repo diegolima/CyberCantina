@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from typing import Any
 
 import numpy as np
 
@@ -52,6 +53,8 @@ class WorldsUpdateMixin:
         lore_embeddings: dict[int, np.ndarray] | None = None,
         owner_id: str | None = None,
         precomputed_embeddings: dict[tuple[str, str, str], np.ndarray] | None = None,
+        *,
+        out_maps: dict[str, Any] | None = None,
     ) -> WorldRecord:
         """Update a world in-place if unused, or silently fork a new Copy-on-Write version if used by campaigns."""
         orig = self.get_world(world_id, base_only=True, owner_id=owner_id)
@@ -69,7 +72,7 @@ class WorldsUpdateMixin:
                 """
                 SELECT id, character_scope, default_starting_location_id
                 FROM characters
-                WHERE world_id = ? AND pending_deletion = 0 AND default_starting_location_id IS NOT NULL
+                WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0 AND default_starting_location_id IS NOT NULL
                 """,
                 (world_id,),
             ).fetchall()
@@ -77,7 +80,7 @@ class WorldsUpdateMixin:
                 """
                 SELECT id, character_scope, default_routine_json
                 FROM characters
-                WHERE world_id = ? AND pending_deletion = 0 AND default_routine_json IS NOT NULL
+                WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0 AND default_routine_json IS NOT NULL
                 """,
                 (world_id,),
             ).fetchall()
@@ -152,6 +155,11 @@ class WorldsUpdateMixin:
                 precomputed_embeddings=precomputed_embeddings,
             )
             conn.commit()
+            if out_maps is not None:
+                out_maps["loc_id_map"] = loc_id_map
+                out_maps["valid_edge_pairs"] = valid_edge_pairs
+                out_maps["artifact_id_map"] = artifact_id_map
+                out_maps["valid_new_artifact_ids"] = valid_new_artifact_ids
         finally:
             conn.close()
 

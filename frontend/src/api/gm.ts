@@ -3,6 +3,9 @@ import type {
   GmChapterProposal,
   GmChapterProposalConfirmPayload,
   GmChapterProposalConfirmResponse,
+  GmCharacterProposal,
+  GmCharacterProposalConfirmPayload,
+  GmCharacterProposalConfirmResponse,
   GmCodexDraftResponse,
   GmCodexProposal,
   GmMentionCategory,
@@ -18,6 +21,7 @@ import type {
   GmSpatialAccessProposalConfirmResponse,
   GmStreamChapterModelHintEvent,
   GmStreamChapterProposalEvent,
+  GmStreamCharacterProposalEvent,
   GmStreamCodexProposalEvent,
   GmStreamDoneEvent,
   GmStreamMetaEvent,
@@ -44,6 +48,7 @@ export interface GmStreamCallbacks {
   onMovementProposal?: (event: GmStreamMovementProposalEvent) => void;
   onChapterProposal?: (event: GmStreamChapterProposalEvent) => void;
   onSpatialAccessProposal?: (event: GmStreamSpatialAccessProposalEvent) => void;
+  onCharacterProposal?: (event: GmStreamCharacterProposalEvent) => void;
   onChapterModelHint?: (event: GmStreamChapterModelHintEvent) => void;
   onDone?: (data: GmStreamDoneEvent) => void;
   onError?: (detail: string) => void;
@@ -171,6 +176,11 @@ export const gmApi = {
           case "spatial_access_proposal":
             callbacks.onSpatialAccessProposal?.(
               parsed as GmStreamSpatialAccessProposalEvent
+            );
+            break;
+          case "character_proposal":
+            callbacks.onCharacterProposal?.(
+              parsed as GmStreamCharacterProposalEvent
             );
             break;
           case "chapter_model_hint":
@@ -305,6 +315,32 @@ export const gmApi = {
       `${API_BASE}/campaigns/${encodeURIComponent(
         campaignId
       )}/gm/spatial-access-proposals/${encodeURIComponent(proposalId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status: "cancelled" }),
+      }
+    ),
+
+  confirmGmCharacterProposal: (
+    campaignId: string,
+    proposalId: string,
+    payload: GmCharacterProposalConfirmPayload
+  ) =>
+    fetchJson<GmCharacterProposalConfirmResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/character-proposals/${encodeURIComponent(proposalId)}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  cancelGmCharacterProposal: (campaignId: string, proposalId: string) =>
+    fetchJson<{ proposal: GmCharacterProposal }>(
+      `${API_BASE}/campaigns/${encodeURIComponent(
+        campaignId
+      )}/gm/character-proposals/${encodeURIComponent(proposalId)}`,
       {
         method: "PATCH",
         body: JSON.stringify({ status: "cancelled" }),

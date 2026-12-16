@@ -238,6 +238,7 @@ export function useWorkspaceModalSync({
           resp.proposal.target_scope === "world_bundled" ||
           resp.updated_asset?.character_scope === "world_bundled";
         if (isBundled) {
+          const isCreate = resp.proposal.operation === "create";
           const updatedChar =
             resp.updated_asset && typeof resp.updated_asset.id === "string"
               ? (resp.updated_asset as unknown as CharacterRecord)
@@ -245,13 +246,13 @@ export function useWorkspaceModalSync({
           const targetWorldId =
             updatedChar?.world_id ?? resp.proposal.target_world_id ?? null;
           await refreshWorlds();
-          if (oldId) {
+          if (oldId && !isCreate) {
             remapActiveContextId("character", oldId, newId, newName);
           }
           const nextBundledRev = ++bundledSyncCounterRef.current;
           setLastBundledCharacterSync({
             rev: nextBundledRev,
-            oldId: oldId ?? null,
+            oldId: isCreate ? null : oldId ?? null,
             updatedChar,
             worldId: targetWorldId,
             forked: resp.forked,
@@ -259,7 +260,7 @@ export function useWorkspaceModalSync({
           setSyncRevisions((prev) => ({
             ...prev,
             worldCast: prev.worldCast + 1,
-            bundledCharacter: nextBundledRev,
+            ...(isCreate ? {} : { bundledCharacter: nextBundledRev }),
           }));
           return;
         }

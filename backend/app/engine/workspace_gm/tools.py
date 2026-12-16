@@ -39,6 +39,7 @@ from app.engine.workspace_gm.context_builder import (
     serialize_world_overview,
 )
 from app.engine.workspace_gm.note_proposals import build_note_proposal
+from app.engine.workspace_gm.world_cast_create_proposals import build_world_cast_create_proposal
 from app.engine.workspace_gm.proposals_common import (
     ProposalConflictError,
     ProposalForbiddenError,
@@ -60,7 +61,12 @@ logger = logging.getLogger("cybercantina.engine.workspace_gm")
 MAX_WORKSPACE_GM_TOOL_ROUNDS = 5
 MAX_WORKSPACE_GM_TOOL_CALLS_PER_TURN = 8
 _PROPOSAL_TOOL_NAMES: frozenset[str] = frozenset(
-    {"propose_asset_changes", "propose_note_change", "propose_config_changes"}
+    {
+        "propose_asset_changes",
+        "propose_world_cast_create",
+        "propose_note_change",
+        "propose_config_changes",
+    }
 )
 _TRUNCATED_EMPTY_NUDGE = (
     "Your previous response hit the output token limit before finishing. "
@@ -72,10 +78,11 @@ WORKSPACE_GM_TOOLS_ADDENDUM = (
     "=== WORKSPACE TOOLS POLICY ===\n"
     "- Read tools: `list_workspace_assets`, `get_asset`, `get_config_section`, `lookup_game_rules`.\n"
     "- Proposal tools (staging review cards only; NEVER direct saves): `propose_asset_changes` (Worlds, Characters, Personas), "
+    "`propose_world_cast_create` (NEW `world_bundled` NPCs inside an owned World), "
     "`propose_note_change` (personal `user_notes`), and `propose_config_changes` (role-permitted Profile & Server settings).\n"
     "- Inspect `get_config_section` before calling `propose_config_changes` so you propose accurate current values, "
     "`available_providers` (`{provider_id, model}`), and valid bounds. Standard users can only edit `profile_preferences` and `user_model_settings`.\n"
-    "- World-bundled supporting characters: inspect via `get_asset(kind='world', section='cast')` or `list_workspace_assets(kind='character', world_id=...)` / `include_bundled=true`, and edit existing bundled cast via `propose_asset_changes(kind='character', ...)` (pass exact ID or `world_id` if names collide; creation stays in Quick Add).\n"
+    "- World-bundled supporting characters: inspect via `get_asset(kind='world', section='cast')` or `list_workspace_assets(kind='character', world_id=...)` / `include_bundled=true`; edit existing cast via `propose_asset_changes(kind='character', ...)` (pass exact ID or `world_id` if names collide) and create new World cast via `propose_world_cast_create`.\n"
     "- Never propose edits to blocklisted fields (`base_url`, `api_key`, `provider_credential_store`, `embedding_profile`, `db_path`, `media_dir`, user accounts/roles, `active_theme_id`, or `active_prompt_preset_id`).\n"
     "- `propose_asset_changes` supports at most 15 patches per proposal (max 3 proposals per turn; 1 proposal per target). "
     "For large World maps (> 12 locations), inspect `get_asset(kind='world', section='map')` first to see the full container/location hierarchy, "
@@ -113,6 +120,9 @@ def _describe_tool_status(name: str, args: dict[str, Any] | None) -> str:
     if name == "propose_asset_changes":
         target = str(payload.get("id_or_name") or payload.get("kind") or "asset")
         return f"Drafting proposal for {target[:36]}…"
+    if name == "propose_world_cast_create":
+        target = str(payload.get("name") or "cast member")
+        return f"Drafting new cast member '{target[:32]}'…"
     if name == "propose_note_change":
         mode = str(payload.get("mode") or "update")
         target = str(payload.get("note_id_or_title") or payload.get("title") or "note")
@@ -321,6 +331,15 @@ def _exec_proposal_tool(
                 world_id=str(args.get("world_id") or "").strip() or None,
             )
             sources = [src]
+        elif call.name == "propose_world_cast_create":
+            proposal, src, _dup = build_world_cast_create_proposal(
+                repo,
+                user,
+                world_id_or_name=str(args.get("world_id_or_name") or ""),
+                summary=str(args.get("summary") or ""),
+                draft_args=args,
+            )
+            sources = [src]
         elif call.name == "propose_config_changes":
             raw_patches = args.get("patches")
             if not isinstance(raw_patches, list):
@@ -520,6 +539,11 @@ def _is_truncated_proposal_call(tc: LlmToolCall, done_reason: str | None) -> boo
         return True
     if tc.name in ("propose_asset_changes", "propose_config_changes"):
         return not isinstance(tc.arguments.get("patches"), list)
+    if tc.name == "propose_world_cast_create":
+        return not all(
+            isinstance(tc.arguments.get(k), str) and bool(str(tc.arguments.get(k)).strip())
+            for k in ("name", "tagline", "core_persona")
+        )
     return False
 
 

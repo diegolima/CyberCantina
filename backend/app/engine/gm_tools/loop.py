@@ -21,6 +21,7 @@ from app.engine.gm_tools.chapter_tools import (
     _tool_get_campaign_chapter,
     _tool_propose_chapter_update,
 )
+from app.engine.gm_tools.character_tools import _tool_propose_campaign_npc
 from app.engine.gm_tools.definitions import (
     GM_MECHANICS_TOOL_DEFINITION,
     GM_TOOLS_MECHANICS_ADDENDUM,
@@ -51,6 +52,7 @@ from app.engine.llm_client import ToolsUnsupportedError, llm_client
 from app.providers.local_relay import RelayRemoteError, RelayUnavailableError
 from app.schemas.gm import (
     GmChapterProposal,
+    GmCharacterProposal,
     GmCodexProposal,
     GmMovementProposal,
     GmSourceRef,
@@ -71,12 +73,21 @@ async def execute_gm_tool(
     base_world_ids: set[str],
     call: LlmToolCall,
     emitted_proposals: list[
-        GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal
+        GmCodexProposal
+        | GmMovementProposal
+        | GmChapterProposal
+        | GmSpatialAccessProposal
+        | GmCharacterProposal
     ],
 ) -> tuple[
     dict[str, Any],
     list[GmSourceRef],
-    GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal | None,
+    GmCodexProposal
+    | GmMovementProposal
+    | GmChapterProposal
+    | GmSpatialAccessProposal
+    | GmCharacterProposal
+    | None,
 ]:
     """Execute one GM tool strictly against the active branch and `unlock_lore` spoiler rules."""
     name = call.name
@@ -142,12 +153,23 @@ async def execute_gm_tool(
             args=args,
             emitted_proposals=emitted_proposals,
         )
+    if name == "propose_campaign_npc":
+        return _tool_propose_campaign_npc(
+            bundle=bundle,
+            vis=vis,
+            args=args,
+            emitted_proposals=emitted_proposals,
+        )
     return {"error": f"Unknown tool '{name}'."}, [], None
 
 
 def _build_loop_completion_events(
     emitted_proposals: list[
-        GmCodexProposal | GmMovementProposal | GmChapterProposal | GmSpatialAccessProposal
+        GmCodexProposal
+        | GmMovementProposal
+        | GmChapterProposal
+        | GmSpatialAccessProposal
+        | GmCharacterProposal
     ],
     extra_sources: list[GmSourceRef],
     chapter_tool_used: bool,
@@ -160,6 +182,10 @@ def _build_loop_completion_events(
         (
             "spatial_access_proposals",
             [p for p in emitted_proposals if isinstance(p, GmSpatialAccessProposal)],
+        ),
+        (
+            "character_proposals",
+            [p for p in emitted_proposals if isinstance(p, GmCharacterProposal)],
         ),
         ("chapter_tool_used", chapter_tool_used),
     ]
@@ -198,7 +224,7 @@ def _build_synthesis_messages(
         "=== RETRIEVED TOOL FINDINGS FOR FINAL REPLY ===",
         "Summarize these findings directly in plain prose for the player. "
         "Do NOT output raw tool-call JSON. "
-        "If `propose_world_lore_entry`, `propose_movement_plan`, `propose_chapter_update`, or `propose_spatial_access_change` succeeded, tell the player the draft/diff card is ready for review and confirmation (never claim it is already saved).",
+        "If `propose_world_lore_entry`, `propose_movement_plan`, `propose_chapter_update`, `propose_spatial_access_change`, or `propose_campaign_npc` succeeded, tell the player the draft/diff card is ready for review and confirmation (never claim it is already saved).",
     ]
     total_chars = sum(len(line) for line in lines) + 2
     has_dense_chapter_or_turn = any(

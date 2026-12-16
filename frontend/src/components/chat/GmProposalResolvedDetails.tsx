@@ -7,6 +7,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  GmCharacterProposal,
   GmCodexProposal,
   GmMovementProposal,
   GmSpatialAccessProposal,
@@ -469,6 +470,108 @@ export const GmMovementResolvedBanner: React.FC<GmMovementResolvedBannerProps> =
                 </ul>
               )}
             </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export interface GmCharacterResolvedBannerProps {
+  proposal: GmCharacterProposal;
+  unlockLore: boolean;
+  isExpanded: boolean;
+  onToggleExpanded: () => void;
+}
+
+export const GmCharacterResolvedBanner: React.FC<
+  GmCharacterResolvedBannerProps
+> = ({ proposal, unlockLore, isExpanded, onToggleExpanded }) => {
+  const isConfirmed = proposal.status === "confirmed";
+  const isHiddenRedacted = Boolean(proposal.masked_secret) && !unlockLore;
+  const cardClasses = [
+    "gm-codex-proposal-card",
+    isConfirmed
+      ? "gm-codex-proposal-card--confirmed"
+      : "gm-codex-proposal-card--cancelled",
+    isExpanded ? "gm-codex-proposal-card--expanded" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div className={cardClasses}>
+      <div className="gm-codex-proposal-status-row">
+        {isConfirmed ? (
+          <CheckCircle2 size={14} color="var(--accent-emerald)" />
+        ) : (
+          <XCircle size={13} color="var(--rose-fg)" />
+        )}
+        <span className="gm-codex-proposal-status-text">
+          {isConfirmed ? (
+            <>
+              Added NPC · <strong>{proposal.draft.name}</strong>
+              {!isHiddenRedacted && proposal.draft.location_name
+                ? ` @ ${proposal.draft.location_name}`
+                : ""}
+            </>
+          ) : (
+            <>NPC proposal dismissed ({proposal.draft.name})</>
+          )}
+        </span>
+        <div className="gm-proposal-resolved-actions">
+          <button
+            type="button"
+            className="gm-proposal-expand-btn"
+            aria-expanded={isExpanded}
+            aria-label={
+              isExpanded ? "Hide NPC proposal details" : "Show NPC proposal details"
+            }
+            onClick={onToggleExpanded}
+          >
+            <ChevronDown
+              size={12}
+              className={`gm-proposal-expand-chevron${
+                isExpanded ? " gm-proposal-expand-chevron--open" : ""
+              }`}
+              aria-hidden="true"
+            />
+            <span>{isExpanded ? "Hide" : "Details"}</span>
+          </button>
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="gm-proposal-resolved-details">
+          <div className="gm-proposal-resolved-meta">
+            <span className="gm-proposal-resolved-chip">
+              {proposal.draft.tagline}
+            </span>
+            <span className="gm-proposal-resolved-chip">
+              {isHiddenRedacted
+                ? "Hidden location (GM Mode required)"
+                : proposal.draft.location_name || "Current room"}
+            </span>
+            <span className="gm-proposal-resolved-chip">
+              Temperament · {proposal.draft.temperament_archetype}
+            </span>
+            {proposal.draft.voice_anchors.length > 0 && (
+              <span className="gm-proposal-resolved-chip">
+                {proposal.draft.voice_anchors.length} voice anchor
+                {proposal.draft.voice_anchors.length === 1 ? "" : "s"}
+              </span>
+            )}
+            {proposal.draft.memory_shards.length > 0 && (
+              <span className="gm-proposal-resolved-chip">
+                {proposal.draft.memory_shards.length} memory shard
+                {proposal.draft.memory_shards.length === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+          {proposal.draft.core_persona && (
+            <p className="gm-proposal-resolved-body">
+              {proposal.draft.core_persona}
+            </p>
           )}
         </div>
       )}

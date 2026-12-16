@@ -72,7 +72,7 @@ def list_accessible_characters(
     raw_chars = repo.list_characters(owner_id=user_id, character_scope=scope_arg)
     out: list[CharacterRecord] = []
     for char in raw_chars:
-        if char.pending_deletion:
+        if char.pending_deletion or char.origin_campaign_id is not None:
             continue
         if char.character_scope == "world_bundled":
             if not char.world_id or char.world_id not in active_worlds:
@@ -121,7 +121,7 @@ def resolve_owned_character(
             full = repo.get_character(char_id, owner_id=user_id)
         except KeyError:
             return None
-        if full.pending_deletion:
+        if full.pending_deletion or full.origin_campaign_id is not None:
             return None
         if full.character_scope == "world_bundled" and (
             not full.world_id or full.world_id not in worlds_by_id

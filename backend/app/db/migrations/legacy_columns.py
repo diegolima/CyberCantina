@@ -59,6 +59,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("communication_style_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("unsupported_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("character_scope", "TEXT NOT NULL DEFAULT 'library'"),
+            ("origin_campaign_id", "TEXT NULL"),
             ("address_aliases_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
@@ -120,6 +121,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("movement_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("chapter_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("spatial_access_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("character_proposals_json", "TEXT NOT NULL DEFAULT '[]'"),
         ),
     ),
     (

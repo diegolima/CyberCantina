@@ -46,6 +46,8 @@ def count_bundled_cast_by_world(characters_raw: list[dict[str, Any]]) -> dict[st
             continue
         if normalize_imported_character_scope(c.get("character_scope")) != "world_bundled":
             continue
+        if str(c.get("origin_campaign_id") or "").strip():
+            continue
         wid = str(c.get("world_id") or "").strip()
         if wid:
             counts[wid] += 1

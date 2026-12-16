@@ -13,6 +13,7 @@ export interface WorkspaceGmChangeRowProps {
   change: WorkspaceGmChangeItem;
   isPendingCard: boolean;
   isSelected: boolean;
+  isRequiredLocked?: boolean;
   isBusy: boolean;
   editedMap: Record<string, unknown>;
   onToggleSelected: (changeId: string) => void;
@@ -52,6 +53,7 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
   change,
   isPendingCard,
   isSelected,
+  isRequiredLocked = false,
   isBusy,
   editedMap,
   onToggleSelected,
@@ -359,7 +361,12 @@ export const WorkspaceGmChangeRow: React.FC<WorkspaceGmChangeRowProps> = ({
             type="checkbox"
             className="wgm-prop-checkbox"
             checked={isSelected}
-            disabled={isBusy}
+            disabled={isBusy || isRequiredLocked}
+            title={
+              isRequiredLocked
+                ? "Required field for creating a new cast member"
+                : undefined
+            }
             aria-label={`Select ${change.label}`}
             onChange={() => onToggleSelected(change.change_id)}
           />

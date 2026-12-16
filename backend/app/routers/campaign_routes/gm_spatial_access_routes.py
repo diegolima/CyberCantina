@@ -21,6 +21,7 @@ from app.engine.gm_talk import _compute_branch_visibility
 from app.engine.gm_tools import mask_gm_spatial_access_proposals_for_player
 from app.engine.movement import compute_non_secret_reachable_location_ids
 from app.errors import DomainForbiddenError
+from app.routers.campaign_routes.gm_character_routes import mask_gm_character_proposals_for_bundle
 from app.routers.campaign_routes.gm_proposal_routes import _mask_proposals_for_bundle
 from app.routers.campaign_routes.guards import (
     campaign_error_boundary,
@@ -31,6 +32,7 @@ from app.routers.campaign_routes.slim_context import project_campaign_response_f
 from app.schemas.auth import UserProfile
 from app.schemas.gm import (
     GmChapterProposal,
+    GmCharacterProposal,
     GmChatMessage,
     GmCodexProposal,
     GmMovementProposal,
@@ -54,6 +56,7 @@ class _GmTurnProposalBundle:
     movement_proposals: list[GmMovementProposal] = field(default_factory=list)
     chapter_proposals: list[GmChapterProposal] = field(default_factory=list)
     spatial_access_proposals: list[GmSpatialAccessProposal] = field(default_factory=list)
+    character_proposals: list[GmCharacterProposal] = field(default_factory=list)
     chapter_tool_used: bool = False
 
     def apply_event(self, ev_kind: str, ev_val: object) -> bool:
@@ -65,6 +68,8 @@ class _GmTurnProposalBundle:
             self.chapter_proposals = list(ev_val)  # type: ignore[arg-type]
         elif ev_kind == "spatial_access_proposals":
             self.spatial_access_proposals = list(ev_val)  # type: ignore[arg-type]
+        elif ev_kind == "character_proposals":
+            self.character_proposals = list(ev_val)  # type: ignore[arg-type]
         elif ev_kind == "chapter_tool_used":
             self.chapter_tool_used = bool(ev_val)
         else:
@@ -77,6 +82,7 @@ class _GmTurnProposalBundle:
             or self.movement_proposals
             or self.chapter_proposals
             or self.spatial_access_proposals
+            or self.character_proposals
         )
 
 
@@ -87,9 +93,10 @@ def mask_gm_messages_for_bundle(
     *,
     owner_id: str,
 ) -> list[GmChatMessage]:
-    """Mask both movement and spatial access proposals across persisted GM Talk messages."""
+    """Mask movement, spatial access, and character proposals across persisted GM Talk messages."""
     if bundle.campaign.world_settings.unlock_lore or not any(
-        m.movement_proposals or m.spatial_access_proposals for m in messages
+        m.movement_proposals or m.spatial_access_proposals or m.character_proposals
+        for m in messages
     ):
         return messages
     return [
@@ -109,9 +116,16 @@ def mask_gm_messages_for_bundle(
                     if m.spatial_access_proposals
                     else m.spatial_access_proposals
                 ),
+                "character_proposals": (
+                    mask_gm_character_proposals_for_bundle(
+                        repo, bundle, m.character_proposals, owner_id=owner_id
+                    )
+                    if m.character_proposals
+                    else m.character_proposals
+                ),
             }
         )
-        if (m.movement_proposals or m.spatial_access_proposals)
+        if (m.movement_proposals or m.spatial_access_proposals or m.character_proposals)
         else m
         for m in messages
     ]

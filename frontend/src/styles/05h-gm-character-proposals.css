@@ -1,0 +1,182 @@
+/* Campaign Neuromancer NPC Creation Proposal Cards */
+
+.gm-char-proposal-card {
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-char-proposal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gm-char-proposal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.gm-char-scope-pill,
+.gm-char-turn-chip {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 40%, transparent);
+  background: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+  color: var(--accent-cyan);
+}
+
+.gm-char-source-turns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gm-char-warning-banner,
+.gm-char-secret-banner,
+.gm-char-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.gm-char-warning-banner,
+.gm-char-secret-banner {
+  border: 1px solid color-mix(in srgb, var(--accent-amber) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
+  color: var(--text-primary);
+}
+
+.gm-char-error-banner {
+  border: 1px solid color-mix(in srgb, var(--accent-rose) 50%, transparent);
+  background: color-mix(in srgb, var(--accent-rose) 12%, transparent);
+  color: var(--rose-fg);
+}
+
+.gm-char-rationale {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.gm-char-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gm-char-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gm-char-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.gm-char-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gm-char-input,
+.gm-char-textarea {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  padding: 5px 8px;
+  font-size: 0.79rem;
+}
+
+.gm-char-placement-box,
+.gm-char-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-dark-soft);
+}
+
+.gm-char-same-room-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-char-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.gm-char-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-char-sublist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.gm-char-mini-btn,
+.gm-char-remove-btn,
+.gm-char-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.gm-char-subcard-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-char-proposal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}

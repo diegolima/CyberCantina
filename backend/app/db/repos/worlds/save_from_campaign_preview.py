@@ -6,7 +6,10 @@ import json
 import sqlite3
 from typing import Any
 
-from app.db.repos.worlds.cast_lifecycle import count_active_bundled_cast_conn
+from app.db.repos.worlds.cast_lifecycle import (
+    count_active_bundled_cast_conn,
+    count_active_campaign_created_cast_conn,
+)
 from app.db.repos.worlds.history_clock_filter import (
     compute_future_history_excluded_counts,
     is_campaign_created_lore,
@@ -347,7 +350,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             """
             SELECT id, name, character_scope, equipped_json, inventory_json
             FROM characters
-            WHERE world_id = ? AND pending_deletion = 0
+            WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0
             ORDER BY name COLLATE NOCASE ASC
             """,
             (source_world_id,),
@@ -426,6 +429,9 @@ class WorldsSaveFromCampaignPreviewMixin:
                 self._compute_update_impact(conn, ctx, materialized) if can_update else None
             )
             bundled_cast_count = count_active_bundled_cast_conn(conn, ctx.base_world.id)
+            campaign_created_cast_count = count_active_campaign_created_cast_conn(
+                conn, ctx.campaign.id, ctx.leaf_turn.character_states.keys()
+            )
         finally:
             conn.close()
 
@@ -446,6 +452,7 @@ class WorldsSaveFromCampaignPreviewMixin:
             validation_errors=materialized.validation_errors,
             update_impact=update_impact,
             bundled_cast_count=bundled_cast_count,
+            campaign_created_cast_count=campaign_created_cast_count,
             branch_lock_override_count=len(branch_lock_changes),
             branch_lock_changes=branch_lock_changes,
         )

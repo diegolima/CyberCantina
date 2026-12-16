@@ -563,7 +563,7 @@ class WorldsReadMixin:
             (world_id,),
         ).fetchone()
         char_cnt_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM characters WHERE world_id = ? AND pending_deletion = 0",
+            "SELECT COUNT(*) AS cnt FROM characters WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0",
             (world_id,),
         ).fetchone()
         custom_media_row = conn.execute(
@@ -677,7 +677,7 @@ class WorldsReadMixin:
                 """
                 SELECT COUNT(*) AS cnt
                 FROM characters
-                WHERE world_id = ? AND character_scope = 'world_bundled' AND pending_deletion = 0
+                WHERE world_id = ? AND character_scope = 'world_bundled' AND origin_campaign_id IS NULL AND pending_deletion = 0
                 """,
                 (world_id,),
             ).fetchone()

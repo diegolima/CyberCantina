@@ -594,6 +594,7 @@ def ingest_characters(
     campaign_private_char_ids: set[str],
     skipped_entities: list[str],
     errors: list[str],
+    pending_origin_campaign_remaps: dict[str, str] | None = None,
 ) -> None:
     """Ingest characters, CoW unsupported fields, portraits, galleries, and videos."""
     from app.services.zcc.world_cast_io import normalize_imported_character_scope
@@ -602,6 +603,11 @@ def ingest_characters(
         old_c_id = str(c.get("id") or "")
         c_name = str(c.get("name") or "Unnamed Character").strip()
         char_scope = normalize_imported_character_scope(c.get("character_scope"))
+        raw_origin_camp_id = str(c.get("origin_campaign_id") or "").strip() or None
+
+        if raw_origin_camp_id is not None and not has_campaigns:
+            skipped_entities.append(f"Campaign NPC: {c_name} (requires campaign import)")
+            continue
 
         if char_scope == "world_bundled":
             raw_parent_wid = str(c.get("world_id") or "").strip()
@@ -646,6 +652,8 @@ def ingest_characters(
                 campaign_private_char_ids.add(new_c_id)
             elif char_scope == "library":
                 imported_characters.append(final_name)
+            if raw_origin_camp_id and pending_origin_campaign_remaps is not None:
+                pending_origin_campaign_remaps[new_c_id] = raw_origin_camp_id
         except HTTPException:
             for aid in registered_asset_ids:
                 repo.delete_media_asset(aid)

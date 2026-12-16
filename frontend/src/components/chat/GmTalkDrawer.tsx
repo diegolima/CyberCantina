@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type {
-  CharacterRecord, CharacterStateSnapshot, GmChapterProposal, GmChatMessage,
+  CharacterRecord, CharacterStateSnapshot, GmChapterProposal, GmCharacterProposalDraft, GmChatMessage,
   GmModelOverride, GmMovementPlanProposalDraft, GmSourceRef, GmSpatialAccessProposalDraft,
   GmStreamChapterModelHintEvent, LocationContainer, LocationEdge, LocationNode,
   MechanicsTopicId, PartyRecord, WorldLoreNodeDraft,
@@ -30,6 +30,7 @@ import { GM_GREETING_MESSAGE, GM_NAME } from "../../utils/gmMentions";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { getMechanicsArticle } from "../world/mechanics/mechanicsHelpers";
 import { GmChapterProposalCard } from "./GmChapterProposalCard";
+import { GmCharacterProposalCard } from "./GmCharacterProposalCard";
 import { GmCodexProposalCard } from "./GmCodexProposalCard";
 import { GmMovementProposalCard } from "./GmMovementProposalCard";
 import { GmSpatialAccessProposalCard } from "./GmSpatialAccessProposalCard";
@@ -101,6 +102,8 @@ export interface GmTalkDrawerProps {
     draft: GmSpatialAccessProposalDraft
   ) => void;
   onCancelSpatialAccessProposal?: (messageId: string, proposalId: string) => void;
+  onConfirmCharacterProposal?: (messageId: string, proposalId: string, draft: GmCharacterProposalDraft) => void;
+  onCancelCharacterProposal?: (messageId: string, proposalId: string) => void;
   onOpenChapter?: (chapterId: string) => void;
   modelOverride?: GmModelOverride;
   showChapterSwitchPrompt?: boolean;
@@ -172,6 +175,8 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
   onCancelChapterProposal,
   onConfirmSpatialAccessProposal,
   onCancelSpatialAccessProposal,
+  onConfirmCharacterProposal,
+  onCancelCharacterProposal,
   onOpenChapter,
   modelOverride = "default",
   showChapterSwitchPrompt = false,
@@ -560,6 +565,20 @@ export const GmTalkDrawer: React.FC<GmTalkDrawerProps> = ({
                           isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
                           onConfirm={(draft) => onConfirmSpatialAccessProposal?.(msg.id, prop.id, draft)}
                           onCancel={() => onCancelSpatialAccessProposal?.(msg.id, prop.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {!isUser && msg.character_proposals && msg.character_proposals.length > 0 && (
+                    <div className="gm-codex-proposals-stack">
+                      {msg.character_proposals.map((prop) => (
+                        <GmCharacterProposalCard
+                          key={prop.id} proposal={prop} unlockLore={unlockLore}
+                          visibleLocations={visibleLocations} activeLocationId={activeLocationId}
+                          isBusy={savingProposalId === prop.id} error={proposalErrors[prop.id] ?? null}
+                          onConfirm={(draft) => onConfirmCharacterProposal?.(msg.id, prop.id, draft)}
+                          onCancel={() => onCancelCharacterProposal?.(msg.id, prop.id)}
                         />
                       ))}
                     </div>

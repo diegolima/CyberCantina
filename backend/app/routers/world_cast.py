@@ -94,10 +94,14 @@ def delete_world_cast_member(
     ):
         repo.get_world(world_id, base_only=True, owner_id=current_user.id)
         existing = repo.get_character(character_id, owner_id=current_user.id)
-        if existing.character_scope != "world_bundled" or existing.world_id != world_id:
+        if (
+            existing.character_scope != "world_bundled"
+            or existing.world_id != world_id
+            or existing.origin_campaign_id is not None
+        ):
             raise HTTPException(
                 status_code=400,
-                detail="Character is not a bundled cast member of this world.",
+                detail="Character is not a base bundled cast member of this world.",
             )
         result = repo.mark_character_pending_deletion(character_id, owner_id=current_user.id)
         background_tasks.add_task(run_entity_pruner)

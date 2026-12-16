@@ -164,9 +164,11 @@ def _insert_campaign_header_and_cast(
     user_id: str,
     id_remap: dict[str, str],
     now: str,
+    pending_origin_campaign_remaps: dict[str, str] | None = None,
 ) -> None:
     new_camp_id = ctx["new_camp_id"]
     new_char_id = ctx["new_char_id"]
+    old_camp_id = str(camp.get("id") or "")
 
     conn.execute(
         """
@@ -190,6 +192,13 @@ def _insert_campaign_header_and_cast(
             str(camp.get("created_at") or now),
         ),
     )
+    if pending_origin_campaign_remaps and old_camp_id:
+        for remapped_char_id, old_origin_cid in pending_origin_campaign_remaps.items():
+            if old_origin_cid == old_camp_id:
+                conn.execute(
+                    "UPDATE characters SET origin_campaign_id = ? WHERE id = ?",
+                    (new_camp_id, remapped_char_id),
+                )
 
     seen_cc: set[str] = set()
     for cc in camp.get("campaign_characters") or []:

@@ -39,6 +39,7 @@ from app.providers.local_relay import (
     relay_tab_context,
     relay_user_context,
 )
+from app.routers.campaign_routes.gm_character_routes import mask_gm_character_proposals_for_bundle
 from app.routers.campaign_routes.gm_spatial_access_routes import (
     _GmTurnProposalBundle,
     mask_gm_messages_for_bundle,
@@ -58,6 +59,7 @@ from app.routers.sse_keepalive import (
 from app.schemas.auth import UserProfile
 from app.schemas.gm import (
     GmChapterProposal,
+    GmCharacterProposal,
     GmChatMessage,
     GmChatRequest,
     GmCodexDraftRequest,
@@ -265,35 +267,36 @@ def _build_tools_unsupported_notice_packet(*, effective_override: str, model_nam
     )
 
 
-def _build_proposal_summary_text(
-    proposals: list[GmCodexProposal],
-    movement_proposals: list[GmMovementProposal],
-    chapter_proposals: list[GmChapterProposal],
-    spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
-) -> str:
+def _build_proposal_summary_text(staged: _GmTurnProposalBundle) -> str:
     """Build deterministic assistant fallback prose when tools staged proposals without text."""
-    if proposals:
+    if staged.proposals:
         return (
-            f"I've prepared a tentative World Codex entry for **{proposals[0].draft.title}**. "
+            f"I've prepared a tentative World Codex entry for **{staged.proposals[0].draft.title}**. "
             "Review or edit it below and confirm when ready."
         )
-    if movement_proposals:
-        first_mp = movement_proposals[0].draft
+    if staged.movement_proposals:
+        first_mp = staged.movement_proposals[0].draft
         return (
             f"I've prepared a movement plan draft for **{first_mp.unit_name}**. "
             "Review or edit it below and confirm when ready."
         )
-    if chapter_proposals:
-        first_cp = chapter_proposals[0]
+    if staged.chapter_proposals:
+        first_cp = staged.chapter_proposals[0]
         return (
             f"I've staged proposed updates for **Chapter {first_cp.chapter_number}: {first_cp.chapter_title}**. "
             "Review the diff below and apply when ready."
         )
-    if spatial_access_proposals:
-        first_sp = spatial_access_proposals[0].draft
+    if staged.spatial_access_proposals:
+        first_sp = staged.spatial_access_proposals[0].draft
         return (
             f"I've prepared a spatial access update for **{first_sp.summary}**. "
             "Review the changes below and confirm in GM Mode when ready."
+        )
+    if staged.character_proposals:
+        first_np = staged.character_proposals[0].draft
+        return (
+            f"I've drafted an NPC proposal for **{first_np.name}**. "
+            "Review or edit the details below and confirm when ready."
         )
     return ""
 
@@ -306,6 +309,7 @@ def _build_gm_terminal_sse_packets(
     movement_proposals: list[GmMovementProposal],
     chapter_proposals: list[GmChapterProposal],
     spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
+    character_proposals: list[GmCharacterProposal] | None = None,
     chapter_tool_used: bool,
     effective_override: str,
     chap_opt: object,
@@ -325,6 +329,10 @@ def _build_gm_terminal_sse_packets(
     for sprop in spatial_access_proposals or []:
         packets.append(
             _sse_packet("spatial_access_proposal", {"message_id": asst_msg.id, "proposal": sprop.model_dump()})
+        )
+    for nprop in character_proposals or []:
+        packets.append(
+            _sse_packet("character_proposal", {"message_id": asst_msg.id, "proposal": nprop.model_dump()})
         )
     if effective_override == "default" and chapter_tool_used and getattr(chap_opt, "available", False):
         packets.append(
@@ -375,6 +383,7 @@ def _persist_and_build_terminal_gm_packets(
         assistant_movement_proposals=staged.movement_proposals,
         assistant_chapter_proposals=staged.chapter_proposals,
         assistant_spatial_access_proposals=staged.spatial_access_proposals,
+        assistant_character_proposals=staged.character_proposals,
     )
     emit_spatial = (
         mask_gm_spatial_access_proposals_for_bundle(
@@ -383,10 +392,18 @@ def _persist_and_build_terminal_gm_packets(
         if bundle is not None and asst_msg.spatial_access_proposals
         else asst_msg.spatial_access_proposals
     )
-    emit_asst_msg = (
-        asst_msg.model_copy(update={"spatial_access_proposals": emit_spatial})
-        if emit_spatial != asst_msg.spatial_access_proposals
-        else asst_msg
+    emit_character = (
+        mask_gm_character_proposals_for_bundle(
+            repo, bundle, asst_msg.character_proposals, owner_id=owner_id
+        )
+        if bundle is not None and asst_msg.character_proposals
+        else asst_msg.character_proposals
+    )
+    emit_asst_msg = asst_msg.model_copy(
+        update={
+            "spatial_access_proposals": emit_spatial,
+            "character_proposals": emit_character,
+        }
     )
     return _build_gm_terminal_sse_packets(
         user_msg=user_msg,
@@ -395,6 +412,7 @@ def _persist_and_build_terminal_gm_packets(
         movement_proposals=staged.movement_proposals,
         chapter_proposals=staged.chapter_proposals,
         spatial_access_proposals=emit_spatial,
+        character_proposals=emit_character,
         chapter_tool_used=staged.chapter_tool_used,
         effective_override=effective_override,
         chap_opt=chap_opt,
@@ -577,12 +595,7 @@ async def stream_campaign_gm_chat(
                     return
 
             if not assistant_text:
-                staged_text = _build_proposal_summary_text(
-                    staged.proposals,
-                    staged.movement_proposals,
-                    staged.chapter_proposals,
-                    staged.spatial_access_proposals,
-                )
+                staged_text = _build_proposal_summary_text(staged)
                 if staged_text:
                     assistant_text = staged_text
                     yield _sse_packet("token", {"text": assistant_text})

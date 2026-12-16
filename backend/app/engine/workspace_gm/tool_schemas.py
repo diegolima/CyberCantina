@@ -9,6 +9,86 @@ from app.engine.workspace_gm.config_registry import (
 from app.schemas.llm_tools import LlmToolDefinition
 
 
+def _build_world_cast_create_tool_def() -> LlmToolDefinition:
+    """Build schema definition for staging a new world-bundled cast member."""
+    return LlmToolDefinition(
+        name="propose_world_cast_create",
+        description=(
+            "Stage a checklist proposal to create a NEW supporting NPC (`world_bundled` cast member) inside an owned active World. "
+            "Does NOT save automatically—the user reviews checkboxes and may edit fields before applying."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "world_id_or_name": {
+                    "type": "string",
+                    "description": "Exact ID or name of the owned active World for this cast member.",
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "Brief 1-sentence summary of the proposed new cast member.",
+                },
+                "name": {"type": "string", "description": "NPC full name."},
+                "tagline": {"type": "string", "description": "Concise 1-line role/hook."},
+                "core_persona": {"type": "string", "description": "Core behavioral personality profile."},
+                "default_starting_location_id": {
+                    "type": "string",
+                    "description": "Optional World base location ID or name where the NPC starts.",
+                },
+                "temperament_archetype": {
+                    "type": "string",
+                    "enum": ["balanced", "stoic", "volatile", "confidant", "paranoiac", "proud_rival"],
+                },
+                "address_aliases": {"type": "array", "items": {"type": "string"}},
+                "species": {"type": "string", "default": "Human"},
+                "pronouns": {"type": "string"},
+                "sex": {"type": "string"},
+                "age": {"type": "string"},
+                "distinctive_features": {"type": "array", "items": {"type": "string"}},
+                "personality_traits": {"type": "array", "items": {"type": "string"}},
+                "communication_style": {"type": "array", "items": {"type": "string"}},
+                "voice_anchors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "context": {"type": "string"},
+                            "snippet": {"type": "string"},
+                        },
+                        "required": ["context", "snippet"],
+                    },
+                },
+                "memory_shards": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "content": {"type": "string"},
+                            "keywords": {"type": "array", "items": {"type": "string"}},
+                            "emotional_weight": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                        },
+                        "required": ["title", "content"],
+                    },
+                },
+                "equipped": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "slot": {"type": "string"},
+                            "description": {"type": "string"},
+                        },
+                        "required": ["name"],
+                    },
+                },
+            },
+            "required": ["world_id_or_name", "summary", "name", "tagline", "core_persona"],
+        },
+    )
+
+
 def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinition]:
     writable_sections = [s.id for s in list_writable_config_sections(is_admin=is_admin)]
     return [
@@ -48,6 +128,7 @@ def _build_proposal_tool_definitions(*, is_admin: bool) -> list[LlmToolDefinitio
                 "required": ["kind", "id_or_name", "summary", "patches"],
             },
         ),
+        _build_world_cast_create_tool_def(),
         LlmToolDefinition(
             name="propose_note_change",
             description=(

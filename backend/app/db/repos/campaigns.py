@@ -11,7 +11,6 @@ from app.engine.affective_engine import seed_initial_care_state
 from app.engine.parties import default_party_name, elect_party_leader
 from app.schemas.character import (
     CharacterJoinEntryMode,
-    CharacterJoinMetadata,
     CharacterObjective,
     CognitionBlock,
     dump_items_json,
@@ -43,6 +42,12 @@ from app.schemas.turn import (
     WorldStateSnapshot,
 )
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
+from app.db.repos.campaign_bundled_helpers import (
+    build_join_metadata_for_add,
+    cleanup_unreferenced_removed_character_conn,
+    reconcile_leaf_met_character_ids_on_undo_conn,
+    union_leaf_met_character_id_conn,
+)
 from app.db.repos.campaign_routine_helpers import (
     build_campaign_starting_routine_plans,
     build_joined_character_default_routine_plan,
@@ -515,6 +520,7 @@ class CampaignsMixin:
         active_plan: str | None = None,
         movement_plan_spec: dict[str, Any] | None = None,
         apply_default_routine: bool = False,
+        suppress_arrival_cue: bool = False,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
         """Register an additional character in an active campaign and initialize their state at the current leaf turn."""
@@ -606,29 +612,21 @@ class CampaignsMixin:
         resolved_want = (active_want or "").strip() or char.baseline_psyche.default_want
         resolved_plan = (active_plan or "").strip() or char.baseline_psyche.default_plan
 
-        if entry_mode == "present_for_stay":
-            witness_tid, witness_depth = compute_continuous_stay_start(
-                branch_turns, target_loc_id
-            )
-            join_meta = CharacterJoinMetadata(
-                joined_at_turn_id=leaf_turn.id,
-                joined_at_depth=max(0, int(leaf_turn.depth_index)),
-                join_location_id=target_loc_id,
-                entry_mode="present_for_stay",
-                witness_from_turn_id=witness_tid,
-                witness_from_depth=witness_depth,
-                arrival_cue_pending=False,
-            )
-        else:
-            join_meta = CharacterJoinMetadata(
-                joined_at_turn_id=leaf_turn.id,
-                joined_at_depth=max(0, int(leaf_turn.depth_index)),
-                join_location_id=target_loc_id,
-                entry_mode="arrived",
-                witness_from_turn_id=None,
-                witness_from_depth=None,
-                arrival_cue_pending=(target_loc_id == active_loc_id),
-            )
+        witness_tid, witness_depth = (
+            compute_continuous_stay_start(branch_turns, target_loc_id)
+            if entry_mode == "present_for_stay"
+            else (None, None)
+        )
+        join_meta = build_join_metadata_for_add(
+            leaf_turn_id=leaf_turn.id,
+            leaf_depth=leaf_turn.depth_index,
+            target_loc_id=target_loc_id,
+            active_loc_id=active_loc_id,
+            entry_mode=entry_mode,
+            suppress_arrival_cue=suppress_arrival_cue,
+            witness_tid=witness_tid,
+            witness_depth=witness_depth,
+        )
 
         joined_care = seed_initial_care_state(
             char.baseline_psyche,
@@ -674,6 +672,8 @@ class CampaignsMixin:
                     _dump_join_meta_json(join_meta),
                 ),
             )
+            if target_loc_id == active_loc_id:
+                union_leaf_met_character_id_conn(conn, leaf_turn.id, char.id)
             conn.commit()
         finally:
             conn.close()
@@ -771,31 +771,10 @@ class CampaignsMixin:
                     (_dump_movement_plan_json(transferred_plan), leaf_turn.id, sole_id),
                 )
 
-            still_in_campaign = conn.execute(
-                """
-                SELECT 1 FROM character_states cs
-                JOIN turn_nodes t ON t.id = cs.turn_id
-                WHERE t.campaign_id = ? AND cs.character_id = ?
-                LIMIT 1
-                """,
-                (campaign_id, character_id),
-            ).fetchone()
-            if not still_in_campaign:
-                conn.execute(
-                    "DELETE FROM campaign_characters WHERE campaign_id = ? AND character_id = ?",
-                    (campaign_id, character_id),
-                )
-                conn.execute(
-                    "DELETE FROM campaign_character_memories WHERE campaign_id = ? AND character_id = ?",
-                    (campaign_id, character_id),
-                )
-                conn.execute(
-                    """
-                    DELETE FROM vector_entries
-                    WHERE campaign_id = ? AND source_type = 'character_shard' AND character_id = ?
-                    """,
-                    (campaign_id, character_id),
-                )
+            reconcile_leaf_met_character_ids_on_undo_conn(
+                conn, leaf_turn.id, leaf_turn.parent_turn_id, character_id
+            )
+            cleanup_unreferenced_removed_character_conn(conn, self, campaign_id, character_id)
             conn.commit()
         except Exception:
             conn.rollback()
@@ -1006,7 +985,9 @@ class CampaignsMixin:
             if not row:
                 raise KeyError(f"Campaign '{campaign_id}' not found")
 
-            _delete_campaign_rows(conn, campaign_id)
+            deleted_origin_ids = _delete_campaign_rows(conn, campaign_id)
             conn.commit()
+            for oc_id in deleted_origin_ids:
+                self._delete_character_media(oc_id)
         finally:
             conn.close()

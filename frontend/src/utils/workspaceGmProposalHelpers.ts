@@ -46,6 +46,32 @@ export interface OpenModalDirtyState {
   admin?: { isOpen: boolean; isDirty: boolean };
 }
 
+const REQUIRED_CREATE_CHAR_FIELDS = new Set<string>([
+  "name",
+  "tagline",
+  "core_persona",
+]);
+
+export function isRequiredCreateChangeItem(
+  proposal: WorkspaceGmProposal,
+  change: WorkspaceGmChangeItem
+): boolean {
+  return (
+    proposal.operation === "create" &&
+    proposal.target_kind === "character" &&
+    REQUIRED_CREATE_CHAR_FIELDS.has(change.field_path)
+  );
+}
+
+export function getLockedRequiredChangeIds(
+  proposal?: WorkspaceGmProposal
+): string[] {
+  if (!proposal) return [];
+  return proposal.changes
+    .filter((c) => isRequiredCreateChangeItem(proposal, c))
+    .map((c) => c.change_id);
+}
+
 export function getDefaultSelectedChangeIds(
   proposal: WorkspaceGmProposal
 ): string[] {
@@ -54,8 +80,13 @@ export function getDefaultSelectedChangeIds(
 
 export function toggleChangeId(
   selectedIds: string[],
-  changeId: string
+  changeId: string,
+  proposal?: WorkspaceGmProposal
 ): string[] {
+  const locked = getLockedRequiredChangeIds(proposal);
+  if (locked.includes(changeId) && selectedIds.includes(changeId)) {
+    return selectedIds;
+  }
   if (selectedIds.includes(changeId)) {
     return selectedIds.filter((id) => id !== changeId);
   }
@@ -66,8 +97,10 @@ export function selectAllChangeIds(proposal: WorkspaceGmProposal): string[] {
   return proposal.changes.map((c) => c.change_id);
 }
 
-export function clearSelectedChangeIds(): string[] {
-  return [];
+export function clearSelectedChangeIds(
+  proposal?: WorkspaceGmProposal
+): string[] {
+  return getLockedRequiredChangeIds(proposal);
 }
 
 export function getEffectiveChangeValue(
@@ -230,6 +263,14 @@ export function checkOpenModalDirtyConflict(
   proposal: WorkspaceGmProposal,
   openModals: OpenModalDirtyState
 ): string | null {
+  if (proposal.operation === "create") {
+    if (proposal.target_kind === "note") {
+      if (openModals.notes.isOpen && openModals.notes.isDirty) {
+        return "You have an unsaved note draft open in Notes. Save or discard that draft before applying a note proposal.";
+      }
+    }
+    return null;
+  }
   if (proposal.target_kind === "world") {
     if (
       openModals.world.isOpen &&

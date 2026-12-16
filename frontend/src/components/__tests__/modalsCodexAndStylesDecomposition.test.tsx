@@ -472,6 +472,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       ["05e-workspace-gm-drawer.css", "features"],
       ["05f-workspace-gm-proposals.css", "features"],
       ["05g-gm-chapter-proposals.css", "features"],
+      ["05h-gm-character-proposals.css", "features"],
       ["06a-inspector-panel-and-lore.css", "features"],
       ["06b-map-links-stance-and-schedule.css", "features"],
       ["07a-modals-forms-and-auth.css", "features"],

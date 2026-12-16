@@ -548,8 +548,14 @@ def _prune_vector_superseded_turn_ids(
             )
 
 
-def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> None:
-    """Delete a campaign, its turn tree, episodic/location vectors, and campaign-improvised spatial graph."""
+def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> list[str]:
+    """Delete a campaign, its turn tree, campaign-origin cast rows, vectors, and spatial deltas."""
+    from app.db.repos.campaign_bundled_helpers import (
+        collect_campaign_origin_character_ids_conn,
+        delete_campaign_origin_characters_conn,
+    )
+
+    origin_char_ids = collect_campaign_origin_character_ids_conn(conn, campaign_id)
     turn_ids = [
         r["id"]
         for r in conn.execute(
@@ -557,8 +563,15 @@ def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> None:
         ).fetchall()
     ]
 
-    # 1. Remove campaign-scoped vector entries and vectors bound to improvised locations/containers/turns
+    # 1. Remove campaign-scoped vector entries and vectors bound to improvised locations/containers/turns/origin NPCs
     conn.execute("DELETE FROM vector_entries WHERE campaign_id = ?", (campaign_id,))
+    if origin_char_ids:
+        for batch in _chunked(origin_char_ids):
+            placeholders = ",".join("?" for _ in batch)
+            conn.execute(
+                f"DELETE FROM vector_entries WHERE character_id IN ({placeholders})",
+                batch,
+            )
     if turn_ids:
         for batch in _chunked(turn_ids):
             placeholders = ",".join("?" for _ in batch)
@@ -620,6 +633,9 @@ def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> None:
                 f"DELETE FROM location_containers WHERE created_at_turn_id IN ({placeholders})",
                 batch,
             )
+
+    # 4. Idempotently delete campaign-created bundled cast rows (in case legacy DB lacks cascade) & return IDs for media cleanup
+    return delete_campaign_origin_characters_conn(conn, campaign_id, char_ids=origin_char_ids)
 
 STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS = 3600  # 1 hour for uncommitted character drafts
 

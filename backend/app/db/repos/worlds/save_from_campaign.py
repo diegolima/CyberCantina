@@ -12,7 +12,10 @@ from app.db.repos.base import (
     _compute_missing_embeddings,
     format_lore_vector_fields,
 )
-from app.db.repos.worlds.cast_lifecycle import clone_world_bundled_cast_conn
+from app.db.repos.worlds.cast_lifecycle import (
+    clone_campaign_created_cast_conn,
+    clone_world_bundled_cast_conn,
+)
 from app.db.repos.worlds.read import _worlds_now_iso
 from app.db.repos.worlds.save_from_campaign_preview import (
     SaveWorldValidationError,
@@ -469,6 +472,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
         owner_id: str | None,
         cached_blobs: dict[tuple[str, str, str], bytes],
         precomputed_vecs: dict[tuple[str, str, str], np.ndarray],
+        include_campaign_created_cast: bool = True,
     ) -> str:
         """Persist a clean user-owned Save As world copy without touching source world/characters."""
         now = _worlds_now_iso()
@@ -562,6 +566,24 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 mark_source_pending_deletion=False,
                 now=now,
             )
+            if include_campaign_created_cast:
+                clone_campaign_created_cast_conn(
+                    conn,
+                    self,
+                    campaign_id=ctx.campaign.id,
+                    target_world_id=target_world_id,
+                    owner_id=effective_owner,
+                    leaf_character_locations={
+                        cid: st.current_location_id
+                        for cid, st in ctx.leaf_turn.character_states.items()
+                    },
+                    loc_id_map=loc_id_map,
+                    valid_loc_ids=valid_loc_ids,
+                    valid_edge_pairs=valid_edge_pairs,
+                    artifact_id_map=artifact_id_map,
+                    valid_artifact_ids=valid_new_artifact_ids,
+                    now=now,
+                )
             self._insert_saved_location_props_and_lore_conn(
                 conn,
                 target_world_id=target_world_id,
@@ -643,6 +665,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 owner_id=owner_id,
                 cached_blobs=cached_blobs,
                 precomputed_vecs=precomputed_vecs,
+                include_campaign_created_cast=req.include_campaign_created_cast,
             )
             saved_world = self.get_world(new_world_id, base_only=True)
             return CampaignSaveWorldResponse(
@@ -662,12 +685,38 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
             lore_nodes=materialized.world_lore,
             unsupported_fields=materialized.unsupported_fields,
         )
+        update_maps: dict[str, object] = {}
         updated_world = self.update_world(
             ctx.campaign.world_id,
             payload,
             owner_id=owner_id,
             precomputed_embeddings=merged_precomputed,
+            out_maps=update_maps,
         )
+        if req.include_campaign_created_cast:
+            loc_map = update_maps.get("loc_id_map") or {}
+            promo_conn = self._connect()
+            try:
+                clone_campaign_created_cast_conn(
+                    promo_conn,
+                    self,
+                    campaign_id=ctx.campaign.id,
+                    target_world_id=updated_world.id,
+                    owner_id=owner_id if owner_id is not None else ctx.world_owner_id,
+                    leaf_character_locations={
+                        cid: st.current_location_id
+                        for cid, st in ctx.leaf_turn.character_states.items()
+                    },
+                    loc_id_map=loc_map,  # type: ignore[arg-type]
+                    valid_loc_ids=set(loc_map.values()),  # type: ignore[arg-type]
+                    valid_edge_pairs=update_maps.get("valid_edge_pairs") or set(),  # type: ignore[arg-type]
+                    artifact_id_map=update_maps.get("artifact_id_map") or {},  # type: ignore[arg-type]
+                    valid_artifact_ids=update_maps.get("valid_new_artifact_ids") or set(),  # type: ignore[arg-type]
+                )
+                promo_conn.commit()
+            finally:
+                promo_conn.close()
+            updated_world = self.get_world(updated_world.id, base_only=True)
         return CampaignSaveWorldResponse(
             world=updated_world,
             mode="update_existing",

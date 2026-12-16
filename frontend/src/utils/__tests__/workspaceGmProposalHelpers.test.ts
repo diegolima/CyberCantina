@@ -405,5 +405,17 @@ describe("workspaceGmProposalHelpers", () => {
         },
       })
     ).toBeNull();
+
+    const createBundledProp = makeProposal({
+      operation: "create",
+      target_kind: "character",
+      target_id: null,
+      target_scope: "world_bundled",
+      target_world_id: "world_1",
+      target_label: "New Harbor Guard",
+    });
+    expect(
+      checkOpenModalDirtyConflict(createBundledProp, dirtyBundledState)
+    ).toBeNull();
   });
 });

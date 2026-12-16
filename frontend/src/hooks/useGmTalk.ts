@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { gmApi } from "../api/gm";
 import type {
-  GmChapterProposal, GmChatMessage, GmMentionCandidate, GmMentionCategory,
+  GmChapterProposal, GmCharacterProposal, GmChatMessage, GmMentionCandidate, GmMentionCategory,
   GmMentionRef, GmModelOverride, GmMovementProposal, GmSourceRef, GmSpatialAccessProposal,
 } from "../types";
 import type { GmModelMeta, UseGmTalkOptions, UseGmTalkReturn } from "./gmTalkTypes";
 import { useGmChapterModelSwitch } from "./useGmChapterModelSwitch";
 import { useGmChapterProposals } from "./useGmChapterProposals";
+import { useGmCharacterProposals } from "./useGmCharacterProposals";
 import { useGmCodexProposals } from "./useGmCodexProposals";
 import { useGmMovementProposals } from "./useGmMovementProposals";
 import { useGmSpatialAccessProposals } from "./useGmSpatialAccessProposals";
@@ -387,6 +388,7 @@ export function useGmTalk({
       const streamedMovementProposals: GmMovementProposal[] = [];
       const streamedChapterProposals: GmChapterProposal[] = [];
       const streamedSpatialAccessProposals: GmSpatialAccessProposal[] = [];
+      const streamedCharacterProposals: GmCharacterProposal[] = [];
 
       try {
         let receivedDone = false;
@@ -456,6 +458,9 @@ export function useGmTalk({
               if (!isMountedRef.current) return;
               if (ev?.proposal) streamedSpatialAccessProposals.push(ev.proposal);
             },
+            onCharacterProposal: (ev) => {
+              if (isMountedRef.current && ev?.proposal) streamedCharacterProposals.push(ev.proposal);
+            },
             onChapterModelHint: (ev) => {
               if (!isMountedRef.current) return;
               if (ev?.model_name) {
@@ -484,8 +489,8 @@ export function useGmTalk({
         if (!receivedDone && !controller.signal.aborted && isMountedRef.current) {
           const partial = streamingTextRef.current.trim();
           if (
-            partial || streamedMovementProposals.length > 0 ||
-            streamedChapterProposals.length > 0 || streamedSpatialAccessProposals.length > 0
+            partial || streamedMovementProposals.length > 0 || streamedChapterProposals.length > 0 ||
+            streamedSpatialAccessProposals.length > 0 || streamedCharacterProposals.length > 0
           ) {
             setMessages((prev) => [
               ...prev,
@@ -495,6 +500,7 @@ export function useGmTalk({
                 proposals: [], movement_proposals: streamedMovementProposals,
                 chapter_proposals: streamedChapterProposals,
                 spatial_access_proposals: streamedSpatialAccessProposals,
+                character_proposals: streamedCharacterProposals,
                 created_at: new Date().toISOString(),
               },
             ]);
@@ -829,6 +835,10 @@ export function useGmTalk({
     campaignId, prevCampaignIdRef, isMountedRef, savingProposalId, setSavingProposalId,
     setProposalErrors, setMessages, onCampaignBundleChange,
   });
+  const { confirmCharacterProposal, cancelCharacterProposal } = useGmCharacterProposals({
+    campaignId, prevCampaignIdRef, isMountedRef, savingProposalId, setSavingProposalId,
+    setProposalErrors, setMessages, onCampaignBundleChange,
+  });
 
   const showChapterSwitchPrompt =
     Boolean(pendingSwitchPrompt) ||
@@ -846,69 +856,25 @@ export function useGmTalk({
   }, [mentionItems.length, mentionSelectedIndex, mentionTrigger?.mode]);
 
   return {
-    isOpen,
-    isClosing,
-    isExpanded,
-    isModeActive,
-    messages,
-    isLoading,
-    isStreaming,
-    streamingText,
-    streamingSources,
-    toolStatus,
-    toolNotice,
-    error,
-    clearConfirm,
-    isClearing,
-    copiedId,
-    expandedSources,
-    modelMeta,
-    draftingMessageId,
-    savingProposalId,
-    proposalErrors,
-    draftText,
-    pinnedMentions,
-    mentionTrigger,
-    mentionPopoverOpen,
-    mentionItems,
-    mentionLoading,
-    mentionSelectedIndex,
-    open,
-    openWithChapter,
-    minimize,
-    toggle,
-    toggleExpanded,
+    isOpen, isClosing, isExpanded, isModeActive, messages, isLoading, isStreaming,
+    streamingText, streamingSources, toolStatus, toolNotice, error, clearConfirm, isClearing,
+    copiedId, expandedSources, modelMeta, draftingMessageId, savingProposalId, proposalErrors,
+    draftText, pinnedMentions, mentionTrigger, mentionPopoverOpen, mentionItems, mentionLoading, mentionSelectedIndex,
+    open, openWithChapter, minimize, toggle, toggleExpanded,
     dismissError: () => setError(null),
     dismissToolNotice: () => setToolNotice(null),
-    modelOverride,
-    showChapterSwitchPrompt,
+    modelOverride, showChapterSwitchPrompt,
     pendingChapterSwitch: pendingSwitchPrompt,
-    chapterModelHint,
-    toolsUnsupportedNotice,
-    readOnlyChapterNotice,
-    confirmUseChapterModel,
-    keepDefaultModel,
-    switchToChapterModel,
-    switchBackToDefaultModel,
+    chapterModelHint, toolsUnsupportedNotice, readOnlyChapterNotice,
+    confirmUseChapterModel, keepDefaultModel, switchToChapterModel, switchBackToDefaultModel,
     dismissChapterModelHint: () => setChapterModelHint(null),
     dismissToolsUnsupportedNotice: () => setToolsUnsupportedNotice(null),
-    dismissReadOnlyChapterNotice,
-    setMentionSelectedIndex,
-    handleDraftChange,
-    handleDraftCursorChange,
-    handleSelectCategory,
-    handleSelectCandidate,
-    handlePopCategoryToBrowse,
-    dismissMentionPopover,
-    handleRemovePinnedMention,
-    insertAtTrigger,
-    sendMessage,
-    stopStreaming,
-    handleClearChat,
-    copyMessage,
-    toggleSources,
-    draftCodexEntry,
+    dismissReadOnlyChapterNotice, setMentionSelectedIndex,
+    handleDraftChange, handleDraftCursorChange, handleSelectCategory, handleSelectCandidate,
+    handlePopCategoryToBrowse, dismissMentionPopover, handleRemovePinnedMention, insertAtTrigger,
+    sendMessage, stopStreaming, handleClearChat, copyMessage, toggleSources, draftCodexEntry,
     confirmCodexProposal, cancelCodexProposal, confirmMovementProposal, cancelMovementProposal,
     confirmChapterProposal, cancelChapterProposal, confirmSpatialAccessProposal, cancelSpatialAccessProposal,
+    confirmCharacterProposal, cancelCharacterProposal,
   };
 }

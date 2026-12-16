@@ -154,6 +154,10 @@ def _ensure_pre_ddl_characters(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE characters ADD COLUMN address_aliases_json TEXT NOT NULL DEFAULT '[]'"
         )
+    if "origin_campaign_id" not in existing_char_cols:
+        conn.execute(
+            "ALTER TABLE characters ADD COLUMN origin_campaign_id TEXT NULL"
+        )
     conn.commit()
 
 

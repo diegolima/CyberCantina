@@ -26,6 +26,8 @@ from app.schemas.chapter import (
 from app.schemas.gm import (
     GmChapterChangeItem,
     GmChapterProposal,
+    GmCharacterProposal,
+    GmCharacterProposalDraft,
     GmChatMessage,
     GmCodexProposal,
     GmCodexProposalStatus,
@@ -274,18 +276,15 @@ class ComposedRepoFacade:
         assistant_movement_proposals: list[GmMovementProposal] | None = None,
         assistant_chapter_proposals: list[GmChapterProposal] | None = None,
         assistant_spatial_access_proposals: list[GmSpatialAccessProposal] | None = None,
+        assistant_character_proposals: list[GmCharacterProposal] | None = None,
     ) -> tuple[GmChatMessage, GmChatMessage]:
         return self.gm_chat.append_gm_message_pair(
-            campaign_id,
-            anchor_turn_id,
-            user_content,
-            user_mentions,
-            assistant_content,
-            sources,
+            campaign_id, anchor_turn_id, user_content, user_mentions, assistant_content, sources,
             assistant_proposals=assistant_proposals,
             assistant_movement_proposals=assistant_movement_proposals,
             assistant_chapter_proposals=assistant_chapter_proposals,
             assistant_spatial_access_proposals=assistant_spatial_access_proposals,
+            assistant_character_proposals=assistant_character_proposals,
         )
 
     def attach_gm_message_proposal(
@@ -407,6 +406,23 @@ class ComposedRepoFacade:
             final_changes=final_changes,
             expected_status=expected_status,
             conn=conn,
+        )
+
+    def get_gm_character_proposal(
+        self, campaign_id: str, proposal_id: str, *, valid_turn_ids: set[str] | list[str] | None = None
+    ) -> tuple[str, GmCharacterProposal] | None:
+        return self.gm_chat.get_gm_character_proposal(campaign_id, proposal_id, valid_turn_ids=valid_turn_ids)
+
+    def update_gm_character_proposal_status(
+        self, campaign_id: str, proposal_id: str, status: GmCodexProposalStatus, *,
+        valid_turn_ids: set[str] | list[str] | None = None, final_draft: GmCharacterProposalDraft | None = None,
+        created_character_id: str | None = None, duplicate_name_warning: str | None = None,
+        resolved_at: str | None = None, expected_status: GmCodexProposalStatus | None = None,
+    ) -> GmCharacterProposal | None:
+        return self.gm_chat.update_gm_character_proposal_status(
+            campaign_id, proposal_id, status, valid_turn_ids=valid_turn_ids,
+            final_draft=final_draft, created_character_id=created_character_id,
+            duplicate_name_warning=duplicate_name_warning, resolved_at=resolved_at, expected_status=expected_status,
         )
 
     def list_all_gm_messages(self, campaign_id: str) -> list[dict[str, Any]]:

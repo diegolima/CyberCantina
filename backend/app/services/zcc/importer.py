@@ -195,6 +195,7 @@ async def commit_staged_import(
         id_remap: dict[str, str] = {}
         campaign_private_world_ids: set[str] = set()
         campaign_private_char_ids: set[str] = set()
+        pending_origin_campaign_remaps: dict[str, str] = {}
         zip_names = set(zf.namelist())
 
         ingest_worlds(
@@ -219,6 +220,7 @@ async def commit_staged_import(
             id_remap=id_remap, imported_characters=imported_characters,
             campaign_private_char_ids=campaign_private_char_ids,
             skipped_entities=skipped_entities, errors=errors,
+            pending_origin_campaign_remaps=pending_origin_campaign_remaps,
         )
         if campaigns_data:
             camp_names, camp_errors = zcc_campaign_io.ingest_campaigns_atomic(
@@ -226,6 +228,7 @@ async def commit_staged_import(
                 import_as_standalone=standalone,
                 campaign_private_world_ids=campaign_private_world_ids,
                 campaign_private_char_ids=campaign_private_char_ids,
+                pending_origin_campaign_remaps=pending_origin_campaign_remaps,
             )
             imported_campaigns.extend(camp_names)
             errors.extend(camp_errors)

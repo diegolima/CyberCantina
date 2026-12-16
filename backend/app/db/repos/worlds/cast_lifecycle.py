@@ -33,20 +33,44 @@ def count_active_bundled_cast_conn(conn: sqlite3.Connection, world_id: str) -> i
         """
         SELECT COUNT(*) AS cnt
         FROM characters
-        WHERE world_id = ? AND character_scope = 'world_bundled' AND pending_deletion = 0
+        WHERE world_id = ? AND character_scope = 'world_bundled' AND origin_campaign_id IS NULL AND pending_deletion = 0
         """,
         (world_id,),
     ).fetchone()
     return int(row["cnt"]) if row else 0
 
 
+def count_active_campaign_created_cast_conn(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    enrolled_char_ids: Iterable[str],
+) -> int:
+    """Return the count of non-deleted campaign-origin NPCs active on the branch."""
+    ids = [str(cid) for cid in enrolled_char_ids if cid]
+    if not ids:
+        return 0
+    placeholders = ",".join("?" for _ in ids)
+    row = conn.execute(
+        f"""
+        SELECT COUNT(*) AS cnt
+        FROM characters
+        WHERE id IN ({placeholders})
+          AND character_scope = 'world_bundled'
+          AND origin_campaign_id = ?
+          AND pending_deletion = 0
+        """,
+        (*ids, campaign_id),
+    ).fetchone()
+    return int(row["cnt"]) if row else 0
+
+
 def mark_world_cast_pending_deletion_conn(conn: sqlite3.Connection, world_id: str) -> None:
-    """Soft-delete active world-bundled cast members alongside their parent world."""
+    """Soft-delete active base world-bundled cast members alongside their parent world."""
     conn.execute(
         """
         UPDATE characters
         SET pending_deletion = 1
-        WHERE world_id = ? AND character_scope = 'world_bundled' AND pending_deletion = 0
+        WHERE world_id = ? AND character_scope = 'world_bundled' AND origin_campaign_id IS NULL AND pending_deletion = 0
         """,
         (world_id,),
     )
@@ -167,6 +191,7 @@ def _clone_single_bundled_member_conn(
     valid_arts: set[str],
     remap_artifacts: bool,
     ts: str,
+    starting_location_override_id: str | None = None,
 ) -> tuple[str, str]:
     """Clone one world_bundled row + version snapshot + vectors onto target_world_id."""
     old_id = str(row["id"])
@@ -179,7 +204,11 @@ def _clone_single_bundled_member_conn(
     new_id = f"char_{uuid.uuid4().hex[:10]}"
 
     eff_owner = owner_id if owner_id is not None else (row["owner_id"] if "owner_id" in row_keys else None)
-    raw_default_loc = src_rec.default_starting_location_id
+    raw_default_loc = (
+        starting_location_override_id
+        if starting_location_override_id is not None
+        else src_rec.default_starting_location_id
+    )
     mapped_loc = loc_id_map.get(raw_default_loc) if raw_default_loc else None
     next_default_loc = mapped_loc if mapped_loc in valid_loc_ids else None
 
@@ -317,7 +346,7 @@ def clone_world_bundled_cast_conn(
         """
         SELECT *
         FROM characters
-        WHERE world_id = ? AND character_scope = 'world_bundled' AND pending_deletion = 0
+        WHERE world_id = ? AND character_scope = 'world_bundled' AND origin_campaign_id IS NULL AND pending_deletion = 0
         ORDER BY created_at ASC, rowid ASC
         """,
         (source_world_id,),
@@ -350,4 +379,63 @@ def clone_world_bundled_cast_conn(
     if mark_source_pending_deletion and cloned_map:
         for old_cid in cloned_map:
             conn.execute("UPDATE characters SET pending_deletion = 1 WHERE id = ?", (old_cid,))
+    return cloned_map
+
+
+def clone_campaign_created_cast_conn(
+    conn: sqlite3.Connection,
+    repo: Any,
+    *,
+    campaign_id: str,
+    target_world_id: str,
+    owner_id: str | None = None,
+    leaf_character_locations: Mapping[str, str | None],
+    loc_id_map: Mapping[str, str],
+    valid_loc_ids: set[str],
+    valid_edge_pairs: set[tuple[str, str]],
+    artifact_id_map: Mapping[str, str] | None = None,
+    valid_artifact_ids: set[str] | None = None,
+    now: str | None = None,
+) -> dict[str, str]:
+    """Promote active-branch campaign-created NPCs onto target_world_id as base world_bundled cast."""
+    enrolled_ids = [str(cid) for cid in leaf_character_locations if cid]
+    if not enrolled_ids:
+        return {}
+    placeholders = ",".join("?" for _ in enrolled_ids)
+    rows = conn.execute(
+        f"""
+        SELECT *
+        FROM characters
+        WHERE id IN ({placeholders})
+          AND character_scope = 'world_bundled'
+          AND origin_campaign_id = ?
+          AND pending_deletion = 0
+        ORDER BY created_at ASC, rowid ASC
+        """,
+        (*enrolled_ids, campaign_id),
+    ).fetchall()
+    ts = now or utc_now_iso()
+    remap_artifacts = artifact_id_map is not None or valid_artifact_ids is not None
+    art_map = dict(artifact_id_map or {})
+    valid_arts = set(valid_artifact_ids) if valid_artifact_ids is not None else set(art_map.values())
+    cloned_map: dict[str, str] = {}
+
+    for row in rows:
+        old_id = str(row["id"])
+        _, new_id = _clone_single_bundled_member_conn(
+            conn,
+            repo,
+            row,
+            target_world_id=target_world_id,
+            owner_id=owner_id,
+            loc_id_map=loc_id_map,
+            valid_loc_ids=valid_loc_ids,
+            valid_edge_pairs=valid_edge_pairs,
+            art_map=art_map,
+            valid_arts=valid_arts,
+            remap_artifacts=remap_artifacts,
+            ts=ts,
+            starting_location_override_id=leaf_character_locations.get(old_id),
+        )
+        cloned_map[old_id] = new_id
     return cloned_map

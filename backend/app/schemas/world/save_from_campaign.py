@@ -102,6 +102,7 @@ class CampaignSaveWorldPreviewResponse(BaseModel):
     validation_errors: list[str] = Field(default_factory=list)
     update_impact: CampaignSaveWorldUpdateImpact | None = None
     bundled_cast_count: int = 0
+    campaign_created_cast_count: int = 0
     branch_lock_override_count: int = 0
     branch_lock_changes: list[CampaignSaveWorldBranchLockChange] = Field(default_factory=list)
 
@@ -115,6 +116,7 @@ class CampaignSaveWorldRequest(BaseModel):
     use_current_clock: bool = False
     allow_future_history: bool = False
     bake_branch_lock_overrides: bool = False
+    include_campaign_created_cast: bool = True
 
     @field_validator("name")
     @classmethod

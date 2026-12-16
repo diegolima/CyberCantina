@@ -404,5 +404,23 @@ describe("Save World from Campaign helpers & UI", () => {
     expect(gmUpdateSuccessHtml).toContain(
       "1 locations, 0 passages, and 0 world lore entries are ready for future campaigns."
     );
+
+    const noCampaignCastHtml = renderToStaticMarkup(
+      <SaveWorldFromCampaignModalContent
+        {...commonProps}
+        preview={{ ...BASE_PREVIEW, campaign_created_cast_count: 0 }}
+      />
+    );
+    expect(noCampaignCastHtml).not.toContain("Include campaign-created cast");
+
+    const withCampaignCastHtml = renderToStaticMarkup(
+      <SaveWorldFromCampaignModalContent
+        {...commonProps}
+        preview={{ ...BASE_PREVIEW, campaign_created_cast_count: 3 }}
+        includeCampaignCreatedCast={true}
+      />
+    );
+    expect(withCampaignCastHtml).toContain("Include campaign-created cast (3)");
+    expect(withCampaignCastHtml).toMatch(/Include campaign-created cast \(3\)/);
   });
 });

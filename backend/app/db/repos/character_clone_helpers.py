@@ -243,10 +243,16 @@ def parse_character_row_record(
         if "address_aliases_json" in row_keys and row["address_aliases_json"]
         else []
     )
+    raw_origin_campaign = (
+        str(row["origin_campaign_id"]).strip() or None
+        if "origin_campaign_id" in row_keys and row["origin_campaign_id"]
+        else None
+    )
     return CharacterRecord(
         id=row["id"],
         world_id=row["world_id"],
         character_scope=character_scope,
+        origin_campaign_id=raw_origin_campaign,
         default_starting_location_id=(
             row["default_starting_location_id"]
             if "default_starting_location_id" in row_keys
@@ -369,6 +375,7 @@ def insert_character_row_conn(
     character_id: str,
     owner_id: str | None,
     character_scope: CharacterScope = "library",
+    origin_campaign_id: str | None = None,
     world_id: str | None,
     default_loc_id: str | None,
     default_routine_json: str | None,
@@ -389,10 +396,13 @@ def insert_character_row_conn(
         if address_aliases_json is not None
         else json.dumps(normalize_address_aliases(getattr(draft, "address_aliases", []) or []))
     )
+    clean_origin_campaign_id = (
+        str(origin_campaign_id).strip() or None if origin_campaign_id is not None else None
+    )
     conn.execute(
         """
         INSERT INTO characters (
-            id, owner_id, character_scope, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
+            id, owner_id, character_scope, origin_campaign_id, world_id, default_starting_location_id, default_routine_json, name, tagline, species, sex, pronouns, age,
             character_bio, physical_appearance, build_and_height, distinctive_features_json,
             posture, mannerisms_json, modifications_json, visual_aesthetic,
             personality_traits_json, core_persona, moral_code_json, quirks_flaws_json,
@@ -402,7 +412,7 @@ def insert_character_row_conn(
             version, created_at
         )
         VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?,
             ?, ?, ?, ?,
             ?, ?, ?, ?,
@@ -416,6 +426,7 @@ def insert_character_row_conn(
             character_id,
             owner_id,
             character_scope,
+            clean_origin_campaign_id,
             world_id,
             default_loc_id,
             default_routine_json,

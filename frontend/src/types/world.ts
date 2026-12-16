@@ -368,6 +368,7 @@ export interface CampaignSaveWorldPreviewResponse {
   can_update_existing: boolean;
   update_disabled_reason: CampaignSaveWorldDisabledReason | null;
   bundled_cast_count?: number;
+  campaign_created_cast_count?: number;
   current_world_timestamp: string;
   base_starting_timestamp: string;
   unlock_lore: boolean;
@@ -387,6 +388,7 @@ export interface CampaignSaveWorldRequest {
   use_current_clock: boolean;
   allow_future_history?: boolean;
   bake_branch_lock_overrides?: boolean;
+  include_campaign_created_cast?: boolean;
 }
 
 export interface CampaignSaveWorldResponse {

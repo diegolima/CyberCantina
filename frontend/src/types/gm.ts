@@ -1,4 +1,10 @@
+import type { VoiceAnchor } from "./affective";
 import type { CampaignChapterRecord } from "./chapter";
+import type {
+  CharacterJoinEntryMode,
+  ItemInstance,
+  MemoryShard,
+} from "./character";
 import type {
   AppointmentEntry,
   MovementPlanMode,
@@ -236,6 +242,62 @@ export interface GmStreamSpatialAccessProposalEvent {
   proposal: GmSpatialAccessProposal;
 }
 
+export type GmCharacterProposalStatus = "pending" | "confirmed" | "cancelled";
+
+export interface GmCharacterProposalDraft {
+  name: string;
+  tagline: string;
+  address_aliases: string[];
+  species: string;
+  pronouns: string;
+  sex: string;
+  age: string;
+  core_persona: string;
+  voice_anchors: VoiceAnchor[];
+  temperament_archetype: string;
+  distinctive_features: string[];
+  personality_traits: string[];
+  communication_style: string[];
+  equipped: ItemInstance[];
+  memory_shards: MemoryShard[];
+  location_id: string;
+  location_name: string;
+  entry_mode: CharacterJoinEntryMode;
+  suppress_arrival_cue: boolean;
+  arc_objective_summary?: string | null;
+  arc_objective_deadline?: string | null;
+  active_want?: string | null;
+  active_plan?: string | null;
+  source_turns: number[];
+  rationale: string;
+}
+
+export interface GmCharacterProposal {
+  id: string;
+  status: GmCharacterProposalStatus;
+  draft: GmCharacterProposalDraft;
+  duplicate_name_warning?: string | null;
+  created_character_id?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  masked_secret?: boolean;
+}
+
+export interface GmCharacterProposalConfirmPayload {
+  proposal_message_id?: string | null;
+  draft?: GmCharacterProposalDraft | null;
+}
+
+export interface GmCharacterProposalConfirmResponse {
+  bundle: CampaignStateBundle;
+  proposal: GmCharacterProposal;
+}
+
+export interface GmStreamCharacterProposalEvent {
+  message_id: string;
+  proposal: GmCharacterProposal;
+}
+
 export interface GmStreamChapterModelHintEvent {
   message_id?: string;
   model_name: string;
@@ -267,6 +329,7 @@ export interface GmChatMessage {
   movement_proposals?: GmMovementProposal[];
   chapter_proposals?: GmChapterProposal[];
   spatial_access_proposals?: GmSpatialAccessProposal[];
+  character_proposals?: GmCharacterProposal[];
   created_at: string;
 }
 

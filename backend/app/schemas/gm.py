@@ -6,7 +6,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.schemas.affective import coerce_temperament_archetype
 from app.schemas.chapter import CampaignChapterRecord
+from app.schemas.character import (
+    CharacterJoinEntryMode,
+    ItemInstance,
+    MemoryShard,
+    VoiceAnchor,
+    coerce_item_list,
+    normalize_address_aliases,
+    sanitize_character_markup,
+)
 from app.schemas.gm_spatial_access import (  # noqa: F401
     GmSpatialAccessChangeItem,
     GmSpatialAccessChangeKind,
@@ -451,6 +461,89 @@ class GmChapterProposalConfirmResponse(BaseModel):
     chapter: CampaignChapterRecord
 
 
+class GmCharacterProposalDraft(BaseModel):
+    """Editable campaign NPC creation draft staged by Campaign Neuromancer."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+    tagline: str = Field(..., min_length=1, max_length=240)
+    address_aliases: list[str] = Field(default_factory=list, max_length=20)
+    species: str = Field(default="Human", max_length=80)
+    pronouns: str = Field(default="", max_length=40)
+    sex: str = Field(default="", max_length=40)
+    age: str = Field(default="", max_length=40)
+    core_persona: str = Field(..., min_length=1, max_length=2000)
+    voice_anchors: list[VoiceAnchor] = Field(default_factory=list, max_length=3)
+    temperament_archetype: str = Field(default="balanced")
+    distinctive_features: list[str] = Field(default_factory=list, max_length=6)
+    personality_traits: list[str] = Field(default_factory=list, max_length=6)
+    communication_style: list[str] = Field(default_factory=list, max_length=6)
+    equipped: list[ItemInstance] = Field(default_factory=list, max_length=6)
+    memory_shards: list[MemoryShard] = Field(default_factory=list, max_length=4)
+    location_id: str = Field(default="")
+    location_name: str = Field(default="", max_length=200)
+    entry_mode: CharacterJoinEntryMode = "arrived"
+    suppress_arrival_cue: bool = False
+    arc_objective_summary: str | None = Field(default=None, max_length=240)
+    arc_objective_deadline: str | None = Field(default=None, max_length=80)
+    active_want: str | None = Field(default=None, max_length=400)
+    active_plan: str | None = Field(default=None, max_length=800)
+    source_turns: list[int] = Field(default_factory=list, max_length=20)
+    rationale: str = Field(default="", max_length=600)
+
+    @field_validator("address_aliases", mode="before")
+    @classmethod
+    def _clean_aliases(cls, val: Any) -> list[str]:
+        return normalize_address_aliases(val if isinstance(val, (list, tuple)) else [])
+
+    @field_validator("equipped", mode="before")
+    @classmethod
+    def _coerce_equipped(cls, val: Any) -> list[ItemInstance]:
+        return coerce_item_list(val, strict_artifact_link=False)[:6]
+
+    @field_validator("temperament_archetype", mode="before")
+    @classmethod
+    def _clean_temperament(cls, val: Any) -> str:
+        return coerce_temperament_archetype(val)
+
+    @model_validator(mode="after")
+    def _sanitize_text(self) -> GmCharacterProposalDraft:
+        self.name = sanitize_character_markup(self.name, single_line=True)[:120].strip()
+        self.tagline = sanitize_character_markup(self.tagline, single_line=True)[:240].strip()
+        self.core_persona = sanitize_character_markup(self.core_persona)[:2000].strip()
+        self.location_name = sanitize_character_markup(self.location_name, single_line=True)[:200].strip()
+        self.rationale = sanitize_character_markup(self.rationale, single_line=True)[:600].strip()
+        if not self.name or not self.tagline or not self.core_persona:
+            raise ValueError("Character proposal requires non-empty name, tagline, and core_persona.")
+        return self
+
+
+class GmCharacterProposal(BaseModel):
+    """Non-mutating NPC creation confirmation card staged by Campaign Neuromancer."""
+
+    id: str
+    status: GmCodexProposalStatus = "pending"
+    draft: GmCharacterProposalDraft
+    duplicate_name_warning: str | None = None
+    created_character_id: str | None = None
+    resolved_at: str | None = None
+    created_at: str = ""
+    masked_secret: bool = False
+
+
+class GmCharacterProposalConfirmRequest(BaseModel):
+    """Request payload for `POST /api/campaigns/{id}/gm/character-proposals/{proposal_id}/confirm`."""
+
+    proposal_message_id: str | None = Field(default=None, max_length=128)
+    draft: GmCharacterProposalDraft | None = None
+
+
+class GmCharacterProposalConfirmResponse(BaseModel):
+    """Confirmed NPC creation response carrying updated proposal and slimmed campaign bundle."""
+
+    bundle: CampaignStateBundle
+    proposal: GmCharacterProposal
+
+
 class GmChatMessage(BaseModel):
     """Persisted out-of-character GM Talk message anchored to a timeline branch."""
 
@@ -465,6 +558,7 @@ class GmChatMessage(BaseModel):
     movement_proposals: list[GmMovementProposal] = Field(default_factory=list)
     chapter_proposals: list[GmChapterProposal] = Field(default_factory=list)
     spatial_access_proposals: list[GmSpatialAccessProposal] = Field(default_factory=list)
+    character_proposals: list[GmCharacterProposal] = Field(default_factory=list)
     created_at: str
 
 

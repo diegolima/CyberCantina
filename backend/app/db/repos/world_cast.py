@@ -116,9 +116,9 @@ class WorldCastMixin(_CastRepoHost):
         """Update a world-bundled cast member (CoW-forking cleanly if referenced by campaigns)."""
         self.get_world(world_id, owner_id=owner_id, base_only=True)
         orig = self.get_character(character_id, owner_id=owner_id)
-        if orig.character_scope != "world_bundled" or orig.world_id != world_id:
+        if orig.character_scope != "world_bundled" or orig.world_id != world_id or orig.origin_campaign_id is not None:
             raise DomainBadRequestError(
-                f"Character '{character_id}' is not a bundled cast member of world '{world_id}'."
+                f"Character '{character_id}' is not an editable base bundled cast member of world '{world_id}'."
             )
         update_payload = build_world_cast_update_payload(orig, world_id, payload)
         return self.update_character(
@@ -139,9 +139,9 @@ class WorldCastMixin(_CastRepoHost):
         """Async variant of update_world_bundled_character."""
         self.get_world(world_id, owner_id=owner_id, base_only=True)
         orig = self.get_character(character_id, owner_id=owner_id)
-        if orig.character_scope != "world_bundled" or orig.world_id != world_id:
+        if orig.character_scope != "world_bundled" or orig.world_id != world_id or orig.origin_campaign_id is not None:
             raise DomainBadRequestError(
-                f"Character '{character_id}' is not a bundled cast member of world '{world_id}'."
+                f"Character '{character_id}' is not an editable base bundled cast member of world '{world_id}'."
             )
         update_payload = build_world_cast_update_payload(orig, world_id, payload)
         return await self.aupdate_character(

@@ -502,7 +502,7 @@ class WorldsUpdateGraphMixin:
                 )
 
         world_char_rows = conn.execute(
-            "SELECT id, equipped_json, inventory_json FROM characters WHERE world_id = ? AND pending_deletion = 0",
+            "SELECT id, equipped_json, inventory_json FROM characters WHERE world_id = ? AND origin_campaign_id IS NULL AND pending_deletion = 0",
             (target_world_id,),
         ).fetchall()
         for wc in world_char_rows:
