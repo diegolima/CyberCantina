@@ -298,6 +298,20 @@ class TurnsSaveMixin:
             states_by_char[cid] = carried
 
     @staticmethod
+    def _validate_existing_pov_actor_id_conn(
+        conn: sqlite3.Connection,
+        pov_actor_id: str | None,
+    ) -> str | None:
+        clean = (pov_actor_id or "").strip() or None
+        if not clean:
+            return None
+        row = conn.execute(
+            "SELECT 1 FROM characters WHERE id = ?",
+            (clean,),
+        ).fetchone()
+        return clean if row is not None else None
+
+    @staticmethod
     def _insert_character_state_row_conn(
         conn: sqlite3.Connection,
         *,
@@ -523,6 +537,9 @@ class TurnsSaveMixin:
                     else None
                 ),
             )
+            eff_pov_actor_id = self._validate_existing_pov_actor_id_conn(
+                conn, eff_pov_actor_id
+            )
             conn.execute(
                 """
                 INSERT INTO turn_nodes (
@@ -622,6 +639,9 @@ class TurnsSaveMixin:
                     if camp_pov_row and "active_pov_actor_id" in camp_pov_keys
                     else None
                 ),
+            )
+            eff_pov_actor_id = self._validate_existing_pov_actor_id_conn(
+                conn, eff_pov_actor_id
             )
             conn.execute(
                 """

@@ -203,6 +203,7 @@ def get_campaign_pov_candidates(
     """List eligible active campaign actors and outgoing Persona readiness for viewpoint switching."""
     repo, _camp = require_owned_campaign(campaign_id, current_user.id)
     with campaign_error_boundary(not_found_detail="Campaign not found."):
+        repo.ensure_campaign_persona_materialized(campaign_id, owner_id=current_user.id)
         bundle = repo.get_campaign_state_bundle(campaign_id, owner_id=current_user.id)
 
     active_pov = _resolve_active_pov(bundle)
@@ -297,6 +298,11 @@ async def synthesize_campaign_pov_handover(
     payload = req or PovHandoverSynthesizeRequest()
     repo, _camp = require_owned_campaign(campaign_id, current_user.id)
     with campaign_error_boundary(not_found_detail="Campaign or turn not found."):
+        await asyncio.to_thread(
+            repo.ensure_campaign_persona_materialized,
+            campaign_id,
+            owner_id=current_user.id,
+        )
         bundle = await asyncio.to_thread(
             repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
         )
@@ -428,6 +434,12 @@ async def draft_campaign_persona_autonomous_profile_endpoint(
     """Draft or note-refine the campaign Persona's Autonomous Profile from persona_bio and witnessed turns."""
     payload = req or CampaignPersonaAutonomousProfileDraftRequest()
     repo, camp = require_owned_campaign(campaign_id, current_user.id)
+    await asyncio.to_thread(
+        repo.ensure_campaign_persona_materialized,
+        campaign_id,
+        owner_id=current_user.id,
+    )
+    camp = await asyncio.to_thread(repo.get_campaign, campaign_id, owner_id=current_user.id)
     persona_snap = camp.persona_snapshot
     if not camp.persona_character_id or persona_snap is None:
         raise HTTPException(

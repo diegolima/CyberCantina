@@ -64,14 +64,16 @@ from app.db.repos.campaign_bundled_helpers import (
     reconcile_parties_on_character_removal,
     require_campaign_row_conn,
 )
+from app.db.repos.legacy_persona_materialization import (
+    ensure_campaign_persona_materialized_conn,
+    save_campaign_persona_autonomous_profile_tx,
+    switch_campaign_pov_tx,
+)
 from app.db.repos.pov_switch_helpers import (
-    apply_pov_switch_conn,
     get_pov_handover_cache_conn,
-    save_campaign_persona_autonomous_profile_conn,
     set_campaign_pov_replay_mode_conn,
     upsert_pov_handover_cache_conn,
 )
-from app.errors import DomainBadRequestError
 from app.schemas.persona import PersonaAutonomousProfile, get_default_persona
 from app.schemas.pov import (
     AutonomyStance,
@@ -890,6 +892,15 @@ class CampaignsMixin:
             )
         )
 
+    def ensure_campaign_persona_materialized(
+        self, campaign_id: str, *, owner_id: str | None = None
+    ) -> str | None:
+        return self._run_write_tx(
+            lambda conn: ensure_campaign_persona_materialized_conn(
+                conn, campaign_id=campaign_id, owner_id=owner_id
+            )
+        )
+
     def save_campaign_persona_autonomous_profile(
         self,
         campaign_id: str,
@@ -898,17 +909,9 @@ class CampaignsMixin:
         save_to_master: bool = False,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
-        """Persist Persona Autonomous Profile on campaign snapshot, campaign_persona, and optional master persona."""
-        self._run_write_tx(
-            lambda conn: save_campaign_persona_autonomous_profile_conn(
-                conn,
-                campaign_id=campaign_id,
-                owner_id=owner_id,
-                profile=profile,
-                save_to_master=save_to_master,
-            )
+        return save_campaign_persona_autonomous_profile_tx(
+            self, campaign_id, profile, save_to_master=save_to_master, owner_id=owner_id
         )
-        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
     def switch_campaign_pov(
         self,
@@ -921,24 +924,16 @@ class CampaignsMixin:
         replay_mode: PovReplayMode | None = None,
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
-        """Atomically switch active POV actor on the active leaf turn with handover seeding."""
-        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
-        if not campaign.active_leaf_turn_id:
-            raise DomainBadRequestError("Campaign has no active leaf turn to switch viewpoints.")
-        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        self._run_write_tx(
-            lambda conn: apply_pov_switch_conn(
-                conn,
-                campaign=campaign,
-                leaf_turn=leaf_turn,
-                target_actor_id=target_actor_id,
-                handover_draft=handover_draft,
-                autonomy_stance=autonomy_stance,
-                skip_handover=skip_handover,
-                replay_mode=replay_mode,
-            )
+        return switch_campaign_pov_tx(
+            self,
+            campaign_id,
+            target_actor_id,
+            handover_draft=handover_draft,
+            autonomy_stance=autonomy_stance,
+            skip_handover=skip_handover,
+            replay_mode=replay_mode,
+            owner_id=owner_id,
         )
-        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
     def set_campaign_pov_replay_mode(
         self,

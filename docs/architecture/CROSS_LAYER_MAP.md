@@ -506,6 +506,7 @@ erDiagram
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
 | `backend/app/db/repos/fog_of_war.py` | Deterministic fog-of-war discovery seeding, merging, and legacy fallback helpers. |
+| `backend/app/db/repos/legacy_persona_materialization.py` | Lazy `'campaign_persona'` materialization for legacy pre-m0014 campaigns. |
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
 | `backend/app/db/repos/persona_helpers.py` | SQLite row hydration and media-reference helpers for personas. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |

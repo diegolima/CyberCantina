@@ -243,9 +243,7 @@ def _load_retry_participants_and_pov(
 ) -> tuple[str | None, str | None, list[CharacterRecord]]:
     from app.schemas.actor_identity import is_controlled_actor, resolve_turn_pov_actor_id
 
-    persona_char_id = getattr(campaign, "persona_character_id", None) or (
-        campaign.persona_snapshot.id if campaign.persona_snapshot is not None else None
-    )
+    persona_char_id = getattr(campaign, "persona_character_id", None) or None
     pov_actor_id = resolve_turn_pov_actor_id(
         getattr(saved_turn, "pov_actor_id", None),
         persona_character_id=persona_char_id,

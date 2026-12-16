@@ -37,9 +37,7 @@ def resolve_pov_and_filter_participants(
     participant_ids: list[str],
 ) -> tuple[str | None, str | None, CharacterRecord | None, list[CharacterRecord]]:
     """Resolve persona/POV IDs and filter controlled actors out of AI NPC participants."""
-    persona_char_id = getattr(ctx.campaign, "persona_character_id", None) or (
-        ctx.persona_snapshot.id if ctx.persona_snapshot is not None else None
-    )
+    persona_char_id = getattr(ctx.campaign, "persona_character_id", None) or None
     req_parent_id = getattr(getattr(ctx, "req", None), "parent_turn_id", None)
     active_leaf_id = getattr(ctx.campaign, "active_leaf_turn_id", None)
     branching_historical = bool(req_parent_id and active_leaf_id and req_parent_id != active_leaf_id)
