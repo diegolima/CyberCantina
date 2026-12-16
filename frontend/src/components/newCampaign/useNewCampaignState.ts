@@ -43,12 +43,14 @@ import {
   buildCreateCampaignPayload,
   clampRoutineSpeed,
   getRandomPrefix,
+  mergeEligibleProtagonistCast,
   omitRecordKey,
   resolveDefaultNarrativeVoice,
   resolveInitialCharacterIds,
   resolveInitialPersonaId,
   resolveInitialWorldId,
   type CampaignWizardStep,
+  type ProtagonistStartMode,
 } from "./newCampaignInitializers";
 
 export interface NewCampaignModalProps {
@@ -104,21 +106,79 @@ export function useNewCampaignState({
     return `${activePrefix} ${wName}`;
   });
 
+  const [protagonistMode, setProtagonistMode] =
+    useState<ProtagonistStartMode>("persona");
   const [selectedPersonaId, setSelectedPersonaId] = useState(() =>
     resolveInitialPersonaId(personas, initialPersonaId)
   );
   const selectedPersona =
     personas.find((p) => p.id === selectedPersonaId) || null;
+  const [worldCastCharacters, setWorldCastCharacters] = useState<CharacterRecord[]>([]);
+  const [isLoadingWorldCast, setIsLoadingWorldCast] = useState(false);
 
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>(() =>
     resolveInitialCharacterIds(selectableCharacters, initialCharacterId)
+  );
+  const [initialPovCharacterId, setInitialPovCharacterId] = useState<string>(
+    () => initialCharacterId || selectableCharacters[0]?.id || ""
   );
   const [includeWorldCast, setIncludeWorldCast] = useState<boolean>(
     () => (selectedWorld?.bundled_cast_count ?? 0) > 0
   );
   const bundledCastCount = selectedWorld?.bundled_cast_count ?? 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedWorldId || (selectedWorld?.bundled_cast_count ?? 0) <= 0) {
+      setWorldCastCharacters([]);
+      setIsLoadingWorldCast(false);
+      return;
+    }
+    if (typeof api.listWorldCast !== "function") return;
+    setIsLoadingWorldCast(true);
+    void api
+      .listWorldCast(selectedWorldId)
+      .then((rows) => {
+        if (!cancelled) setWorldCastCharacters(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (!cancelled) setWorldCastCharacters([]);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingWorldCast(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedWorldId, selectedWorld?.bundled_cast_count]);
+
+  const eligibleCastCharacters = useMemo(
+    () => mergeEligibleProtagonistCast(selectableCharacters, worldCastCharacters),
+    [selectableCharacters, worldCastCharacters]
+  );
+  const effectiveInitialPovCharacterId = useMemo(() => {
+    if (protagonistMode !== "character") return "";
+    if (
+      initialPovCharacterId &&
+      eligibleCastCharacters.some((c) => c.id === initialPovCharacterId)
+    ) {
+      return initialPovCharacterId;
+    }
+    return eligibleCastCharacters[0]?.id ?? "";
+  }, [protagonistMode, initialPovCharacterId, eligibleCastCharacters]);
+  const activeProtagonistChar = useMemo(
+    () =>
+      protagonistMode === "character" && effectiveInitialPovCharacterId
+        ? eligibleCastCharacters.find(
+            (c) => c.id === effectiveInitialPovCharacterId
+          ) ?? null
+        : null,
+    [protagonistMode, effectiveInitialPovCharacterId, eligibleCastCharacters]
+  );
   const canLaunchWithCast =
-    selectedCharIds.length > 0 || (includeWorldCast && bundledCastCount > 0);
+    Boolean(activeProtagonistChar) ||
+    selectedCharIds.length > 0 ||
+    (includeWorldCast && bundledCastCount > 0);
   const [charSearch, setCharSearch] = useState("");
   const [charWorldFilter, setCharWorldFilter] =
     useState<CharacterWorldFilterValue>("");
@@ -241,11 +301,18 @@ export function useNewCampaignState({
     () => selectableCharacters.filter((c) => selectedCharIds.includes(c.id)),
     [selectableCharacters, selectedCharIds]
   );
+  const companionCharacters = useMemo(
+    () =>
+      activeProtagonistChar
+        ? selectedCharacters.filter((c) => c.id !== activeProtagonistChar.id)
+        : selectedCharacters,
+    [selectedCharacters, activeProtagonistChar]
+  );
   const charById = useMemo(() => {
     const m = new Map<string, CharacterRecord>();
-    for (const c of selectableCharacters) m.set(c.id, c);
+    for (const c of eligibleCastCharacters) m.set(c.id, c);
     return m;
-  }, [selectableCharacters]);
+  }, [eligibleCastCharacters]);
   const locById = useMemo(() => {
     const m = new Map<string, (typeof availableSpawnLocations)[number]>();
     for (const l of availableSpawnLocations) m.set(l.id, l);
@@ -274,8 +341,8 @@ export function useNewCampaignState({
     ]
   );
   const coLocatedCharacters = useMemo(
-    () => getCoLocatedCharacters(selectedCharacters, effectiveLocations, startLocId),
-    [selectedCharacters, effectiveLocations, startLocId]
+    () => getCoLocatedCharacters(companionCharacters, effectiveLocations, startLocId),
+    [companionCharacters, effectiveLocations, startLocId]
   );
 
   useEffect(() => {
@@ -497,8 +564,8 @@ export function useNewCampaignState({
   }, [startInPartyIds, draftNpcParties]);
 
   const soloCharacters = useMemo(
-    () => selectedCharacters.filter((c) => !assignedToAnyPartyIds.has(c.id)),
-    [selectedCharacters, assignedToAnyPartyIds]
+    () => companionCharacters.filter((c) => !assignedToAnyPartyIds.has(c.id)),
+    [companionCharacters, assignedToAnyPartyIds]
   );
 
   const effectiveSoloRoutines = useMemo(
@@ -634,6 +701,7 @@ export function useNewCampaignState({
       activePrefix,
       campaignName,
       selectableCharacters,
+      extraCastCharacters: worldCastCharacters,
       selectedCharIds,
       startInPartyIds,
       draftNpcParties,
@@ -645,6 +713,8 @@ export function useNewCampaignState({
       startFocus,
       focusCharId,
       selectedPersonaId: selectedPersona ? selectedPersona.id : undefined,
+      protagonistMode,
+      initialPovCharacterId: effectiveInitialPovCharacterId || null,
       canConfigureStartingRoutines,
       effectiveNarrativeVoice,
       includeWorldCast,
@@ -677,107 +747,38 @@ export function useNewCampaignState({
   const coLocatedParties = draftNpcParties.filter(
     (p) => (p.location_id || startLocId) === startLocId
   );
-  const offScreenCharacters = selectedCharacters.filter(
+  const offScreenCharacters = companionCharacters.filter(
     (c) => (effectiveLocations[c.id] || startLocId) !== startLocId
   );
 
   return {
-    dialogRef,
-    titleId,
-    step,
-    setStep,
-    selectableWorlds,
-    selectableCharacters,
-    selectedWorldId,
-    selectedWorld,
-    campaignName,
-    setCampaignName,
-    setHasUserEditedName,
-    selectedPersonaId,
-    setSelectedPersonaId,
-    selectedPersona,
-    selectedCharIds,
-    includeWorldCast,
-    setIncludeWorldCast,
-    bundledCastCount,
-    canLaunchWithCast,
-    charSearch,
-    setCharSearch,
-    setCharWorldFilter,
-    selectableWorldMap,
-    charWorldFilterOptions,
-    effectiveCharWorldFilter,
-    visibleSelectableCharacters,
-    toggleStep2WorldFilter,
-    startInPartyIds,
-    draftNpcParties,
-    setDraftNpcParties,
-    charLocationMap,
-    setCharLocationMap,
-    showNpcBuilder,
-    setShowNpcBuilder,
-    npcBuilderMemberIds,
-    setNpcBuilderMemberIds,
-    npcBuilderLocationId,
-    setNpcBuilderLocationId,
-    npcBuilderLeaderId,
-    setNpcBuilderLeaderId,
-    npcBuilderName,
-    setNpcBuilderName,
-    npcBuilderGoal,
-    setNpcBuilderGoal,
-    npcBuilderRoutine,
-    setNpcBuilderRoutine,
-    charRoutines: effectiveSoloRoutines,
-    charRoutineOverrides: charRoutines,
-    setCharRoutines,
-    routineSpeedDrafts,
-    setRoutineSpeedDrafts,
-    openRoutineKey,
-    setOpenRoutineKey,
-    suggestingKey,
-    suggestErrors,
-    suggestRationales,
-    clearRoutineSuggestUiKey,
-    startingLoc,
-    startLocId,
-    charStartingLocs,
-    availableSpawnLocations,
-    nonSecretReachableLocations,
-    nonSecretReachableIds,
-    canConfigureStartingRoutines,
-    hasInvalidDraftRoutines,
-    hasWorldStartMsg,
-    startFocus,
-    setStartFocus,
-    setFocusCharId,
-    setHasManualVoiceOverride,
-    setNarrativeVoiceOverride,
-    showProsePreview,
-    setShowProsePreview,
-    selectedCharacters,
-    charById,
-    locById,
-    effectiveLocations,
-    coLocatedCharacters,
-    recommendedNarrativeVoice,
-    effectiveNarrativeVoice,
-    isSubmitting,
-    errorMsg,
-    soloCharacters,
-    focusedCharacter,
-    coLocatedParties,
-    offScreenCharacters,
-    resetNpcBuilder,
-    openNpcBuilder,
-    handleChangeBuilderLocationId,
-    handleWorldChange,
-    runRoutineSuggest,
-    handleToggleChar,
-    toggleBuilderMember,
-    handleTogglePlayerPartyMember,
-    handleSaveNpcParty,
-    handleRemoveNpcParty,
-    handleSubmit,
+    dialogRef, titleId, step, setStep, selectableWorlds, selectableCharacters,
+    selectedWorldId, selectedWorld, campaignName, setCampaignName, setHasUserEditedName,
+    protagonistMode, setProtagonistMode, selectedPersonaId, setSelectedPersonaId,
+    selectedPersona, eligibleCastCharacters, initialPovCharacterId: effectiveInitialPovCharacterId,
+    setInitialPovCharacterId, activeProtagonistChar, isLoadingWorldCast,
+    selectedCharIds, includeWorldCast, setIncludeWorldCast, bundledCastCount,
+    canLaunchWithCast, charSearch, setCharSearch, setCharWorldFilter,
+    selectableWorldMap, charWorldFilterOptions, effectiveCharWorldFilter,
+    visibleSelectableCharacters, toggleStep2WorldFilter, startInPartyIds,
+    draftNpcParties, setDraftNpcParties, charLocationMap, setCharLocationMap,
+    showNpcBuilder, setShowNpcBuilder, npcBuilderMemberIds, setNpcBuilderMemberIds,
+    npcBuilderLocationId, setNpcBuilderLocationId, npcBuilderLeaderId,
+    setNpcBuilderLeaderId, npcBuilderName, setNpcBuilderName, npcBuilderGoal,
+    setNpcBuilderGoal, npcBuilderRoutine, setNpcBuilderRoutine,
+    charRoutines: effectiveSoloRoutines, charRoutineOverrides: charRoutines,
+    setCharRoutines, routineSpeedDrafts, setRoutineSpeedDrafts, openRoutineKey,
+    setOpenRoutineKey, suggestingKey, suggestErrors, suggestRationales,
+    clearRoutineSuggestUiKey, startingLoc, startLocId, charStartingLocs,
+    availableSpawnLocations, nonSecretReachableLocations, nonSecretReachableIds,
+    canConfigureStartingRoutines, hasInvalidDraftRoutines, hasWorldStartMsg,
+    startFocus, setStartFocus, setFocusCharId, setHasManualVoiceOverride,
+    setNarrativeVoiceOverride, showProsePreview, setShowProsePreview,
+    selectedCharacters: companionCharacters, charById, locById, effectiveLocations,
+    coLocatedCharacters, recommendedNarrativeVoice, effectiveNarrativeVoice,
+    isSubmitting, errorMsg, soloCharacters, focusedCharacter, coLocatedParties,
+    offScreenCharacters, resetNpcBuilder, openNpcBuilder, handleChangeBuilderLocationId,
+    handleWorldChange, runRoutineSuggest, handleToggleChar, toggleBuilderMember,
+    handleTogglePlayerPartyMember, handleSaveNpcParty, handleRemoveNpcParty, handleSubmit,
   };
 }

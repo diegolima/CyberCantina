@@ -7,10 +7,12 @@ import re
 from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.character import (
+    BaselinePsyche,
     GalleryImage,
     ItemFlag,
     PersonaLoreEntry,
     VALID_ITEM_FLAGS,
+    sanitize_character_markup,
     strip_item_location_affixes,
 )
 from app.schemas.physical import (
@@ -139,6 +141,61 @@ class PersonaItemInstance(BaseModel):
         return self
 
 
+def _sanitize_profile_str_list(values: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        clean = sanitize_character_markup(str(raw or ""), single_line=True)
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+class PersonaAutonomousProfile(BaseModel):
+    """Optional AI-autonomy personality & CARE baseline for user Personas when handed over."""
+
+    baseline_psyche: BaselinePsyche
+    core_persona: str = Field(
+        default="",
+        description="Core demeanor and inner personality when controlled by AI.",
+    )
+    communication_style: list[str] = Field(
+        default_factory=list,
+        description="Concise speaking cadence, diction, and dialogue mannerisms.",
+    )
+    personality_traits: list[str] = Field(
+        default_factory=list,
+        description="Optional personality adjectives/traits.",
+    )
+    moral_code: list[str] = Field(
+        default_factory=list,
+        description="Optional ethical lines and values.",
+    )
+    quirks_flaws: list[str] = Field(
+        default_factory=list,
+        description="Optional behavioral habits, blind spots, and flaws.",
+    )
+
+    @model_validator(mode="after")
+    def _sanitize_fields(self) -> PersonaAutonomousProfile:
+        self.core_persona = sanitize_character_markup(self.core_persona or "")
+        self.communication_style = _sanitize_profile_str_list(self.communication_style)
+        self.personality_traits = _sanitize_profile_str_list(self.personality_traits)
+        self.moral_code = _sanitize_profile_str_list(self.moral_code)
+        self.quirks_flaws = _sanitize_profile_str_list(self.quirks_flaws)
+        return self
+
+
+def has_minimum_autonomous_profile(profile: PersonaAutonomousProfile | None) -> bool:
+    """Return True if profile satisfies minimum requirements to switch away from a Persona."""
+    if profile is None or profile.baseline_psyche is None:
+        return False
+    if not (profile.core_persona or "").strip():
+        return False
+    return any(bool(s.strip()) for s in profile.communication_style)
+
+
 class PersonaKnowledgeProvenance(BaseModel):
     """Tracks how an NPC learned a piece of player knowledge."""
 
@@ -214,6 +271,10 @@ class PersonaRecord(BaseModel):
         default_factory=dict,
         description="Read-only deprecated or unrecognized future .zcc attributes excluded from LLM prompts.",
     )
+    autonomous_profile: PersonaAutonomousProfile | None = Field(
+        default=None,
+        description="Optional CARE baseline and autonomous demeanor used when handed over to AI control.",
+    )
     created_at: str
     updated_at: str
 
@@ -240,6 +301,7 @@ CANONICAL_PERSONA_RECORD_KEYS: frozenset[str] = frozenset(
         "portrait_url",
         "gallery",
         "unsupported_fields",
+        "autonomous_profile",
         "created_at",
         "updated_at",
     }
@@ -340,6 +402,7 @@ class PersonaCreatePayload(BaseModel):
     portrait_url: str | None = None
     gallery: list[GalleryImage] = Field(default_factory=list)
     unsupported_fields: dict[str, Any] = Field(default_factory=dict)
+    autonomous_profile: PersonaAutonomousProfile | None = None
 
 
 class PersonaUpdatePayload(BaseModel):
@@ -361,6 +424,7 @@ class PersonaUpdatePayload(BaseModel):
     inventory: list[PersonaItemInstance] | None = None
     lore_entries: list[PersonaLoreEntry] | None = None
     unsupported_fields: dict[str, Any] | None = None
+    autonomous_profile: PersonaAutonomousProfile | None = None
 
 
 class PersonaTurnStateSnapshot(BaseModel):

@@ -16,6 +16,7 @@ from app.engine.mentions import (
     DecomposedUserMessage,
     sanitize_prose_guidance_for_prompt,
 )
+from app.engine.context.zone1_static import format_zone4_player_state_sections
 from app.engine.parties import render_zone4_party_and_movement_blocks
 from app.engine.spatial_access import resolve_player_access_inputs
 from app.engine.world_clock import describe_world_timestamp
@@ -309,8 +310,22 @@ def build_zone4_ephemeral_tail_frame(
     threshold_visitors_cue: str | None = None,
     primary_target_id: str | None = None,
     persona_character_id: str | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
+    use_subject_char = subject_character is not None and (
+        persona_snapshot is None or subject_character.character_scope != "campaign_persona"
+    )
+    player_label = (
+        (subject_character.name.strip() or "Player")
+        if use_subject_char and subject_character is not None
+        else (
+            persona_snapshot.name.strip()
+            if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+            else "Player"
+        )
+    )
     name_lookup_local = dict(character_name_map or {})
     for pc in present_characters or []:
         name_lookup_local.setdefault(pc.id, pc.name)
@@ -404,7 +419,7 @@ def build_zone4_ephemeral_tail_frame(
         affective_block = render_zone4_affective_block(
             active_care,
             character_name=character.name,
-            persona_name=persona_snapshot.name if persona_snapshot else None,
+            persona_name=player_label if (use_subject_char or persona_snapshot) else None,
             character_name_map=name_lookup_local,
             active_speaker_id=pre_turn.active_speaker_id,
             co_present_ids=co_present_npc_ids,
@@ -596,47 +611,18 @@ def build_zone4_ephemeral_tail_frame(
                 origin_loc, active_location, world.containers
             )
 
-    player_gear_section = ""
-    if persona_snapshot:
-        eq_items = (
-            current_player_state.equipped
-            if current_player_state is not None
-            else persona_snapshot.equipped
+    player_gear_section, player_phys_section, narrator_continuity_section = (
+        format_zone4_player_state_sections(
+            player_label=player_label,
+            use_subject_char=use_subject_char,
+            subject_character=subject_character,
+            subject_state=subject_state,
+            persona_snapshot=persona_snapshot,
+            current_player_state=current_player_state,
+            is_narrator=is_narrator,
+            narrative_mode=narrative_mode,
+            co_present_section=co_present_section,
         )
-        vis_eq = [it.name for it in eq_items if not it.is_secret]
-        if vis_eq:
-            player_gear_section = (
-                f"\n  <player_visible_equipment player=\"{persona_snapshot.name}\">\n"
-                f"    Equipped / Worn: {', '.join(vis_eq)}\n"
-                f"  </player_visible_equipment>"
-            )
-
-    player_phys_str = (
-        format_physical_state_prompt_value(
-            current_player_state.physical_stance,
-            current_player_state.physical_context,
-        )
-        if current_player_state is not None
-        else ""
-    )
-    player_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Player"
-    )
-    player_phys_section = (
-        f'\n  <player_physical_state player="{player_label}">\n'
-        f"    Starting Physical State: {player_phys_str}\n"
-        f"  </player_physical_state>"
-        if player_phys_str
-        else ""
-    )
-    narrator_continuity_section = (
-        "\n  <physical_continuity>Treat any Starting Physical State above as where each participant begins this turn (not a frozen pose)—depict stance, orientation, and spatial transitions explicitly in prose rather than skipping or leaving them ambiguous.</physical_continuity>"
-        if is_narrator
-        and narrative_mode != "describe"
-        and (bool(player_phys_str) or "Starting Physical State:" in co_present_section)
-        else ""
     )
 
     directed_cues_section = ""
@@ -700,7 +686,7 @@ def build_zone4_ephemeral_tail_frame(
         pre_turn=pre_turn,
         established_cognitions=eff_cognitions,
         character_name_map=name_lookup_local,
-        persona_name=persona_snapshot.name if persona_snapshot else None,
+        persona_name=player_label if (use_subject_char or persona_snapshot) else None,
         character_states=z4_states,
         world_timestamp=world_snapshot.world_timestamp,
         world_edges=world.edges if world is not None else (),

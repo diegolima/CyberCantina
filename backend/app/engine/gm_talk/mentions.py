@@ -90,6 +90,20 @@ def _collect_character_mentions(
             extra_search=" ".join(persona.tags),
             boost=-5,
         )
+    elif vis.pov_actor_id and vis.pov_actor_id in bundle.character_records:
+        pov_char = bundle.character_records[vis.pov_actor_id]
+        acc.add(
+            GmMentionCandidate(
+                kind="character",
+                category="characters",
+                id=pov_char.id,
+                label=pov_char.name,
+                subtitle=_collapse_inline(pov_char.tagline or pov_char.character_bio or "Active POV Character", 72),
+                badge="Active POV",
+            ),
+            extra_search=f"{pov_char.tagline} {pov_char.core_persona}",
+            boost=2,
+        )
     for char in bundle.character_records.values():
         if char.id not in vis.visible_character_ids:
             continue

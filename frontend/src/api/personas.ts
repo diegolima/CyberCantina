@@ -1,4 +1,6 @@
 import type {
+  DraftAutonomousProfilePayload,
+  DraftAutonomousProfileResponse,
   GalleryMediaImpactResponse,
   PersonaCreatePayload,
   PersonaRecord,
@@ -23,6 +25,15 @@ export const personasApi = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+
+  draftPersonaAutonomousProfile: (payload: DraftAutonomousProfilePayload) =>
+    fetchJson<DraftAutonomousProfileResponse>(
+      `${API_BASE}/personas/draft-autonomous-profile`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
 
   deletePersona: (personaId: string) =>
     fetchJson<{ status: string; persona_id: string }>(

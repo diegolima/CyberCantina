@@ -30,6 +30,7 @@ import {
   prioritizeCharactersByWorld,
   resolveEffectiveWorldFilter,
 } from "../../utils/characterWorldFilter";
+import { resolveActivePovDisplayName } from "../../utils/actorIdentity";
 import { getEntityPrimaryImage } from "../../utils/entityImages";
 import {
   computeContinuousStayInfo,
@@ -731,7 +732,7 @@ export const AddCampaignCharacterModal: React.FC<AddCampaignCharacterModalProps>
                             worldTimestamp={worldState?.world_timestamp ?? null}
                             participants={Object.values(bundle.character_records ?? {})}
                             parties={worldState?.parties ?? []}
-                            personaName={bundle.campaign.persona_snapshot?.name ?? null}
+                            personaName={resolveActivePovDisplayName(bundle, "") || null}
                             copySources={scheduleCopySources}
                             onDraftChange={setDraftMovementPlan}
                             onSuggest={

@@ -87,6 +87,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("portrait_url", "TEXT NULL"),
             ("gallery_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("unsupported_fields_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("autonomous_profile_json", "TEXT NULL"),
         ),
     ),
     (

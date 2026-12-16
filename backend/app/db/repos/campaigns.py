@@ -12,7 +12,6 @@ from app.engine.parties import default_party_name
 from app.schemas.character import (
     CharacterJoinEntryMode,
     CharacterObjective,
-    CognitionBlock,
 )
 from app.schemas.party import (
     MovementPlan,
@@ -23,6 +22,7 @@ from app.schemas.party import (
 from app.db.repos.campaign_defaults import (
     build_initial_campaign_world_settings,
     build_turn0_campaign_states,
+    build_turn0_cognition_and_speakers,
     build_turn0_opening_prose,
     insert_campaign_with_persona_conn,
     merge_bundled_cast_for_campaign_create,
@@ -152,6 +152,7 @@ class CampaignsMixin:
         narrative_voice: NarrativeVoice | None = None,
         include_world_cast: bool = True,
         selected_library_count: int | None = None,
+        initial_pov_character_id: str | None = None,
     ) -> CampaignRecord:
         """Create a new campaign and initialize Turn 0 (opening scene snapshot)."""
         camp_id = campaign_id or f"camp_{uuid.uuid4().hex[:10]}"
@@ -167,9 +168,16 @@ class CampaignsMixin:
                 f"Character '{character_id}' is archived or deleted and cannot be used to start a new campaign."
             )
 
-        persona, persona_id, persona_snapshot_json = resolve_campaign_persona_for_create(
-            self, persona_id=persona_id, owner_id=owner_id
+        clean_initial_pov = (initial_pov_character_id or "").strip() or None
+        is_character_start = bool(
+            clean_initial_pov is not None and not (persona_id or "").strip()
         )
+        if is_character_start:
+            persona, persona_id, persona_snapshot_json = None, None, None
+        else:
+            persona, persona_id, persona_snapshot_json = resolve_campaign_persona_for_create(
+                self, persona_id=persona_id, owner_id=owner_id
+            )
 
         all_char_ids: list[str] = [character.id] if character is not None else []
         for cid in character_ids or []:
@@ -228,6 +236,13 @@ class CampaignsMixin:
                     if bc.default_starting_location_id in valid_loc_ids
                     else player_loc_id
                 )
+        if clean_initial_pov is not None:
+            if clean_initial_pov not in all_char_ids:
+                raise ValueError(
+                    f"Initial POV character '{clean_initial_pov}' must belong to the campaign cast."
+                )
+            player_loc_id = loc_map.get(clean_initial_pov, player_loc_id)
+            loc_map[clean_initial_pov] = player_loc_id
         other_characters = [
             characters_by_id[cid]
             for cid in all_char_ids
@@ -242,6 +257,7 @@ class CampaignsMixin:
                 loc_map=loc_map,
                 start_in_party_character_ids=start_in_party_character_ids,
                 starting_npc_parties=starting_npc_parties,
+                active_pov_actor_id=clean_initial_pov,
             )
         )
 
@@ -270,10 +286,19 @@ class CampaignsMixin:
                 solo_routine_plans=solo_routine_plans,
             )
 
-        effective_actor_id = actor_id or (character.id if character is not None else "__narrator__")
+        self_controlled_primary = bool(
+            clean_initial_pov is not None
+            and character is not None
+            and character.id == clean_initial_pov
+        )
+        effective_actor_id = actor_id or (
+            "__narrator__"
+            if (character is None or self_controlled_primary)
+            else character.id
+        )
         effective_start_focus = (
             "world"
-            if character is None
+            if (character is None or self_controlled_primary)
             else (start_focus or ("world" if effective_actor_id == "__narrator__" else "character"))
         )
         if (
@@ -298,8 +323,10 @@ class CampaignsMixin:
             world.global_rules, effective_narrative_voice
         )
 
-        eff_persona = persona or get_default_persona(
-            owner_id=owner_id or "default_user"
+        eff_persona = (
+            None
+            if is_character_start
+            else (persona or get_default_persona(owner_id=owner_id or "default_user"))
         )
         conn = self._connect()
         try:
@@ -317,10 +344,14 @@ class CampaignsMixin:
                 world_settings_json=camp_world_settings.model_dump_json(),
                 all_char_ids=all_char_ids,
                 now=now,
+                initial_pov_character_id=clean_initial_pov,
             )
             conn.commit()
         finally:
             conn.close()
+        eff_pov_actor_id = clean_initial_pov or (
+            persona_char.id if persona_char is not None else ""
+        )
 
         # Seed root turn (Turn 0) so every branch has a root state snapshot
         primary_loc = self.get_location(player_loc_id)
@@ -352,8 +383,8 @@ class CampaignsMixin:
                 PartyRecord(
                     id=f"party_{uuid.uuid4().hex[:8]}",
                     name="Your Party",
-                    member_ids=[persona_char.id, *valid_start_party_ids],
-                    leader_id=persona_char.id,
+                    member_ids=[eff_pov_actor_id, *valid_start_party_ids],
+                    leader_id=eff_pov_actor_id,
                     location_id=player_loc_id,
                     formed_at_turn_id=root_turn_id,
                 )
@@ -388,8 +419,13 @@ class CampaignsMixin:
             root_parties=root_parties,
             solo_routine_plans=solo_routine_plans,
             seed_objective_fn=_seed_objective_at_depth,
+            active_pov_actor_id=eff_pov_actor_id,
         )
-        extra_states = all_extra_states[1:]
+        extra_states = [
+            s
+            for s in all_extra_states
+            if persona_char is None or s.character_id != persona_char.id
+        ]
         root_snapshot = WorldStateSnapshot(
             turn_id=root_turn_id,
             world_timestamp=world.global_rules.starting_timestamp,
@@ -402,43 +438,20 @@ class CampaignsMixin:
             met_character_ids=met_at_start,
         )
 
-        if skip_turn_0_cognition:
-            root_cognition = CognitionBlock(skipped=True)
-            root_cognitions = {}
-        else:
-            root_cognitions = {}
-            if character is not None and primary_char_loc_id == player_loc_id:
-                root_cognition = CognitionBlock(
-                    recall=f"Standing in {primary_loc.name}, keeping watch.",
-                    feeling=character.baseline_psyche.mood_label,
-                    valence=character.baseline_psyche.valence,
-                    arousal=character.baseline_psyche.arousal,
-                    want=character.baseline_psyche.default_want,
-                    plan=character.baseline_psyche.default_plan,
-                )
-                root_cognitions[character.id] = root_cognition
-            else:
-                root_cognition = CognitionBlock(skipped=True)
-            for extra_char in other_characters:
-                if loc_map.get(extra_char.id, player_loc_id) == player_loc_id:
-                    root_cognitions[extra_char.id] = CognitionBlock(
-                        recall=f"Standing in {primary_loc.name}, observing.",
-                        feeling=extra_char.baseline_psyche.mood_label,
-                        valence=extra_char.baseline_psyche.valence,
-                        arousal=extra_char.baseline_psyche.arousal,
-                        want=extra_char.baseline_psyche.default_want,
-                        plan=extra_char.baseline_psyche.default_plan,
-                    )
-
-        cognition_names = char_name_map
-        speaker_list = (
-            ([character.id] if character is not None and primary_char_loc_id == player_loc_id else [])
-            + [
-                s.character_id
-                for s in extra_states
-                if s.current_location_id == player_loc_id
-                and characters_by_id[s.character_id].character_scope != "world_bundled"
-            ]
+        root_cognition, root_cognitions, active_speaker_id, speaker_list = (
+            build_turn0_cognition_and_speakers(
+                skip_turn_0_cognition=skip_turn_0_cognition,
+                primary_loc_name=primary_loc.name,
+                player_loc_id=player_loc_id,
+                primary_char_loc_id=primary_char_loc_id,
+                character=character,
+                other_characters=other_characters,
+                extra_states=extra_states,
+                loc_map=loc_map,
+                characters_by_id=characters_by_id,
+                eff_pov_actor_id=eff_pov_actor_id,
+                effective_actor_id=effective_actor_id,
+            )
         )
 
         self.save_turn_node(
@@ -451,19 +464,15 @@ class CampaignsMixin:
             raw_prose=root_prose,
             cognition=root_cognition,
             cognitions=root_cognitions,
-            cognition_character_names=cognition_names,
+            cognition_character_names=char_name_map,
             pre_turn=PreTurnAnalysis(
-                active_speaker_id=(
-                    character.id
-                    if character is not None and effective_actor_id != "__narrator__"
-                    else (speaker_list[0] if speaker_list else None)
-                ),
+                active_speaker_id=active_speaker_id,
                 speaker_order=speaker_list,
             ),
             world_snapshot=root_snapshot,
             character_state=root_char_state,
             extra_character_states=all_extra_states,
-            pov_actor_id=persona_char.id,
+            pov_actor_id=eff_pov_actor_id,
             recalled_items=[],
             post_turn=(
                 PostTurnStateDelta(
@@ -475,7 +484,7 @@ class CampaignsMixin:
                 else None
             ),
         )
-        if persona:
+        if not is_character_start and persona:
             self.save_campaign_persona_turn_state(
                 root_turn_id,
                 persona.equipped,
@@ -872,7 +881,13 @@ class CampaignsMixin:
                     pass
             if persona_snapshot is not None:
                 persona_snapshot = self._hydrate_persona_records_conn(conn, [persona_snapshot])[0]
-            if persona_snapshot is None:
+            is_char_start_campaign = (
+                persona_snapshot is None
+                and not persona_id
+                and not persona_character_id
+                and bool(active_pov_actor_id)
+            )
+            if persona_snapshot is None and not is_char_start_campaign:
                 default_p = get_default_persona(owner_id=r["owner_id"] if "owner_id" in r.keys() and r["owner_id"] else "default_user")
                 persona_snapshot = default_p
                 if not persona_id:

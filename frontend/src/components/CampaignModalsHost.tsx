@@ -23,6 +23,7 @@ import { formatPartyActionTurnMessage } from "../utils/partyCommand";
 import { getActiveParties } from "../utils/partyHelpers";
 import {
   resolveActivePovActorId,
+  resolveActivePovDisplayName,
   resolveActorBypassBlockedLinks,
   resolveBundleDiscoveredState,
   resolveCampaignPersonaActorId,
@@ -446,7 +447,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               characterRecords={charRecordMap}
               characterStates={bundle.character_states ?? {}}
               worldTimestamp={bundle.current_world_snapshot.world_timestamp}
-              personaName={bundle.campaign.persona_snapshot?.name ?? null}
+              personaName={resolveActivePovDisplayName(bundle, "") || null}
               activePovActorId={activePovActorId}
               personaCharacterId={personaCharacterId}
               isMutatingLocked={

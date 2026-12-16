@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import re
 import sqlite3
 import time
 from typing import Any
 import uuid
+from app.db.repos.persona_helpers import (
+    _extract_refs_from_persona_fields,
+    _extract_refs_from_snapshot_json,
+    _parse_persona_media_url,
+    parse_persona_row_record,
+)
 from app.schemas.character import GalleryImage
 from app.schemas.persona import (
     DEFAULT_PERSONA_ID,
     PersonaCreatePayload,
     PersonaItemInstance,
-    PersonaLoreEntry,
     PersonaRecord,
     PersonaTurnStateSnapshot,
     PersonaUpdatePayload,
@@ -22,7 +26,6 @@ from app.schemas.persona import (
     default_persona_id_for_user,
     get_default_persona,
     is_default_persona_id,
-    sanitize_persona_unsupported_fields,
 )
 from app.schemas.physical import (
     PhysicalStance,
@@ -36,50 +39,6 @@ from app.schemas.spatial_links import (
 from app.db.repos.base import _sanitize_persona_media, utc_now_iso
 from app.errors import DomainBadRequestError
 from app.security.media_path import PathTraversalError, safe_resolve_persona_media_dir, safe_resolve_persona_media_file_path, validate_safe_persona_id
-
-_PERSONA_MEDIA_URL_RE = re.compile(
-    r"^/api/media/personas/([a-zA-Z0-9_-]+)/(portraits|gallery)/([a-zA-Z0-9_.-]+)$"
-)
-
-
-def _parse_persona_media_url(url: str | None) -> tuple[str, str, str] | None:
-    if not isinstance(url, str):
-        return None
-    m = _PERSONA_MEDIA_URL_RE.fullmatch(url.strip())
-    if not m:
-        return None
-    return m.group(1), m.group(2), m.group(3)
-
-
-def _extract_refs_from_persona_fields(
-    portrait_url: str | None, gallery_raw: Any
-) -> set[tuple[str, str, str]]:
-    refs: set[tuple[str, str, str]] = set()
-    p_ref = _parse_persona_media_url(portrait_url)
-    if p_ref:
-        refs.add(p_ref)
-    if isinstance(gallery_raw, list):
-        for item in gallery_raw:
-            url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
-            g_ref = _parse_persona_media_url(url)
-            if g_ref:
-                refs.add(g_ref)
-    return refs
-
-
-def _extract_refs_from_snapshot_json(snapshot_json: str | None) -> set[tuple[str, str, str]]:
-    if not snapshot_json:
-        return set()
-    try:
-        data = json.loads(snapshot_json)
-    except Exception:
-        return set()
-    if not isinstance(data, dict):
-        return set()
-    return _extract_refs_from_persona_fields(
-        data.get("portrait_url"),
-        data.get("gallery"),
-    )
 
 
 class PersonasMixin:
@@ -122,6 +81,11 @@ class PersonasMixin:
             strict=True,
         )
         unsupported_json = json.dumps(unsupported_fields)
+        autonomous_profile_json = (
+            draft.autonomous_profile.model_dump_json()
+            if draft.autonomous_profile is not None
+            else None
+        )
 
         conn = self._connect()
         try:
@@ -131,9 +95,10 @@ class PersonasMixin:
                     id, owner_id, name, tagline, species, age, age_is_secret, sex, pronouns,
                     persona_bio, tags_json, build_and_height, distinctive_features_json,
                     physical_appearance, equipped_json, inventory_json, lore_entries_json,
-                    portrait_url, gallery_json, unsupported_fields_json, created_at, updated_at
+                    portrait_url, gallery_json, unsupported_fields_json, autonomous_profile_json,
+                    created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     p_id,
@@ -156,6 +121,7 @@ class PersonasMixin:
                     clean_portrait,
                     gallery_json,
                     unsupported_json,
+                    autonomous_profile_json,
                     now,
                     now,
                 ),
@@ -352,6 +318,18 @@ class PersonasMixin:
             if payload.lore_entries is not None
             else [entry.model_dump() for entry in existing.lore_entries]
         )
+        if "autonomous_profile" in payload.model_fields_set:
+            autonomous_profile_json = (
+                payload.autonomous_profile.model_dump_json()
+                if payload.autonomous_profile is not None
+                else None
+            )
+        else:
+            autonomous_profile_json = (
+                existing.autonomous_profile.model_dump_json()
+                if existing.autonomous_profile is not None
+                else None
+            )
 
         conn = self._connect()
         try:
@@ -361,7 +339,7 @@ class PersonasMixin:
                 SET name = ?, tagline = ?, species = ?, age = ?, age_is_secret = ?, sex = ?, pronouns = ?,
                     persona_bio = ?, tags_json = ?, build_and_height = ?, distinctive_features_json = ?,
                     physical_appearance = ?, equipped_json = ?, inventory_json = ?, lore_entries_json = ?,
-                    unsupported_fields_json = ?, updated_at = ?
+                    unsupported_fields_json = ?, autonomous_profile_json = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -381,6 +359,7 @@ class PersonasMixin:
                     json.dumps(inventory),
                     json.dumps(lore),
                     json.dumps(unsupported_fields),
+                    autonomous_profile_json,
                     now,
                     persona_id,
                 ),
@@ -705,66 +684,7 @@ class PersonasMixin:
 
     @staticmethod
     def _row_to_persona_record(r: sqlite3.Row) -> PersonaRecord:
-        r_keys = r.keys()
-        equipped_raw = json.loads(
-            r["equipped_json"] if "equipped_json" in r_keys and r["equipped_json"] else "[]"
-        )
-        inventory_raw = json.loads(
-            r["inventory_json"] if "inventory_json" in r_keys and r["inventory_json"] else "[]"
-        )
-        lore_raw = json.loads(
-            r["lore_entries_json"] if "lore_entries_json" in r_keys and r["lore_entries_json"] else "[]"
-        )
-        tags_raw = json.loads(
-            r["tags_json"] if "tags_json" in r_keys and r["tags_json"] else "[]"
-        )
-        features_raw = json.loads(
-            r["distinctive_features_json"] if "distinctive_features_json" in r_keys and r["distinctive_features_json"] else "[]"
-        )
-        unsupported_raw = json.loads(
-            r["unsupported_fields_json"] if "unsupported_fields_json" in r_keys and r["unsupported_fields_json"] else "{}"
-        )
-        gallery_raw = json.loads(
-            r["gallery_json"] if "gallery_json" in r_keys and r["gallery_json"] else "[]"
-        )
-        raw_portrait = r["portrait_url"] if "portrait_url" in r_keys and r["portrait_url"] else None
-        clean_portrait, clean_gallery = _sanitize_persona_media(raw_portrait, gallery_raw)
-        persona_bio = r["persona_bio"] if "persona_bio" in r_keys and r["persona_bio"] else ""
-        raw_physical = r["physical_appearance"] if "physical_appearance" in r_keys and r["physical_appearance"] else ""
-        unsupported_fields = sanitize_persona_unsupported_fields(unsupported_raw)
-        # Surface untouched legacy DB physical_appearance dynamically without mutating the row on read.
-        if (
-            raw_physical.strip()
-            and raw_physical.strip() != persona_bio.strip()
-            and "physical_appearance" not in unsupported_fields
-        ):
-            unsupported_fields = sanitize_persona_unsupported_fields(
-                {**unsupported_fields, "physical_appearance": raw_physical.strip()}
-            )
-        return PersonaRecord(
-            id=r["id"],
-            owner_id=r["owner_id"] if "owner_id" in r_keys else None,
-            name=r["name"],
-            tagline=r["tagline"] if "tagline" in r_keys and r["tagline"] else "",
-            species=r["species"] if "species" in r_keys and r["species"] else "Human",
-            age=r["age"] if "age" in r_keys else None,
-            age_is_secret=bool(r["age_is_secret"]) if "age_is_secret" in r_keys else True,
-            sex=r["sex"] if "sex" in r_keys and r["sex"] else "",
-            pronouns=r["pronouns"] if "pronouns" in r_keys and r["pronouns"] else "",
-            persona_bio=persona_bio,
-            tags=[str(t) for t in tags_raw if str(t).strip()],
-            build_and_height=r["build_and_height"] if "build_and_height" in r_keys and r["build_and_height"] else "",
-            distinctive_features=[str(f) for f in features_raw if str(f).strip()],
-            physical_appearance=raw_physical,
-            equipped=[PersonaItemInstance.model_validate(it) for it in equipped_raw],
-            inventory=[PersonaItemInstance.model_validate(it) for it in inventory_raw],
-            lore_entries=[PersonaLoreEntry.model_validate(entry) for entry in lore_raw],
-            portrait_url=clean_portrait,
-            gallery=clean_gallery,
-            unsupported_fields=unsupported_fields,
-            created_at=r["created_at"],
-            updated_at=r["updated_at"] if "updated_at" in r_keys else r["created_at"],
-        )
+        return parse_persona_row_record(r)
 
     def turn_belongs_to_campaign(self, campaign_id: str, turn_id: str) -> bool:
         """Return True if ``turn_id`` belongs to ``campaign_id``."""

@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 from app.auth import get_current_user
-from app.db.repos.base import ForbiddenMovementPlanError
-from app.db.repos.campaign_routine_helpers import validate_campaign_starting_routines
 from app.db.repository import UNSET
 from app.dependencies import (
     get_effective_user_model_settings,
@@ -30,10 +27,7 @@ from app.providers.local_relay import (
     relay_tab_context,
     relay_user_context,
 )
-from app.prompts.defaults import (
-    PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
-    PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
-)
+from app.prompts.defaults import PROMPT_KEY_CLERK_BOOKMARK_SUMMARY
 from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.auth import UserProfile
 from app.schemas.character import (
@@ -64,7 +58,9 @@ from fastapi import (
     HTTPException,
 )
 from app.routers.campaign_routes.create_helpers import (
+    resolve_create_campaign_opening,
     resolve_create_campaign_participants,
+    validate_campaign_routines_or_http,
     validate_create_campaign_starting_parties,
 )
 from app.routers.campaign_routes.guards import (
@@ -121,98 +117,56 @@ async def create_campaign(
         owner_id=current_user.id,
     )
 
+    clean_initial_pov = (req.initial_pov_character_id or "").strip() or None
+    player_loc_id = (
+        loc_map.get(clean_initial_pov, start_loc.id)
+        if clean_initial_pov
+        else start_loc.id
+    )
+    player_start_loc = next(
+        (loc for loc in world.locations if loc.id == player_loc_id),
+        start_loc,
+    )
+
     start_party_ids, assigned_party_members, normalized_npc_parties = (
         validate_create_campaign_starting_parties(
             all_char_ids=all_char_ids,
             valid_loc_ids=valid_loc_ids,
-            default_loc_id=start_loc.id,
+            default_loc_id=player_start_loc.id,
             start_in_party_character_ids=req.start_in_party_character_ids,
             starting_npc_parties=req.starting_npc_parties,
             loc_map=loc_map,
+            initial_pov_character_id=clean_initial_pov,
         )
     )
 
-    try:
-        validate_campaign_starting_routines(
-            world=world,
-            player_loc_id=start_loc.id,
-            all_char_ids=all_char_ids,
-            assigned_party_members=assigned_party_members,
-            normalized_npc_parties=normalized_npc_parties,
-            character_routines=req.character_routines,
-            characters_by_id=loaded_chars,
-        )
-    except ForbiddenMovementPlanError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail="Starting routine stops cannot target undiscovered secret locations.",
-        ) from exc
-    except ValueError as exc:
-        msg = str(exc)
-        if "canonical" in msg:
-            detail = "Clock-driven routines require a world with a canonical YYYY-MM-DD HH:MM starting clock."
-        elif "at least 2" in msg:
-            detail = "Starting routines require at least 2 reachable locations in this world."
-        elif "starting party" in msg:
-            detail = "Characters belonging to a starting party cannot take a solo starting routine."
-        elif "non-participant" in msg:
-            detail = "Starting routine references a character not included in this campaign."
-        elif "Unknown starting routine" in msg:
-            detail = "Starting routine references an unknown location in this world."
-        else:
-            detail = "Invalid starting routine configuration."
-        raise HTTPException(status_code=422, detail=detail) from exc
-
-    effective_start_focus = "world" if primary_char_id is None else req.start_focus
-    if effective_start_focus == "character" and primary_char_id is not None:
-        focused_loc_id = loc_map.get(primary_char_id, start_loc.id)
-        if focused_loc_id != start_loc.id:
-            raise HTTPException(
-                status_code=422,
-                detail="Character Greeting requires the focused character to start in the same location as the player.",
-            )
-
-    opening_prose = req.opening_prose
-    actor_id: str | None = None
-
-    if effective_start_focus == "world":
-        actor_id = "__narrator__"
-        world_starting_msg = (start_loc.starting_message or "").strip()
-        if not world_starting_msg:
-            world_starting_msg = f"*{start_loc.name} serves as the starting threshold. {start_loc.description}*"
-
-        present_char_ids = [
-            cid for cid in all_char_ids
-            if loc_map.get(cid, start_loc.id) == start_loc.id
-        ]
-        present_npcs = [loaded_chars[cid] for cid in present_char_ids if cid in loaded_chars]
-
-        if present_npcs:
-            _eff_actor, eff_clerk, _, _ = get_effective_user_model_settings(current_user.id)
-            effective_prompts = repo.resolve_effective_prompts(user_id=current_user.id)
-            prompt_tpl = effective_prompts.get(PROMPT_KEY_CLERK_WORLD_START_PLACEMENT)
-            co_located_npc_parties = [
-                p for p in normalized_npc_parties if p.location_id == start_loc.id
-            ]
-            staging_kwargs: dict[str, Any] = {
-                "world": world,
-                "location": start_loc,
-                "participant_characters": present_npcs,
-                "profile": eff_clerk,
-                "prompt_template": prompt_tpl,
-                "party_character_ids": start_party_ids,
-                "timeout_seconds": 10.0,
-            }
-            if co_located_npc_parties:
-                staging_kwargs["starting_npc_parties"] = co_located_npc_parties
-            staging_text = await _resolve_facade_attr(
-                "generate_clerk_starting_placement", generate_clerk_starting_placement
-            )(**staging_kwargs)
-            opening_prose = f"{world_starting_msg}{staging_text}".strip()
-        else:
-            opening_prose = world_starting_msg
-    else:
-        actor_id = primary_char_id
+    validate_campaign_routines_or_http(
+        world=world,
+        player_loc_id=player_start_loc.id,
+        all_char_ids=all_char_ids,
+        assigned_party_members=assigned_party_members,
+        normalized_npc_parties=normalized_npc_parties,
+        character_routines=req.character_routines,
+        loaded_chars=loaded_chars,
+    )
+    staging_fn = _resolve_facade_attr(
+        "generate_clerk_starting_placement", generate_clerk_starting_placement
+    )
+    effective_start_focus, actor_id, opening_prose = await resolve_create_campaign_opening(
+        repo=repo,
+        req=req,
+        owner_id=current_user.id,
+        world=world,
+        player_start_loc=player_start_loc,
+        primary_char_id=primary_char_id,
+        clean_initial_pov=clean_initial_pov,
+        all_char_ids=all_char_ids,
+        loaded_chars=loaded_chars,
+        loc_map=loc_map,
+        start_party_ids=start_party_ids,
+        normalized_npc_parties=normalized_npc_parties,
+        staging_fn=staging_fn,
+    )
 
     with campaign_error_boundary(
         not_found_detail="Campaign, world, character, or location not found.",
@@ -226,7 +180,8 @@ async def create_campaign(
             character_ids=all_char_ids,
             character_locations=loc_map,
             opening_prose=opening_prose,
-            persona_id=req.persona_id,
+            persona_id=None if clean_initial_pov is not None else req.persona_id,
+            initial_pov_character_id=clean_initial_pov,
             owner_id=current_user.id,
             actor_id=actor_id,
             start_focus=effective_start_focus,

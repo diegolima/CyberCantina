@@ -17,6 +17,10 @@ import type {
   TurnNodeRecord,
 } from "../../types";
 import type { TurnTreeNodeLike } from "../../utils/turnTree";
+import {
+  resolveActivePovDisplayName,
+  resolveActivePovPortraitUrl,
+} from "../../utils/actorIdentity";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
 import { isFastTravelTurn } from "../../utils/fastTravelHelpers";
 import { isSoloTurnNode } from "../../utils/narratorCognition";
@@ -206,7 +210,8 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
     return () => window.clearTimeout(timer);
   }, [confirmDelete]);
 
-  const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
+  const personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
+  const activePovName = resolveActivePovDisplayName(bundle);
   const bubbleMentionOptions = {
     allowRemote:
       (turn.pre_turn?.remote_comms_character_ids?.length ?? 0) > 0 ||
@@ -477,8 +482,8 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
                   )}
                   <img
                     src={personaPortraitUrl!}
-                    alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
-                    title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
+                    alt={activePovName}
+                    title={activePovName}
                     className="user-prompt-avatar"
                     loading="lazy"
                     decoding="async"

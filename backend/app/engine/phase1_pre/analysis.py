@@ -376,6 +376,7 @@ def _resolve_phase1_dice_and_choices(
     character_choices: Mapping[str, CharacterChoiceSet] | None,
     party_action: PartyActionSpec | None,
     remote_chars: Sequence[CharacterRecord] = (),
+    subject_character: CharacterRecord | None = None,
 ) -> None:
     gate_specs: dict[str, CharacterCheckSpec] = {}
     if character_choices:
@@ -393,10 +394,13 @@ def _resolve_phase1_dice_and_choices(
     analysis.search_focus = search_focus.strip() if (search_focus and search_focus.strip()) else None
     analysis.roll_was_pinned = bool(original_dice_mode == "forced" and manual_dice_override is not None)
 
+    is_subj_char = subject_character is not None and (
+        persona_snapshot is None or subject_character.character_scope != "campaign_persona"
+    )
     protagonist_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Protagonist"
+        (subject_character.name.strip() or "Protagonist")
+        if is_subj_char and subject_character is not None
+        else ((persona_snapshot.name.strip() if persona_snapshot and persona_snapshot.name else "") or "Protagonist")
     )
 
     if is_search_action:
@@ -656,9 +660,8 @@ def _finalize_phase1_pre_analysis(
         search_focus=search_focus,
         persona_snapshot=persona_snapshot,
         rng=rng,
-        character_choices=character_choices,
-        party_action=party_action,
-        remote_chars=remote_chars,
+        character_choices=character_choices, party_action=party_action,
+        remote_chars=remote_chars, subject_character=subject_character,
     )
     analysis.remote_comms_character_ids = [c.id for c in remote_chars if c.id not in room_char_ids]
     analysis.remote_comms_overflow_names = list(remote_overflow_names)

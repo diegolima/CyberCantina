@@ -161,6 +161,7 @@
 | `GET` | `/api/ollama/status` | `app.routers.settings.get_ollama_status` | `OllamaStatusResponse` | *(backend-only / test / SSE)* |
 | `GET` | `/api/personas` | `app.routers.personas.list_user_personas` | `list` | `frontend/src/api/personas.ts` |
 | `POST` | `/api/personas` | `app.routers.personas.create_persona` | `PersonaRecord` | `frontend/src/api/personas.ts` |
+| `POST` | `/api/personas/draft-autonomous-profile` | `app.routers.personas.draft_persona_autonomous_profile_endpoint` | `PersonaAutonomousProfileDraftResponse` | `frontend/src/api/personas.ts` |
 | `DELETE` | `/api/personas/{persona_id}` | `app.routers.personas.delete_persona` | — | `frontend/src/api/personas.ts` |
 | `GET` | `/api/personas/{persona_id}` | `app.routers.personas.get_persona` | `PersonaRecord` | `frontend/src/api/personas.ts` |
 | `PUT` | `/api/personas/{persona_id}` | `app.routers.personas.update_persona` | `PersonaRecord` | `frontend/src/api/personas.ts` |
@@ -450,6 +451,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0012_gm_spatial_access_proposals.py` | Add spatial_access_proposals_json column to gm_chat_messages. |
 | `backend/app/db/migrations/versions/m0013_neuromancer_npc_creation.py` | Add characters.origin_campaign_id and gm_chat_messages.character_proposals_json. |
 | `backend/app/db/migrations/versions/m0014_unified_actors_and_fog_of_war.py` | Add campaign_persona scope, actor POV columns, retirement flags, and fog-of-war state. |
+| `backend/app/db/migrations/versions/m0015_persona_autonomous_profile.py` | Add personas.autonomous_profile_json column for autonomous Persona handover profiles. |
 
 #### `app.db.repos`
 
@@ -488,6 +490,7 @@ erDiagram
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
 | `backend/app/db/repos/fog_of_war.py` | Deterministic fog-of-war discovery seeding, merging, and legacy fallback helpers. |
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
+| `backend/app/db/repos/persona_helpers.py` | SQLite row hydration and media-reference helpers for personas. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
 | `backend/app/db/repos/spatial_access_helpers.py` | Branch-scoped spatial edge lock overrides and standing access SQLite helpers. |
@@ -1112,6 +1115,7 @@ erDiagram
 | `backend/app/wizards/__init__.py` | AI-driven Character and World Graph Creation Wizards. |
 | `backend/app/wizards/character_extractor.py` | Extraction and surgical prose rephrasing for character bio and core persona. |
 | `backend/app/wizards/character_wizard.py` | AI Character Generation Wizard & Deterministic Fallbacks. |
+| `backend/app/wizards/persona_profile_wizard.py` | Constrained-JSON AI drafter & multi-genre fallback for Persona autonomous profiles. |
 | `backend/app/wizards/sillytavern_distiller.py` | Cognitive distillation and world synthesis for SillyTavern character cards. |
 | `backend/app/wizards/sillytavern_parser.py` | Parser and normalizer for SillyTavern character cards (V1/V2 JSON and embedded PNGs). |
 | `backend/app/wizards/world_wizard.py` | 1.2 World & Spatial Graph Wizard: Generates world rules, connected locations, and lore. |
@@ -1429,6 +1433,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/components/newCampaign/NewCampaignIdentitySection.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignNpcPartyBuilder.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignPartiesStep.tsx` |
 | `frontend/src/components/newCampaign/NewCampaignReviewStep.tsx` |
@@ -1459,6 +1464,14 @@ erDiagram
 | `frontend/src/components/party/TravelSettingsPanel.tsx` |
 | `frontend/src/components/party/usePartyManagementState.ts` |
 | `frontend/src/components/party/useScheduleImport.ts` |
+
+#### `components/persona`
+
+| File |
+| :--- |
+| `frontend/src/components/persona/PersonaAppearanceTab.tsx` |
+| `frontend/src/components/persona/PersonaAutonomousProfileTab.tsx` |
+| `frontend/src/components/persona/personaEditorHelpers.ts` |
 
 #### `components/prompts`
 

@@ -357,11 +357,18 @@ def format_zone3_working_window_entries(
         if is_narrator
         else ("__solo__" if (eff_is_solo or zone_pov_char is None) else zone_pov_char.id)
     )
-    roster_candidates = list(present_characters or [zone_pov_char])
+    roster_candidates = list(
+        present_characters or ([zone_pov_char] if zone_pov_char is not None else [])
+    )
     seen_ids = {c.id for c in roster_candidates}
-    template_char = roster_candidates[0]
+    template_char = roster_candidates[0] if roster_candidates else None
     for cid, cname in name_lookup.items():
-        if cid not in seen_ids and not cid.startswith("__") and cname.strip():
+        if (
+            template_char is not None
+            and cid not in seen_ids
+            and not cid.startswith("__")
+            and cname.strip()
+        ):
             roster_candidates.append(template_char.model_copy(update={"id": cid, "name": cname}))
             seen_ids.add(cid)
     full_whisper_roster = build_full_whisper_roster(roster_candidates, name_lookup)
@@ -370,15 +377,17 @@ def format_zone3_working_window_entries(
     for turn in working_window:
         prose_text = turn.raw_prose
         remote_ids = getattr(turn.pre_turn, "remote_comms_character_ids", None) or ()
-        present_cast = list(present_characters or [zone_pov_char])
+        present_cast = list(
+            present_characters or ([zone_pov_char] if zone_pov_char is not None else [])
+        )
         any_cast_physical = (
             any(was_present_fn(turn, c.id) for c in present_cast)
             if narrative_voice == "storyteller"
-            else was_present_fn(turn, zone_pov_char.id)
+            else (was_present_fn(turn, zone_pov_char.id) if zone_pov_char is not None else True)
         )
         remote_pov_id: str | None = None
         if not (is_narrator or eff_is_solo) and not any_cast_physical and remote_ids:
-            if zone_pov_char.id in remote_ids:
+            if zone_pov_char is not None and zone_pov_char.id in remote_ids:
                 remote_pov_id = zone_pov_char.id
             elif narrative_voice == "storyteller":
                 remote_pov_id = next((c.id for c in present_cast if c.id in remote_ids), None)
@@ -404,6 +413,7 @@ def format_zone3_working_window_entries(
             is_pov_anchored_turn = (
                 narrative_voice == "first_person"
                 and turn.actor_id not in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
+                and zone_pov_char is not None
                 and was_present_fn(turn, zone_pov_char.id)
             )
             if (

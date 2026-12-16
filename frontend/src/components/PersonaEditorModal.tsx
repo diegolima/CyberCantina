@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cpu,
   Eye,
   EyeOff,
   FileText,
@@ -23,10 +24,12 @@ import { useOverlayBackHandler } from "../hooks/useOverlayBackHandler";
 import {
   AppSettings,
   GalleryImage,
+  PersonaAutonomousProfile,
   PersonaCreatePayload,
   PersonaItemInstance,
   PersonaLoreEntry,
   PersonaRecord,
+  hasMinimumAutonomousProfile,
 } from "../types";
 import {
   DEPRECATED_PERSONA_KEYS,
@@ -36,9 +39,16 @@ import {
 } from "../utils/unsupportedFields";
 import { PersonaMediaTab } from "./PersonaMediaTab";
 import { TagChipsInput } from "./TagChipsInput";
+import { PersonaAppearanceTab } from "./persona/PersonaAppearanceTab";
+import { PersonaAutonomousProfileTab } from "./persona/PersonaAutonomousProfileTab";
+import {
+  cleanPersonaItemsForSave,
+  cleanPersonaLoreForSave,
+  sanitizeAutonomousProfileForSave,
+} from "./persona/personaEditorHelpers";
 import { UnsupportedFieldsTab } from "./shared/UnsupportedFieldsTab";
 
-export type PersonaTab = "base" | "appearance" | "media" | "lore" | "inventory" | "unsupported";
+export type PersonaTab = "base" | "appearance" | "media" | "lore" | "inventory" | "autonomous" | "unsupported";
 
 interface PersonaEditorModalProps {
   persona?: PersonaRecord | null;
@@ -111,6 +121,11 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
     persona?.inventory ? structuredClone(persona.inventory) : []
   );
   const [expandedItemKey, setExpandedItemKey] = useState<string | null>(null);
+  const [autonomousProfile, setAutonomousProfile] = useState<PersonaAutonomousProfile | null>(() =>
+    persona?.autonomous_profile ? structuredClone(persona.autonomous_profile) : null
+  );
+  const [isDraftingAutonomous, setIsDraftingAutonomous] = useState(false);
+  const [autonomousDraftError, setAutonomousDraftError] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -133,6 +148,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
         loreEntries,
         equipped,
         inventory,
+        autonomousProfile,
         stagedUnsupportedDeletes: Array.from(stagedUnsupportedDeletes).sort(),
       }),
     [
@@ -150,6 +166,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
       loreEntries,
       equipped,
       inventory,
+      autonomousProfile,
       stagedUnsupportedDeletes,
     ]
   );
@@ -210,7 +227,6 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
   const ageShortcuts = ["Unknown", "Ageless", "Early 20s", "Mid 30s"];
   const sexShortcuts = ["Male", "Female", "Non-binary", "Other"];
   const pronounShortcuts = ["he/him", "she/her", "they/them", "it/its"];
-  const heightShortcuts = ["180 cm", "175 cm", "185 cm", "168 cm", "190 cm", "162 cm"];
 
   // Item & Lore helpers
   const handleAddEquipped = () => {
@@ -273,6 +289,33 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
     }
   };
 
+  const handleDraftAutonomousProfile = async (directorNote?: string) => {
+    if (isReadOnly || isDraftingAutonomous) return;
+    setIsDraftingAutonomous(true);
+    setAutonomousDraftError(null);
+    try {
+      const res = await api.draftPersonaAutonomousProfile({
+        persona_id: persona?.id ?? null,
+        name: name.trim(),
+        tagline: tagline.trim(),
+        species: species.trim() || "Human",
+        pronouns: pronouns.trim(),
+        persona_bio: personaBio.trim(),
+        tags: tags.map((t) => t.trim()).filter(Boolean),
+        lore_entries: cleanPersonaLoreForSave(loreEntries),
+        existing_profile: sanitizeAutonomousProfileForSave(autonomousProfile),
+        director_note: directorNote ?? null,
+      });
+      setAutonomousProfile(res.profile);
+    } catch (err: unknown) {
+      setAutonomousDraftError(
+        err instanceof Error ? err.message : "Failed to draft autonomous profile."
+      );
+    } finally {
+      setIsDraftingAutonomous(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -284,43 +327,9 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
     setSaving(true);
 
     try {
-      // Clean empty items & fill trigger keywords fallback if empty
-      const cleanEquipped = equipped
-        .filter((it) => it.name.trim())
-        .map((it) => ({
-          ...it,
-          name: it.name.trim(),
-          note: (it.note || "").trim().slice(0, 300),
-          trigger_keywords:
-            it.trigger_keywords && it.trigger_keywords.length > 0
-              ? it.trigger_keywords
-              : [it.name.trim().toLowerCase()],
-        }));
-
-      const cleanInventory = inventory
-        .filter((it) => it.name.trim())
-        .map((it) => ({
-          ...it,
-          name: it.name.trim(),
-          note: (it.note || "").trim().slice(0, 300),
-          trigger_keywords:
-            it.trigger_keywords && it.trigger_keywords.length > 0
-              ? it.trigger_keywords
-              : [it.name.trim().toLowerCase()],
-        }));
-
-      const cleanLore = loreEntries
-        .filter((l) => l.title.trim())
-        .map((l) => ({
-          ...l,
-          title: l.title.trim(),
-          content: l.content.trim(),
-          trigger_keywords:
-            l.trigger_keywords && l.trigger_keywords.length > 0
-              ? l.trigger_keywords
-              : [l.title.trim().toLowerCase()],
-        }));
-
+      const cleanEquipped = cleanPersonaItemsForSave(equipped);
+      const cleanInventory = cleanPersonaItemsForSave(inventory);
+      const cleanLore = cleanPersonaLoreForSave(loreEntries);
       const remainingUnsupported = filterRemainingUnsupportedFields(
         unsupportedFields,
         stagedUnsupportedDeletes
@@ -342,6 +351,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
         equipped: cleanEquipped,
         inventory: cleanInventory,
         lore_entries: cleanLore,
+        autonomous_profile: sanitizeAutonomousProfileForSave(autonomousProfile),
         unsupported_fields: remainingUnsupported,
       };
 
@@ -491,6 +501,21 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
             <span>Inventory</span>
             {equipped.length + inventory.length > 0 && (
               <span className="modal-tab-badge">{equipped.length + inventory.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "autonomous"}
+            className={`modal-tab-btn ${activeTab === "autonomous" ? "active" : ""}`}
+            onClick={() => setActiveTab("autonomous")}
+          >
+            <Cpu size={14} />
+            <span>Autonomous AI</span>
+            {autonomousProfile && (
+              <span className="modal-tab-badge">
+                {hasMinimumAutonomousProfile(autonomousProfile) ? "Ready" : "Draft"}
+              </span>
             )}
           </button>
           {unsupportedKeysCount > 0 && (
@@ -775,53 +800,14 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
               </div>
             </div>
 
-            {/* TAB 2: APPEARANCE */}
-            <div
-              style={{
-                display: activeTab === "appearance" ? "flex" : "none",
-                flexDirection: "column",
-                gap: 14,
-              }}
-            >
-              {/* Height */}
-              <div className="field-group">
-                <label>Height</label>
-                <input
-                  type="text"
-                  className="field-input"
-                  placeholder="e.g. 180 cm"
-                  value={buildAndHeight}
-                  disabled={isReadOnly}
-                  onChange={(e) => setBuildAndHeight(e.target.value)}
-                />
-                {!isReadOnly && (
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
-                    {heightShortcuts.map((sc) => (
-                      <button
-                        key={sc}
-                        type="button"
-                        className="btn btn-sm"
-                        style={{ fontSize: "0.68rem", padding: "1px 6px" }}
-                        onClick={() => setBuildAndHeight(sc)}
-                      >
-                        {sc}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Distinctive Features */}
-              <div className="field-group">
-                <label>Distinctive Features (Build, Anatomy, Hair, Eyes, Scars, Cyberware — Optional)</label>
-                <TagChipsInput
-                  value={distinctiveFeatures}
-                  onChange={setDistinctiveFeatures}
-                  disabled={isReadOnly}
-                  placeholder="Add physical trait (e.g. lean wiry build, neon blue iris, scarred eyebrow, cybernetic left arm)..."
-                />
-              </div>
-            </div>
+            <PersonaAppearanceTab
+              isActive={activeTab === "appearance"}
+              isReadOnly={isReadOnly}
+              buildAndHeight={buildAndHeight}
+              setBuildAndHeight={setBuildAndHeight}
+              distinctiveFeatures={distinctiveFeatures}
+              setDistinctiveFeatures={setDistinctiveFeatures}
+            />
 
             {/* TAB 2.5: MEDIA */}
             <PersonaMediaTab
@@ -1290,6 +1276,19 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
                 )}
               </div>
             </div>
+
+            <PersonaAutonomousProfileTab
+              isActive={activeTab === "autonomous"}
+              readOnly={isReadOnly}
+              profile={autonomousProfile}
+              onChange={setAutonomousProfile}
+              onDraftWithAi={handleDraftAutonomousProfile}
+              isDraftingAi={isDraftingAutonomous}
+              draftError={autonomousDraftError}
+              canDraftWithAi={Boolean(
+                name.trim() || personaBio.trim() || tagline.trim() || persona?.id
+              )}
+            />
 
             {unsupportedKeysCount > 0 && (
               <UnsupportedFieldsTab

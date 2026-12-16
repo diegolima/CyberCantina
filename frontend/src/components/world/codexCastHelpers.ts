@@ -225,14 +225,18 @@ export function buildCampaignCharacterEntries(
         : primaryId
           ? [primaryId]
           : [];
+  const isDirectCharacterStart =
+    !bundle.campaign.persona_id && !bundle.campaign.persona_snapshot;
   const orderedIds = (primaryId
     ? [primaryId, ...ids.filter((id) => id !== primaryId)]
     : Array.from(new Set(ids))
   ).filter(
     (id) =>
-      !isControlledActorId(id, bundle.campaign) &&
+      byId.get(id)?.character_scope !== "campaign_persona" &&
       (!personaCharId || id !== personaCharId) &&
-      (!activePovId || id !== activePovId)
+      (isDirectCharacterStart ||
+        (!isControlledActorId(id, bundle.campaign) &&
+          (!activePovId || id !== activePovId)))
   );
   const hasExplicitPresentIds = bundle.present_character_ids !== undefined;
   const presentIds = new Set(bundle.present_character_ids ?? []);
@@ -296,6 +300,7 @@ export function buildCampaignCharacterEntries(
         : "npc_party"
       : null;
     const isMetOrPromoted =
+      Boolean(activePovId && record.id === activePovId) ||
       isPresent ||
       isBundledCharacterVisibleInCodex({
         char: record,

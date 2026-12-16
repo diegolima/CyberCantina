@@ -103,19 +103,25 @@ def normalize_starting_parties_for_create(
     loc_map: dict[str, str],
     start_in_party_character_ids: list[str] | None,
     starting_npc_parties: Sequence[StartingNpcPartySpec] | None,
+    active_pov_actor_id: str | None = None,
 ) -> tuple[list[str], list[StartingNpcPartySpec], set[str]]:
     """Normalize player starting party IDs and NPC starting parties, updating loc_map."""
+    clean_pov = (active_pov_actor_id or "").strip() or None
     valid_start_party_ids = [
         cid
         for cid in dict.fromkeys(start_in_party_character_ids or [])
-        if cid in all_char_ids and cid != USER_PARTY_MEMBER_ID
+        if cid in all_char_ids and cid != USER_PARTY_MEMBER_ID and cid != clean_pov
     ]
     for party_cid in valid_start_party_ids:
         loc_map[party_cid] = player_loc_id
 
     normalized_npc_parties: list[StartingNpcPartySpec] = []
     assigned_npc_members: set[str] = set(valid_start_party_ids)
+    if clean_pov:
+        assigned_npc_members.add(clean_pov)
     for spec in starting_npc_parties or []:
+        if clean_pov and clean_pov in spec.member_ids:
+            raise ValueError("Starting NPC parties cannot include the initial POV actor.")
         valid_members = [
             mid for mid in spec.member_ids if mid in all_char_ids and mid not in assigned_npc_members
         ]
@@ -233,10 +239,23 @@ def materialize_campaign_persona_character_conn(
 ) -> CharacterRecord:
     """Materialize a campaign's bound player PersonaRecord into a campaign_persona Character row."""
     char_id = f"char_{uuid.uuid4().hex[:10]}"
+    auto = persona.autonomous_profile
     core_persona = (
-        (persona.persona_bio or "").strip()
+        (auto.core_persona.strip() if auto and auto.core_persona else "")
+        or (persona.persona_bio or "").strip()
         or (persona.tagline or "").strip()
         or f"{persona.name} (player-controlled campaign persona)"
+    )
+    baseline_psyche = (
+        auto.baseline_psyche
+        if auto is not None and auto.baseline_psyche is not None
+        else BaselinePsyche(
+            mood_label="Composed",
+            core_drive="Navigate what unfolds",
+            core_fear="Being caught off guard",
+            default_want="Assess the situation and decide how to proceed.",
+            default_plan="Observe the surroundings and respond naturally.",
+        )
     )
     equipped = coerce_item_list(persona.equipped, default_is_secret=False)
     inventory = coerce_item_list(persona.inventory, default_is_secret=True)
@@ -254,6 +273,10 @@ def materialize_campaign_persona_character_conn(
         build_and_height=persona.build_and_height,
         distinctive_features=list(persona.distinctive_features),
         core_persona=core_persona,
+        communication_style=list(auto.communication_style) if auto else [],
+        personality_traits=list(auto.personality_traits) if auto else [],
+        moral_code=list(auto.moral_code) if auto else [],
+        quirks_flaws=list(auto.quirks_flaws) if auto else [],
         equipped=equipped,
         inventory=inventory,
         lore_entries=lore_entries,
@@ -261,13 +284,7 @@ def materialize_campaign_persona_character_conn(
         portraits=portraits,
         gallery=list(persona.gallery),
         unsupported_fields=dict(persona.unsupported_fields or {}),
-        baseline_psyche=BaselinePsyche(
-            mood_label="Composed",
-            core_drive="Navigate what unfolds",
-            core_fear="Being caught off guard",
-            default_want="Assess the situation and decide how to proceed.",
-            default_plan="Observe the surroundings and respond naturally.",
-        ),
+        baseline_psyche=baseline_psyche,
     )
     insert_character_row_conn(
         conn,
@@ -337,7 +354,7 @@ def build_turn0_persona_character_state(
 def seed_turn0_character_discovered_states(
     *,
     world: WorldRecord,
-    persona_char: CharacterRecord,
+    persona_char: CharacterRecord | None,
     player_loc_id: str,
     root_visited_ids: Sequence[str],
     root_visited_container_ids: Sequence[str],
@@ -346,41 +363,55 @@ def seed_turn0_character_discovered_states(
     loc_map: Mapping[str, str],
     solo_routine_plans: Mapping[str, MovementPlan],
     parties: Sequence[PartyRecord],
-) -> tuple[CharacterDiscoveredState, dict[str, CharacterDiscoveredState]]:
-    """Seed deterministic Turn-0 fog-of-war discovery ledgers for POV persona and all NPCs."""
-    peer_locations: dict[str, str] = {persona_char.id: player_loc_id}
+    active_pov_actor_id: str | None = None,
+) -> tuple[CharacterDiscoveredState | None, dict[str, CharacterDiscoveredState]]:
+    """Seed deterministic Turn-0 fog-of-war discovery ledgers for POV actor and all NPCs."""
+    eff_pov_id = (active_pov_actor_id or "").strip() or (
+        persona_char.id if persona_char is not None else ""
+    )
+    persona_char_id = persona_char.id if persona_char is not None else None
+    peer_locations: dict[str, str] = (
+        {persona_char.id: player_loc_id} if persona_char is not None else {}
+    )
     for npc in npcs:
         peer_locations[npc.id] = loc_map.get(npc.id, player_loc_id)
 
-    persona_discovered = seed_character_discovered_state(
-        character_id=persona_char.id,
-        start_location_id=player_loc_id,
-        world=world,
-        equipped=persona_char.equipped,
-        inventory=persona_char.inventory,
-        peer_locations=peer_locations,
-        parties=parties,
-        persona_character_id=persona_char.id,
-        is_active_pov=True,
-        world_visited_location_ids=root_visited_ids,
-        world_visited_container_ids=root_visited_container_ids,
-        world_met_character_ids=met_at_start,
-    )
+    persona_discovered: CharacterDiscoveredState | None = None
+    if persona_char is not None:
+        is_pov_p = persona_char.id == eff_pov_id
+        persona_discovered = seed_character_discovered_state(
+            character_id=persona_char.id,
+            start_location_id=player_loc_id,
+            world=world,
+            equipped=persona_char.equipped,
+            inventory=persona_char.inventory,
+            peer_locations=peer_locations,
+            parties=parties,
+            persona_character_id=persona_char_id,
+            is_active_pov=is_pov_p,
+            world_visited_location_ids=root_visited_ids if is_pov_p else (),
+            world_visited_container_ids=root_visited_container_ids if is_pov_p else (),
+            world_met_character_ids=met_at_start if is_pov_p else (),
+        )
     npc_discovered: dict[str, CharacterDiscoveredState] = {}
     for npc in npcs:
         default_routine: CharacterDefaultRoutineSpec | None = getattr(npc, "default_routine", None)
+        is_pov_npc = npc.id == eff_pov_id
         npc_discovered[npc.id] = seed_character_discovered_state(
             character_id=npc.id,
             start_location_id=loc_map.get(npc.id, player_loc_id),
             world=world,
             equipped=npc.equipped,
             inventory=npc.inventory,
-            movement_plan=solo_routine_plans.get(npc.id),
-            default_routine=default_routine,
+            movement_plan=None if is_pov_npc else solo_routine_plans.get(npc.id),
+            default_routine=None if is_pov_npc else default_routine,
             peer_locations=peer_locations,
             parties=parties,
-            persona_character_id=persona_char.id,
-            is_active_pov=False,
+            persona_character_id=persona_char_id,
+            is_active_pov=is_pov_npc,
+            world_visited_location_ids=root_visited_ids if is_pov_npc else (),
+            world_visited_container_ids=root_visited_container_ids if is_pov_npc else (),
+            world_met_character_ids=met_at_start if is_pov_npc else (),
         )
     return persona_discovered, npc_discovered
 
@@ -393,15 +424,16 @@ def insert_campaign_with_persona_conn(
     name: str,
     world_id: str,
     character_id: str | None,
-    persona: PersonaRecord,
+    persona: PersonaRecord | None,
     persona_id: str | None,
     persona_snapshot_json: str | None,
     prompt_preset_id: str | None,
     world_settings_json: str,
     all_char_ids: Sequence[str],
     now: str,
-) -> CharacterRecord:
-    """Insert campaign row, materialize bound campaign_persona, bind POV IDs, and register cast."""
+    initial_pov_character_id: str | None = None,
+) -> CharacterRecord | None:
+    """Insert campaign row, optionally materialize campaign_persona, bind POV IDs, and register cast."""
     conn.execute(
         """
         INSERT INTO campaigns (
@@ -424,16 +456,22 @@ def insert_campaign_with_persona_conn(
             now,
         ),
     )
-    persona_char = materialize_campaign_persona_character_conn(
-        conn,
-        campaign_id=campaign_id,
-        owner_id=owner_id,
-        persona=persona,
-        now=now,
+    persona_char: CharacterRecord | None = None
+    if persona is not None:
+        persona_char = materialize_campaign_persona_character_conn(
+            conn,
+            campaign_id=campaign_id,
+            owner_id=owner_id,
+            persona=persona,
+            now=now,
+        )
+    eff_active_pov = (
+        (initial_pov_character_id or "").strip()
+        or (persona_char.id if persona_char is not None else None)
     )
     conn.execute(
         "UPDATE campaigns SET persona_character_id = ?, active_pov_actor_id = ? WHERE id = ?",
-        (persona_char.id, persona_char.id, campaign_id),
+        (persona_char.id if persona_char is not None else None, eff_active_pov, campaign_id),
     )
     for cid in all_char_ids:
         conn.execute(
@@ -507,7 +545,7 @@ def build_turn0_campaign_states(
     *,
     root_turn_id: str,
     world: WorldRecord,
-    persona_char: CharacterRecord,
+    persona_char: CharacterRecord | None,
     player_loc_id: str,
     primary_char_loc_id: str,
     character: CharacterRecord | None,
@@ -518,19 +556,26 @@ def build_turn0_campaign_states(
     root_parties: Sequence[PartyRecord],
     solo_routine_plans: Mapping[str, MovementPlan],
     seed_objective_fn: Callable[[CharacterRecord, int], CharacterObjective | None],
+    active_pov_actor_id: str | None = None,
 ) -> tuple[CharacterStateSnapshot | None, list[CharacterStateSnapshot], list[str]]:
     """Build Turn-0 persona & NPC CharacterStateSnapshots with seeded discovery ledgers."""
+    eff_pov_id = (active_pov_actor_id or "").strip() or (
+        persona_char.id if persona_char is not None else ""
+    )
     met_at_start = list(
         dict.fromkeys(
             (
                 [character.id]
-                if character is not None and primary_char_loc_id == player_loc_id
+                if character is not None
+                and primary_char_loc_id == player_loc_id
+                and character.id != eff_pov_id
                 else []
             )
             + [
                 ec.id
                 for ec in other_characters
                 if loc_map.get(ec.id, player_loc_id) == player_loc_id
+                and ec.id != eff_pov_id
             ]
         )
     )
@@ -550,22 +595,29 @@ def build_turn0_campaign_states(
         loc_map=full_loc_map,
         solo_routine_plans=solo_routine_plans,
         parties=root_parties,
+        active_pov_actor_id=eff_pov_id,
     )
-    persona_char_state = build_turn0_persona_character_state(
-        turn_id=root_turn_id,
-        persona_char=persona_char,
-        location_id=player_loc_id,
-        discovered_state=persona_discovered,
+    persona_char_state = (
+        build_turn0_persona_character_state(
+            turn_id=root_turn_id,
+            persona_char=persona_char,
+            location_id=player_loc_id,
+            discovered_state=persona_discovered,
+        )
+        if persona_char is not None and persona_discovered is not None
+        else None
     )
+    target_for_npcs = eff_pov_id or None
     root_char_state = (
         build_turn0_character_state(
             turn_id=root_turn_id,
             char=character,
             location_id=primary_char_loc_id,
-            movement_plan=solo_routine_plans.get(character.id),
+            movement_plan=None if character.id == eff_pov_id else solo_routine_plans.get(character.id),
             seed_objective_fn=seed_objective_fn,
             discovered_state=npc_discovered.get(character.id),
-            persona_character_id=persona_char.id,
+            persona_character_id=None if character.id == eff_pov_id else target_for_npcs,
+            is_active_pov=(character.id == eff_pov_id),
         )
         if character is not None
         else None
@@ -575,14 +627,79 @@ def build_turn0_campaign_states(
             turn_id=root_turn_id,
             char=extra_char,
             location_id=loc_map.get(extra_char.id, player_loc_id),
-            movement_plan=solo_routine_plans.get(extra_char.id),
+            movement_plan=None if extra_char.id == eff_pov_id else solo_routine_plans.get(extra_char.id),
             seed_objective_fn=seed_objective_fn,
             discovered_state=npc_discovered.get(extra_char.id),
-            persona_character_id=persona_char.id,
+            persona_character_id=None if extra_char.id == eff_pov_id else target_for_npcs,
+            is_active_pov=(extra_char.id == eff_pov_id),
         )
         for extra_char in other_characters
     ]
-    return root_char_state, [persona_char_state, *extra_states], met_at_start
+    all_extra = ([persona_char_state] if persona_char_state is not None else []) + extra_states
+    return root_char_state, all_extra, met_at_start
+
+
+def build_turn0_cognition_and_speakers(
+    *,
+    skip_turn_0_cognition: bool,
+    primary_loc_name: str,
+    player_loc_id: str,
+    primary_char_loc_id: str,
+    character: CharacterRecord | None,
+    other_characters: Sequence[CharacterRecord],
+    extra_states: Sequence[CharacterStateSnapshot],
+    loc_map: Mapping[str, str],
+    characters_by_id: Mapping[str, CharacterRecord],
+    eff_pov_actor_id: str,
+    effective_actor_id: str,
+) -> tuple[Any, dict[str, Any], str | None, list[str]]:
+    """Build Turn-0 CognitionBlock map, active speaker, and speaker order."""
+    from app.schemas.character import CognitionBlock
+
+    if skip_turn_0_cognition:
+        root_cognition = CognitionBlock(skipped=True)
+        root_cognitions: dict[str, CognitionBlock] = {}
+    else:
+        root_cognitions = {}
+        if character is not None and primary_char_loc_id == player_loc_id and character.id != eff_pov_actor_id:
+            root_cognition = CognitionBlock(
+                recall=f"Standing in {primary_loc_name}, keeping watch.",
+                feeling=character.baseline_psyche.mood_label,
+                valence=character.baseline_psyche.valence,
+                arousal=character.baseline_psyche.arousal,
+                want=character.baseline_psyche.default_want,
+                plan=character.baseline_psyche.default_plan,
+            )
+            root_cognitions[character.id] = root_cognition
+        else:
+            root_cognition = CognitionBlock(skipped=True)
+        for extra_char in other_characters:
+            if extra_char.id != eff_pov_actor_id and loc_map.get(extra_char.id, player_loc_id) == player_loc_id:
+                root_cognitions[extra_char.id] = CognitionBlock(
+                    recall=f"Standing in {primary_loc_name}, observing.",
+                    feeling=extra_char.baseline_psyche.mood_label,
+                    valence=extra_char.baseline_psyche.valence,
+                    arousal=extra_char.baseline_psyche.arousal,
+                    want=extra_char.baseline_psyche.default_want,
+                    plan=extra_char.baseline_psyche.default_plan,
+                )
+
+    speaker_list = (
+        ([character.id] if character is not None and primary_char_loc_id == player_loc_id and character.id != eff_pov_actor_id else [])
+        + [
+            s.character_id
+            for s in extra_states
+            if s.character_id != eff_pov_actor_id
+            and s.current_location_id == player_loc_id
+            and characters_by_id[s.character_id].character_scope != "world_bundled"
+        ]
+    )
+    active_speaker_id = (
+        character.id
+        if character is not None and effective_actor_id != "__narrator__" and character.id != eff_pov_actor_id
+        else (speaker_list[0] if speaker_list else None)
+    )
+    return root_cognition, root_cognitions, active_speaker_id, speaker_list
 
 
 def build_turn0_character_state(
@@ -594,8 +711,32 @@ def build_turn0_character_state(
     seed_objective_fn: Callable[[CharacterRecord, int], CharacterObjective | None],
     discovered_state: CharacterDiscoveredState | None = None,
     persona_character_id: str | None = None,
+    is_active_pov: bool = False,
 ) -> CharacterStateSnapshot:
     """Construct the initial Turn-0 CharacterStateSnapshot for a participant character."""
+    if is_active_pov:
+        return CharacterStateSnapshot(
+            turn_id=turn_id,
+            character_id=char.id,
+            current_location_id=location_id,
+            mood_label=char.baseline_psyche.mood_label,
+            valence=char.baseline_psyche.valence,
+            arousal=char.baseline_psyche.arousal,
+            active_want=char.baseline_psyche.default_want,
+            active_plan=char.baseline_psyche.default_plan,
+            arc_objective=seed_objective_fn(char, 0),
+            relationship_notes={},
+            equipped=list(char.equipped),
+            inventory=list(char.inventory),
+            discovered_state=discovered_state or CharacterDiscoveredState(
+                visited_location_ids=[location_id] if location_id else []
+            ),
+            care_state=seed_initial_care_state(
+                char.baseline_psyche,
+                initial_elapsed_minutes=0,
+            ),
+            movement_plan=None,
+        )
     target_id = (persona_character_id or "").strip() or USER_PARTY_MEMBER_ID
     care_state = seed_initial_care_state(
         char.baseline_psyche,

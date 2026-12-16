@@ -20,6 +20,21 @@ import {
 } from "../newCampaignHelpers";
 
 export type CampaignWizardStep = 1 | 2 | 3 | 4;
+export type ProtagonistStartMode = "persona" | "character";
+
+export function mergeEligibleProtagonistCast(
+  libraryCharacters: readonly CharacterRecord[],
+  worldCastCharacters: readonly CharacterRecord[]
+): CharacterRecord[] {
+  const byId = new Map<string, CharacterRecord>();
+  for (const c of worldCastCharacters) {
+    if (!c.pending_deletion) byId.set(c.id, c);
+  }
+  for (const c of libraryCharacters) {
+    if (!c.pending_deletion) byId.set(c.id, c);
+  }
+  return Array.from(byId.values());
+}
 
 export const CAMPAIGN_PREFIXES: readonly string[] = [
   "Chronicles of",
@@ -117,6 +132,7 @@ export function buildCreateCampaignPayload(params: {
   activePrefix: string;
   campaignName: string;
   selectableCharacters: readonly CharacterRecord[];
+  extraCastCharacters?: readonly CharacterRecord[];
   selectedCharIds: readonly string[];
   startInPartyIds: readonly string[];
   draftNpcParties: readonly DraftStartingNpcParty[];
@@ -128,6 +144,8 @@ export function buildCreateCampaignPayload(params: {
   startFocus: "world" | "character";
   focusCharId: string;
   selectedPersonaId?: string;
+  protagonistMode?: ProtagonistStartMode;
+  initialPovCharacterId?: string | null;
   canConfigureStartingRoutines: boolean;
   effectiveNarrativeVoice: NarrativeVoice;
   includeWorldCast?: boolean;
@@ -139,6 +157,7 @@ export function buildCreateCampaignPayload(params: {
     activePrefix,
     campaignName,
     selectableCharacters,
+    extraCastCharacters = [],
     selectedCharIds,
     startInPartyIds,
     draftNpcParties,
@@ -150,15 +169,35 @@ export function buildCreateCampaignPayload(params: {
     startFocus,
     focusCharId,
     selectedPersonaId,
+    protagonistMode = "persona",
+    initialPovCharacterId,
     canConfigureStartingRoutines,
     effectiveNarrativeVoice,
     includeWorldCast = true,
   } = params;
 
   if (!worldId) return { error: "Please select a world." };
-  const effectiveCharIds = selectedCharIds.filter((cid) =>
-    selectableCharacters.some((c) => c.id === cid)
+  const allCastPool = mergeEligibleProtagonistCast(
+    selectableCharacters,
+    extraCastCharacters
   );
+  const cleanInitialPov =
+    protagonistMode === "character"
+      ? (initialPovCharacterId ?? "").trim() || null
+      : null;
+  if (
+    protagonistMode === "character" &&
+    (!cleanInitialPov || !allCastPool.some((c) => c.id === cleanInitialPov))
+  ) {
+    return { error: "Please select a cast character to start as." };
+  }
+
+  const effectiveCharIds = selectedCharIds.filter((cid) =>
+    allCastPool.some((c) => c.id === cid)
+  );
+  if (cleanInitialPov && !effectiveCharIds.includes(cleanInitialPov)) {
+    effectiveCharIds.unshift(cleanInitialPov);
+  }
   const bundledCastCount = selectedWorld?.bundled_cast_count ?? 0;
   const usesWorldCast = Boolean(includeWorldCast && bundledCastCount > 0);
   if (effectiveCharIds.length === 0 && !usesWorldCast) {
@@ -166,13 +205,15 @@ export function buildCreateCampaignPayload(params: {
   }
 
   const finalName = campaignName.trim() || `${activePrefix} ${worldName}`;
-  const effectiveStartInPartyIds = startInPartyIds.filter((cid) =>
-    effectiveCharIds.includes(cid)
+  const effectiveStartInPartyIds = startInPartyIds.filter(
+    (cid) => effectiveCharIds.includes(cid) && cid !== cleanInitialPov
   );
+  const excludedNpcIds = new Set(effectiveStartInPartyIds);
+  if (cleanInitialPov) excludedNpcIds.add(cleanInitialPov);
   const sanitizedNpcParties = sanitizeDraftNpcParties({
     draftNpcParties: [...draftNpcParties],
     validCharIds: new Set(effectiveCharIds),
-    excludedCharIds: new Set(effectiveStartInPartyIds),
+    excludedCharIds: excludedNpcIds,
     allowedLocIds: new Set(availableSpawnLocations.map((l) => l.id)),
     fallbackLocId: startLocId,
   });
@@ -182,35 +223,44 @@ export function buildCreateCampaignPayload(params: {
     startInPartyIds: effectiveStartInPartyIds,
     draftNpcParties: sanitizedNpcParties,
     charLocationMap,
-    selectedCharacters: selectableCharacters,
+    selectedCharacters: allCastPool,
     selectedWorld,
   });
+  const effectivePlayerStartLocId = cleanInitialPov
+    ? effectiveLocationsPayload[cleanInitialPov] || startLocId
+    : startLocId;
+  const otherCharIds = cleanInitialPov
+    ? effectiveCharIds.filter((cid) => cid !== cleanInitialPov)
+    : effectiveCharIds;
   const coLocatedIds = new Set(
-    effectiveCharIds.filter(
-      (cid) => (effectiveLocationsPayload[cid] || startLocId) === startLocId
+    otherCharIds.filter(
+      (cid) => (effectiveLocationsPayload[cid] || startLocId) === effectivePlayerStartLocId
     )
   );
   const effectiveFocus: "world" | "character" =
-    effectiveCharIds.length > 0 && startFocus === "character" && coLocatedIds.size > 0
+    otherCharIds.length > 0 && startFocus === "character" && coLocatedIds.size > 0
       ? "character"
       : "world";
   const effectiveFocusCharId =
     effectiveFocus === "character" && coLocatedIds.has(focusCharId)
       ? focusCharId
       : effectiveFocus === "character"
-        ? effectiveCharIds.find((cid) => coLocatedIds.has(cid)) ?? effectiveCharIds[0]
-        : effectiveCharIds[0];
+        ? otherCharIds.find((cid) => coLocatedIds.has(cid)) ??
+          otherCharIds[0] ??
+          effectiveCharIds[0]
+        : otherCharIds[0] ?? effectiveCharIds[0];
 
   const allowedSpawnLocIds = new Set(availableSpawnLocations.map((l) => l.id));
   const routinePoolIds = nonSecretReachableIds ?? allowedSpawnLocIds;
   const claimedPartyMembers = new Set<string>(effectiveStartInPartyIds);
+  if (cleanInitialPov) claimedPartyMembers.add(cleanInitialPov);
   for (const p of sanitizedNpcParties) {
     for (const mid of p.member_ids) claimedPartyMembers.add(mid);
   }
   const soloParticipantIds = new Set(
     effectiveCharIds.filter((cid) => !claimedPartyMembers.has(cid))
   );
-  const selectedCharRecords = selectableCharacters.filter((c) =>
+  const selectedCharRecords = allCastPool.filter((c) =>
     effectiveCharIds.includes(c.id)
   );
   const resolvedSoloRoutines: Record<string, DraftStartingRoutine> = {};
@@ -244,7 +294,8 @@ export function buildCreateCampaignPayload(params: {
     character_ids: effectiveCharIds,
     start_focus: effectiveFocus,
     focus_character_id: effectiveFocusCharId,
-    persona_id: selectedPersonaId,
+    persona_id: cleanInitialPov ? null : selectedPersonaId,
+    ...(cleanInitialPov ? { initial_pov_character_id: cleanInitialPov } : {}),
     character_locations: effectiveLocationsPayload,
     start_in_party_character_ids: effectiveStartInPartyIds,
     starting_npc_parties: toStartingNpcPartyPayload(

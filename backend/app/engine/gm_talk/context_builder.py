@@ -424,12 +424,28 @@ def _build_gm_world_scene_and_party_blocks(
 
     party_lines: list[str] = []
     persona = bundle.campaign.persona_snapshot
+    pov_actor = (
+        bundle.character_records.get(vis.pov_actor_id)
+        if vis.pov_actor_id
+        else None
+    )
     if persona is not None:
         eq = ", ".join(it.name for it in persona.equipped) or "none"
         inv = ", ".join(it.name for it in persona.inventory) or "none"
         party_lines.append(
             f"Player Persona: {persona.name} — {persona.tagline}\n"
             f"  Bio: {_collapse_inline(persona.persona_bio, 300)}\n"
+            f"  Equipped: {eq} | Inventory: {inv}"
+        )
+    elif pov_actor is not None:
+        pov_st = bundle.character_states.get(pov_actor.id)
+        eq_list = pov_st.equipped if pov_st is not None else pov_actor.equipped
+        inv_list = pov_st.inventory if pov_st is not None else pov_actor.inventory
+        eq = ", ".join(it.name for it in eq_list) or "none"
+        inv = ", ".join(it.name for it in inv_list) or "none"
+        party_lines.append(
+            f"Active POV Character: {pov_actor.name} — {pov_actor.tagline}\n"
+            f"  Bio: {_collapse_inline(pov_actor.character_bio or pov_actor.core_persona, 300)}\n"
             f"  Equipped: {eq} | Inventory: {inv}"
         )
     else:

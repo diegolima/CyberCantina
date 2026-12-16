@@ -150,9 +150,10 @@ class TurnsBundlesMixin:
 
         persona_turn_state = self.get_campaign_persona_turn_state(leaf_turn.id, campaign_id=campaign_id)
         if persona_turn_state is None:
+            fallback_pov_id = campaign.persona_character_id or active_pov_id
             persona_state = (
-                leaf_turn.character_states.get(campaign.persona_character_id)
-                if campaign.persona_character_id
+                leaf_turn.character_states.get(fallback_pov_id)
+                if fallback_pov_id
                 else None
             )
             if persona_state is not None:

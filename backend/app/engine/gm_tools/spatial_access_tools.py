@@ -196,12 +196,18 @@ def _resolve_actor_ref(
     if not raw:
         return None, None, "Actor ID or name is required."
     low = raw.casefold()
-    p_name = bundle.campaign.persona_snapshot.name if bundle.campaign.persona_snapshot else "Player"
     persona_char_id = getattr(bundle.campaign, "persona_character_id", None)
+    eff_pov_id = vis.pov_actor_id or persona_char_id
+    pov_rec = bundle.character_records.get(eff_pov_id) if eff_pov_id else None
+    p_name = (
+        bundle.campaign.persona_snapshot.name
+        if bundle.campaign.persona_snapshot
+        else (pov_rec.name if pov_rec is not None else "Player")
+    )
     if low in (USER_PARTY_MEMBER_ID, "player", "persona", "user", p_name.strip().casefold()) or (
-        persona_char_id and low == persona_char_id.casefold()
+        eff_pov_id and low == eff_pov_id.casefold()
     ):
-        return (persona_char_id or USER_PARTY_MEMBER_ID), p_name, None
+        return (eff_pov_id or USER_PARTY_MEMBER_ID), p_name, None
     for cid in visible_char_ids:
         rec = bundle.character_records.get(cid)
         if rec and (cid == raw or cid.casefold() == low):

@@ -327,6 +327,7 @@ CREATE TABLE IF NOT EXISTS personas (
     portrait_url TEXT NULL,
     gallery_json TEXT NOT NULL DEFAULT '[]',
     unsupported_fields_json TEXT NOT NULL DEFAULT '{}',
+    autonomous_profile_json TEXT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

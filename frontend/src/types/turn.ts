@@ -665,6 +665,7 @@ export interface CreateCampaignPayload {
   character_id?: string;
   character_ids?: string[];
   persona_id?: string | null;
+  initial_pov_character_id?: string | null;
   opening_prose?: string;
   start_focus?: "world" | "character";
   focus_character_id?: string | null;

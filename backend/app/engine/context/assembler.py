@@ -453,6 +453,7 @@ def assemble_four_zone_messages(
     threshold_visitors_cue: str | None = None,
     active_pov_actor_id: str | None = None,
     persona_character_id: str | None = None,
+    pov_actor_record: CharacterRecord | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -470,6 +471,7 @@ def assemble_four_zone_messages(
         narrative_voice=narrative_voice,
         actor_system_prompt_template=actor_system_prompt_template,
         persona_snapshot=persona_snapshot,
+        subject_character=pov_actor_record,
     )
     zone1_msg = {
         "role": "system",
@@ -606,7 +608,8 @@ def assemble_four_zone_messages(
         wait_interruption_notes=wait_interruption_notes,
         threshold_visitors_cue=eff_visitors_cue,
         primary_target_id=active_pov_actor_id or (leaf_turn.pov_actor_id or None) or persona_character_id,
-        persona_character_id=persona_character_id,
+        persona_character_id=persona_character_id, subject_character=pov_actor_record,
+        subject_state=leaf_turn.character_states.get(pov_actor_record.id) if pov_actor_record else None,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

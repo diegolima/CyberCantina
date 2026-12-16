@@ -1,8 +1,43 @@
-import type { GalleryImage, ItemFlag } from "./character";
+import type { BaselinePsyche, GalleryImage, ItemFlag } from "./character";
 import type { MovementLinkOverride } from "./party";
 import type { PhysicalStance } from "./physical";
 
 export type DisclosureDetectionMode = "llm_intent" | "token_matching" | "hybrid";
+
+export interface PersonaAutonomousProfile {
+  baseline_psyche: BaselinePsyche;
+  core_persona: string;
+  communication_style: string[];
+  personality_traits?: string[];
+  moral_code?: string[];
+  quirks_flaws?: string[];
+}
+
+export function hasMinimumAutonomousProfile(
+  profile: PersonaAutonomousProfile | null | undefined
+): boolean {
+  if (!profile || !profile.baseline_psyche) return false;
+  if (!(profile.core_persona || "").trim()) return false;
+  return (profile.communication_style ?? []).some((s) => Boolean(s.trim()));
+}
+
+export interface DraftAutonomousProfilePayload {
+  persona_id?: string | null;
+  name?: string;
+  tagline?: string;
+  species?: string;
+  pronouns?: string;
+  persona_bio?: string;
+  tags?: string[];
+  lore_entries?: PersonaLoreEntry[];
+  world_id?: string | null;
+  existing_profile?: PersonaAutonomousProfile | null;
+  director_note?: string | null;
+}
+
+export interface DraftAutonomousProfileResponse {
+  profile: PersonaAutonomousProfile;
+}
 
 export interface PersonaItemInstance {
   id: string;
@@ -63,6 +98,7 @@ export interface PersonaRecord {
   lore_entries: PersonaLoreEntry[];
   portrait_url?: string | null;
   gallery?: GalleryImage[];
+  autonomous_profile?: PersonaAutonomousProfile | null;
   unsupported_fields?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -86,6 +122,7 @@ export interface PersonaCreatePayload {
   lore_entries?: PersonaLoreEntry[];
   portrait_url?: string | null;
   gallery?: GalleryImage[];
+  autonomous_profile?: PersonaAutonomousProfile | null;
   unsupported_fields?: Record<string, unknown>;
 }
 
@@ -105,6 +142,7 @@ export interface PersonaUpdatePayload {
   equipped?: PersonaItemInstance[];
   inventory?: PersonaItemInstance[];
   lore_entries?: PersonaLoreEntry[];
+  autonomous_profile?: PersonaAutonomousProfile | null;
   unsupported_fields?: Record<string, unknown>;
 }
 

@@ -93,6 +93,7 @@ def _assemble_p4_messages(
         threshold_visitors_cue=getattr(ctx.context_bundle, "threshold_visitors_cue", None),
         active_pov_actor_id=getattr(ctx, "pov_actor_id", None),
         persona_character_id=getattr(ctx, "persona_character_id", None),
+        pov_actor_record=getattr(ctx, "pov_actor_record", None),
     )
     try:
         sig = inspect.signature(assemble_fn)
@@ -108,6 +109,7 @@ def _assemble_p4_messages(
                 "threshold_visitors_cue",
                 "active_pov_actor_id",
                 "persona_character_id",
+                "pov_actor_record",
             ):
                 if optional_kw not in sig.parameters:
                     kwargs.pop(optional_kw, None)

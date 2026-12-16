@@ -1,6 +1,9 @@
 import React from "react";
-import { Loader2, Lock, Plus, Search, UserCheck, Users, X } from "lucide-react";
-import type { CampaignWizardStep } from "./newCampaignInitializers";
+import { Loader2, Search, UserCheck, Users, X } from "lucide-react";
+import type {
+  CampaignWizardStep,
+  ProtagonistStartMode,
+} from "./newCampaignInitializers";
 import type { CharacterRecord, PersonaRecord, WorldRecord } from "../../types";
 import type {
   CharacterWorldFilterOptions,
@@ -8,17 +11,25 @@ import type {
 } from "../../utils/characterWorldFilter";
 import { CharacterWorldBadge } from "../shared/CharacterWorldBadge";
 import { WorldFilterSelect } from "../shared/WorldFilterSelect";
+import { NewCampaignIdentitySection } from "./NewCampaignIdentitySection";
 
 export interface NewCampaignStep1BasicsProps {
   campaignName: string;
   selectedWorldId: string;
   selectableWorlds: WorldRecord[];
+  protagonistMode: ProtagonistStartMode;
+  onChangeProtagonistMode: (mode: ProtagonistStartMode) => void;
   selectedPersonaId: string;
   personas: PersonaRecord[];
   selectedPersona: PersonaRecord | null;
+  eligibleCastCharacters: CharacterRecord[];
+  initialPovCharacterId: string;
+  selectedInitialPovCharacter: CharacterRecord | null;
+  isLoadingWorldCast?: boolean;
   onChangeCampaignName: (name: string) => void;
   onChangeWorld: (worldId: string) => void;
   onChangePersonaId: (personaId: string) => void;
+  onChangeInitialPovCharacterId: (charId: string) => void;
   onOpenNewPersona?: () => void;
 }
 
@@ -26,12 +37,19 @@ export const NewCampaignStep1Basics: React.FC<NewCampaignStep1BasicsProps> = ({
   campaignName,
   selectedWorldId,
   selectableWorlds,
+  protagonistMode,
+  onChangeProtagonistMode,
   selectedPersonaId,
   personas,
   selectedPersona,
+  eligibleCastCharacters,
+  initialPovCharacterId,
+  selectedInitialPovCharacter,
+  isLoadingWorldCast = false,
   onChangeCampaignName,
   onChangeWorld,
   onChangePersonaId,
+  onChangeInitialPovCharacterId,
   onOpenNewPersona,
 }) => (
   <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -71,148 +89,20 @@ export const NewCampaignStep1Basics: React.FC<NewCampaignStep1BasicsProps> = ({
       </select>
     </div>
 
-    <div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: 4,
-        }}
-      >
-        <label
-          style={{
-            fontSize: "0.82rem",
-            fontWeight: 600,
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-          }}
-        >
-          <UserCheck size={14} color="var(--accent-emerald)" />
-          Player Persona (Your Identity)
-        </label>
-        {onOpenNewPersona && (
-          <button
-            type="button"
-            className="btn"
-            onClick={onOpenNewPersona}
-            style={{
-              fontSize: "0.72rem",
-              padding: "2px 8px",
-              display: "flex",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
-            <Plus size={12} />
-            New Persona
-          </button>
-        )}
-      </div>
-
-      <select
-        className="field-select"
-        value={selectedPersonaId}
-        onChange={(e) => onChangePersonaId(e.target.value)}
-      >
-        <option value="">None (Standard Anonymous Protagonist)</option>
-        {personas.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name} {p.age ? `(Age ${p.age})` : ""} — {p.inventory?.length ?? 0} items,{" "}
-            {p.lore_entries?.length ?? 0} lore
-          </option>
-        ))}
-      </select>
-    </div>
-
-    {selectedPersona ? (
-      <div
-        style={{
-          background: "rgba(16, 185, 129, 0.05)",
-          border: "1px solid rgba(16, 185, 129, 0.2)",
-          borderRadius: 6,
-          padding: "10px 12px",
-          fontSize: "0.78rem",
-          display: "flex",
-          flexDirection: "column",
-          gap: 6,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-            {selectedPersona.portrait_url && (
-              <img
-                src={selectedPersona.portrait_url}
-                alt={selectedPersona.name}
-                loading="lazy"
-                decoding="async"
-                width={28}
-                height={28}
-                style={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: "50%",
-                  objectFit: "cover",
-                  border: "1px solid rgba(16, 185, 129, 0.4)",
-                  flexShrink: 0,
-                }}
-              />
-            )}
-            <strong style={{ color: "var(--accent-emerald)" }}>
-              {selectedPersona.name}
-            </strong>
-          </div>
-          <span style={{ fontSize: "0.7rem", color: "var(--text-secondary)" }}>
-            Frozen snapshot for this campaign
-          </span>
-        </div>
-        <div style={{ color: "var(--text-secondary)", lineHeight: 1.4 }}>
-          {selectedPersona.tagline ||
-            selectedPersona.persona_bio ||
-            selectedPersona.build_and_height ||
-            (selectedPersona.distinctive_features?.length
-              ? selectedPersona.distinctive_features.join(", ")
-              : "") ||
-            selectedPersona.physical_appearance ||
-            "No persona description specified."}
-        </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 12,
-            marginTop: 2,
-            color: "var(--text-muted)",
-            fontSize: "0.72rem",
-          }}
-        >
-          <span>Equipped: {selectedPersona.equipped?.length ?? 0}</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
-            <Lock size={10} /> Inventory: {selectedPersona.inventory?.length ?? 0}
-          </span>
-        </div>
-      </div>
-    ) : (
-      <div
-        style={{
-          background: "rgba(255, 255, 255, 0.02)",
-          border: "1px dashed var(--border-subtle)",
-          borderRadius: 6,
-          padding: "8px 12px",
-          fontSize: "0.75rem",
-          color: "var(--text-muted)",
-        }}
-      >
-        No persona selected. Running with the default anonymous protagonist view.
-      </div>
-    )}
+    <NewCampaignIdentitySection
+      protagonistMode={protagonistMode}
+      onChangeProtagonistMode={onChangeProtagonistMode}
+      selectedPersonaId={selectedPersonaId}
+      personas={personas}
+      selectedPersona={selectedPersona}
+      onChangePersonaId={onChangePersonaId}
+      onOpenNewPersona={onOpenNewPersona}
+      eligibleCastCharacters={eligibleCastCharacters}
+      initialPovCharacterId={initialPovCharacterId}
+      selectedInitialPovCharacter={selectedInitialPovCharacter}
+      onChangeInitialPovCharacterId={onChangeInitialPovCharacterId}
+      isLoadingWorldCast={isLoadingWorldCast}
+    />
   </div>
 );
 
@@ -233,6 +123,7 @@ export interface NewCampaignStep2CharactersProps {
   worldBundledCastCount?: number;
   includeWorldCast?: boolean;
   onChangeIncludeWorldCast?: (next: boolean) => void;
+  activeProtagonistChar?: CharacterRecord | null;
 }
 
 export const NewCampaignStep2Characters: React.FC<
@@ -254,10 +145,31 @@ export const NewCampaignStep2Characters: React.FC<
   worldBundledCastCount = 0,
   includeWorldCast = false,
   onChangeIncludeWorldCast,
+  activeProtagonistChar = null,
 }) => {
   const worldCastActive = includeWorldCast && worldBundledCastCount > 0;
   return (
   <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    {activeProtagonistChar && (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "8px 12px",
+          borderRadius: 8,
+          border: "1px solid rgba(245, 158, 11, 0.35)",
+          background: "rgba(245, 158, 11, 0.08)",
+          fontSize: "0.78rem",
+          color: "var(--text-secondary)",
+        }}
+      >
+        <UserCheck size={14} color="var(--accent-amber)" />
+        <span>
+          Starting as <strong style={{ color: "var(--accent-amber)" }}>{activeProtagonistChar.name}</strong> (included automatically as your controlled protagonist). Add any companion NPCs below.
+        </span>
+      </div>
+    )}
     {worldBundledCastCount > 0 && onChangeIncludeWorldCast && (
       <label
         style={{
@@ -355,14 +267,17 @@ export const NewCampaignStep2Characters: React.FC<
       }}
     >
       {visibleSelectableCharacters.map((char) => {
-        const isSelected = selectedCharIds.includes(char.id);
+        const isProtagonist = activeProtagonistChar?.id === char.id;
+        const isSelected = isProtagonist || selectedCharIds.includes(char.id);
         const associatedWorld = char.world_id
           ? selectableWorldMap.get(char.world_id)
           : undefined;
         return (
           <div
             key={char.id}
-            onClick={() => onToggleChar(char.id)}
+            onClick={() => {
+              if (!isProtagonist) onToggleChar(char.id);
+            }}
             style={{
               display: "flex",
               alignItems: "center",
@@ -370,21 +285,28 @@ export const NewCampaignStep2Characters: React.FC<
               padding: "8px 10px",
               borderRadius: 6,
               border: isSelected
-                ? "1px solid var(--accent-emerald)"
+                ? isProtagonist
+                  ? "1px solid var(--accent-amber)"
+                  : "1px solid var(--accent-emerald)"
                 : "1px solid var(--border-subtle)",
               background: isSelected
-                ? "rgba(16, 185, 129, 0.08)"
+                ? isProtagonist
+                  ? "rgba(245, 158, 11, 0.08)"
+                  : "rgba(16, 185, 129, 0.08)"
                 : "rgba(255, 255, 255, 0.02)",
-              cursor: "pointer",
+              cursor: isProtagonist ? "default" : "pointer",
               transition: "all 0.15s ease",
             }}
           >
             <input
               type="checkbox"
               checked={isSelected}
+              disabled={isProtagonist}
               onClick={(e) => e.stopPropagation()}
-              onChange={() => onToggleChar(char.id)}
-              style={{ cursor: "pointer" }}
+              onChange={() => {
+                if (!isProtagonist) onToggleChar(char.id);
+              }}
+              style={{ cursor: isProtagonist ? "default" : "pointer" }}
             />
             <div
               style={{
@@ -406,6 +328,11 @@ export const NewCampaignStep2Characters: React.FC<
                 }}
               >
                 {char.name}
+                {isProtagonist && (
+                  <span style={{ marginLeft: 6, fontSize: "0.68rem", color: "var(--accent-amber)" }}>
+                    (Protagonist)
+                  </span>
+                )}
               </div>
               <div
                 style={{
@@ -461,7 +388,7 @@ export const NewCampaignStep2Characters: React.FC<
       )}
     </div>
 
-    {selectedCharIds.length === 0 && !worldCastActive && (
+    {selectedCharIds.length === 0 && !worldCastActive && !activeProtagonistChar && (
       <div style={{ fontSize: "0.74rem", color: "#fda4af" }}>
         Please select at least one character to participate in this campaign.
       </div>

@@ -31,7 +31,10 @@ import {
   coalesceFeedSegments,
   groupTurnsWithFastTravelRuns,
 } from "../../../utils/fastTravelHelpers";
-import { resolveBundleDiscoveredState } from "../../../utils/actorIdentity";
+import {
+  resolveActivePovDisplayName,
+  resolveBundleDiscoveredState,
+} from "../../../utils/actorIdentity";
 import {
   type ChatStageProps,
   isTurnFeedScrolledAwayFromBottom,
@@ -705,7 +708,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           parties={bundle.current_world_snapshot?.parties ?? []}
           characterStates={bundle.character_states}
           participants={allCampaignCharacters}
-          personaName={bundle.campaign.persona_snapshot?.name ?? null}
+          personaName={resolveActivePovDisplayName(bundle, "") || null}
           onConfirmMovementProposal={(msgId, propId, draft) => {
             void gmTalk.confirmMovementProposal(msgId, propId, draft);
           }}

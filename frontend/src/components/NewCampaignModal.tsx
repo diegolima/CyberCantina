@@ -136,15 +136,22 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               campaignName={s.campaignName}
               selectedWorldId={s.selectedWorldId}
               selectableWorlds={s.selectableWorlds}
+              protagonistMode={s.protagonistMode}
+              onChangeProtagonistMode={s.setProtagonistMode}
               selectedPersonaId={s.selectedPersonaId}
               personas={personas}
               selectedPersona={s.selectedPersona}
+              eligibleCastCharacters={s.eligibleCastCharacters}
+              initialPovCharacterId={s.initialPovCharacterId}
+              selectedInitialPovCharacter={s.activeProtagonistChar}
+              isLoadingWorldCast={s.isLoadingWorldCast}
               onChangeCampaignName={(name) => {
                 s.setCampaignName(name);
                 s.setHasUserEditedName(true);
               }}
               onChangeWorld={s.handleWorldChange}
               onChangePersonaId={s.setSelectedPersonaId}
+              onChangeInitialPovCharacterId={s.setInitialPovCharacterId}
               onOpenNewPersona={
                 onOpenPersonaModal
                   ? () => {
@@ -177,6 +184,7 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
               worldBundledCastCount={s.bundledCastCount}
               includeWorldCast={s.includeWorldCast}
               onChangeIncludeWorldCast={s.setIncludeWorldCast}
+              activeProtagonistChar={s.activeProtagonistChar}
             />
           )}
 
@@ -304,6 +312,9 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = (props) => {
                 onClick={() => s.setStep((prev) => (prev + 1) as CampaignWizardStep)}
                 disabled={
                   s.isSubmitting ||
+                  (s.step === 1 &&
+                    s.protagonistMode === "character" &&
+                    !s.activeProtagonistChar) ||
                   (s.step === 2 && !s.canLaunchWithCast) ||
                   (s.step === 3 && s.hasInvalidDraftRoutines)
                 }

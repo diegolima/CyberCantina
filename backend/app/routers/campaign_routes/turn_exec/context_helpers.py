@@ -27,6 +27,7 @@ from app.schemas.character import (
     CharacterRecord,
     format_item_names,
 )
+from app.schemas.persona import PersonaItemInstance, PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.turn import MechanicsTrigger, PreTurnAnalysis
 from app.schemas.world import NeighborLocationView
 
@@ -448,3 +449,56 @@ def apply_post_phase1_threshold_resolution(ctx: TurnExecutionContext) -> None:
     ctx.pre_turn.threshold_target_location_id = thresh_res.target_location_id
     ctx.pre_turn.threshold_contact_mode = thresh_res.contact_mode
     ctx.pre_turn.threshold_target_character_ids = [c.id for c in ctx.threshold_characters]
+
+
+def build_player_state_fallback(
+    repo: Any,
+    *,
+    turn_id: str,
+    parent_turn: Any,
+    persona_snapshot: PersonaRecord | None,
+    pov_actor_id: str | None,
+    persona_character_id: str | None,
+    pov_actor_record: CharacterRecord | None,
+) -> PersonaTurnStateSnapshot:
+    """Resolve current player turn state or hydrate fallback from POV character snapshot."""
+    existing = repo.get_campaign_persona_turn_state(turn_id)
+    if existing is not None:
+        return existing
+    pov_state = (
+        parent_turn.character_states.get(pov_actor_id)
+        if parent_turn is not None and pov_actor_id
+        else None
+    )
+    use_pov_char = bool(
+        (persona_snapshot is None or (pov_actor_id and pov_actor_id != persona_character_id))
+        and (pov_state is not None or pov_actor_record is not None)
+    )
+    if use_pov_char:
+        eq_src = (
+            pov_state.equipped
+            if pov_state is not None
+            else (pov_actor_record.equipped if pov_actor_record is not None else ())
+        )
+        inv_src = (
+            pov_state.inventory
+            if pov_state is not None
+            else (pov_actor_record.inventory if pov_actor_record is not None else ())
+        )
+        return PersonaTurnStateSnapshot(
+            turn_id=turn_id,
+            equipped=[PersonaItemInstance.model_validate(it.model_dump()) for it in eq_src],
+            inventory=[PersonaItemInstance.model_validate(it.model_dump()) for it in inv_src],
+            physical_stance=pov_state.physical_stance if pov_state is not None else "unspecified",
+            physical_context=pov_state.physical_context if pov_state is not None else "",
+            player_bypass_blocked_links=(
+                list(pov_state.bypass_blocked_links) if pov_state is not None else []
+            ),
+        )
+    return PersonaTurnStateSnapshot(
+        turn_id=turn_id,
+        equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
+        inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
+        physical_stance="unspecified",
+        physical_context="",
+    )

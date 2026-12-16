@@ -408,3 +408,60 @@ export function isCharacterLoreEntryVisibleToViewer(params: {
   if (activePovActorId && subjectId === activePovActorId) return true;
   return Boolean(activePovDisclosures?.[subjectId]?.includes(entry.id));
 }
+
+/** Resolve the active POV actor's display name (character record when cast POV or persona-free, else persona snapshot). */
+export function resolveActivePovDisplayName(
+  bundle: Pick<CampaignStateBundle, "campaign" | "character_records">,
+  fallback = "Protagonist"
+): string {
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
+  const personaName = bundle.campaign.persona_snapshot?.name?.trim();
+  if (activePovId && (!personaCharId || activePovId !== personaCharId)) {
+    const charName = bundle.character_records?.[activePovId]?.name?.trim();
+    if (charName) return charName;
+  }
+  if (personaName) return personaName;
+  if (activePovId) {
+    const charName = bundle.character_records?.[activePovId]?.name?.trim();
+    if (charName) return charName;
+  }
+  return fallback;
+}
+
+/** Resolve the active POV actor's portrait URL (character portrait when cast POV or persona-free, else persona portrait). */
+export function resolveActivePovPortraitUrl(
+  bundle: Pick<CampaignStateBundle, "campaign" | "character_records">
+): string | null {
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
+  if (activePovId && (!personaCharId || activePovId !== personaCharId)) {
+    const charRec = bundle.character_records?.[activePovId];
+    const charPortrait =
+      charRec?.portraits?.default ||
+      Object.values(charRec?.portraits ?? {}).find((u) => Boolean(u)) ||
+      null;
+    if (charPortrait) return charPortrait;
+  }
+  if (bundle.campaign.persona_snapshot?.portrait_url) {
+    return bundle.campaign.persona_snapshot.portrait_url;
+  }
+  if (activePovId) {
+    const charRec = bundle.character_records?.[activePovId];
+    return (
+      charRec?.portraits?.default ||
+      Object.values(charRec?.portraits ?? {}).find((u) => Boolean(u)) ||
+      null
+    );
+  }
+  return null;
+}
+
+/** Resolve the active POV CharacterRecord when starting directly as a cast Character or switched POV. */
+export function resolveActivePovCharacterRecord(
+  bundle: Pick<CampaignStateBundle, "campaign" | "character_records">
+): CharacterRecord | null {
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  if (!activePovId) return null;
+  return bundle.character_records?.[activePovId] ?? null;
+}

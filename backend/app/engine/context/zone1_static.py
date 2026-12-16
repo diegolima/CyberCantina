@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from app.prompts import (
@@ -19,6 +20,7 @@ from app.schemas.persona import (
     PersonaRecord,
     PersonaTurnStateSnapshot,
 )
+from app.schemas.physical import format_physical_state_prompt_value
 from app.schemas.turn import NarrativeVoice
 from app.schemas.world import WorldRecord
 
@@ -185,12 +187,44 @@ def build_all_character_known_personas(
     return res
 
 
-def format_zone1_player_protagonist_block(persona_snapshot: PersonaRecord | None) -> str:
+def format_zone1_player_protagonist_block(
+    persona_snapshot: PersonaRecord | None,
+    subject_character: CharacterRecord | None = None,
+) -> str:
     """Format static protagonist identity block for Zone 1.
 
     Guarantees 100% KV-cache reuse because player attributes in Zone 1
-    are immutable for the campaign.
+    are immutable for the active POV.
     """
+    if subject_character is not None and (
+        persona_snapshot is None or subject_character.character_scope != "campaign_persona"
+    ):
+        lines = ["\n\n=== PLAYER / PROTAGONIST ===", f"Name: {subject_character.name}"]
+        demographics: list[str] = []
+        if subject_character.species and subject_character.species.strip():
+            demographics.append(f"Species: {subject_character.species.strip()}")
+        if subject_character.sex and subject_character.sex.strip():
+            demographics.append(f"Sex: {subject_character.sex.strip()}")
+        if subject_character.pronouns and subject_character.pronouns.strip():
+            demographics.append(f"Pronouns: {subject_character.pronouns.strip()}")
+        if demographics:
+            lines.append(" | ".join(demographics))
+
+        if subject_character.build_and_height and subject_character.build_and_height.strip():
+            height_val = subject_character.build_and_height.strip()
+            height_label = "Build & Height" if "," in height_val else "Height"
+            lines.append(f"{height_label}: {height_val}")
+        if subject_character.distinctive_features:
+            lines.append(f"Distinctive Features: {', '.join(subject_character.distinctive_features)}")
+
+        if subject_character.character_bio and subject_character.character_bio.strip():
+            lines.append(f"Bio: {subject_character.character_bio.strip()}")
+        elif subject_character.physical_appearance and subject_character.physical_appearance.strip():
+            lines.append(f"Physical Appearance: {subject_character.physical_appearance.strip()}")
+
+        lines.append("Note: This is the player character. Do NOT speak, decide, or act on behalf of the player.")
+        return "\n".join(lines)
+
     if not persona_snapshot:
         return ""
     lines = ["\n\n=== PLAYER / PROTAGONIST ===", f"Name: {persona_snapshot.name}"]
@@ -220,10 +254,73 @@ def format_zone1_player_protagonist_block(persona_snapshot: PersonaRecord | None
     return "\n".join(lines)
 
 
+def format_zone4_player_state_sections(
+    *,
+    player_label: str,
+    use_subject_char: bool,
+    subject_character: CharacterRecord | None,
+    subject_state: CharacterStateSnapshot | None,
+    persona_snapshot: PersonaRecord | None,
+    current_player_state: PersonaTurnStateSnapshot | None,
+    is_narrator: bool,
+    narrative_mode: str | None,
+    co_present_section: str,
+) -> tuple[str, str, str]:
+    """Render Zone 4 player visible equipment, starting physical state, and narrator continuity."""
+    player_gear_section = ""
+    eq_items: Sequence[ItemInstance | PersonaItemInstance] = ()
+    gear_owner = player_label
+    if use_subject_char and subject_character is not None:
+        eq_items = list(
+            current_player_state.equipped
+            if current_player_state is not None
+            else (subject_state.equipped if subject_state is not None else subject_character.equipped)
+        )
+    elif persona_snapshot is not None:
+        gear_owner = persona_snapshot.name
+        eq_items = list(
+            current_player_state.equipped if current_player_state is not None else persona_snapshot.equipped
+        )
+    vis_eq = [it.name for it in eq_items if not it.is_secret]
+    if vis_eq:
+        player_gear_section = (
+            f"\n  <player_visible_equipment player=\"{gear_owner}\">\n"
+            f"    Equipped / Worn: {', '.join(vis_eq)}\n"
+            f"  </player_visible_equipment>"
+        )
+
+    if current_player_state is not None:
+        player_phys_str = format_physical_state_prompt_value(
+            current_player_state.physical_stance, current_player_state.physical_context
+        )
+    elif subject_state is not None:
+        player_phys_str = format_physical_state_prompt_value(
+            subject_state.physical_stance, subject_state.physical_context
+        )
+    else:
+        player_phys_str = ""
+    player_phys_section = (
+        f'\n  <player_physical_state player="{player_label}">\n'
+        f"    Starting Physical State: {player_phys_str}\n"
+        f"  </player_physical_state>"
+        if player_phys_str
+        else ""
+    )
+    narrator_continuity_section = (
+        "\n  <physical_continuity>Treat any Starting Physical State above as where each participant begins this turn (not a frozen pose)—depict stance, orientation, and spatial transitions explicitly in prose rather than skipping or leaving them ambiguous.</physical_continuity>"
+        if is_narrator
+        and narrative_mode != "describe"
+        and (bool(player_phys_str) or "Starting Physical State:" in co_present_section)
+        else ""
+    )
+    return player_gear_section, player_phys_section, narrator_continuity_section
+
+
 def build_zone1_narrator_system_prompt(
     world: WorldRecord,
     prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Zone 1: Strictly static system prompt prefix for the Narrator Meta-Actor."""
     template = prompt_template or get_default_prompt("narrator_zone1_system")
@@ -235,19 +332,23 @@ def build_zone1_narrator_system_prompt(
         setting_overview=world.global_rules.setting_overview,
         tech_or_magic_rules=world.global_rules.tech_or_magic_rules,
     )
-    return base + format_zone1_player_protagonist_block(persona_snapshot)
+    return base + format_zone1_player_protagonist_block(
+        persona_snapshot, subject_character=subject_character
+    )
 
 
 def build_zone1_solo_system_prompt(
     world: WorldRecord,
     prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Zone 1: Static system prompt prefix for solo-room player action narration."""
     base = build_zone1_narrator_system_prompt(
         world,
         prompt_template=prompt_template,
         persona_snapshot=persona_snapshot,
+        subject_character=subject_character,
     )
     return (
         base
@@ -335,6 +436,7 @@ def build_zone1_static_system_prompt(
     prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
     co_present_characters: list[CharacterRecord] | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Zone 1: Strictly static system prompt prefix to guarantee 100% KV-cache hits across turns."""
     style_str = f"Communication Style: {', '.join(character.communication_style)}\n" if character.communication_style else ""
@@ -414,7 +516,9 @@ def build_zone1_static_system_prompt(
         core_fear=character.baseline_psyche.core_fear,
         voice_lines=voice_lines,
     )
-    rendered = base + format_zone1_player_protagonist_block(persona_snapshot)
+    rendered = base + format_zone1_player_protagonist_block(
+        persona_snapshot, subject_character=subject_character
+    )
     others = sorted(
         [c for c in (co_present_characters or []) if c.id != character.id],
         key=lambda c: c.id,
@@ -438,6 +542,7 @@ def build_zone1_storyteller_system_prompt(
     present_characters: list[CharacterRecord],
     prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Zone 1: Static 3rd-person Storyteller prefix for single- or multi-character scenes.
 
@@ -448,6 +553,7 @@ def build_zone1_storyteller_system_prompt(
             world,
             prompt_template=prompt_template,
             persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
         )
 
     sorted_cast = sorted(present_characters, key=lambda c: c.id)
@@ -462,7 +568,9 @@ def build_zone1_storyteller_system_prompt(
         tech_or_magic_rules=world.global_rules.tech_or_magic_rules,
         cast_section=cast_section,
     )
-    return base + format_zone1_player_protagonist_block(persona_snapshot)
+    return base + format_zone1_player_protagonist_block(
+        persona_snapshot, subject_character=subject_character
+    )
 
 
 def build_zone1_ensemble_system_prompt(
@@ -470,6 +578,7 @@ def build_zone1_ensemble_system_prompt(
     present_characters: list[CharacterRecord],
     prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Zone 1: Static prefix for multi-character ensemble prose generation.
 
@@ -479,14 +588,26 @@ def build_zone1_ensemble_system_prompt(
     if len(present_characters) <= 1:
         single_char = present_characters[0] if present_characters else None
         if single_char is None:
-            return build_zone1_narrator_system_prompt(world, prompt_template=prompt_template, persona_snapshot=persona_snapshot)
-        return build_zone1_static_system_prompt(world, single_char, prompt_template=prompt_template, persona_snapshot=persona_snapshot)
+            return build_zone1_narrator_system_prompt(
+                world,
+                prompt_template=prompt_template,
+                persona_snapshot=persona_snapshot,
+                subject_character=subject_character,
+            )
+        return build_zone1_static_system_prompt(
+            world,
+            single_char,
+            prompt_template=prompt_template,
+            persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
+        )
 
     return build_zone1_storyteller_system_prompt(
         world,
         present_characters,
         prompt_template=prompt_template,
         persona_snapshot=persona_snapshot,
+        subject_character=subject_character,
     )
 
 
@@ -501,15 +622,22 @@ def resolve_zone1_system_prompt(
     narrative_voice: NarrativeVoice | None,
     actor_system_prompt_template: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
+    subject_character: CharacterRecord | None = None,
 ) -> str:
     """Select and render the appropriate Zone 1 system prompt for the active turn mode."""
     if is_narrator:
         return build_zone1_narrator_system_prompt(
-            world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot
+            world,
+            prompt_template=actor_system_prompt_template,
+            persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
         )
     if eff_is_solo or zone_pov_char is None:
         return build_zone1_solo_system_prompt(
-            world, prompt_template=actor_system_prompt_template, persona_snapshot=persona_snapshot
+            world,
+            prompt_template=actor_system_prompt_template,
+            persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
         )
     if narrative_voice == "storyteller":
         return build_zone1_storyteller_system_prompt(
@@ -517,6 +645,7 @@ def resolve_zone1_system_prompt(
             present_characters or ([zone_pov_char] if zone_pov_char is not None else []),
             prompt_template=actor_system_prompt_template,
             persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
         )
     if narrative_voice == "first_person":
         co_present = [c for c in (present_characters or []) if c.id != zone_pov_char.id]
@@ -526,6 +655,7 @@ def resolve_zone1_system_prompt(
             prompt_template=actor_system_prompt_template,
             persona_snapshot=persona_snapshot,
             co_present_characters=co_present or None,
+            subject_character=subject_character,
         )
     if present_characters and len(present_characters) > 1:
         return build_zone1_ensemble_system_prompt(
@@ -533,6 +663,7 @@ def resolve_zone1_system_prompt(
             present_characters,
             prompt_template=actor_system_prompt_template,
             persona_snapshot=persona_snapshot,
+            subject_character=subject_character,
         )
     eff_char = character or zone_pov_char
     return build_zone1_static_system_prompt(
@@ -540,4 +671,5 @@ def resolve_zone1_system_prompt(
         eff_char,
         prompt_template=actor_system_prompt_template,
         persona_snapshot=persona_snapshot,
+        subject_character=subject_character,
     )

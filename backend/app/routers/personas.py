@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
 from app.db.repos.media_assets import build_asset_url, extract_asset_id_from_url
@@ -15,25 +17,50 @@ from app.db.repository import CantinaRepository, utc_now_iso
 from app.dependencies import (
     enforce_quota_and_write_webp,
     enforce_upload_policy,
+    get_effective_user_model_settings,
     get_repo,
     read_upload_bytes_bounded,
     render_webp_bytes,
     safe_resolve_asset_path,
     safe_resolve_persona_media_path,
 )
+from app.engine.llm_client import ContentFilterBlockedError
 from app.routers.error_boundary import http_error_boundary
 from app.routers.media import stage_and_commit_linked_video
 from app.schemas.auth import UserProfile
 from app.schemas.character import GalleryImage
 from app.schemas.persona import (
+    PersonaAutonomousProfile,
     PersonaCreatePayload,
+    PersonaLoreEntry,
     PersonaRecord,
     PersonaUpdatePayload,
     is_default_persona_id,
 )
+from app.security.log_sanitize import sanitize_log_value
+from app.wizards.persona_profile_wizard import draft_persona_autonomous_profile
 
+logger = logging.getLogger("cybercantina.routers.personas")
 router = APIRouter(prefix="/api/personas", tags=["personas"])
 media_router = APIRouter(tags=["personas"])
+
+
+class PersonaAutonomousProfileDraftRequest(BaseModel):
+    persona_id: str | None = None
+    name: str = ""
+    tagline: str = ""
+    species: str = "Human"
+    pronouns: str = ""
+    persona_bio: str = ""
+    tags: list[str] = Field(default_factory=list)
+    lore_entries: list[PersonaLoreEntry] = Field(default_factory=list)
+    world_id: str | None = None
+    existing_profile: PersonaAutonomousProfile | None = None
+    director_note: str | None = None
+
+
+class PersonaAutonomousProfileDraftResponse(BaseModel):
+    profile: PersonaAutonomousProfile
 
 
 @router.get("", response_model=list[PersonaRecord])
@@ -63,6 +90,78 @@ async def create_persona(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid persona payload or unauthorized media reference.",
+        ) from exc
+
+
+@router.post("/draft-autonomous-profile", response_model=PersonaAutonomousProfileDraftResponse)
+async def draft_persona_autonomous_profile_endpoint(
+    req: PersonaAutonomousProfileDraftRequest,
+    user: UserProfile = Depends(get_current_user),
+    repo: CantinaRepository = Depends(get_repo),
+) -> PersonaAutonomousProfileDraftResponse:
+    """Draft or refine an AI autonomous profile for a Persona using constrained JSON."""
+    saved: PersonaRecord | None = None
+    if req.persona_id:
+        if is_default_persona_id(req.persona_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The default 'User' persona is hard-coded and cannot be modified.",
+            )
+        saved = repo.get_persona(req.persona_id, owner_id=user.id)
+        if not saved:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Persona not found.",
+            )
+
+    world = None
+    if req.world_id:
+        try:
+            world = repo.get_world(req.world_id, owner_id=user.id)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="World not found.",
+            ) from exc
+
+    eff_actor, *_ = get_effective_user_model_settings(user.id)
+    eff_name = (req.name or (saved.name if saved else "")).strip() or "Traveler"
+    eff_tagline = req.tagline if req.tagline.strip() else (saved.tagline if saved else "")
+    eff_species = req.species if req.species.strip() else (saved.species if saved else "Human")
+    eff_pronouns = req.pronouns if req.pronouns.strip() else (saved.pronouns if saved else "")
+    eff_bio = req.persona_bio if req.persona_bio.strip() else (saved.persona_bio if saved else "")
+    eff_tags = req.tags or (saved.tags if saved else [])
+    eff_lore = req.lore_entries or (saved.lore_entries if saved else [])
+    eff_existing = req.existing_profile or (saved.autonomous_profile if saved else None)
+
+    try:
+        profile_out = await draft_persona_autonomous_profile(
+            name=eff_name,
+            tagline=eff_tagline,
+            species=eff_species,
+            pronouns=eff_pronouns,
+            persona_bio=eff_bio,
+            tags=eff_tags,
+            lore_entries=eff_lore,
+            world=world,
+            existing_profile=eff_existing,
+            director_note=req.director_note,
+            profile=eff_actor,
+        )
+        return PersonaAutonomousProfileDraftResponse(profile=profile_out)
+    except ContentFilterBlockedError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Autonomous profile generation was blocked by provider content filtering.",
+        ) from exc
+    except Exception as exc:
+        logger.exception(
+            "Persona autonomous profile draft failed: %s",
+            sanitize_log_value(str(exc)),
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Failed to draft autonomous profile. Check your model provider and try again.",
         ) from exc
 
 

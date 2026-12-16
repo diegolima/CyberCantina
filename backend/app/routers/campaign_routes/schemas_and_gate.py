@@ -64,6 +64,7 @@ class CampaignCreateRequest(BaseModel):
     world_id: str
     character_id: str | None = None
     persona_id: str | None = None
+    initial_pov_character_id: str | None = None
     character_ids: list[str] = Field(default_factory=list)
     character_locations: dict[str, str] | None = None
     start_in_party_character_ids: list[str] = Field(default_factory=list)

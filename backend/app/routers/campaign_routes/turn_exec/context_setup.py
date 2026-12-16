@@ -53,6 +53,7 @@ from app.engine.world_clock import (
 )
 from app.routers.campaign_routes.turn_exec.context_helpers import (
     apply_knock_or_threshold_targeting,
+    build_player_state_fallback,
     collect_scene_and_world_entities,
     compute_turn_setup_fow_state,
     partition_adjacent_threshold_mentions,
@@ -66,7 +67,6 @@ from app.routers.campaign_routes.turn_exec.types import (
 )
 from app.schemas.prose_diagnostics import AppliedProseHintRecord
 from app.schemas.party import PartyActionSpec
-from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.turn import SEARCH_COOLDOWN_TURNS
 from app.schemas.world import is_edge_revealed
 
@@ -96,16 +96,6 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
 
     persona_snapshot = campaign.persona_snapshot
     ctx.persona_snapshot = persona_snapshot
-    current_player_state = repo.get_campaign_persona_turn_state(parent_turn.id)
-    if current_player_state is None:
-        current_player_state = PersonaTurnStateSnapshot(
-            turn_id=parent_turn.id,
-            equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
-            inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
-            physical_stance="unspecified",
-            physical_context="",
-        )
-    ctx.current_player_state = current_player_state
 
     world = repo.get_world(
         campaign.world_id,
@@ -133,6 +123,15 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
     ctx.persona_character_id = persona_char_id
     ctx.pov_actor_id = pov_actor_id
     ctx.pov_actor_record = pov_actor_record
+    ctx.current_player_state = build_player_state_fallback(
+        repo,
+        turn_id=parent_turn.id,
+        parent_turn=parent_turn,
+        persona_snapshot=persona_snapshot,
+        pov_actor_id=pov_actor_id,
+        persona_character_id=persona_char_id,
+        pov_actor_record=pov_actor_record,
+    )
     ctx.participants = participants
     ctx.participants_by_id = {c.id: c for c in participants}
 

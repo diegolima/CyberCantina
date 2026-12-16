@@ -31,6 +31,7 @@ from app.routers.campaign_routes.prose_diagnostics_routes import (
     attach_delta_prose_variety_summary,
     attach_prose_variety_summary,
 )
+from app.routers.campaign_routes.turn_exec.context_helpers import build_player_state_fallback
 from app.routers.campaign_routes.slim_context import project_turn_delta_for_slim
 from app.routers.campaign_routes.schemas_and_gate import campaign_turn_gate, logger
 from app.routers.campaign_routes.turn_exec.types import (
@@ -43,7 +44,7 @@ from app.routers.campaign_routes.turn_exec.types import (
 )
 from app.schemas.auth import UserProfile
 from app.schemas.character import CharacterRecord
-from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.persona import PersonaRecord
 from app.schemas.turn import CampaignStateBundle, Phase5ProgressEvent, TurnNodeRecord
 from app.schemas.world import is_edge_revealed
 from app.security.log_sanitize import sanitize_log_value
@@ -367,18 +368,25 @@ def _resolve_retry_participants_and_room(
         else (participants_by_id.get(saved_turn.actor_id) or primary_character)
     )
     persona_snapshot: PersonaRecord | None = campaign.persona_snapshot
-    state_source_turn_id = parent_turn.id if parent_turn is not None else saved_turn.id
-    current_player_state: PersonaTurnStateSnapshot | None = repo.get_campaign_persona_turn_state(
-        state_source_turn_id
-    )
-    if current_player_state is None:
-        current_player_state = PersonaTurnStateSnapshot(
-            turn_id=state_source_turn_id,
-            equipped=list(persona_snapshot.equipped) if persona_snapshot is not None else [],
-            inventory=list(persona_snapshot.inventory) if persona_snapshot is not None else [],
-            physical_stance="unspecified",
-            physical_context="",
+    state_source_turn = parent_turn if parent_turn is not None else saved_turn
+    pov_actor_record = (
+        repo.get_character(
+            pov_actor_id,
+            campaign_id=campaign.id,
+            valid_turn_ids=valid_turn_ids,
         )
+        if pov_actor_id and pov_actor_id not in participants_by_id
+        else (participants_by_id.get(pov_actor_id) if pov_actor_id else None)
+    )
+    current_player_state = build_player_state_fallback(
+        repo,
+        turn_id=state_source_turn.id,
+        parent_turn=state_source_turn,
+        persona_snapshot=persona_snapshot,
+        pov_actor_id=pov_actor_id,
+        persona_character_id=persona_char_id,
+        pov_actor_record=pov_actor_record,
+    )
     return dict(
         world=world,
         character=character,

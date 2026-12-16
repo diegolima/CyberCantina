@@ -16,6 +16,10 @@ import type {
   Phase3TurnProgress,
 } from "../../types";
 import {
+  resolveActivePovDisplayName,
+  resolveActivePovPortraitUrl,
+} from "../../utils/actorIdentity";
+import {
   isLiveStreamCognitionSkipped,
   isLiveStreamNarrator,
   isLiveStreamSolo,
@@ -52,7 +56,8 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
   const [selectedLiveCognitionCharId, setSelectedLiveCognitionCharId] = useState<string | null>(null);
   const [brokenPersonaPortraitUrl, setBrokenPersonaPortraitUrl] = useState<string | null>(null);
   const isSoloStream = isLiveStreamSolo(liveStream);
-  const personaPortraitUrl = bundle.campaign.persona_snapshot?.portrait_url || null;
+  const personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
+  const activePovName = resolveActivePovDisplayName(bundle);
   const liveBubbleOptions = {
     allowRemote:
       (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0 ||
@@ -85,8 +90,8 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                   )}
                   <img
                     src={personaPortraitUrl!}
-                    alt={bundle.campaign.persona_snapshot?.name || "Protagonist"}
-                    title={bundle.campaign.persona_snapshot?.name || "Protagonist"}
+                    alt={activePovName}
+                    title={activePovName}
                     decoding="async"
                     className="user-prompt-avatar"
                     onError={() => setBrokenPersonaPortraitUrl(personaPortraitUrl)}

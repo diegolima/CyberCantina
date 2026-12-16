@@ -57,6 +57,11 @@ def _resolve_persona_label(bundle: CampaignStateBundle) -> tuple[str, str]:
     if snap and snap.name.strip():
         pronouns = snap.pronouns.strip() if getattr(snap, "pronouns", None) else ""
         return snap.name.strip(), pronouns
+    pov_id = getattr(bundle.campaign, "active_pov_actor_id", None)
+    pov_rec = bundle.character_records.get(pov_id) if pov_id else None
+    if pov_rec and pov_rec.name.strip():
+        pronouns = pov_rec.pronouns.strip() if getattr(pov_rec, "pronouns", None) else ""
+        return pov_rec.name.strip(), pronouns
     return "the protagonist", ""
 
 

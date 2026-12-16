@@ -241,14 +241,34 @@ def settle_player_post_turn_state(
             }
         )
     else:
-        ctx.current_player_state = PersonaTurnStateSnapshot(
-            turn_id=ctx.completed_turn.id,
-            equipped=list(ctx.persona_snapshot.equipped) if ctx.persona_snapshot else [],
-            inventory=list(ctx.persona_snapshot.inventory) if ctx.persona_snapshot else [],
-            physical_stance=resolved_player_stance,
-            physical_context=resolved_player_context,
-            player_bypass_blocked_links=[],
+        eff_pov = ctx.effective_pov_actor_id()
+        pov_prev_st = ctx.prev_states_by_char.get(eff_pov) if eff_pov else None
+        pov_char = (
+            next((c for c in ctx.known_participants if c.id == eff_pov), None)
+            if eff_pov
+            else None
         )
+        if ctx.persona_snapshot is None and (pov_prev_st is not None or pov_char is not None):
+            src_eq = pov_prev_st.equipped if pov_prev_st is not None else (pov_char.equipped if pov_char else [])
+            src_inv = pov_prev_st.inventory if pov_prev_st is not None else (pov_char.inventory if pov_char else [])
+            src_bypass = list(pov_prev_st.bypass_blocked_links) if pov_prev_st is not None else []
+            ctx.current_player_state = PersonaTurnStateSnapshot(
+                turn_id=ctx.completed_turn.id,
+                equipped=[PersonaItemInstance.model_validate(it.model_dump()) for it in src_eq],
+                inventory=[PersonaItemInstance.model_validate(it.model_dump()) for it in src_inv],
+                physical_stance=resolved_player_stance,
+                physical_context=resolved_player_context,
+                player_bypass_blocked_links=src_bypass,
+            )
+        else:
+            ctx.current_player_state = PersonaTurnStateSnapshot(
+                turn_id=ctx.completed_turn.id,
+                equipped=list(ctx.persona_snapshot.equipped) if ctx.persona_snapshot else [],
+                inventory=list(ctx.persona_snapshot.inventory) if ctx.persona_snapshot else [],
+                physical_stance=resolved_player_stance,
+                physical_context=resolved_player_context,
+                player_bypass_blocked_links=[],
+            )
 
     added_player_items: list[PersonaItemInstance] = []
     removed_player_item_ids: set[str] = set()

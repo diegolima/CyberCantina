@@ -390,6 +390,28 @@ def _lookup_entity_persona(bundle: CampaignStateBundle, query: str) -> ToolResul
             None,
         )
     if persona is None and query in ("player", "you"):
+        pov_id = getattr(bundle.campaign, "active_pov_actor_id", None)
+        pov_rec = bundle.character_records.get(pov_id) if pov_id else None
+        if pov_rec is not None:
+            pov_st = bundle.character_states.get(pov_rec.id)
+            eq_list = pov_st.equipped if pov_st is not None else pov_rec.equipped
+            inv_list = pov_st.inventory if pov_st is not None else pov_rec.inventory
+            sources.append(GmSourceRef(kind="character", id=pov_rec.id, label=pov_rec.name))
+            return (
+                {
+                    "kind": "character",
+                    "id": pov_rec.id,
+                    "name": pov_rec.name,
+                    "tagline": pov_rec.tagline,
+                    "bio": pov_rec.character_bio or pov_rec.core_persona,
+                    "equipped": [it.name for it in eq_list],
+                    "inventory": [it.name for it in inv_list],
+                    "physical_stance": pov_st.physical_stance if pov_st is not None else stance,
+                    "physical_context": pov_st.physical_context if pov_st is not None else ctx,
+                },
+                sources,
+                None,
+            )
         return (
             {
                 "kind": "persona",

@@ -264,6 +264,7 @@ def _ingest_single_persona(
         portrait_url=new_portrait_url,
         gallery=new_persona_gallery,
         unsupported_fields=persona_unsupported,
+        autonomous_profile=p.get("autonomous_profile"),
     )
     repo.create_persona(persona_payload, owner_id=user_id, persona_id=new_p_id)
     return final_name

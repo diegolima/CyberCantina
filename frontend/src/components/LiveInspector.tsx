@@ -39,10 +39,9 @@ import {
 } from "../utils/mapPresence";
 import { extractActivePlayerPartyAccessContext } from "../utils/spatialAccessHelpers";
 import {
-  isControlledParty,
-  resolveActivePovActorId,
-  resolveBundleDiscoveredState,
-  resolveCampaignPersonaActorId,
+  isControlledParty, resolveActivePovActorId, resolveActivePovCharacterRecord,
+  resolveActivePovDisplayName, resolveActivePovPortraitUrl,
+  resolveBundleDiscoveredState, resolveCampaignPersonaActorId,
 } from "../utils/actorIdentity";
 import { isBundledCharacterVisibleOnMapOrElsewhere } from "../utils/bundledCastVisibility";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
@@ -348,7 +347,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   );
 
   const propTransferTargets = useMemo(() => {
-    const playerLabel = bundle.campaign.persona_snapshot?.name ? `Player (${bundle.campaign.persona_snapshot.name})` : "Player";
+    const povLabel = resolveActivePovDisplayName(bundle, "");
+    const playerLabel = povLabel ? `Player (${povLabel})` : "Player";
     return [
       { id: "player", label: playerLabel },
       ...[...presentRows, ...absentRows].map((row) => ({
@@ -356,7 +356,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         label: row.isPresent ? row.record.name : row.transitStatusLabel?.startsWith("In transit") ? `${row.record.name} (${row.transitStatusLabel})` : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
       })),
     ];
-  }, [bundle.campaign.persona_snapshot?.name, presentRows, absentRows]);
+  }, [bundle, presentRows, absentRows]);
 
   const effectiveContainers = useMemo(
     () => bundle.containers ?? world.containers ?? [],
@@ -530,8 +530,11 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   });
 
   const personaSnapshot = bundle.campaign.persona_snapshot ?? null;
-  const personaName = personaSnapshot?.name?.trim() || "You";
-  const personaPortraitUrl = getEntityPrimaryImage("personas", personaSnapshot);
+  const activePovChar = resolveActivePovCharacterRecord(bundle);
+  const personaName = resolveActivePovDisplayName(bundle, "You");
+  const personaPortraitUrl =
+    resolveActivePovPortraitUrl(bundle) ??
+    getEntityPrimaryImage("personas", personaSnapshot);
 
   const renderCharacterCard = (
     row: (typeof characterRows)[number],
@@ -760,7 +763,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           onOpenPersona={
             personaSnapshot && onOpenPersonaInCodex
               ? () => onOpenPersonaInCodex(personaSnapshot.id)
-              : undefined
+              : activePovChar && onOpenCharacterInCodex
+                ? () => onOpenCharacterInCodex(activePovChar.id)
+                : undefined
           }
           stance={bundle.current_persona_turn_state?.physical_stance}
           context={bundle.current_persona_turn_state?.physical_context}
