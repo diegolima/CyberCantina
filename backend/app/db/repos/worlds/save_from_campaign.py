@@ -574,7 +574,10 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                     target_world_id=target_world_id,
                     owner_id=effective_owner,
                     leaf_character_locations={
-                        cid: st.current_location_id
+                        cid: (
+                            st.current_location_id
+                            or (st.join_meta.join_location_id if st.join_meta else None)
+                        )
                         for cid, st in ctx.leaf_turn.character_states.items()
                     },
                     loc_id_map=loc_id_map,
@@ -704,7 +707,10 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                     target_world_id=updated_world.id,
                     owner_id=owner_id if owner_id is not None else ctx.world_owner_id,
                     leaf_character_locations={
-                        cid: st.current_location_id
+                        cid: (
+                            st.current_location_id
+                            or (st.join_meta.join_location_id if st.join_meta else None)
+                        )
                         for cid, st in ctx.leaf_turn.character_states.items()
                     },
                     loc_id_map=loc_map,  # type: ignore[arg-type]

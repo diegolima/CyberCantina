@@ -14,6 +14,7 @@ import type {
   CharacterJoinEntryMode,
   GmCharacterProposal,
   GmCharacterProposalDraft,
+  ItemInstance,
   LocationNode,
   MemoryShard,
 } from "../../types";
@@ -55,7 +56,8 @@ export const GmCharacterProposalCard: React.FC<
   const [resolvedExpanded, setResolvedExpanded] = useState(defaultExpanded);
   const [showInitialState, setShowInitialState] = useState(
     Boolean(
-      proposal.draft.arc_objective_summary ||
+      defaultExpanded ||
+        proposal.draft.arc_objective_summary ||
         proposal.draft.active_want ||
         proposal.draft.active_plan
     )
@@ -172,12 +174,42 @@ export const GmCharacterProposalCard: React.FC<
     );
   };
 
+  const updateEquippedItem = (idx: number, patch: Partial<ItemInstance>) => {
+    const next = draft.equipped.map((item, i) =>
+      i === idx ? { ...item, ...patch } : item
+    );
+    updateField("equipped", next);
+  };
+
+  const addEquippedItem = () => {
+    if (draft.equipped.length >= 6) return;
+    updateField("equipped", [
+      ...draft.equipped,
+      {
+        id: `eq_draft_${draft.equipped.length + 1}_${Date.now()}`,
+        name: "",
+        note: "",
+        flags: [],
+      },
+    ]);
+  };
+
+  const removeEquippedItem = (idx: number) => {
+    updateField(
+      "equipped",
+      draft.equipped.filter((_, i) => i !== idx)
+    );
+  };
+
   const handleSubmit = () => {
     if (!canConfirm) return;
     const cleanedAnchors = draft.voice_anchors.filter(
       (va) => va.context.trim() && va.snippet.trim()
     );
     const cleanedShards = draft.memory_shards.filter((ms) => ms.content.trim());
+    const cleanedEquipped = draft.equipped
+      .filter((eq) => eq.name.trim())
+      .map((eq) => ({ ...eq, name: eq.name.trim(), note: eq.note.trim() }));
     onConfirm?.({
       ...draft,
       name: draft.name.trim(),
@@ -186,6 +218,10 @@ export const GmCharacterProposalCard: React.FC<
       location_id: effectiveLocationId,
       voice_anchors: cleanedAnchors,
       memory_shards: cleanedShards,
+      equipped: cleanedEquipped,
+      arc_objective_deadline: draft.arc_objective_summary?.trim()
+        ? draft.arc_objective_deadline?.trim() || null
+        : null,
       suppress_arrival_cue:
         isSameRoom && draft.entry_mode === "arrived"
           ? draft.suppress_arrival_cue
@@ -530,43 +566,152 @@ export const GmCharacterProposalCard: React.FC<
             size={12}
             className={showInitialState ? "gm-proposal-expand-chevron--open" : ""}
           />
-          <span>Initial Campaign Goal &amp; Psyche (Optional)</span>
+          <span>Additional Details &amp; Initial State (Optional)</span>
         </button>
         {showInitialState && (
           <div className="gm-char-subcard">
-            <input
-              type="text"
-              className="gm-char-input"
-              placeholder="Arc objective summary"
-              maxLength={240}
-              disabled={isBusy}
-              value={draft.arc_objective_summary ?? ""}
-              onChange={(e) =>
-                updateField("arc_objective_summary", e.target.value || null)
-              }
-            />
-            <input
-              type="text"
-              className="gm-char-input"
-              placeholder="Active want"
-              maxLength={400}
-              disabled={isBusy}
-              value={draft.active_want ?? ""}
-              onChange={(e) =>
-                updateField("active_want", e.target.value || null)
-              }
-            />
-            <input
-              type="text"
-              className="gm-char-input"
-              placeholder="Active plan"
-              maxLength={800}
-              disabled={isBusy}
-              value={draft.active_plan ?? ""}
-              onChange={(e) =>
-                updateField("active_plan", e.target.value || null)
-              }
-            />
+            <div className="gm-char-field">
+              <span>Distinctive Features</span>
+              <TagChipsInput
+                value={draft.distinctive_features}
+                disabled={isBusy}
+                onChange={(next) => updateField("distinctive_features", next)}
+                placeholder="Add distinctive visual feature…"
+                accentVariant="cyan"
+              />
+            </div>
+            <div className="gm-char-field">
+              <span>Personality Traits</span>
+              <TagChipsInput
+                value={draft.personality_traits}
+                disabled={isBusy}
+                onChange={(next) => updateField("personality_traits", next)}
+                placeholder="Add personality trait…"
+                accentVariant="cyan"
+              />
+            </div>
+            <div className="gm-char-field">
+              <span>Communication Style</span>
+              <TagChipsInput
+                value={draft.communication_style}
+                disabled={isBusy}
+                onChange={(next) => updateField("communication_style", next)}
+                placeholder="Add speech or mannerism cue…"
+                accentVariant="cyan"
+              />
+            </div>
+
+            <div className="gm-char-sublist">
+              <div className="gm-char-sublist-head">
+                <span>Equipped ({draft.equipped.length}/6)</span>
+                {draft.equipped.length < 6 && (
+                  <button
+                    type="button"
+                    className="gm-char-mini-btn"
+                    disabled={isBusy}
+                    onClick={addEquippedItem}
+                  >
+                    <Plus size={11} /> Add
+                  </button>
+                )}
+              </div>
+              {draft.equipped.map((item, idx) => (
+                <div key={item.id || idx} className="gm-char-subcard">
+                  <div className="gm-char-subcard-row">
+                    <input
+                      type="text"
+                      className="gm-char-input"
+                      placeholder="Item name"
+                      maxLength={120}
+                      disabled={isBusy}
+                      value={item.name}
+                      onChange={(e) =>
+                        updateEquippedItem(idx, { name: e.target.value })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="gm-char-remove-btn"
+                      disabled={isBusy}
+                      aria-label={`Remove equipped item ${idx + 1}`}
+                      onClick={() => removeEquippedItem(idx)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    className="gm-char-input"
+                    placeholder="Item note / slot detail…"
+                    maxLength={240}
+                    disabled={isBusy}
+                    value={item.note}
+                    onChange={(e) =>
+                      updateEquippedItem(idx, { note: e.target.value })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+
+            <label className="gm-char-field">
+              <span>Arc Objective</span>
+              <input
+                type="text"
+                className="gm-char-input"
+                placeholder="Arc objective summary"
+                maxLength={240}
+                disabled={isBusy}
+                value={draft.arc_objective_summary ?? ""}
+                onChange={(e) =>
+                  updateField("arc_objective_summary", e.target.value || null)
+                }
+              />
+            </label>
+            {Boolean(draft.arc_objective_summary?.trim()) && (
+              <label className="gm-char-field">
+                <span>Arc Objective Deadline</span>
+                <input
+                  type="text"
+                  className="gm-char-input"
+                  placeholder="Optional deadline (e.g. Before midnight)"
+                  maxLength={80}
+                  disabled={isBusy}
+                  value={draft.arc_objective_deadline ?? ""}
+                  onChange={(e) =>
+                    updateField("arc_objective_deadline", e.target.value || null)
+                  }
+                />
+              </label>
+            )}
+            <label className="gm-char-field">
+              <span>Active Want</span>
+              <input
+                type="text"
+                className="gm-char-input"
+                placeholder="Active want"
+                maxLength={400}
+                disabled={isBusy}
+                value={draft.active_want ?? ""}
+                onChange={(e) =>
+                  updateField("active_want", e.target.value || null)
+                }
+              />
+            </label>
+            <label className="gm-char-field">
+              <span>Active Plan</span>
+              <input
+                type="text"
+                className="gm-char-input"
+                placeholder="Active plan"
+                maxLength={800}
+                disabled={isBusy}
+                value={draft.active_plan ?? ""}
+                onChange={(e) =>
+                  updateField("active_plan", e.target.value || null)
+                }
+              />
+            </label>
           </div>
         )}
       </div>

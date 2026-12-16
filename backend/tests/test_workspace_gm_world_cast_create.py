@@ -11,8 +11,9 @@ from app.config import AppSettings
 from app.db.repository import CantinaRepository
 from app.engine.workspace_gm.tools import _run_one_loop_tool_call
 from app.schemas.llm_tools import LlmToolCall
+from app.schemas.world import WorldUpdatePayload
 from app.schemas.workspace_gm import MAX_CHANGES_PER_PROPOSAL, WorkspaceGmProposal
-from tests.factories import seed_linear_world
+from tests.factories import seed_character, seed_linear_world
 
 
 def _full_create_args(world_id_or_name: str, name: str = "Tessa Quail", **overrides: object) -> dict[str, Any]:
@@ -250,7 +251,47 @@ def test_workspace_gm_world_cast_create_apply_required_guards_and_stale_world_40
     cast = repo.list_world_cast(world.id, owner_id=user.id)
     assert any(c.id == created_id and c.origin_campaign_id is None for c in cast)
 
-    # 3) Archived parent world rejects stale create proposal with 409
+    # 3) CoW-forked parent world rejects stale create proposal targeting the frozen snapshot (409)
+    _, _, prop_cow = _run_one_loop_tool_call(
+        repo,
+        user=user,
+        eff=None,
+        app_settings=settings,
+        tc=LlmToolCall(
+            id="w_apply_cow",
+            name="propose_world_cast_create",
+            arguments=_full_create_args(world.id, name="Watcher Brent"),
+        ),
+        done_reason=None,
+        staged_proposals=[],
+        seen_proposal_targets=set(),
+        effective_dispatch_mode="sequential",
+        effective_disclosure_mode="llm_intent",
+    )
+    assert prop_cow is not None
+    _u_cow, cow_msg = repo.append_workspace_gm_message_pair(
+        user.id, "Add Watcher Brent", None, [], "Staged Brent.", [], assistant_proposals=[prop_cow]
+    )
+    lead = seed_character(repo, owner_id=user.id, world_id=world.id, name="Foundry Lead")
+    repo.create_campaign(name="Active Foundry Run", world_id=world.id, character_id=lead.id, owner_id=user.id)
+    repo.update_world(
+        world.id,
+        WorldUpdatePayload(
+            name="Foundry Ward v2",
+            global_rules=world.global_rules,
+            locations=world.locations,
+            edges=world.edges,
+        ),
+        owner_id=user.id,
+    )
+    res_cow_409 = client.post(
+        f"/api/workspace/gm/proposals/{cow_msg.id}/{prop_cow.proposal_id}/apply",
+        headers=headers,
+        json={"selected_change_ids": [c.change_id for c in prop_cow.changes], "edited_values": {}},
+    )
+    assert res_cow_409.status_code == 409
+
+    # 4) Archived parent world rejects stale create proposal with 409
     del_res = client.delete(f"/api/worlds/{world.id}", headers=headers)
     assert del_res.status_code == 200
     res_409 = client.post(

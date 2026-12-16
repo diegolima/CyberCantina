@@ -437,7 +437,7 @@ def _resolve_reference_block(
             return block, WorkspaceGmSourceRef(kind="world", id=world.id, label=world.name)
         if kind == "character":
             char = repo.get_character(ref_id, owner_id=user.id)
-            if char.pending_deletion:
+            if char.pending_deletion or char.origin_campaign_id is not None:
                 return None, None
             linked_world = _load_linked_world_for_character(repo, char, user.id)
             if char.character_scope == "world_bundled" and linked_world is None:

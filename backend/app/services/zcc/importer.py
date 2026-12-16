@@ -213,6 +213,11 @@ async def commit_staged_import(
             id_remap=id_remap, imported_personas=imported_personas,
             skipped_entities=skipped_entities, errors=errors,
         )
+        incoming_campaign_ids = {
+            str(c.get("id") or "").strip()
+            for c in campaigns_data
+            if isinstance(c, dict) and str(c.get("id") or "").strip()
+        }
         ingest_characters(
             repo, zf, req, prep, characters_data=characters_data, user_id=user_id, actor_user=actor_user,
             has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
@@ -221,6 +226,7 @@ async def commit_staged_import(
             campaign_private_char_ids=campaign_private_char_ids,
             skipped_entities=skipped_entities, errors=errors,
             pending_origin_campaign_remaps=pending_origin_campaign_remaps,
+            incoming_campaign_ids=incoming_campaign_ids,
         )
         if campaigns_data:
             camp_names, camp_errors = zcc_campaign_io.ingest_campaigns_atomic(

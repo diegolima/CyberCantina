@@ -1,8 +1,8 @@
 ---
 feature: neuromancer-npc-creation
-target_version: TBD
+target_version: 0.138.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-16
 ---
 
@@ -96,7 +96,7 @@ last_updated: 2026-12-16
 ## Phase 7: Mechanics Catalog, Architecture Docs, Planned Wiki Updates & Full Verification
 - [x] Update `gm-neuromancer` in `frontend/src/components/world/mechanics/mechanicsCatalog.ts` and regenerate `backend/app/reference/game_mechanics_catalog.json` (`npm --prefix frontend run mechanics:export`).
 - [x] Regenerate `docs/architecture/` (`backend/.venv/bin/python scripts/generate_arch_docs.py`).
-- [ ] **Planned `../cybercantina-wiki` updates (defer edits until merge step per `AGENTS.md`):**
+- [x] **Planned `../cybercantina-wiki` updates (applied at merge time):**
   - `Playing-Directing-and-Mechanics.md`: document Campaign GM Talk NPC creation (`propose_campaign_npc`), `search_campaign_turns` mention grounding, campaign-isolated cast scope, same-room arrival-cue suppression, `Save World from Campaign` cast promotion toggle, and duplicate collision warnings.
   - `Authoring-Worlds-Characters-and-Personas.md`: document Workspace Neuromancer `world_bundled` cast creation (`propose_world_cast_create`, up to 3 proposals/turn, `WorldCastTab` live refresh).
   - `Live-Inspector-Map-and-Timeline.md` & `Importing-and-Exporting.md`: note campaign-created NPC visibility (`World Cast / Locals`), same-turn undo cleanup, and `.zcc` campaign round-trip vs. single-world isolation.

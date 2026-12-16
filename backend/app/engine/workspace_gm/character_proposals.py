@@ -506,6 +506,10 @@ async def apply_character_proposal(
         raise ProposalConflictError(
             "This character was archived by a newer copy. Ask Neuromancer for an updated proposal."
         )
+    if orig.origin_campaign_id is not None:
+        raise ProposalConflictError(
+            "Campaign-created NPCs cannot be edited from Workspace Neuromancer."
+        )
     if orig.character_scope == "world_bundled":
         if not orig.world_id:
             raise ProposalConflictError("This world-bundled character is missing its parent world.")

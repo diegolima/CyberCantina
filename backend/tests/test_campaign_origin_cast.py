@@ -11,8 +11,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import get_current_user
+from app.config import AppSettings
 from app.db.repository import CantinaRepository
+from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.workspace_gm.character_lookup import list_accessible_characters
+from app.engine.workspace_gm.character_proposals import apply_character_proposal
+from app.engine.workspace_gm.context_builder import _resolve_reference_block
+from app.engine.workspace_gm.proposals_common import ProposalConflictError
 from app.main import app
 from app.schemas.character import (
     BaselinePsyche,
@@ -22,6 +27,7 @@ from app.schemas.character import (
     WorldCastCreatePayload,
 )
 from app.schemas.world import WorldUpdatePayload
+from app.schemas.workspace_gm import WorkspaceGmChangeItem, WorkspaceGmProposal
 from app.schemas.import_export import ImportCommitRequest
 from app.services.zcc.exporter import build_campaign_zcc_export_to_file, build_zcc_export_to_file
 from app.services.zcc.importer import commit_staged_import
@@ -149,6 +155,78 @@ def test_base_world_isolation_cow_preservation_and_world_cast_guards(
     }
     accessible, _ = list_accessible_characters(repo, user.id, include_bundled=True, world_id=world.id)
     assert [c.id for c in accessible if c.character_scope == "world_bundled"] == [base_npc.id]
+
+    # Workspace Neuromancer pinned ref & character_proposals reject campaign-origin NPCs
+    pin_block, pin_src = _resolve_reference_block(
+        "character",
+        origin_npc.id,
+        repo=repo,
+        user=user,
+        eff=None,
+        app_settings=AppSettings(),
+        effective_dispatch_mode="sequential",
+        effective_disclosure_mode="llm_intent",
+    )
+    assert pin_block is None
+    assert pin_src is None
+
+    bad_prop = WorkspaceGmProposal(
+        proposal_id="wprop_bad_origin",
+        domain="asset",
+        target_kind="character",
+        operation="update",
+        target_id=origin_npc.id,
+        target_label=origin_npc.name,
+        target_scope="world_bundled",
+        target_world_id=world.id,
+        summary="Illegal edit",
+        changes=[
+            WorkspaceGmChangeItem(
+                change_id="c1",
+                field_path="tagline",
+                op="set",
+                label="Tagline",
+                value_kind="string",
+                before=origin_npc.tagline,
+                after="Tampered",
+            )
+        ],
+    )
+    import asyncio
+    with pytest.raises(ProposalConflictError):
+        asyncio.run(
+            apply_character_proposal(
+                repo,
+                user,
+                bad_prop,
+                selected_items=bad_prop.changes,
+                edited_values={},
+            )
+        )
+
+    # Runtime parity: unmet off-site origin_npc is excluded in Player Mode, visible in-room or once met
+    assert (
+        filter_eligible_mention_characters(
+            [lead, origin_npc],
+            present_character_ids={lead.id},
+            met_character_ids=[],
+            parties=[],
+            character_states=None,
+            unlock_lore=False,
+        )
+        == [lead]
+    )
+    assert (
+        filter_eligible_mention_characters(
+            [lead, origin_npc],
+            present_character_ids={lead.id, origin_npc.id},
+            met_character_ids=[],
+            parties=[],
+            character_states=None,
+            unlock_lore=False,
+        )
+        == [lead, origin_npc]
+    )
 
     # Router & repo reject base world_cast mutations on campaign-origin NPCs
     monkeypatch.setattr("app.dependencies.get_repo", lambda: repo)
@@ -345,3 +423,69 @@ async def test_zcc_single_world_excludes_and_campaign_roundtrip_remaps_origin_np
         owner_id=standalone_user.id, character_scope=None, include_campaign_created=True
     )
     assert {c.name for c in all_std_chars} == {"Base Local", "Lead"}
+
+    # 4. Dangling origin_campaign_id not matching any incoming campaign skips cleanly
+    dangling_zip = tmp_path / "dangling_origin.zcc"
+    with zipfile.ZipFile(camp_zip, "r") as src_zf, zipfile.ZipFile(dangling_zip, "w") as dst_zf:
+        for item in src_zf.infolist():
+            if item.filename == "characters.json":
+                chars_data = json.loads(src_zf.read("characters.json"))
+                chars_data.append(
+                    {
+                        **next(c for c in chars_data if c.get("origin_campaign_id")),
+                        "id": "c_dangling_orphan",
+                        "name": "Orphan Phantom",
+                        "origin_campaign_id": "camp_nonexistent_999",
+                    }
+                )
+                dst_zf.writestr(item, json.dumps(chars_data))
+            else:
+                dst_zf.writestr(item, src_zf.read(item.filename))
+    dang_repo = _make_repo(tmp_path, "zcc_dangling.db")
+    dang_user = seed_user(dang_repo, user_id="u_dang", username="dang_user")
+    staged_dang = inspect_uploaded_path(dang_repo, dangling_zip, "dangling.zcc", user_id=dang_user.id)
+    dang_res = await commit_staged_import(
+        dang_repo,
+        ImportCommitRequest(
+            staged_token=staged_dang.staged_token,
+            conflict_strategy="copy",
+            import_campaign_assets_as_standalone=True,
+        ),
+        user_id=dang_user.id,
+    )
+    assert any("Orphan Phantom" in sk for sk in dang_res.skipped_entities)
+    assert all(
+        c.name != "Orphan Phantom"
+        for c in dang_repo.list_characters(
+            owner_id=dang_user.id, character_scope=None, include_campaign_created=True
+        )
+    )
+
+    # 5. Rolled-back campaign import cleans up pending origin_campaign_id NPCs even when standalone=True
+    rb_repo = _make_repo(tmp_path, "zcc_rollback.db")
+    rb_user = seed_user(rb_repo, user_id="u_rb", username="rb_user")
+    staged_rb_copy = tmp_path / "staged_rb.zcc"
+    staged_rb_copy.write_bytes(camp_zip.read_bytes())
+    staged_rb = inspect_uploaded_path(rb_repo, staged_rb_copy, "camp_rb.zcc", user_id=rb_user.id)
+
+    def _boom_turns(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("Injected campaign turn failure")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.services.zcc.campaign_ingest_state._insert_turn_nodes", _boom_turns)
+        rb_res = await commit_staged_import(
+            rb_repo,
+            ImportCommitRequest(
+                staged_token=staged_rb.staged_token,
+                conflict_strategy="copy",
+                import_campaign_assets_as_standalone=True,
+            ),
+            user_id=rb_user.id,
+        )
+    assert rb_res.errors
+    assert all(
+        c.name != "Improvised Fixer"
+        for c in rb_repo.list_characters(
+            owner_id=rb_user.id, character_scope=None, include_campaign_created=True
+        )
+    )

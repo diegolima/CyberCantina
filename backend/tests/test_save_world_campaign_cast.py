@@ -161,3 +161,37 @@ async def test_save_world_from_campaign_promotes_origin_cast_in_both_modes(
     assert promoted_upd.origin_campaign_id is None
     boathouse_upd = next(loc for loc in res_upd.world.locations if loc.name == "Hidden Boathouse")
     assert promoted_upd.default_starting_location_id == boathouse_upd.id
+
+    # 5) Fresh non-frozen campaign with update_existing + include_campaign_created_cast=False excludes origin NPC
+    world2, locs2 = seed_linear_world(repo, owner_id=user_id, names=("Pier A", "Pier B"), world_name="Drydock")
+    camp2 = repo.create_campaign(
+        name="Drydock Run",
+        world_id=world2.id,
+        character_id=lead.id,
+        owner_id=user_id,
+    )
+    npc2 = await repo.acreate_character_from_draft(
+        CharacterWizardDraft(
+            name="Watchman Sol",
+            tagline="Night watch",
+            core_persona="Never sleeps on shift.",
+            baseline_psyche=origin_npc.baseline_psyche,
+        ),
+        world_id=world2.id,
+        owner_id=user_id,
+        character_scope="world_bundled",
+        origin_campaign_id=camp2.id,
+    )
+    repo.add_character_to_campaign(camp2.id, npc2.id, location_id=locs2[0].id, owner_id=user_id)
+    res_upd_off = await repo.asave_world_from_campaign(
+        camp2.id,
+        CampaignSaveWorldRequest(
+            mode="update_existing",
+            name="Drydock No Cast",
+            include_campaign_created_cast=False,
+        ),
+        owner_id=user_id,
+    )
+    assert res_upd_off.mode == "update_existing"
+    assert res_upd_off.world.bundled_cast_count == 0
+    assert repo.list_world_cast(res_upd_off.world.id, owner_id=user_id) == []

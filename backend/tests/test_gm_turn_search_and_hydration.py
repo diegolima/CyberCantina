@@ -127,7 +127,40 @@ def test_search_campaign_turns_word_boundary_kwic_and_chronological(tmp_path: Pa
     assert rel_res["first_matching_turn"]["turn_number"] == 1
 
 
-def test_search_campaign_turns_exact_phrase_and_hydration() -> None:
+def test_search_campaign_turns_exact_phrase_and_hydration(tmp_path: Path) -> None:
+    bundle = _make_bundle_with_turns(tmp_path)
+    split_turn = TurnNodeRecord(
+        id="t_split",
+        campaign_id=bundle.campaign.id,
+        parent_turn_id="t_3",
+        depth_index=4,
+        actor_id=bundle.active_branch_turns[1].actor_id,
+        user_message="Check the counter",
+        raw_prose="A brass lantern hangs near the empty counter.",
+        world_snapshot=bundle.active_branch_turns[1].world_snapshot,
+        pre_turn=PreTurnAnalysis(),
+        cognition=CognitionBlock(),
+        created_at="2026-01-01T00:04:00Z",
+    )
+    bundle_with_split = bundle.model_copy(
+        update={"active_branch_turns": [*bundle.active_branch_turns, split_turn]}
+    )
+    vis = _compute_branch_visibility(bundle_with_split)
+
+    phrase_res, _, _ = _tool_search_campaign_turns(
+        bundle=bundle_with_split,
+        vis=vis,
+        args={"query": "brass counter", "exact_phrase": True},
+    )
+    assert [t["turn_number"] for t in phrase_res["turns"]] == [1]
+
+    broad_res, _, _ = _tool_search_campaign_turns(
+        bundle=bundle_with_split,
+        vis=vis,
+        args={"query": "brass counter", "exact_phrase": False},
+    )
+    assert {t["turn_number"] for t in broad_res["turns"]} == {1, 4}
+
     payload = hydrate_quick_edit_world_cast_payload(
         {
             "name": "<b>Sal</b>",

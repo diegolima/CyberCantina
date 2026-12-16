@@ -540,11 +540,13 @@ def ingest_campaigns_atomic(
         c.name.strip().lower() for c in repo.list_campaigns(owner_id=user_id)
     }
 
+    imported_old_campaign_ids: set[str] = set()
     conn = repo._connect()
     try:
         for camp in campaigns_data:
             if not isinstance(camp, dict):
                 continue
+            old_camp_id = str(camp.get("id") or "").strip()
             ctx = _prepare_campaign_ids(
                 repo, camp, user_id, id_remap, existing_camp_names, import_as_standalone
             )
@@ -589,6 +591,8 @@ def ingest_campaigns_atomic(
             )
             _insert_gm_chat_messages(conn, new_camp_id, camp, id_remap, now)
             imported_campaigns.append(ctx["final_name"])
+            if old_camp_id:
+                imported_old_campaign_ids.add(old_camp_id)
 
         for pw_id in campaign_private_world_ids:
             conn.execute("UPDATE worlds SET pending_deletion = 1 WHERE id = ?", (pw_id,))
@@ -600,9 +604,22 @@ def ingest_campaigns_atomic(
         conn.rollback()
         logger.exception("Failed importing campaigns: %s", sanitize_log_value(exc))
         errors.append("Campaign import failed; all campaign changes were rolled back.")
-        _cleanup_failed_campaign_private_entities(
-            repo, user_id, campaign_private_world_ids, campaign_private_char_ids
+        rollback_char_ids = set(campaign_private_char_ids) | set(
+            (pending_origin_campaign_remaps or {}).keys()
         )
+        _cleanup_failed_campaign_private_entities(
+            repo, user_id, campaign_private_world_ids, rollback_char_ids
+        )
+    else:
+        orphan_origin_char_ids = {
+            remapped_cid
+            for remapped_cid, old_origin_cid in (pending_origin_campaign_remaps or {}).items()
+            if old_origin_cid not in imported_old_campaign_ids
+        }
+        if orphan_origin_char_ids:
+            _cleanup_failed_campaign_private_entities(
+                repo, user_id, set(), orphan_origin_char_ids
+            )
     finally:
         conn.close()
 

@@ -595,6 +595,7 @@ def ingest_characters(
     skipped_entities: list[str],
     errors: list[str],
     pending_origin_campaign_remaps: dict[str, str] | None = None,
+    incoming_campaign_ids: set[str] | None = None,
 ) -> None:
     """Ingest characters, CoW unsupported fields, portraits, galleries, and videos."""
     from app.services.zcc.world_cast_io import normalize_imported_character_scope
@@ -605,8 +606,11 @@ def ingest_characters(
         char_scope = normalize_imported_character_scope(c.get("character_scope"))
         raw_origin_camp_id = str(c.get("origin_campaign_id") or "").strip() or None
 
-        if raw_origin_camp_id is not None and not has_campaigns:
-            skipped_entities.append(f"Campaign NPC: {c_name} (requires campaign import)")
+        if raw_origin_camp_id is not None and (
+            not has_campaigns
+            or (incoming_campaign_ids is not None and raw_origin_camp_id not in incoming_campaign_ids)
+        ):
+            skipped_entities.append(f"Campaign NPC: {c_name} (requires matching campaign import)")
             continue
 
         if char_scope == "world_bundled":

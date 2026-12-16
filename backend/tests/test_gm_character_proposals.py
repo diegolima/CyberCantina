@@ -397,8 +397,41 @@ def test_gm_character_proposal_routes_masking_confirm_cancel_and_error_hygiene(
         assert res_err.json()["detail"] == "Could not enroll the new NPC into the campaign."
         assert "SECRET_SQL_OR_TRACE_TOKEN" not in res_err.text
 
-    # Verify orphaned character created before _boom was cleaned up
-    assert all(c.name != "Latecomer" for c in repo.list_characters(user_id, include_campaign_created=True))
+    # Verify orphaned character created before _boom was cleaned up (check world_bundled too)
+    assert all(
+        c.name != "Latecomer"
+        for c in repo.list_characters(user_id, character_scope=None, include_campaign_created=True)
+    )
+
+    # Confirming an already-confirmed or already-cancelled proposal returns 409
+    res_reconfirm = client.post(
+        f"/api/campaigns/{camp.id}/gm/character-proposals/{same_room_prop.id}/confirm",
+        headers=headers,
+        json={"proposal_message_id": asst_msg.id},
+    )
+    assert res_reconfirm.status_code == 409
+
+    res_confirm_cancelled = client.post(
+        f"/api/campaigns/{camp.id}/gm/character-proposals/{cancel_prop.id}/confirm",
+        headers=headers,
+        json={"proposal_message_id": asst_msg.id},
+    )
+    assert res_confirm_cancelled.status_code == 409
+
+    # Confirming entry_mode == 'present_for_stay' at an off-room location returns 422
+    bad_stay_draft = p5_prop.draft.model_copy(
+        update={
+            "location_id": loc_tavern,
+            "location_name": "Salty Lantern",
+            "entry_mode": "present_for_stay",
+        }
+    )
+    res_bad_stay = client.post(
+        f"/api/campaigns/{camp.id}/gm/character-proposals/{p5_prop.id}/confirm",
+        headers=headers,
+        json={"proposal_message_id": msg_p5.id, "draft": bad_stay_draft.model_dump()},
+    )
+    assert res_bad_stay.status_code == 422
 
     # Test phase5_pending -> 409 via leaf telemetry override on CantinaRepository.get_campaign_state_bundle
     orig_get_bundle = CantinaRepository.get_campaign_state_bundle

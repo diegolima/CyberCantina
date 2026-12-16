@@ -1,15 +1,15 @@
 ---
 feature: neuromancer-npc-creation
-target_version: TBD
+target_version: 0.138.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-16
 ---
 
 # Feature Requirements Document (FRD)
 ## Neuromancer NPC Creation (Campaign GM Talk & Workspace World Cast)
 
-**Status:** Draft (`TBD`)  
+**Status:** Completed (`v0.138.0`)  
 **Worktree:** `.worktrees/neuromancer-npc-creation` (`feat/neuromancer-npc-creation`)  
 **Companion Docs:** [REVIEW.md](./REVIEW.md) · [PLAN.md](./PLAN.md)
 

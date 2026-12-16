@@ -53,7 +53,14 @@ function makeProposal(overrides: Partial<GmCharacterProposal> = {}): GmCharacter
       distinctive_features: ["Ink-stained cuffs"],
       personality_traits: ["Meticulous"],
       communication_style: ["Clipped"],
-      equipped: [],
+      equipped: [
+        {
+          id: "eq_1",
+          name: "Brass ledger key",
+          note: "Opens the clerk desk",
+          flags: [],
+        },
+      ],
       memory_shards: [
         {
           title: "Turn 2 Ledger",
@@ -78,13 +85,14 @@ function makeProposal(overrides: Partial<GmCharacterProposal> = {}): GmCharacter
 }
 
 describe("GmCharacterProposalCard", () => {
-  it("renders Quick-Edit fields, duplicate warning, turn chips, and same-room cue suppression", () => {
+  it("renders Quick-Edit fields, collapsible details, duplicate warning, turn chips, and same-room cue suppression", () => {
     const htmlSameRoom = ReactDOMServer.renderToStaticMarkup(
       <GmCharacterProposalCard
         proposal={makeProposal()}
         unlockLore={false}
         visibleLocations={LOCATIONS}
         activeLocationId="loc_dock"
+        defaultExpanded={true}
       />
     );
     expect(htmlSameRoom).toContain("New Campaign NPC Proposal");
@@ -94,6 +102,15 @@ describe("GmCharacterProposalCard", () => {
     expect(htmlSameRoom).toContain("Turn 5");
     expect(htmlSameRoom).toContain("Suppress &quot;just arrived&quot; cue");
     expect(htmlSameRoom).toContain("Create &amp; Add NPC");
+    expect(htmlSameRoom).toContain("Distinctive Features");
+    expect(htmlSameRoom).toContain("Ink-stained cuffs");
+    expect(htmlSameRoom).toContain("Personality Traits");
+    expect(htmlSameRoom).toContain("Meticulous");
+    expect(htmlSameRoom).toContain("Communication Style");
+    expect(htmlSameRoom).toContain("Clipped");
+    expect(htmlSameRoom).toContain("Equipped (1/6)");
+    expect(htmlSameRoom).toContain("Brass ledger key");
+    expect(htmlSameRoom).toContain("Arc Objective");
 
     const offRoomProp = makeProposal();
     offRoomProp.draft.location_id = "loc_tavern";
