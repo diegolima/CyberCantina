@@ -1,9 +1,12 @@
 import {
-  USER_PARTY_MEMBER_ID,
   type CharacterRecord,
   type PartyActionSpec,
   type PartyRecord,
 } from "../types";
+import {
+  filterOutControlledMemberIds,
+  type PovActorContext,
+} from "./actorIdentity";
 import { getPlayerParty } from "./partyHelpers";
 
 export interface PartyCommandParseContext {
@@ -12,6 +15,7 @@ export interface PartyCommandParseContext {
   activeParties: PartyRecord[];
   locationNameById?: Record<string, string>;
   charLocations?: Record<string, string>;
+  povContext?: PovActorContext;
 }
 
 export interface PartyCommandParseResult {
@@ -125,10 +129,10 @@ export function parsePartySlashCommand(
   const trimmed = rawText.trim();
   const afterCmd = trimmed.slice("/party".length).trimStart();
   const presentSet = new Set(ctx.presentCharacterIds);
-  const playerParty = getPlayerParty(ctx.activeParties);
+  const playerParty = getPlayerParty(ctx.activeParties, ctx.povContext);
   const partyMemberIds = new Set(
     playerParty
-      ? playerParty.member_ids.filter((id) => id !== USER_PARTY_MEMBER_ID)
+      ? filterOutControlledMemberIds(playerParty.member_ids, ctx.povContext)
       : []
   );
 
@@ -326,7 +330,7 @@ export function detectPartyMentionContext(
   cursorPos: number,
   ctx: Pick<
     PartyCommandParseContext,
-    "allCharacters" | "presentCharacterIds" | "activeParties"
+    "allCharacters" | "presentCharacterIds" | "activeParties" | "povContext"
   >
 ): PartyMentionContext | null {
   const clampedCursor = Math.max(0, Math.min(cursorPos, text.length));
@@ -405,10 +409,10 @@ export function detectPartyMentionContext(
 
   const triggerStart = beforeCursor.length - remaining.length;
   const presentSet = new Set(ctx.presentCharacterIds);
-  const playerParty = getPlayerParty(ctx.activeParties);
+  const playerParty = getPlayerParty(ctx.activeParties, ctx.povContext);
   const partyMemberIds = new Set(
     playerParty
-      ? playerParty.member_ids.filter((id) => id !== USER_PARTY_MEMBER_ID)
+      ? filterOutControlledMemberIds(playerParty.member_ids, ctx.povContext)
       : []
   );
 

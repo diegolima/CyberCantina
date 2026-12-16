@@ -31,6 +31,7 @@ import {
   coalesceFeedSegments,
   groupTurnsWithFastTravelRuns,
 } from "../../../utils/fastTravelHelpers";
+import { resolveBundleDiscoveredState } from "../../../utils/actorIdentity";
 import {
   type ChatStageProps,
   isTurnFeedScrolledAwayFromBottom,
@@ -697,8 +698,8 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           visibleLocations={bundle.visible_locations}
           visibleContainers={bundle.containers ?? []}
           visibleEdges={bundle.visible_edges}
-          revealedEdgeIds={bundle.current_world_snapshot?.revealed_edge_ids ?? []}
-          visitedLocationIds={bundle.current_world_snapshot?.visited_location_ids ?? []}
+          revealedEdgeIds={resolveBundleDiscoveredState(bundle).revealed_edge_ids}
+          visitedLocationIds={resolveBundleDiscoveredState(bundle).visited_location_ids}
           activeLocationId={bundle.active_location?.id ?? null}
           worldTimestamp={bundle.current_world_snapshot?.world_timestamp ?? null}
           parties={bundle.current_world_snapshot?.parties ?? []}

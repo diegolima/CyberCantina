@@ -686,7 +686,8 @@ async def test_phase5_remote_character_agent_locks_and_clerk_solo_reconciliation
     nyx_after = b_after.character_states[nyx.id]
     assert nyx_after.current_location_id == loc_clinic.id
     assert nyx_after.care_state is not None
-    assert nyx_after.care_state.relations["user"].trust > 0.08
+    eff_player_id = b_after.campaign.persona_character_id or "user"
+    assert nyx_after.care_state.relations[eff_player_id].trust > 0.08
     assert nyx_after.active_want == "Monitor sector channel"
 
 

@@ -21,12 +21,12 @@ from app.engine.parties.route_departure import (
     is_unit_eligible_for_armed_route_departure,
 )
 from app.engine.parties.schedule_insight import render_cognition_schedule_awareness
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     EXCUSED_DEPARTURE_MIN_LATE_MINUTES,
     PartyActionSpec,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
 )
 from app.schemas.turn import CanonicalOutcomeTier, ChoiceResolution, PreTurnAnalysis
 from app.schemas.world import LocationEdge
@@ -129,14 +129,29 @@ def _render_cognition_party_status_and_schedule(
     location_names: Mapping[str, str] | None,
     non_secret_reachable_location_ids: set[str] | None,
     party_name_map: Mapping[str, str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str]:
     sections: list[str] = []
+    in_player_party = (
+        char_party is not None
+        and party_contains_controlled_actor(
+            char_party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+    )
     if char_party is not None and char_party.location_id == active_location_id:
-        if USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if in_player_party:
             others = [
                 character_name_map.get(m, m)
                 for m in char_party.member_ids
-                if m not in (USER_PARTY_MEMBER_ID, character_id)
+                if m != character_id
+                and not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
             ]
             with_str = f" with {player_label}" + (f" and {', '.join(others)}" if others else "")
             sections.append(
@@ -162,7 +177,7 @@ def _render_cognition_party_status_and_schedule(
 
     party_names = party_name_map or ({char_party.id: char_party.name or "Group"} if char_party else {})
     if char_party is not None and char_party.location_id == active_location_id:
-        if USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if in_player_party:
             if character_state is not None:
                 rem_line = _format_player_party_appointment_reminder(
                     character_state.movement_plan,
@@ -251,6 +266,8 @@ def _render_cognition_party_action_section(
     character_name_map: Mapping[str, str],
     character_state: CharacterStateSnapshot | None,
     player_label: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str]:
     if p_action is None:
         return []
@@ -263,7 +280,14 @@ def _render_cognition_party_action_section(
                 f"{pitch_line.strip()} React naturally from your perspective."
             ]
         loyalty_block = ""
-        if char_party is not None and USER_PARTY_MEMBER_ID not in char_party.member_ids:
+        if (
+            char_party is not None
+            and not party_contains_controlled_actor(
+                char_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ):
             companions = [m for m in char_party.member_ids if m != character_id]
             care_relations = (
                 character_state.care_state.relations
@@ -305,8 +329,23 @@ def _render_cognition_party_action_section(
         ]
     if p_action.kind == "leave":
         pitch_line = f' Parting words: "{p_action.message}".' if p_action.message else ""
-        if char_party is not None and USER_PARTY_MEMBER_ID in char_party.member_ids:
-            remaining_npcs = [m for m in char_party.member_ids if m != USER_PARTY_MEMBER_ID]
+        if (
+            char_party is not None
+            and party_contains_controlled_actor(
+                char_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ):
+            remaining_npcs = [
+                m
+                for m in char_party.member_ids
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+            ]
             group_note = (
                 "The remaining companions stay together as a separate NPC group."
                 if len(remaining_npcs) >= 2
@@ -353,11 +392,17 @@ def _render_cognition_travel_guidance(
     choice_resolution: ChoiceResolution | None,
     leader_excusing_self: bool,
     leader_excuse_eligible: bool,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str]:
     if pre_turn.spatial_intent != "stay":
         dest_hint = pre_turn.target_location_hint or "another location"
         if char_party is not None and char_party.location_id == active_location_id:
-            if USER_PARTY_MEMBER_ID in char_party.member_ids:
+            if party_contains_controlled_actor(
+                char_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            ):
                 return [
                     f"<travel_intent_guidance>You are in {player_label}'s party while they attempt to travel to '{dest_hint}'. "
                     "Set `travel_intent='default'` to move together as part of the party, OR `travel_intent='stay_behind'` "
@@ -461,6 +506,8 @@ def _render_cognition_armed_route_directive(
     valid_location_ids: set[str] | None,
     non_secret_reachable_location_ids: set[str] | None,
     choice_resolution: ChoiceResolution | None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     if pre_turn.spatial_intent != "stay":
         return None
@@ -474,7 +521,14 @@ def _render_cognition_armed_route_directive(
         return None
 
     if char_party is not None:
-        if char_party.location_id != active_location_id or USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if (
+            char_party.location_id != active_location_id
+            or party_contains_controlled_actor(
+                char_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ):
             return None
         if char_party.leader_id != character_id:
             lst = all_character_states.get(char_party.leader_id) if all_character_states else None
@@ -544,6 +598,8 @@ def render_cognition_party_context(
     leader_excusing_self: bool = False,
     leader_excuse_eligible: bool = False,
     all_character_states: Mapping[str, CharacterStateSnapshot] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Render concise party membership, Mode 2 schedule cues, invite, and travel guidance for Phase 3."""
     player_label = (persona_name or "Player").strip() or "Player"
@@ -561,6 +617,8 @@ def render_cognition_party_context(
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
         party_name_map={p.id: p.name or "Group" for p in active_parties},
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     is_invited_target = bool(
         pre_turn.party_action is not None
@@ -578,6 +636,8 @@ def render_cognition_party_context(
         location_names=location_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
         expanded=expanded_schedule,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     if schedule_awareness:
         sections.append(schedule_awareness)
@@ -590,6 +650,8 @@ def render_cognition_party_context(
             character_name_map=character_name_map,
             character_state=character_state,
             player_label=player_label,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
     )
     sections.extend(
@@ -610,6 +672,8 @@ def render_cognition_party_context(
             choice_resolution=choice_resolution,
             leader_excusing_self=leader_excusing_self,
             leader_excuse_eligible=leader_excuse_eligible,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
     )
     route_dep_directive = _render_cognition_armed_route_directive(
@@ -624,6 +688,8 @@ def render_cognition_party_context(
         valid_location_ids=valid_location_ids,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
         choice_resolution=choice_resolution,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     if route_dep_directive:
         sections.append(route_dep_directive)

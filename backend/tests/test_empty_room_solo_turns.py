@@ -497,10 +497,14 @@ async def test_episodic_chunk_across_solo_turns_excludes_sentinels_and_npc_vecto
         assert "__narrator__" not in chunk.witness_character_ids
         assert "__arrival__" not in chunk.witness_character_ids
 
-    # Any chunk composed strictly of solo turns (>= Turn 2) must have zero witnesses & NULL vector character_id
+    # Any chunk composed strictly of solo turns (>= Turn 2) records only the active POV witness (excluding sentinels & absent NPCs)
     pure_solo_chunks = [c for c in bundle.episodic_chunks if c.start_turn_depth >= 2]
     assert len(pure_solo_chunks) >= 1
-    assert all(c.witness_character_ids == [] for c in pure_solo_chunks)
+    assert bundle.campaign.persona_character_id is not None
+    assert all(
+        c.witness_character_ids == [bundle.campaign.persona_character_id]
+        for c in pure_solo_chunks
+    )
 
     solo_turn_ids = [
         t.id for t in bundle.active_branch_turns if t.actor_id == "__solo__"

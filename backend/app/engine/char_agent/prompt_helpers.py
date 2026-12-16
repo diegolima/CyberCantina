@@ -10,12 +10,13 @@ from app.engine.char_agent.matching import (
     normalize_stance_updates,
 )
 from app.engine.parties import find_member_party
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
     format_item_names,
 )
-from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import PartyRecord
 from app.schemas.physical import (
     format_physical_state_prompt_value,
     is_physical_state_established,
@@ -33,6 +34,8 @@ def _format_cognition_and_party_context(
     active_location: LocationNode,
     name_map: dict[str, str],
     eff_parties: Sequence[PartyRecord],
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[str, str, str]:
     is_speaker = completed_turn.actor_id == character.id
     char_cog = (
@@ -69,7 +72,11 @@ def _format_cognition_and_party_context(
 
     char_party = find_member_party(eff_parties, character.id)
     if char_party is not None and char_party.location_id == active_location.id:
-        if USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if party_contains_controlled_actor(
+            char_party.member_ids,
+            persona_character_id=persona_character_id,
+            active_pov_actor_id=primary_target_id,
+        ):
             party_status_line = "- Party Membership: Currently in the player's traveling party.\n"
         else:
             leader_label = name_map.get(char_party.leader_id, char_party.leader_id)
@@ -105,6 +112,8 @@ def build_character_post_turn_user_prompt(
     visible_user_msg: str,
     world_time_label: str | None,
     disruption_note: str | None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Build the Phase 5 user prompt for a locally present character state agent."""
     is_speaker = completed_turn.actor_id == character.id
@@ -133,6 +142,8 @@ def build_character_post_turn_user_prompt(
         active_location=active_location,
         name_map=name_map,
         eff_parties=eff_parties,
+        primary_target_id=primary_target_id,
+        persona_character_id=persona_character_id,
     )
 
     starting_physical_str = (
@@ -223,6 +234,7 @@ def finalize_character_agent_delta(
     prev_state: CharacterStateSnapshot,
     persona_name: str | None,
     all_participants: Sequence[CharacterRecord],
+    primary_target_id: str | None = None,
 ) -> CharacterAgentDelta:
     """Enforce mood, physical carry-forward, stance key, and memory ownership invariants."""
     delta.mood_label = normalize_mood_label(delta.mood_label, fallback=prev_state.mood_label)
@@ -241,6 +253,7 @@ def finalize_character_agent_delta(
         self_name=character.name,
         persona_name=persona_name,
         known_characters=list(all_participants),
+        primary_target_id=primary_target_id,
     )
     for mem in delta.new_memories:
         mem.character_id = character.id

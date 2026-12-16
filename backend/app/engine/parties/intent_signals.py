@@ -11,13 +11,13 @@ from app.engine.movement import (
     has_live_ongoing_appointment,
     parse_routine_world_timestamp,
 )
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     EXCUSED_DEPARTURE_MIN_LATE_MINUTES,
     MovementPlan,
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 from app.schemas.turn import ChoiceResolution, PreTurnAnalysis
@@ -146,12 +146,22 @@ def resolve_character_travel_intent_enum(
     non_secret_reachable_location_ids: set[str] | None = None,
     leader_excusing_self: bool = False,
     leader_excuse_eligible: bool = False,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str] | None:
     """Return role- and eligibility-scoped travel_intent enum values for Phase 3 grammar."""
     party = _find_member_party(active_parties, character_id)
+    party_is_player = (
+        party is not None
+        and party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+    )
     if player_moving:
         if party is not None and party.location_id == active_location_id:
-            if USER_PARTY_MEMBER_ID in party.member_ids:
+            if party_is_player:
                 return ["default", "stay_behind"]
             if party.leader_id != character_id:
                 return ["default", "stay_behind", "follow_player"]
@@ -170,7 +180,7 @@ def resolve_character_travel_intent_enum(
         return None
 
     if party is not None:
-        if party.location_id != active_location_id or USER_PARTY_MEMBER_ID in party.member_ids:
+        if party.location_id != active_location_id or party_is_player:
             return None
         if party.leader_id == character_id:
             eligible, _ = is_unit_eligible_for_excused_departure(

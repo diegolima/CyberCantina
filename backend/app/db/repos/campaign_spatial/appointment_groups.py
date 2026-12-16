@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Sequence, Set as AbstractSet
 import json
 import logging
 import sqlite3
@@ -13,6 +13,7 @@ from app.db.repos.base import ForbiddenMovementPlanError, _dump_movement_plan_js
 from app.engine.movement import build_movement_plan
 from app.engine.movement.appointment_trace import normalize_plan_after_archive
 from app.errors import DomainBadRequestError
+from app.schemas.actor_identity import LEGACY_PLAYER_SENTINELS
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     AppointmentAttendee,
@@ -21,7 +22,6 @@ from app.schemas.party import (
     MovementPlan,
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
     pause_plan_in_party,
     validate_appointment_windows_no_overlap,
@@ -197,13 +197,14 @@ def reconcile_incoming_appointments_against_existing(
     valid_party_ids: set[str],
     unlock_lore: bool,
     reachable: set[str] | None,
+    controlled_ids: AbstractSet[str] = LEGACY_PLAYER_SENTINELS,
 ) -> tuple[list[AppointmentEntry], set[str], dict[str, AppointmentEndRequestReason], set[str]]:
     """Restore server runtime fields, enforce D2 locks, reject invalid targets/overlaps, and track group ops."""
     owner_excl: set[str] = {owner_id} if owner_kind == "solo" else set()
     if owner_kind == "party":
         op = next((p for p in parties if p.id == owner_id), None)
         if op is not None:
-            owner_excl.update(m for m in op.member_ids if m != USER_PARTY_MEMBER_ID)
+            owner_excl.update(m for m in op.member_ids if m not in controlled_ids)
 
     if clear_all or clear_appointments:
         return _apply_clear_on_existing_appts(
@@ -433,6 +434,7 @@ def _mirror_single_appointment(
     parties_by_id: dict[str, PartyRecord],
     target_appts: dict[tuple[Literal["party", "solo"], str], list[AppointmentEntry]],
     changed_keys: set[tuple[Literal["party", "solo"], str]],
+    controlled_ids: AbstractSet[str] = LEGACY_PLAYER_SENTINELS,
 ) -> None:
     target_set = set(npc_targets)
     for ukey, appts in list(target_appts.items()):
@@ -448,7 +450,7 @@ def _mirror_single_appointment(
         excl: set[str] = (
             {t_id}
             if t_kind == "solo"
-            else {m for m in parties_by_id[t_id].member_ids if m != USER_PARTY_MEMBER_ID}
+            else {m for m in parties_by_id[t_id].member_ids if m not in controlled_ids}
         )
         owner_att = _owner_attendee_for(owner_kind, owner_id, parties, excl)
         self_kind = "character" if t_kind == "solo" else "party"
@@ -512,6 +514,7 @@ def sync_mirror_and_group_updates(
     valid_ids: set[str],
     active_loc_id: str | None,
     world_ts: str | None,
+    controlled_ids: AbstractSet[str] = LEGACY_PLAYER_SENTINELS,
 ) -> tuple[MovementPlan | None, dict[str, PartyRecord], dict[str, MovementPlan | None]]:
     """Apply D3 group deletions/ends and atomic reciprocal mirroring across target units."""
     parties_by_id = {p.id: p for p in parties}
@@ -520,10 +523,10 @@ def sync_mirror_and_group_updates(
     changed_keys: set[tuple[Literal["party", "solo"], str]] = set()
 
     for p in parties:
-        if (p.id != owner_id or owner_kind != "party") and USER_PARTY_MEMBER_ID not in p.member_ids and p.movement_plan:
+        if (p.id != owner_id or owner_kind != "party") and not any(m in controlled_ids for m in p.member_ids) and p.movement_plan:
             target_appts[("party", p.id)] = list(p.movement_plan.appointments)
     for cid, st in character_states.items():
-        if (cid != owner_id or owner_kind != "solo") and st.movement_plan:
+        if (cid != owner_id or owner_kind != "solo") and cid not in controlled_ids and st.movement_plan:
             target_appts[("solo", cid)] = list(st.movement_plan.appointments)
 
     _apply_group_deletes_and_ends(
@@ -541,11 +544,11 @@ def sync_mirror_and_group_updates(
                 continue
             npc_targets: list[tuple[Literal["party", "solo"], str]] = []
             for att in a.meeting_with:
-                if att.kind == "character" and att.id in character_states and ("solo", att.id) != owner_key:
+                if att.kind == "character" and att.id not in controlled_ids and att.id in character_states and ("solo", att.id) != owner_key:
                     npc_targets.append(("solo", att.id))
                 elif att.kind == "party":
                     tp = parties_by_id.get(att.id)
-                    if tp is not None and USER_PARTY_MEMBER_ID not in tp.member_ids and ("party", att.id) != owner_key:
+                    if tp is not None and not any(m in controlled_ids for m in tp.member_ids) and ("party", att.id) != owner_key:
                         npc_targets.append(("party", att.id))
 
             gid = a.group_id or (f"apptgrp_{uuid.uuid4().hex[:8]}" if (mirror_to_attendees and npc_targets) else None)
@@ -554,7 +557,7 @@ def sync_mirror_and_group_updates(
                 _mirror_single_appointment(
                     a, gid=gid, owner_kind=owner_kind, owner_id=owner_id, npc_targets=npc_targets,
                     mirror_to_attendees=mirror_to_attendees, parties=parties, parties_by_id=parties_by_id,
-                    target_appts=target_appts, changed_keys=changed_keys,
+                    target_appts=target_appts, changed_keys=changed_keys, controlled_ids=controlled_ids,
                 )
             else:
                 owner_updated_appts.append(a)
@@ -595,7 +598,7 @@ def sync_mirror_and_group_updates(
             if next_sp is not None and target_party is not None:
                 p_status: Literal["paused_in_player_party", "paused_in_npc_party"] = (
                     "paused_in_player_party"
-                    if USER_PARTY_MEMBER_ID in target_party.member_ids
+                    if any(m in controlled_ids for m in target_party.member_ids)
                     else "paused_in_npc_party"
                 )
                 next_sp = pause_plan_in_party(next_sp, p_status)

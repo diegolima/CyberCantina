@@ -16,11 +16,14 @@ from app.db.repos.base import (
     _dump_provenance_json,
     utc_now_iso,
 )
+from app.db.repos.fog_of_war import merge_discovered_states
 from app.db.repos.turns.props_and_hydration import (
     _merge_spawned_props,
     _row_to_character_snapshot,
 )
+from app.schemas.actor_identity import resolve_turn_pov_actor_id
 from app.schemas.character import (
+    CharacterDiscoveredState,
     CharacterStateSnapshot,
     CognitionBlock,
     dump_items_json,
@@ -201,114 +204,146 @@ class TurnsSaveMixin:
         )
 
     @staticmethod
-    def _persist_turn_persona_and_character_states_conn(
+    def _carry_forward_parent_turn_states_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        parent_turn_id: str,
+        persona_char_id: str | None,
+        active_pov_id: str | None,
+        world_snapshot: WorldStateSnapshot | None,
+        states_by_char: dict[str, CharacterStateSnapshot],
+    ) -> None:
+        for cid, st in list(states_by_char.items()):
+            if st.join_meta is not None and st.join_meta.arrival_cue_pending:
+                states_by_char[cid] = st.model_copy(
+                    update={"join_meta": st.join_meta.without_pending_arrival_cue()}
+                )
+
+        parent_pts = conn.execute(
+            """
+            SELECT equipped_json, inventory_json, physical_stance, physical_context,
+                   player_bypass_blocked_links_json
+            FROM persona_turn_states WHERE turn_id = ?
+            """,
+            (parent_turn_id,),
+        ).fetchone()
+        pb_json = "[]"
+        if parent_pts:
+            pts_keys = parent_pts.keys()
+            pb_json = (
+                parent_pts["player_bypass_blocked_links_json"]
+                if "player_bypass_blocked_links_json" in pts_keys
+                and parent_pts["player_bypass_blocked_links_json"]
+                else "[]"
+            )
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO persona_turn_states (
+                    turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                    player_bypass_blocked_links_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    turn_id,
+                    parent_pts["equipped_json"],
+                    parent_pts["inventory_json"],
+                    normalize_physical_stance(
+                        parent_pts["physical_stance"] if "physical_stance" in pts_keys else "unspecified"
+                    ),
+                    sanitize_physical_context(
+                        parent_pts["physical_context"] if "physical_context" in pts_keys else ""
+                    ),
+                    pb_json,
+                ),
+            )
+
+        parent_cs_rows = conn.execute(
+            "SELECT * FROM character_states WHERE turn_id = ?", (parent_turn_id,)
+        ).fetchall()
+        for pcs in parent_cs_rows:
+            cid = pcs["character_id"]
+            if cid in states_by_char:
+                continue
+            carried = _row_to_character_snapshot(
+                pcs,
+                turn_id=turn_id,
+                character_id=cid,
+                clear_pending_arrival_cue=True,
+                persona_character_id=persona_char_id,
+                legacy_persona_bypass_json=(pb_json if cid == persona_char_id else None),
+            )
+            if world_snapshot is not None and active_pov_id and cid == active_pov_id:
+                snap_disc = CharacterDiscoveredState(
+                    visited_location_ids=list(world_snapshot.visited_location_ids),
+                    visited_container_ids=list(world_snapshot.visited_container_ids),
+                    revealed_lore_ids=list(world_snapshot.revealed_lore_ids),
+                    revealed_edge_ids=list(world_snapshot.revealed_edge_ids),
+                    revealed_prop_ids=list(world_snapshot.revealed_prop_ids),
+                    met_character_ids=list(world_snapshot.met_character_ids),
+                )
+                carried = carried.model_copy(
+                    update={
+                        "current_location_id": world_snapshot.active_location_id,
+                        "discovered_state": merge_discovered_states(
+                            carried.discovered_state, snap_disc
+                        ),
+                    }
+                )
+            states_by_char[cid] = carried
+
+    @staticmethod
+    def _insert_character_state_row_conn(
         conn: sqlite3.Connection,
         *,
         turn_id: str,
         campaign_id: str,
-        parent_turn_id: str | None,
-        character_state: CharacterStateSnapshot | None,
-        extra_character_states: list[CharacterStateSnapshot] | None,
+        persona_char_id: str | None,
+        st: CharacterStateSnapshot,
         now: str,
     ) -> None:
-        """Carry forward parent persona/character states and persist all character_states rows."""
-        states_by_char: dict[str, CharacterStateSnapshot] = (
-            {character_state.character_id: character_state}
-            if character_state is not None
-            else {}
-        )
-        for st in extra_character_states or []:
-            states_by_char[st.character_id] = st
-        if parent_turn_id is not None:
-            for cid, st in list(states_by_char.items()):
-                if st.join_meta is not None and st.join_meta.arrival_cue_pending:
-                    states_by_char[cid] = st.model_copy(
-                        update={"join_meta": st.join_meta.without_pending_arrival_cue()}
-                    )
-
-            parent_pts = conn.execute(
-                """
-                SELECT equipped_json, inventory_json, physical_stance, physical_context,
-                       player_bypass_blocked_links_json
-                FROM persona_turn_states WHERE turn_id = ?
-                """,
-                (parent_turn_id,),
-            ).fetchone()
-            if parent_pts:
-                pts_keys = parent_pts.keys()
-                pb_json = (
-                    parent_pts["player_bypass_blocked_links_json"]
-                    if "player_bypass_blocked_links_json" in pts_keys
-                    and parent_pts["player_bypass_blocked_links_json"]
-                    else "[]"
-                )
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO persona_turn_states (
-                        turn_id, equipped_json, inventory_json, physical_stance, physical_context,
-                        player_bypass_blocked_links_json
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        turn_id,
-                        parent_pts["equipped_json"],
-                        parent_pts["inventory_json"],
-                        normalize_physical_stance(
-                            parent_pts["physical_stance"] if "physical_stance" in pts_keys else "unspecified"
-                        ),
-                        sanitize_physical_context(
-                            parent_pts["physical_context"] if "physical_context" in pts_keys else ""
-                        ),
-                        pb_json,
-                    ),
-                )
-
-            parent_cs_rows = conn.execute(
-                "SELECT * FROM character_states WHERE turn_id = ?", (parent_turn_id,)
-            ).fetchall()
-            for pcs in parent_cs_rows:
-                cid = pcs["character_id"]
-                if cid not in states_by_char:
-                    states_by_char[cid] = _row_to_character_snapshot(
-                        pcs, turn_id=turn_id, character_id=cid, clear_pending_arrival_cue=True
-                    )
-
-        for st in states_by_char.values():
-            conn.execute(
-                """
-                INSERT INTO character_states (
-                    turn_id, character_id, current_location_id, mood_label,
-                    valence, arousal, active_want, active_plan, relationship_notes_json,
-                    equipped_json, inventory_json, unlocked_persona_keys_json,
-                    persona_knowledge_provenance_json, affective_state_json,
-                    physical_stance, physical_context, arc_objective_json,
-                    movement_plan_json, join_meta_json
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    turn_id,
-                    st.character_id,
-                    st.current_location_id,
-                    st.mood_label,
-                    st.valence,
-                    st.arousal,
-                    st.active_want,
-                    st.active_plan,
-                    json.dumps(st.relationship_notes),
-                    dump_items_json(st.equipped),
-                    dump_items_json(st.inventory),
-                    json.dumps(st.unlocked_persona_keys),
-                    _dump_provenance_json(st.persona_knowledge_provenance),
-                    _dump_care_state_json(st.care_state),
-                    normalize_physical_stance(st.physical_stance),
-                    sanitize_physical_context(st.physical_context),
-                    _dump_arc_objective_json(st.arc_objective),
-                    _dump_movement_plan_json(st.movement_plan),
-                    _dump_join_meta_json(st.join_meta),
-                ),
+        conn.execute(
+            """
+            INSERT INTO character_states (
+                turn_id, character_id, current_location_id, mood_label,
+                valence, arousal, active_want, active_plan, relationship_notes_json,
+                equipped_json, inventory_json, unlocked_persona_keys_json,
+                persona_knowledge_provenance_json, affective_state_json,
+                physical_stance, physical_context, arc_objective_json,
+                movement_plan_json, join_meta_json,
+                bypass_blocked_links_json, discovered_state_json,
+                actor_disclosures_json, actor_disclosure_provenance_json
             )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                turn_id,
+                st.character_id,
+                st.current_location_id,
+                st.mood_label,
+                st.valence,
+                st.arousal,
+                st.active_want,
+                st.active_plan,
+                json.dumps(st.relationship_notes),
+                dump_items_json(st.equipped),
+                dump_items_json(st.inventory),
+                json.dumps(st.unlocked_persona_keys),
+                _dump_provenance_json(st.persona_knowledge_provenance),
+                _dump_care_state_json(st.care_state),
+                normalize_physical_stance(st.physical_stance),
+                sanitize_physical_context(st.physical_context),
+                _dump_arc_objective_json(st.arc_objective),
+                _dump_movement_plan_json(st.movement_plan),
+                _dump_join_meta_json(st.join_meta),
+                json.dumps([ov.model_dump() for ov in st.bypass_blocked_links]),
+                st.discovered_state.model_dump_json(),
+                json.dumps(st.actor_disclosures),
+                _dump_provenance_json(st.actor_disclosure_provenance),
+            ),
+        )
+        if persona_char_id is None or st.character_id != persona_char_id:
             conn.execute(
                 """
                 INSERT OR IGNORE INTO campaign_characters (
@@ -317,6 +352,107 @@ class TurnsSaveMixin:
                 VALUES (?, ?, ?, ?)
                 """,
                 (campaign_id, st.character_id, turn_id, now),
+            )
+
+    @classmethod
+    def _persist_turn_persona_and_character_states_conn(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        campaign_id: str,
+        parent_turn_id: str | None,
+        character_state: CharacterStateSnapshot | None,
+        extra_character_states: list[CharacterStateSnapshot] | None,
+        now: str,
+        world_snapshot: WorldStateSnapshot | None = None,
+        pov_actor_id: str | None = None,
+    ) -> None:
+        """Carry forward parent persona/character states and persist all character_states rows."""
+        camp_row = conn.execute(
+            "SELECT persona_character_id, active_pov_actor_id FROM campaigns WHERE id = ?",
+            (campaign_id,),
+        ).fetchone()
+        camp_keys = camp_row.keys() if camp_row else ()
+        persona_char_id = (
+            str(camp_row["persona_character_id"]).strip() or None
+            if camp_row and "persona_character_id" in camp_keys and camp_row["persona_character_id"]
+            else None
+        )
+        active_pov_id = resolve_turn_pov_actor_id(
+            pov_actor_id,
+            persona_character_id=persona_char_id,
+            fallback_active_pov_actor_id=(
+                str(camp_row["active_pov_actor_id"]).strip() or None
+                if camp_row and "active_pov_actor_id" in camp_keys and camp_row["active_pov_actor_id"]
+                else None
+            ),
+        )
+
+        states_by_char: dict[str, CharacterStateSnapshot] = (
+            {character_state.character_id: character_state}
+            if character_state is not None
+            else {}
+        )
+        for st in extra_character_states or []:
+            states_by_char[st.character_id] = st
+        explicit_char_ids = set(states_by_char.keys())
+
+        if parent_turn_id is not None:
+            cls._carry_forward_parent_turn_states_conn(
+                conn,
+                turn_id=turn_id,
+                parent_turn_id=parent_turn_id,
+                persona_char_id=persona_char_id,
+                active_pov_id=active_pov_id,
+                world_snapshot=world_snapshot,
+                states_by_char=states_by_char,
+            )
+
+        if (
+            world_snapshot is not None
+            and active_pov_id
+            and active_pov_id in explicit_char_ids
+        ):
+            pov_loc_id = states_by_char[active_pov_id].current_location_id
+            parent_pov_loc_id: str | None = None
+            if parent_turn_id is not None:
+                p_ws_row = conn.execute(
+                    "SELECT active_location_id FROM world_state_snapshots WHERE turn_id = ?",
+                    (parent_turn_id,),
+                ).fetchone()
+                p_cs_row = conn.execute(
+                    "SELECT current_location_id FROM character_states WHERE turn_id = ? AND character_id = ?",
+                    (parent_turn_id, active_pov_id),
+                ).fetchone()
+                parent_pov_loc_id = (
+                    p_cs_row["current_location_id"]
+                    if p_cs_row
+                    else (p_ws_row["active_location_id"] if p_ws_row else None)
+                )
+            if (
+                parent_pov_loc_id is not None
+                and world_snapshot.active_location_id != parent_pov_loc_id
+                and pov_loc_id == parent_pov_loc_id
+            ):
+                # Legacy caller moved world_snapshot.active_location_id without updating POV state
+                states_by_char[active_pov_id] = states_by_char[active_pov_id].model_copy(
+                    update={"current_location_id": world_snapshot.active_location_id}
+                )
+            elif pov_loc_id and pov_loc_id != world_snapshot.active_location_id:
+                conn.execute(
+                    "UPDATE world_state_snapshots SET active_location_id = ? WHERE turn_id = ?",
+                    (pov_loc_id, turn_id),
+                )
+
+        for st in states_by_char.values():
+            cls._insert_character_state_row_conn(
+                conn,
+                turn_id=turn_id,
+                campaign_id=campaign_id,
+                persona_char_id=persona_char_id,
+                st=st,
+                now=now,
             )
 
     def save_turn_node(
@@ -339,6 +475,7 @@ class TurnsSaveMixin:
         recalled_items: list[RecalledMemoryItem],
         post_turn: PostTurnStateDelta | None = None,
         extra_character_states: list[CharacterStateSnapshot] | None = None,
+        pov_actor_id: str | None = None,
         telemetry: TurnTelemetry | None = None,
         routing: TurnRoutingDecision | None = None,
     ) -> TurnNodeRecord:
@@ -360,14 +497,32 @@ class TurnsSaveMixin:
         whispers_payload = json.dumps([w.model_dump() for w in whispers]) if whispers else None
         conn = self._connect()
         try:
+            camp_pov_row = conn.execute(
+                "SELECT persona_character_id, active_pov_actor_id FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+            camp_pov_keys = camp_pov_row.keys() if camp_pov_row else ()
+            eff_pov_actor_id = resolve_turn_pov_actor_id(
+                pov_actor_id,
+                persona_character_id=(
+                    camp_pov_row["persona_character_id"]
+                    if camp_pov_row and "persona_character_id" in camp_pov_keys
+                    else None
+                ),
+                fallback_active_pov_actor_id=(
+                    camp_pov_row["active_pov_actor_id"]
+                    if camp_pov_row and "active_pov_actor_id" in camp_pov_keys
+                    else None
+                ),
+            )
             conn.execute(
                 """
                 INSERT INTO turn_nodes (
                     id, campaign_id, parent_turn_id, depth_index, user_message,
-                    actor_id, raw_prose, cognition_json, cognitions_json, whispers_json, pre_turn_json,
+                    actor_id, pov_actor_id, raw_prose, cognition_json, cognitions_json, whispers_json, pre_turn_json,
                     post_turn_json, recalled_items_json, telemetry_json, routing_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn_id,
@@ -376,6 +531,7 @@ class TurnsSaveMixin:
                     depth_index,
                     user_message,
                     actor_id,
+                    eff_pov_actor_id,
                     raw_prose,
                     cognition.model_dump_json(),
                     json.dumps(cognitions_payload),
@@ -399,6 +555,8 @@ class TurnsSaveMixin:
                 character_state=character_state,
                 extra_character_states=extra_character_states,
                 now=now,
+                world_snapshot=world_snapshot,
+                pov_actor_id=eff_pov_actor_id,
             )
             conn.execute(
                 "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
@@ -424,6 +582,7 @@ class TurnsSaveMixin:
         extra_character_states: list[CharacterStateSnapshot],
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
         appointment_history_rows: Sequence[Mapping[str, Any]] | None = None,
+        pov_actor_id: str | None = None,
     ) -> TurnNodeRecord:
         """Atomically persist a finalized `__fast_travel__` turn node and all side-effect rows."""
         now = utc_now_iso()
@@ -437,15 +596,34 @@ class TurnsSaveMixin:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
+            camp_pov_row = conn.execute(
+                "SELECT persona_character_id, active_pov_actor_id FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+            camp_pov_keys = camp_pov_row.keys() if camp_pov_row else ()
+            ft_persona_char_id = (
+                camp_pov_row["persona_character_id"]
+                if camp_pov_row and "persona_character_id" in camp_pov_keys
+                else None
+            )
+            eff_pov_actor_id = resolve_turn_pov_actor_id(
+                pov_actor_id,
+                persona_character_id=ft_persona_char_id,
+                fallback_active_pov_actor_id=(
+                    camp_pov_row["active_pov_actor_id"]
+                    if camp_pov_row and "active_pov_actor_id" in camp_pov_keys
+                    else None
+                ),
+            )
             conn.execute(
                 """
                 INSERT INTO turn_nodes (
                     id, campaign_id, parent_turn_id, depth_index, user_message,
-                    actor_id, raw_prose, cognition_json, cognitions_json, whispers_json,
+                    actor_id, pov_actor_id, raw_prose, cognition_json, cognitions_json, whispers_json,
                     pre_turn_json, post_turn_json, recalled_items_json,
                     telemetry_json, routing_json, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn_id,
@@ -454,6 +632,7 @@ class TurnsSaveMixin:
                     depth_index,
                     user_message,
                     "__fast_travel__",
+                    eff_pov_actor_id,
                     "",
                     cognition.model_dump_json(),
                     json.dumps(cognitions_payload),
@@ -477,6 +656,8 @@ class TurnsSaveMixin:
                 character_state=None,
                 extra_character_states=extra_character_states,
                 now=now,
+                world_snapshot=world_snapshot,
+                pov_actor_id=eff_pov_actor_id,
             )
             if updated_persona_turn_state is not None:
                 conn.execute(

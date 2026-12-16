@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+from app.db.repos.fog_of_war import collect_ancestor_container_ids, merge_discovered_states
 from app.engine.affective_engine import (
     compute_provisional_cognition_preview,
     ensure_snapshot_care_state,
@@ -23,7 +24,7 @@ from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
     resolve_turn_attr,
 )
-from app.schemas.character import CharacterStateSnapshot, CognitionBlock
+from app.schemas.character import CharacterDiscoveredState, CharacterStateSnapshot, CognitionBlock
 from app.schemas.turn import WorldStateSnapshot
 from app.services.prose_diagnostics_impact import evaluate_applied_hints_against_prose
 
@@ -90,6 +91,8 @@ def _assemble_p4_messages(
         threshold_empty_room=ctx.threshold_empty_room,
         wait_interruption_notes=ctx.wait_interruption_notes,
         threshold_visitors_cue=getattr(ctx.context_bundle, "threshold_visitors_cue", None),
+        active_pov_actor_id=getattr(ctx, "pov_actor_id", None),
+        persona_character_id=getattr(ctx, "persona_character_id", None),
     )
     try:
         sig = inspect.signature(assemble_fn)
@@ -103,6 +106,8 @@ def _assemble_p4_messages(
                 "threshold_empty_room",
                 "wait_interruption_notes",
                 "threshold_visitors_cue",
+                "active_pov_actor_id",
+                "persona_character_id",
             ):
                 if optional_kw not in sig.parameters:
                     kwargs.pop(optional_kw, None)
@@ -163,6 +168,54 @@ def _build_extra_participant_snapshots(
                 }
             )
         extra_character_states.append(st)
+
+    emitted_ids = {st.character_id for st in extra_character_states}
+    if (
+        ctx.pov_actor_id
+        and ctx.pov_actor_id not in emitted_ids
+        and (ctx.character is None or ctx.character.id != ctx.pov_actor_id)
+    ):
+        pov_raw = (
+            ctx.context_bundle.all_character_states.get(ctx.pov_actor_id)
+            or ctx.parent_turn.character_states.get(ctx.pov_actor_id)
+        )
+        if pov_raw is not None:
+            locs_by_id = {loc.id: loc for loc in ctx.world.locations}
+            conts_by_id = {c.id: c for c in ctx.world.containers}
+            anc_ids = collect_ancestor_container_ids(
+                ctx.active_location.id, locs_by_id, conts_by_id
+            )
+            pre_turn_edges = [
+                eid
+                for eid in ctx.initial_revealed_edge_ids
+                if eid not in ctx.prior_revealed_edge_ids
+            ]
+            pov_disc = merge_discovered_states(
+                ctx.pov_discovered_state or pov_raw.discovered_state,
+                CharacterDiscoveredState(
+                    visited_location_ids=[ctx.active_location.id],
+                    visited_container_ids=anc_ids,
+                    revealed_edge_ids=pre_turn_edges,
+                    revealed_prop_ids=list(ctx.newly_revealed_prop_ids),
+                    met_character_ids=[c.id for c in ctx.present_characters],
+                ),
+            )
+            next_pov_join = (
+                pov_raw.join_meta.without_pending_arrival_cue()
+                if pov_raw.join_meta is not None
+                else None
+            )
+            pov_carried = pov_raw.model_copy(
+                update={
+                    "turn_id": new_turn_id,
+                    "current_location_id": ctx.active_location.id,
+                    "join_meta": next_pov_join,
+                    "discovered_state": pov_disc,
+                }
+            )
+            extra_character_states.append(pov_carried)
+            canonical_extra_states.append(pov_carried)
+
     return extra_character_states, canonical_extra_states
 
 
@@ -278,6 +331,12 @@ def _build_primary_participant_snapshots(
         physical_stance=base_primary_state.physical_stance,
         physical_context=base_primary_state.physical_context,
         join_meta=next_primary_join_meta,
+        bypass_blocked_links=list(base_primary_state.bypass_blocked_links),
+        discovered_state=base_primary_state.discovered_state,
+        actor_disclosures={k: list(v) for k, v in base_primary_state.actor_disclosures.items()},
+        actor_disclosure_provenance={
+            k: list(v) for k, v in base_primary_state.actor_disclosure_provenance.items()
+        },
     )
     return initial_char_state, canonical_primary_state
 
@@ -333,7 +392,7 @@ def _persist_provisional_turn_node(
             ctx.pre_turn.applied_prose_hints,
             final_prose,
         )
-    saved_turn = ctx.repo.save_turn_node(
+    save_kwargs: dict[str, Any] = dict(
         turn_id=new_turn_id,
         campaign_id=ctx.campaign.id,
         parent_turn_id=ctx.parent_turn.id,
@@ -352,7 +411,18 @@ def _persist_provisional_turn_node(
         recalled_items=ctx.recalled_items,
         telemetry=provisional_telemetry,
         routing=ctx.route_exec.decision,
+        pov_actor_id=ctx.pov_actor_id,
     )
+    try:
+        save_sig = inspect.signature(ctx.repo.save_turn_node)
+        if (
+            not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in save_sig.parameters.values())
+            and "pov_actor_id" not in save_sig.parameters
+        ):
+            save_kwargs.pop("pov_actor_id", None)
+    except (TypeError, ValueError):
+        pass
+    saved_turn = ctx.repo.save_turn_node(**save_kwargs)
     ctx.saved_turn = saved_turn
     masked_saved_turn = ctx.repo.mask_turn_node_for_player(
         ctx.campaign,

@@ -87,14 +87,18 @@ def build_remote_character_post_turn_user_prompt(
     world_time_label: str | None = None,
     is_mixed_room: bool = False,
     remote_comms_medium: str = "",
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Build an epistemically isolated Phase 5 user prompt for a remote_comms participant."""
     name_map = {c.id: c.name for c in all_participants}
     name_map[character.id] = character.name
+    eff_primary = (primary_target_id or "").strip() or "user"
     prior_care = ensure_snapshot_care_state(
         prev_state,
         character.baseline_psyche,
         elapsed_minutes=campaign_elapsed_minutes,
+        primary_target_id=eff_primary,
     )
     affective_block = render_zone4_affective_block(
         prior_care,
@@ -104,6 +108,7 @@ def build_remote_character_post_turn_user_prompt(
         active_speaker_id=None,
         co_present_ids=set(),
         max_npc_edges=0,
+        primary_target_id=eff_primary,
     )
     cognition_context, _party_status, _shared_roll_str = _format_cognition_and_party_context(
         character=character,
@@ -111,6 +116,8 @@ def build_remote_character_post_turn_user_prompt(
         active_location=active_location,
         name_map=name_map,
         eff_parties=eff_parties,
+        persona_character_id=persona_character_id,
+        primary_target_id=eff_primary,
     )
     own_roll = completed_turn.pre_turn.character_rolls.get(character.id)
     roll_str = (
@@ -180,21 +187,24 @@ def _lock_remote_delta(
     is_mixed_room: bool,
     visible_user_msg: str,
     character_cog: CognitionBlock | None,
+    primary_target_id: str | None = None,
 ) -> CharacterAgentDelta:
+    eff_primary = (primary_target_id or "").strip() or "user"
     finalized = finalize_character_agent_delta(
         delta,
         character=character,
         prev_state=prev_state,
         persona_name=persona_name,
         all_participants=all_participants,
+        primary_target_id=eff_primary,
     )
     user_stances = {
-        k: v for k, v in finalized.stance_updates.items() if k == "user"
+        k: v for k, v in finalized.stance_updates.items() if k in ("user", eff_primary)
     }
     user_rel_events = [
         ev
         for ev in finalized.relational_events
-        if ev.target.strip().lower() in ("user", "player")
+        if ev.target.strip().lower() in ("user", "player", eff_primary.lower())
         or (persona_name and ev.target.strip().lower() == persona_name.strip().lower())
     ]
     recap = _clean_recap_text(finalized.remote_comms_recap)
@@ -234,6 +244,8 @@ def heuristic_remote_character_agent_delta(
     extracted_memories_fn: Any = None,
     active_parties: Sequence[PartyRecord] | None = None,
     is_mixed_room: bool = False,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> CharacterAgentDelta:
     """Deterministic fallback post-turn delta for an off-site remote_comms participant."""
     scoped_turn = (
@@ -251,6 +263,8 @@ def heuristic_remote_character_agent_delta(
         extracted_memories_fn=extracted_memories_fn,
         user_message_override=visible_user_msg,
         active_parties=active_parties,
+        primary_target_id=primary_target_id,
+        persona_character_id=persona_character_id,
     )
     char_cog = (completed_turn.cognitions or {}).get(character.id)
     return _lock_remote_delta(
@@ -262,6 +276,7 @@ def heuristic_remote_character_agent_delta(
         is_mixed_room=is_mixed_room,
         visible_user_msg=visible_user_msg,
         character_cog=char_cog,
+        primary_target_id=primary_target_id,
     )
 
 
@@ -284,6 +299,8 @@ async def run_remote_character_post_turn_agent(
     world_time_label: str | None = None,
     is_mixed_room: bool = False,
     remote_comms_medium: str = "",
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> CharacterAgentDelta:
     """Execute Phase 5 Post-Turn Character State Agent for an off-site remote_comms participant."""
     clerk_prof = profile or settings.clerk_profile
@@ -327,6 +344,8 @@ async def run_remote_character_post_turn_agent(
         world_time_label=world_time_label,
         is_mixed_room=is_mixed_room,
         remote_comms_medium=remote_comms_medium,
+        primary_target_id=primary_target_id,
+        persona_character_id=persona_character_id,
     )
     active_client = _resolve_active_llm_client()
     remote_schema = build_remote_character_agent_json_schema()
@@ -372,6 +391,8 @@ async def run_remote_character_post_turn_agent(
             extracted_memories_fn=extracted_memories_fn,
             active_parties=eff_parties,
             is_mixed_room=is_mixed_room,
+            primary_target_id=primary_target_id,
+            persona_character_id=persona_character_id,
         )
 
     char_cog = (completed_turn.cognitions or {}).get(character.id)
@@ -384,4 +405,5 @@ async def run_remote_character_post_turn_agent(
         is_mixed_room=is_mixed_room,
         visible_user_msg=visible_user_msg,
         character_cog=char_cog,
+        primary_target_id=primary_target_id,
     )

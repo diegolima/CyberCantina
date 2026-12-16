@@ -387,7 +387,9 @@ async def test_multi_character_copresent_evolution_anchor_safety_and_spatial_iso
     assert kira_after.arousal > kira_pre.arousal
     assert kira_after.mood_label == "Cold betrayed fury"
     assert kira_after.care_state is not None and kira_after.care_state.is_provisional is False
-    assert "Views them as a dangerous traitor" in kira_after.relationship_notes["user"]
+    persona_cid = bundle0.campaign.persona_character_id
+    assert persona_cid is not None
+    assert "Views them as a dangerous traitor" in kira_after.relationship_notes[persona_cid]
     assert "Relies on him to hold" in kira_after.relationship_notes[viktor.id]
 
     # Silent witness Viktor also evolved mood, valence/arousal, stances, and personal memory!
@@ -395,7 +397,7 @@ async def test_multi_character_copresent_evolution_anchor_safety_and_spatial_iso
     assert viktor_after.arousal > viktor_pre.arousal
     assert viktor_after.mood_label == "Bristling protective hostility"
     assert viktor_after.care_state is not None and viktor_after.care_state.is_provisional is False
-    assert "Ready to drop them" in viktor_after.relationship_notes["user"]
+    assert "Ready to drop them" in viktor_after.relationship_notes[persona_cid]
     assert "Watching her hand" in viktor_after.relationship_notes[kira.id]
 
     kira_ephem = [
@@ -1817,14 +1819,16 @@ async def test_stance_updates_strict_allowlist_salvage_and_self_healing_carry_fo
         all_participants=[kira],
         dispatch_mode="sequential",
     )
+    persona_cid = scenario.campaign.persona_character_id
+    assert persona_cid is not None
     rel_notes = updated_turn.character_state.relationship_notes
-    assert set(rel_notes.keys()) == {"user"}
-    assert "Cautiously receptive." in rel_notes["user"]
+    assert set(rel_notes.keys()) == {persona_cid}
+    assert "Cautiously receptive." in rel_notes[persona_cid]
     assert "physical_stance" not in rel_notes
     assert "physical_context" not in rel_notes
     assert "Unindexed Stranger" not in rel_notes
     assert "Hallucinated Ghost" not in rel_notes
     assert updated_turn.character_state.care_state is not None
-    assert set(updated_turn.character_state.care_state.relations.keys()) == {"user"}
+    assert set(updated_turn.character_state.care_state.relations.keys()) == {persona_cid}
 
 

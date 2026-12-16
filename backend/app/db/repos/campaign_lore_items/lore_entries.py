@@ -10,6 +10,7 @@ import uuid
 import numpy as np
 
 from app.db.repos.base import UNSET, _compute_missing_embeddings, format_lore_vector_fields
+from app.db.repos.fog_of_war import sync_actor_discovered_field_conn
 from app.db.vector_store import combine_entry_text
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import (
@@ -319,6 +320,13 @@ class CampaignLoreEntriesMixin:
             conn.execute(
                 "UPDATE world_state_snapshots SET revealed_lore_ids_json = ? WHERE turn_id = ?",
                 (json.dumps(next_revealed), leaf_turn_id),
+            )
+            sync_actor_discovered_field_conn(
+                conn,
+                turn_id=leaf_turn_id,
+                campaign_id=campaign_id,
+                field_name="revealed_lore_ids",
+                values=next_revealed,
             )
             conn.commit()
         finally:

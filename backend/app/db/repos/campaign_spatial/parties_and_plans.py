@@ -13,6 +13,7 @@ from app.db.repos.campaign_spatial.appointment_groups import (
     sync_mirror_and_group_updates,
 )
 from app.db.repos.campaign_spatial.plan_merge import merge_movement_plan_inputs
+from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
 from app.engine.movement import (
     build_movement_plan,
     compute_non_secret_reachable_location_ids,
@@ -22,6 +23,7 @@ from app.engine.movement import (
 )
 from app.engine.parties import apply_party_disband, create_npc_only_party, find_member_party
 from app.engine.spatial_access import resolve_unit_traversable_edges
+from app.schemas.actor_identity import controlled_actor_ids
 from app.schemas.party import (
     AppointmentEndRequestReason,
     AppointmentEntry,
@@ -30,7 +32,6 @@ from app.schemas.party import (
     MovementPlanMode,
     RouteStop,
     RoutineEntry,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
     pause_plan_in_party,
 )
@@ -46,23 +47,26 @@ class CampaignPartiesMixin:
         *,
         world: WorldRecord,
         leaf_turn: Any,
+        campaign: Any = None,
     ) -> set[str]:
-        start_loc_id = next(
-            (loc.id for loc in world.locations if loc.is_starting_location),
-            world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
-        )
-        revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
-            world.id,
-            leaf_turn.world_snapshot.revealed_edge_ids,
-        )
+        if campaign is not None:
+            _, pov_disc, pov_loc_id = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
+            raw_revealed, raw_visited = pov_disc.revealed_edge_ids, pov_disc.visited_location_ids
+        else:
+            pov_st = leaf_turn.character_states.get(leaf_turn.pov_actor_id) if leaf_turn.pov_actor_id else None
+            raw_revealed = pov_st.discovered_state.revealed_edge_ids if pov_st is not None else leaf_turn.world_snapshot.revealed_edge_ids
+            raw_visited = pov_st.discovered_state.visited_location_ids if pov_st is not None else (leaf_turn.world_snapshot.visited_location_ids or ())
+            pov_loc_id = pov_st.current_location_id if (pov_st is not None and pov_st.current_location_id) else leaf_turn.world_snapshot.active_location_id
+        start_loc_id = next((loc.id for loc in world.locations if loc.is_starting_location), world.locations[0].id if world.locations else pov_loc_id)
+        revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(world.id, raw_revealed)
         return compute_non_secret_reachable_location_ids(
             world.locations,
             world.edges,
             start_location_id=start_loc_id,
             revealed_edge_ids=revealed_ids,
             revealed_edge_pairs=revealed_pairs,
-            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-            current_location_id=leaf_turn.world_snapshot.active_location_id,
+            visited_location_ids=raw_visited,
+            current_location_id=pov_loc_id,
         )
 
     @staticmethod
@@ -198,10 +202,11 @@ class CampaignPartiesMixin:
         if owner_kind == "party":
             party_obj = next((p for p in (leaf_turn.world_snapshot.parties or []) if p.id == owner_id), None)
             if party_obj is not None:
+                c_ids = controlled_actor_ids(leaf_turn.pov_actor_id)
                 unit_member_states = [
                     leaf_turn.character_states[m]
                     for m in party_obj.member_ids
-                    if m != USER_PARTY_MEMBER_ID and m in (leaf_turn.character_states or {})
+                    if m not in c_ids and m in (leaf_turn.character_states or {})
                 ]
         elif owner_id and owner_id in (leaf_turn.character_states or {}):
             unit_member_states = [leaf_turn.character_states[owner_id]]
@@ -454,6 +459,8 @@ class CampaignPartiesMixin:
             turn_id=leaf_turn.id,
             name_map=name_map,
             preferred_leader_ids=preferred_leaders,
+            player_actor_id=campaign.active_pov_actor_id,
+            persona_character_id=campaign.persona_character_id,
         )
 
         branch_turns = self.get_branch_turn_chain(leaf_turn.id)
@@ -472,7 +479,8 @@ class CampaignPartiesMixin:
         unlock_lore = bool(campaign.world_settings.unlock_lore)
         mirror_flag = bool((movement_plan_spec or {}).get("mirror_to_attendees", True))
         if party_plan is not None and party_plan.appointments and mirror_flag:
-            reachable = None if unlock_lore else self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+            reachable = None if unlock_lore else self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn, campaign=campaign)
+            c_ids = controlled_actor_ids(campaign.persona_character_id, campaign.active_pov_actor_id)
             party_plan, mirrored_p_map, char_mirror_updates = sync_mirror_and_group_updates(
                 owner_kind="party",
                 owner_id=created.id,
@@ -490,6 +498,7 @@ class CampaignPartiesMixin:
                 valid_ids={loc.id for loc in world.locations},
                 active_loc_id=leaf_turn.world_snapshot.active_location_id,
                 world_ts=leaf_turn.world_snapshot.world_timestamp,
+                controlled_ids=c_ids,
             )
             updated_parties = [mirrored_p_map.get(p.id, p) for p in updated_parties]
         if party_plan is not None:
@@ -565,7 +574,8 @@ class CampaignPartiesMixin:
         target = next((p for p in leaf_turn.world_snapshot.parties if p.id == party_id), None)
         if target is None:
             raise KeyError(f"Party '{party_id}' not found on current turn")
-        if USER_PARTY_MEMBER_ID in target.member_ids:
+        c_ids = controlled_actor_ids(campaign.persona_character_id, campaign.active_pov_actor_id)
+        if any(m in c_ids for m in target.member_ids):
             raise ValueError("Cannot assign an autonomous off-screen movement plan to the player's party.")
 
         branch_turns = self.get_branch_turn_chain(leaf_turn.id)
@@ -577,7 +587,7 @@ class CampaignPartiesMixin:
                 existing_plan=target.movement_plan, end_appointment_id=end_appointment_id, world_ts=world_ts,
             )
             deleted_pending_gids: set[str] = set()
-            reachable = None if unlock_lore else self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+            reachable = None if unlock_lore else self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn, campaign=campaign)
         else:
             next_plan, ended_gids, ended_reasons, deleted_pending_gids, reachable = self._validate_and_prepare_appointment_plan(
                 world=world, leaf_turn=leaf_turn, unlock_lore=unlock_lore, unit_location_id=target.location_id,
@@ -597,6 +607,7 @@ class CampaignPartiesMixin:
             parties=leaf_turn.world_snapshot.parties, character_states=leaf_turn.character_states,
             character_names=char_names, world=world, valid_ids={loc.id for loc in world.locations},
             active_loc_id=leaf_turn.world_snapshot.active_location_id, world_ts=world_ts,
+            controlled_ids=c_ids,
         )
         updated_parties = [
             p.model_copy(update={"movement_plan": final_owner_plan}) if p.id == party_id else mirrored_parties.get(p.id, p)
@@ -672,6 +683,7 @@ class CampaignPartiesMixin:
             )
 
         char_names = self._load_character_names(list(leaf_turn.character_states.keys()))
+        c_ids = controlled_actor_ids(campaign.persona_character_id, campaign.active_pov_actor_id)
         final_owner_plan, mirrored_parties, char_plan_updates = sync_mirror_and_group_updates(
             owner_kind="solo", owner_id=character_id, next_owner_plan=next_plan,
             ended_gids=ended_gids, ended_reasons=ended_reasons, deleted_pending_gids=deleted_pending_gids,
@@ -679,9 +691,10 @@ class CampaignPartiesMixin:
             parties=leaf_turn.world_snapshot.parties, character_states=leaf_turn.character_states,
             character_names=char_names, world=world, valid_ids={loc.id for loc in world.locations},
             active_loc_id=leaf_turn.world_snapshot.active_location_id, world_ts=world_ts,
+            controlled_ids=c_ids,
         )
         if final_owner_plan is not None and member_party is not None:
-            pause_status = "paused_in_player_party" if USER_PARTY_MEMBER_ID in member_party.member_ids else "paused_in_npc_party"
+            pause_status = "paused_in_player_party" if any(m in c_ids for m in member_party.member_ids) else "paused_in_npc_party"
             final_owner_plan = pause_plan_in_party(final_owner_plan, pause_status)
         all_char_updates = {**char_plan_updates, character_id: final_owner_plan}
         final_parties = [mirrored_parties.get(p.id, p) for p in leaf_turn.world_snapshot.parties]
@@ -717,7 +730,8 @@ class CampaignPartiesMixin:
         )
         if target is None:
             raise KeyError(f"Party '{party_id}' not found on current turn")
-        if USER_PARTY_MEMBER_ID in target.member_ids:
+        c_ids = controlled_actor_ids(campaign.persona_character_id, campaign.active_pov_actor_id)
+        if any(m in c_ids for m in target.member_ids):
             raise ValueError(
                 "Player parties must be disbanded in-character via /party disband or the turn stream."
             )
@@ -732,7 +746,7 @@ class CampaignPartiesMixin:
         valid_ids = {loc.id for loc in world.locations}
         resumed_plans: dict[str, MovementPlan | None] = {}
         for mid in target.member_ids:
-            if mid == USER_PARTY_MEMBER_ID:
+            if mid in c_ids:
                 continue
             st = leaf_turn.character_states.get(mid)
             if st is not None and st.movement_plan is not None and is_plan_paused_in_party(st.movement_plan):

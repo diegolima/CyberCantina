@@ -619,6 +619,31 @@ class CampaignPersonaItemsMixin:
         inv = [PersonaItemInstance.model_validate(it) for it in (persona_snapshot.inventory if persona_snapshot else [])]
         return eq, inv, "unspecified", ""
 
+    @staticmethod
+    def _mirror_persona_char_state_items_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        persona_character_id: str | None,
+        equipped: list[PersonaItemInstance],
+        inventory: list[PersonaItemInstance],
+    ) -> None:
+        if not persona_character_id:
+            return
+        conn.execute(
+            """
+            UPDATE character_states
+            SET equipped_json = ?, inventory_json = ?
+            WHERE turn_id = ? AND character_id = ?
+            """,
+            (
+                json.dumps([it.model_dump() for it in equipped]),
+                json.dumps([it.model_dump() for it in inventory]),
+                turn_id,
+                persona_character_id,
+            ),
+        )
+
     def mutate_campaign_persona_item(
         self,
         campaign_id: str,
@@ -751,6 +776,13 @@ class CampaignPersonaItemsMixin:
                     pctx,
                     pb_raw,
                 ),
+            )
+            self._mirror_persona_char_state_items_conn(
+                conn,
+                turn_id=leaf_turn_id,
+                persona_character_id=campaign.persona_character_id,
+                equipped=equipped,
+                inventory=inventory,
             )
             self._persona_item_backfill_parent_conn(
                 conn,

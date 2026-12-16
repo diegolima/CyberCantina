@@ -8,15 +8,13 @@ import uuid
 from collections.abc import Sequence
 
 from app.engine.affective_engine import seed_initial_care_state
-from app.engine.parties import default_party_name, elect_party_leader
+from app.engine.parties import default_party_name
 from app.schemas.character import (
     CharacterJoinEntryMode,
     CharacterObjective,
     CognitionBlock,
-    dump_items_json,
 )
 from app.schemas.party import (
-    USER_PARTY_MEMBER_ID,
     MovementPlan,
     PartyRecord,
     StartingNpcPartySpec,
@@ -24,11 +22,13 @@ from app.schemas.party import (
 )
 from app.db.repos.campaign_defaults import (
     build_initial_campaign_world_settings,
-    build_turn0_character_state,
+    build_turn0_campaign_states,
     build_turn0_opening_prose,
+    insert_campaign_with_persona_conn,
     merge_bundled_cast_for_campaign_create,
     normalize_starting_parties_for_create,
     resolve_campaign_persona_for_create,
+    resolve_campaign_world_settings_and_portrait,
 )
 from app.schemas.persona import PersonaRecord, get_default_persona
 from app.schemas.turn import (
@@ -43,23 +43,24 @@ from app.schemas.turn import (
 )
 from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.db.repos.campaign_bundled_helpers import (
+    apply_character_retirement_conn,
     build_join_metadata_for_add,
     cleanup_unreferenced_removed_character_conn,
+    persist_joined_character_conn,
     reconcile_leaf_met_character_ids_on_undo_conn,
-    union_leaf_met_character_id_conn,
+    reconcile_parties_on_character_removal,
 )
 from app.db.repos.campaign_routine_helpers import (
     build_campaign_starting_routine_plans,
     build_joined_character_default_routine_plan,
 )
 from app.db.repos.base import (
+    ActivePovRemovalForbiddenError,
     CharacterAlreadyInBranchError,
     ForbiddenMovementPlanError,
     LeafCharacterRemovalForbiddenError,
+    PersonaRemovalForbiddenError,
     _delete_campaign_rows,
-    _dump_arc_objective_json,
-    _dump_care_state_json,
-    _dump_join_meta_json,
     _dump_movement_plan_json,
     utc_now_iso,
 )
@@ -297,36 +298,26 @@ class CampaignsMixin:
             world.global_rules, effective_narrative_voice
         )
 
+        eff_persona = persona or get_default_persona(
+            owner_id=owner_id or "default_user"
+        )
         conn = self._connect()
         try:
-            conn.execute(
-                """
-                INSERT INTO campaigns (id, owner_id, name, world_id, character_id, persona_id, persona_snapshot_json, active_leaf_turn_id, prompt_preset_id, world_settings_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
-                """,
-                (
-                    camp_id,
-                    owner_id,
-                    name,
-                    world_id,
-                    character_id,
-                    persona_id,
-                    persona_snapshot_json,
-                    prompt_preset_id,
-                    camp_world_settings.model_dump_json(),
-                    now,
-                ),
+            persona_char = insert_campaign_with_persona_conn(
+                conn,
+                campaign_id=camp_id,
+                owner_id=owner_id,
+                name=name,
+                world_id=world_id,
+                character_id=character_id,
+                persona=eff_persona,
+                persona_id=persona_id,
+                persona_snapshot_json=persona_snapshot_json,
+                prompt_preset_id=prompt_preset_id,
+                world_settings_json=camp_world_settings.model_dump_json(),
+                all_char_ids=all_char_ids,
+                now=now,
             )
-            for cid in all_char_ids:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO campaign_characters (
-                        campaign_id, character_id, joined_at_turn_id, created_at
-                    )
-                    VALUES (?, ?, NULL, ?)
-                    """,
-                    (camp_id, cid, now),
-                )
             conn.commit()
         finally:
             conn.close()
@@ -361,8 +352,8 @@ class CampaignsMixin:
                 PartyRecord(
                     id=f"party_{uuid.uuid4().hex[:8]}",
                     name="Your Party",
-                    member_ids=[USER_PARTY_MEMBER_ID, *valid_start_party_ids],
-                    leader_id=USER_PARTY_MEMBER_ID,
+                    member_ids=[persona_char.id, *valid_start_party_ids],
+                    leader_id=persona_char.id,
                     location_id=player_loc_id,
                     formed_at_turn_id=root_turn_id,
                 )
@@ -383,37 +374,22 @@ class CampaignsMixin:
                     movement_plan=p_plan,
                 )
             )
-        root_char_state = (
-            build_turn0_character_state(
-                turn_id=root_turn_id,
-                char=character,
-                location_id=primary_char_loc_id,
-                movement_plan=solo_routine_plans.get(character.id),
-                seed_objective_fn=_seed_objective_at_depth,
-            )
-            if character is not None
-            else None
+        root_char_state, all_extra_states, met_at_start = build_turn0_campaign_states(
+            root_turn_id=root_turn_id,
+            world=world,
+            persona_char=persona_char,
+            player_loc_id=player_loc_id,
+            primary_char_loc_id=primary_char_loc_id,
+            character=character,
+            other_characters=other_characters,
+            loc_map=loc_map,
+            root_visited_ids=root_visited_ids,
+            root_visited_container_ids=root_visited_container_ids,
+            root_parties=root_parties,
+            solo_routine_plans=solo_routine_plans,
+            seed_objective_fn=_seed_objective_at_depth,
         )
-        extra_states = [
-            build_turn0_character_state(
-                turn_id=root_turn_id,
-                char=extra_char,
-                location_id=loc_map.get(extra_char.id, player_loc_id),
-                movement_plan=solo_routine_plans.get(extra_char.id),
-                seed_objective_fn=_seed_objective_at_depth,
-            )
-            for extra_char in other_characters
-        ]
-        met_at_start = list(
-            dict.fromkeys(
-                (
-                    [character.id]
-                    if character is not None and primary_char_loc_id == player_loc_id
-                    else []
-                )
-                + [s.character_id for s in extra_states if s.current_location_id == player_loc_id]
-            )
-        )
+        extra_states = all_extra_states[1:]
         root_snapshot = WorldStateSnapshot(
             turn_id=root_turn_id,
             world_timestamp=world.global_rules.starting_timestamp,
@@ -486,7 +462,8 @@ class CampaignsMixin:
             ),
             world_snapshot=root_snapshot,
             character_state=root_char_state,
-            extra_character_states=extra_states,
+            extra_character_states=all_extra_states,
+            pov_actor_id=persona_char.id,
             recalled_items=[],
             post_turn=(
                 PostTurnStateDelta(
@@ -635,45 +612,24 @@ class CampaignsMixin:
         now = utc_now_iso()
         conn = self._connect()
         try:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO campaign_characters (
-                    campaign_id, character_id, joined_at_turn_id, created_at
-                )
-                VALUES (?, ?, ?, ?)
-                """,
-                (campaign_id, char.id, leaf_turn.id, now),
+            persist_joined_character_conn(
+                conn,
+                campaign_id=campaign_id,
+                leaf_turn=leaf_turn,
+                world=world,
+                char=char,
+                target_loc_id=target_loc_id,
+                active_loc_id=active_loc_id,
+                resolved_want=resolved_want,
+                resolved_plan=resolved_plan,
+                joined_care=joined_care,
+                joined_objective=joined_objective,
+                built_plan=built_plan,
+                join_meta=join_meta,
+                persona_character_id=campaign.persona_character_id,
+                active_pov_actor_id=campaign.active_pov_actor_id,
+                now=now,
             )
-            conn.execute(
-                """
-                INSERT INTO character_states (
-                    turn_id, character_id, current_location_id, mood_label,
-                    valence, arousal, active_want, active_plan, relationship_notes_json,
-                    equipped_json, inventory_json, affective_state_json, arc_objective_json,
-                    movement_plan_json, join_meta_json
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    leaf_turn.id,
-                    char.id,
-                    target_loc_id,
-                    char.baseline_psyche.mood_label,
-                    char.baseline_psyche.valence,
-                    char.baseline_psyche.arousal,
-                    resolved_want,
-                    resolved_plan,
-                    json.dumps({"user": "Acquaintance / Uncertain trust"}),
-                    dump_items_json(char.equipped),
-                    dump_items_json(char.inventory),
-                    _dump_care_state_json(joined_care),
-                    _dump_arc_objective_json(joined_objective),
-                    _dump_movement_plan_json(built_plan),
-                    _dump_join_meta_json(join_meta),
-                ),
-            )
-            if target_loc_id == active_loc_id:
-                union_leaf_met_character_id_conn(conn, leaf_turn.id, char.id)
             conn.commit()
         finally:
             conn.close()
@@ -691,6 +647,15 @@ class CampaignsMixin:
         if not campaign.active_leaf_turn_id:
             raise RuntimeError(f"Campaign '{campaign_id}' has no active leaf turn")
 
+        if campaign.active_pov_actor_id and character_id == campaign.active_pov_actor_id:
+            raise ActivePovRemovalForbiddenError(
+                "Cannot remove the active POV character. Switch viewpoints first."
+            )
+        if campaign.persona_character_id and character_id == campaign.persona_character_id:
+            raise PersonaRemovalForbiddenError(
+                "Cannot remove the campaign's bound player persona character."
+            )
+
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
         st = leaf_turn.character_states.get(character_id)
         if st is None:
@@ -701,54 +666,37 @@ class CampaignsMixin:
             raise LeafCharacterRemovalForbiddenError(
                 "The campaign's primary character cannot be removed."
             )
-        if leaf_turn.actor_id == character_id:
+        if leaf_turn.actor_id == character_id or leaf_turn.pov_actor_id == character_id:
             raise LeafCharacterRemovalForbiddenError(
-                "Cannot remove the character who spoke on the active turn."
+                "Cannot remove the character who spoke or authored the active turn."
+            )
+        conn_check = self._connect()
+        try:
+            pov_hist = conn_check.execute(
+                "SELECT 1 FROM turn_nodes WHERE campaign_id = ? AND pov_actor_id = ? LIMIT 1",
+                (campaign_id, character_id),
+            ).fetchone()
+        finally:
+            conn_check.close()
+        if pov_hist is not None:
+            return self.retire_campaign_character(
+                campaign_id, character_id, owner_id=owner_id
             )
         if st.join_meta is None or st.join_meta.joined_at_turn_id != leaf_turn.id:
             raise LeafCharacterRemovalForbiddenError(
                 "Only characters added on the current leaf turn can be removed."
             )
 
-        reconciled_parties: list[PartyRecord] = []
-        parties_changed = False
-        solo_plan_transfers: dict[str, MovementPlan] = {}
         name_map = self._load_character_names(list(leaf_turn.character_states.keys()))
-        for party in leaf_turn.world_snapshot.parties or ():
-            if character_id not in party.member_ids:
-                reconciled_parties.append(party)
-                continue
-            parties_changed = True
-            remaining = [mid for mid in party.member_ids if mid != character_id]
-            if USER_PARTY_MEMBER_ID in remaining:
-                if len(remaining) >= 2:
-                    reconciled_parties.append(
-                        party.model_copy(
-                            update={
-                                "member_ids": remaining,
-                                "leader_id": USER_PARTY_MEMBER_ID,
-                            }
-                        )
-                    )
-            else:
-                if len(remaining) >= 2:
-                    next_leader = elect_party_leader(
-                        remaining, current_leader_id=party.leader_id
-                    )
-                    reconciled_parties.append(
-                        party.model_copy(
-                            update={
-                                "member_ids": remaining,
-                                "leader_id": next_leader,
-                                "name": default_party_name(remaining, name_map),
-                            }
-                        )
-                    )
-                elif len(remaining) == 1 and party.movement_plan is not None:
-                    sole_id = remaining[0]
-                    sole_st = leaf_turn.character_states.get(sole_id)
-                    if sole_st is not None and sole_st.movement_plan is None:
-                        solo_plan_transfers[sole_id] = party.movement_plan
+        reconciled_parties, parties_changed, solo_plan_transfers = (
+            reconcile_parties_on_character_removal(
+                character_id=character_id,
+                leaf_turn=leaf_turn,
+                name_map=name_map,
+                persona_character_id=campaign.persona_character_id,
+                active_pov_actor_id=campaign.active_pov_actor_id,
+            )
+        )
 
         conn = self._connect()
         try:
@@ -775,6 +723,55 @@ class CampaignsMixin:
                 conn, leaf_turn.id, leaf_turn.parent_turn_id, character_id
             )
             cleanup_unreferenced_removed_character_conn(conn, self, campaign_id, character_id)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def retire_campaign_character(
+        self,
+        campaign_id: str,
+        character_id: str,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Soft-retire a campaign participant without corrupting historical turn POV authorship."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise RuntimeError(f"Campaign '{campaign_id}' has no active leaf turn")
+        if campaign.active_pov_actor_id and character_id == campaign.active_pov_actor_id:
+            raise ActivePovRemovalForbiddenError(
+                "Cannot retire the active POV character. Switch viewpoints first."
+            )
+        if campaign.persona_character_id and character_id == campaign.persona_character_id:
+            raise PersonaRemovalForbiddenError(
+                "Cannot retire the campaign's bound player persona character."
+            )
+
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        if character_id not in leaf_turn.character_states and character_id not in campaign.participant_character_ids:
+            raise KeyError(
+                f"Character '{character_id}' is not an active participant of campaign '{campaign_id}'."
+            )
+
+        name_map = self._load_character_names(list(leaf_turn.character_states.keys()))
+        now = utc_now_iso()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            apply_character_retirement_conn(
+                conn,
+                campaign_id=campaign_id,
+                character_id=character_id,
+                leaf_turn=leaf_turn,
+                name_map=name_map,
+                now=now,
+                persona_character_id=campaign.persona_character_id,
+                active_pov_actor_id=campaign.active_pov_actor_id,
+            )
             conn.commit()
         except Exception:
             conn.rollback()
@@ -834,14 +831,39 @@ class CampaignsMixin:
             if not r:
                 raise KeyError(f"Campaign '{campaign_id}' not found")
             cc_rows = conn.execute(
-                "SELECT character_id FROM campaign_characters WHERE campaign_id = ? ORDER BY created_at ASC",
+                """
+                SELECT cc.character_id
+                FROM campaign_characters cc
+                LEFT JOIN characters ch ON ch.id = cc.character_id
+                WHERE cc.campaign_id = ?
+                  AND COALESCE(cc.is_retired, 0) = 0
+                  AND COALESCE(ch.character_scope, 'library') != 'campaign_persona'
+                ORDER BY cc.created_at ASC
+                """,
                 (campaign_id,),
             ).fetchall()
             participant_ids = [row["character_id"] for row in cc_rows]
-            if r["character_id"] and r["character_id"] not in participant_ids:
+            retired_primary = bool(
+                r["character_id"]
+                and conn.execute(
+                    "SELECT 1 FROM campaign_characters WHERE campaign_id = ? AND character_id = ? AND COALESCE(is_retired, 0) = 1",
+                    (campaign_id, r["character_id"]),
+                ).fetchone()
+            )
+            if r["character_id"] and not retired_primary and r["character_id"] not in participant_ids:
                 participant_ids.insert(0, r["character_id"])
             preset_id = r["prompt_preset_id"] if "prompt_preset_id" in r.keys() else None
             persona_id = r["persona_id"] if "persona_id" in r.keys() else None
+            persona_character_id = (
+                r["persona_character_id"]
+                if "persona_character_id" in r.keys()
+                else None
+            )
+            active_pov_actor_id = (
+                r["active_pov_actor_id"]
+                if "active_pov_actor_id" in r.keys()
+                else None
+            )
             persona_snapshot = None
             if "persona_snapshot_json" in r.keys() and r["persona_snapshot_json"]:
                 try:
@@ -855,53 +877,19 @@ class CampaignsMixin:
                 persona_snapshot = default_p
                 if not persona_id:
                     persona_id = default_p.id
-            world_settings = CampaignWorldSettings()
-            needs_voice_inference = True
-            if "world_settings_json" in r.keys() and r["world_settings_json"]:
-                try:
-                    raw_ws = json.loads(r["world_settings_json"])
-                    if isinstance(raw_ws, dict) and raw_ws.get("narrative_voice") in (
-                        "first_person",
-                        "storyteller",
-                    ):
-                        needs_voice_inference = False
-                    world_settings = CampaignWorldSettings.model_validate(raw_ws)
-                except Exception:
-                    pass
-            if needs_voice_inference:
-                inferred_voice: NarrativeVoice = "first_person"
-                if len(participant_ids) > 1:
-                    inferred_voice = "storyteller"
-                else:
-                    turn0_row = conn.execute(
-                        "SELECT actor_id FROM turn_nodes WHERE campaign_id = ? AND depth_index = 0 LIMIT 1",
-                        (campaign_id,),
-                    ).fetchone()
-                    if turn0_row and turn0_row["actor_id"] == "__narrator__":
-                        inferred_voice = "storyteller"
-                world_settings = world_settings.model_copy(
-                    update={"narrative_voice": inferred_voice}
-                )
-            joined_portrait_url: str | None = None
-            raw_portraits_json = (
-                r["joined_character_portraits_json"]
-                if "joined_character_portraits_json" in r.keys()
-                else None
+            world_settings, joined_portrait_url = resolve_campaign_world_settings_and_portrait(
+                conn,
+                campaign_id=campaign_id,
+                raw_world_settings_json=(
+                    r["world_settings_json"] if "world_settings_json" in r.keys() else None
+                ),
+                raw_portraits_json=(
+                    r["joined_character_portraits_json"]
+                    if "joined_character_portraits_json" in r.keys()
+                    else None
+                ),
+                participant_count=len(participant_ids),
             )
-            if raw_portraits_json:
-                try:
-                    parsed_portraits = json.loads(raw_portraits_json)
-                    if isinstance(parsed_portraits, dict):
-                        neutral_url = parsed_portraits.get("neutral")
-                        if isinstance(neutral_url, str) and neutral_url.strip():
-                            joined_portrait_url = neutral_url.strip()
-                        else:
-                            for val in parsed_portraits.values():
-                                if isinstance(val, str) and val.strip():
-                                    joined_portrait_url = val.strip()
-                                    break
-                except Exception:
-                    pass
             return CampaignRecord(
                 id=r["id"],
                 name=r["name"],
@@ -911,6 +899,8 @@ class CampaignsMixin:
                 character_name=r["joined_character_name"] if "joined_character_name" in r.keys() else None,
                 character_portrait_url=joined_portrait_url,
                 persona_id=persona_id,
+                persona_character_id=persona_character_id,
+                active_pov_actor_id=active_pov_actor_id,
                 persona_snapshot=persona_snapshot,
                 participant_character_ids=participant_ids,
                 active_leaf_turn_id=r["active_leaf_turn_id"],

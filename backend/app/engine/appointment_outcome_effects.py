@@ -17,8 +17,9 @@ from app.engine.affective_engine import (
     project_care_to_minute,
 )
 from app.engine.movement import AppointmentOutcome
+from app.schemas.actor_identity import is_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
-from app.schemas.party import MovementEvent, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import MovementEvent, PartyRecord
 
 _NO_SHOW_CONSEQUENCE_SUBTYPES = frozenset(
     {
@@ -63,6 +64,13 @@ def build_appointment_history_row(outcome: AppointmentOutcome) -> dict[str, Any]
     }
 
 
+def _eff_player_id(
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> str:
+    return (player_actor_id or "").strip() or (persona_character_id or "").strip() or "user"
+
+
 def resolve_no_show_targets(
     outcome: AppointmentOutcome,
     *,
@@ -70,11 +78,14 @@ def resolve_no_show_targets(
     parties_by_id: Mapping[str, PartyRecord],
     char_name_map: Mapping[str, str],
     player_label: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[tuple[str, str]]:
     """Resolve missing attendee keys (including disbanded-party fallbacks) to `(target_id, name)`."""
     targets: list[tuple[str, str]] = []
     seen_ids: set[str] = set()
     owner_set = set(outcome.owner_char_ids)
+    eff_player = _eff_player_id(player_actor_id, persona_character_id)
 
     def _add(tid: str, tname: str) -> None:
         if not tid or tid == observer_id or tid in seen_ids:
@@ -86,17 +97,30 @@ def resolve_no_show_targets(
     att_by_key = {a.key: a for a in outcome.appointment.meeting_with}
     for key in outcome.no_show_keys:
         if key == "player":
-            _add("user", player_label)
+            _add(eff_player, player_label)
         elif key.startswith("character:"):
             cid = key[len("character:") :]
-            _add(cid, char_name_map.get(cid, cid))
+            lbl = (
+                player_label
+                if is_controlled_actor(
+                    cid,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                else char_name_map.get(cid, cid)
+            )
+            _add(cid, lbl)
         elif key.startswith("party:"):
             pid = key[len("party:") :]
             live_party = parties_by_id.get(pid)
             if live_party is not None:
                 for m in live_party.member_ids:
-                    if m == USER_PARTY_MEMBER_ID:
-                        _add("user", player_label)
+                    if is_controlled_actor(
+                        m,
+                        active_pov_actor_id=player_actor_id,
+                        persona_character_id=persona_character_id,
+                    ):
+                        _add(eff_player if m == "user" else m, player_label)
                     elif m not in owner_set:
                         _add(m, char_name_map.get(m, m))
             else:
@@ -110,7 +134,14 @@ def resolve_no_show_targets(
                 ):
                     continue
                 for m in att_rec.fallback_member_ids:
-                    if m != USER_PARTY_MEMBER_ID and m not in owner_set:
+                    if (
+                        not is_controlled_actor(
+                            m,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        )
+                        and m not in owner_set
+                    ):
                         _add(m, char_name_map.get(m, m))
     return targets
 
@@ -119,13 +150,23 @@ def resolve_present_observers(
     outcome: AppointmentOutcome,
     *,
     parties_by_id: Mapping[str, PartyRecord],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str]:
     """Return present non-player NPC observer character IDs (owner side plus attended participants)."""
     observers: list[str] = []
     seen: set[str] = set()
 
     def _add(cid: str) -> None:
-        if not cid or cid == USER_PARTY_MEMBER_ID or cid in seen:
+        if (
+            not cid
+            or is_controlled_actor(
+                cid,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or cid in seen
+        ):
             return
         seen.add(cid)
         observers.append(cid)
@@ -156,6 +197,8 @@ def _is_player_relevant_outcome(
     *,
     player_party_ids: set[str],
     player_companion_ids: set[str],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> bool:
     for cid in outcome.owner_char_ids:
         if cid in player_companion_ids:
@@ -163,7 +206,14 @@ def _is_player_relevant_outcome(
     for att in outcome.appointment.meeting_with:
         if att.kind == "player":
             return True
-        if att.kind == "character" and att.id in player_companion_ids:
+        if att.kind == "character" and (
+            att.id in player_companion_ids
+            or is_controlled_actor(
+                att.id,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ):
             return True
         if att.kind == "party" and att.id in player_party_ids:
             return True
@@ -327,6 +377,8 @@ def compute_appointment_outcome_effects(
     load_raw_shards_fn: Callable[[str], Sequence[MemoryShard]] | None = None,
     load_char_fn: Callable[[str], CharacterRecord | None] | None = None,
     skip_care_fn: Callable[[str, str, str], bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> AppointmentOutcomeEffects:
     """Compute appointment_history rows, no-show shards, CARE updates, and spoiler-safe notes."""
     effects = AppointmentOutcomeEffects(
@@ -340,7 +392,8 @@ def compute_appointment_outcome_effects(
     non_secret_set = set(non_secret_reachable_ids)
     eff_chars: dict[str, CharacterRecord] = dict(chars_by_id)
     eff_states: dict[str, CharacterStateSnapshot] = dict(base_states_by_char)
-    allowed_targets: set[str] = {"user", *eff_chars.keys(), *char_name_map.keys()}
+    eff_player = _eff_player_id(player_actor_id, persona_character_id)
+    allowed_targets: set[str] = {"user", eff_player, *eff_chars.keys(), *char_name_map.keys()}
     seen_hist_keys = {
         (str(r.get("unit_kind")), str(r.get("unit_id")), str(r.get("appointment_id")))
         for r in existing_history_rows
@@ -363,7 +416,11 @@ def compute_appointment_outcome_effects(
         )
         appt_suffix = f" ({outcome.appointment.label})" if outcome.appointment.label else ""
         if outcome.outcome == "missed" and _is_player_relevant_outcome(
-            outcome, player_party_ids=p_party_ids, player_companion_ids=p_comp_ids
+            outcome,
+            player_party_ids=p_party_ids,
+            player_companion_ids=p_comp_ids,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         ):
             note = f"{outcome.unit_name} missed appointment{appt_suffix} at {venue_label}."
             if note not in effects.player_missed_notes:
@@ -378,7 +435,12 @@ def compute_appointment_outcome_effects(
 
         is_stood_up = outcome.subtype == "missed_stood_up"
         is_locked_out = outcome.subtype == "missed_locked_out"
-        for observer_id in resolve_present_observers(outcome, parties_by_id=parties_by_id):
+        for observer_id in resolve_present_observers(
+            outcome,
+            parties_by_id=parties_by_id,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             observer_char = eff_chars.get(observer_id)
             if observer_char is None and load_char_fn is not None:
                 loaded_char = load_char_fn(observer_id)
@@ -393,6 +455,8 @@ def compute_appointment_outcome_effects(
                 parties_by_id=parties_by_id,
                 char_name_map=char_name_map,
                 player_label=player_label,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
             ):
                 pair_key = (observer_id, target_id)
                 if pair_key in seen_no_show_pairs:
@@ -448,7 +512,9 @@ def append_missed_appointment_event_shards(
             target_cids = [ev.character_id]
         elif ev.unit_kind == "party" and ev.party_id and ev.party_id in parties_by_id:
             target_cids = [
-                m for m in parties_by_id[ev.party_id].member_ids if m != USER_PARTY_MEMBER_ID
+                m
+                for m in parties_by_id[ev.party_id].member_ids
+                if not is_controlled_actor(m)
             ]
         else:
             continue

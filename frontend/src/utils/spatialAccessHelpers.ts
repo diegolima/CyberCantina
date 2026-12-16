@@ -1,4 +1,5 @@
 import type {
+  CampaignRecord,
   CharacterStateSnapshot,
   EdgeBranchLockUpdatePayload,
   ItemInstance,
@@ -9,6 +10,13 @@ import type {
   PersonaRecord,
   PersonaTurnStateSnapshot,
 } from "../types";
+import {
+  isControlledActorId,
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveActorBypassBlockedLinks,
+  type PovActorContext,
+} from "./actorIdentity";
 
 export type EdgeAccessStatus =
   | "open"
@@ -290,6 +298,8 @@ export function extractActivePlayerPartyAccessContext(params: {
   personaTurnState?: PersonaTurnStateSnapshot | null;
   personaSnapshot?: PersonaRecord | null;
   activeLocationId?: string | null;
+  campaign?: Pick<CampaignRecord, "active_pov_actor_id" | "persona_character_id"> | null;
+  activePovActorId?: string | null;
   onUpdateEdgeBranchLock?: (
     edgeId: string,
     payload: EdgeBranchLockUpdatePayload
@@ -302,25 +312,38 @@ export function extractActivePlayerPartyAccessContext(params: {
     personaTurnState,
     personaSnapshot,
     activeLocationId = null,
+    campaign,
+    activePovActorId,
     onUpdateEdgeBranchLock,
   } = params;
 
-  const playerItems: AccessCapableItem[] = [
-    ...(personaTurnState?.equipped ?? personaSnapshot?.equipped ?? []),
-    ...(personaTurnState?.inventory ?? personaSnapshot?.inventory ?? []),
-  ];
-  const playerBypassBlockedLinks = [
-    ...(personaTurnState?.player_bypass_blocked_links ?? []),
-  ];
+  const effPovId = activePovActorId ?? resolveActivePovActorId(campaign);
+  const povContext: PovActorContext = campaign ?? effPovId;
+  const activePovState = effPovId ? characterStates?.[effPovId] : undefined;
+
+  const playerItems: AccessCapableItem[] = activePovState
+    ? [
+        ...(activePovState.equipped ?? personaTurnState?.equipped ?? personaSnapshot?.equipped ?? []),
+        ...(activePovState.inventory ?? personaTurnState?.inventory ?? personaSnapshot?.inventory ?? []),
+      ]
+    : [
+        ...(personaTurnState?.equipped ?? personaSnapshot?.equipped ?? []),
+        ...(personaTurnState?.inventory ?? personaSnapshot?.inventory ?? []),
+      ];
+  const playerBypassBlockedLinks = resolveActorBypassBlockedLinks({
+    characterStates,
+    activePovActorId: effPovId,
+    personaTurnState,
+  });
 
   const activePlayerParty = (parties ?? []).find((p) =>
-    (p.member_ids ?? []).includes("user")
+    isControlledParty(p, povContext)
   );
   const activePartyEscortItems: AccessCapableItem[] = [];
   const activePartyEscortBypassLinks: MovementLinkOverride[] = [];
   if (activePlayerParty && characterStates) {
     for (const memberId of activePlayerParty.member_ids) {
-      if (memberId === "user") continue;
+      if (isControlledActorId(memberId, povContext)) continue;
       const st = characterStates[memberId];
       if (!st) continue;
       if (st.movement_plan?.in_transit) continue;

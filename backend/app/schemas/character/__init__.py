@@ -14,6 +14,7 @@ from app.schemas.character.items_and_markup import (
     normalize_item_key,
     deterministic_item_id,
     ItemInstance,
+    PersonaLoreEntry,
     coerce_item_list,
     format_item_names,
     dump_items_json,
@@ -54,6 +55,8 @@ from app.schemas.character.records import (
     CharacterSeedUpdateResponse,
     CharacterVersionSummary,
     CharacterUpdatePayload,
+)
+from app.schemas.character.world_cast_payloads import (
     WorldCastCreatePayload,
     WorldCastImportFromLibraryRequest,
     CopyToLibraryRequest,
@@ -75,6 +78,7 @@ from app.schemas.character.runtime import (
     CognitionBlock,
     CharacterJoinEntryMode,
     CharacterJoinMetadata,
+    CharacterDiscoveredState,
     CharacterStateSnapshot,
 )
 
@@ -90,6 +94,7 @@ __all__ = [
     "normalize_item_key",
     "deterministic_item_id",
     "ItemInstance",
+    "PersonaLoreEntry",
     "coerce_item_list",
     "format_item_names",
     "dump_items_json",
@@ -139,6 +144,7 @@ __all__ = [
     "CognitionBlock",
     "CharacterJoinEntryMode",
     "CharacterJoinMetadata",
+    "CharacterDiscoveredState",
     "CharacterStateSnapshot",
     "CharacterFeatureExtractionRequest",
     "CharacterFeatureExtractionResponse",

@@ -512,12 +512,13 @@ def test_slim_bundle_endpoints_windowing_masking_and_backward_compat(
     assert "Long novelization body here." in r_single_ch.json()["novel_prose"]
 
     # 7. Bond history endpoint
+    persona_char_id = seeded["campaign"].persona_character_id or "user"  # type: ignore[attr-defined]
     r_bond = client.get(
         f"/api/campaigns/{camp_id}/characters/{char.id}/bond-history",
         headers=headers,
     )
     assert r_bond.status_code == 200
-    pts = r_bond.json()["series_by_target"]["user"]
+    pts = r_bond.json()["series_by_target"][persona_char_id]
     assert len(pts) == 25
     assert pts[0]["depth_index"] == 0
     assert pts[1]["turn_id"] == "turn_1"

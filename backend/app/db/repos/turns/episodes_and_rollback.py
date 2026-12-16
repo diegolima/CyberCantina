@@ -491,8 +491,17 @@ class TurnsEpisodesRollbackMixin:
 
             if leaf_turn.id in deleted_ids:
                 conn.execute(
-                    "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
-                    (parent_id, campaign_id),
+                    """
+                    UPDATE campaigns
+                    SET active_leaf_turn_id = ?,
+                        active_pov_actor_id = COALESCE(
+                            (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
+                            persona_character_id,
+                            active_pov_actor_id
+                        )
+                    WHERE id = ?
+                    """,
+                    (parent_id, parent_id, campaign_id),
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(
@@ -523,8 +532,17 @@ class TurnsEpisodesRollbackMixin:
         conn = self._connect()
         try:
             conn.execute(
-                "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
-                (turn_id, campaign_id),
+                """
+                UPDATE campaigns
+                SET active_leaf_turn_id = ?,
+                    active_pov_actor_id = COALESCE(
+                        (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
+                        persona_character_id,
+                        active_pov_actor_id
+                    )
+                WHERE id = ?
+                """,
+                (turn_id, turn_id, campaign_id),
             )
             conn.commit()
         finally:

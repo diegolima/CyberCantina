@@ -534,9 +534,19 @@ class TurnsSubtreeDeleteMixin:
                 )
 
             if fresh_leaf_id and fresh_leaf_id in plan.deleted_set:
+                surviving_id = plan.surviving_parent["id"]
                 conn.execute(
-                    "UPDATE campaigns SET active_leaf_turn_id = ? WHERE id = ?",
-                    (plan.surviving_parent["id"], campaign_id),
+                    """
+                    UPDATE campaigns
+                    SET active_leaf_turn_id = ?,
+                        active_pov_actor_id = COALESCE(
+                            (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
+                            persona_character_id,
+                            active_pov_actor_id
+                        )
+                    WHERE id = ?
+                    """,
+                    (surviving_id, surviving_id, campaign_id),
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(

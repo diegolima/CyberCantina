@@ -34,6 +34,7 @@ from app.prompts.defaults import (
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY,
     PROMPT_KEY_CLERK_WORLD_START_PLACEMENT,
 )
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.auth import UserProfile
 from app.schemas.character import (
     CharacterObjectiveOverrideRequest,
@@ -42,7 +43,6 @@ from app.schemas.character import (
 from app.schemas.party import (
     MovementPlanSuggestRequest,
     MovementPlanSuggestResponse,
-    USER_PARTY_MEMBER_ID,
 )
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.physical import PhysicalStateOverrideRequest
@@ -750,16 +750,13 @@ async def suggest_campaign_movement_plan(
         )
         if req.unit_id and party_obj is None:
             raise HTTPException(status_code=404, detail=f"Party '{req.unit_id}' not found on current turn.")
-        if party_obj is not None and USER_PARTY_MEMBER_ID in party_obj.member_ids:
+        persona_cid, pov_cid = bundle.campaign.persona_character_id, bundle.campaign.active_pov_actor_id
+        if party_obj is not None and party_contains_controlled_actor(party_obj.member_ids, persona_character_id=persona_cid, active_pov_actor_id=pov_cid):
             raise HTTPException(status_code=422, detail="Cannot generate an autonomous route for the player's party.")
         eff_members = (
             list(party_obj.member_ids)
             if party_obj is not None
-            else [
-                m
-                for m in req.member_ids
-                if m != USER_PARTY_MEMBER_ID and m in bundle.character_records
-            ]
+            else [m for m in req.member_ids if not is_controlled_actor(m, persona_cid, pov_cid) and m in bundle.character_records]
         )
         if party_obj is not None:
             unit_name = unit_name or party_obj.name or default_party_name(

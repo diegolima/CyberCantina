@@ -862,6 +862,8 @@ async def test_gm_endpoints_redaction_gm_talk_and_zcc_roundtrip(
                             "auto_spawned_prop_location_ids_json",
                         ):
                             s_obj.pop(k, None)
+                    for cs_obj in c_obj.get("character_states", []):
+                        cs_obj.pop("discovered_state_json", None)
                 raw = json.dumps(c_data).encode("utf-8")
             zout.writestr(item.filename, raw)
 

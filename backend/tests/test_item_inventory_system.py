@@ -813,6 +813,7 @@ async def test_phase2_item_lore_hygiene_dedup_and_epistemic_isolation(
                 note="Stolen from the syndicate courier.",
                 flags=["artifact"],
                 lore_id=art_id,
+                is_secret=False,
             ),
         ],
     )

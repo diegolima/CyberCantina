@@ -7,7 +7,9 @@ from typing import Any
 import uuid
 
 from app.db.repos.base import _validate_world_artifact_lore_id
+from app.db.repos.fog_of_war import sync_actor_discovered_field_conn
 from app.db.repos.turns import resolve_effective_location_props
+from app.schemas.actor_identity import is_legacy_player_sentinel
 from app.schemas.character import coerce_item_list, dump_items_json
 from app.schemas.persona import PersonaItemInstance
 from app.schemas.turn import CampaignStateBundle, SpawnedLocationProp
@@ -147,6 +149,17 @@ class CampaignPropsMixin:
                 leaf_turn_id,
             ),
         )
+        tn_row = conn.execute(
+            "SELECT campaign_id FROM turn_nodes WHERE id = ?", (leaf_turn_id,)
+        ).fetchone()
+        if tn_row:
+            sync_actor_discovered_field_conn(
+                conn,
+                turn_id=leaf_turn_id,
+                campaign_id=str(tn_row["campaign_id"]),
+                field_name="revealed_prop_ids",
+                values=revealed_ids,
+            )
 
     def update_campaign_location_props(
         self,
@@ -271,6 +284,13 @@ class CampaignPropsMixin:
                     leaf_turn_id,
                 ),
             )
+            sync_actor_discovered_field_conn(
+                conn,
+                turn_id=leaf_turn_id,
+                campaign_id=campaign_id,
+                field_name="revealed_prop_ids",
+                values=revealed_ids,
+            )
             conn.commit()
         finally:
             conn.close()
@@ -316,7 +336,9 @@ class CampaignPropsMixin:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
-            if clean_holder == "player":
+            if is_legacy_player_sentinel(clean_holder) or (
+                campaign.persona_character_id and clean_holder == campaign.persona_character_id
+            ):
                 pts_row = conn.execute(
                     "SELECT equipped_json, inventory_json, physical_stance, physical_context, player_bypass_blocked_links_json FROM persona_turn_states WHERE turn_id = ?",
                     (leaf_turn_id,),
@@ -370,6 +392,15 @@ class CampaignPropsMixin:
                         pb_raw or "[]",
                     ),
                 )
+                if campaign.persona_character_id:
+                    conn.execute(
+                        "UPDATE character_states SET inventory_json = ? WHERE turn_id = ? AND character_id = ?",
+                        (
+                            json.dumps([it.model_dump() for it in inv]),
+                            leaf_turn_id,
+                            campaign.persona_character_id,
+                        ),
+                    )
             else:
                 item_inst = target_prop.to_item_instance()
                 cs_row = conn.execute(
@@ -380,7 +411,10 @@ class CampaignPropsMixin:
                     raise KeyError(
                         f"Character '{clean_holder}' has no state at active turn '{leaf_turn_id}'"
                     )
-                inv = coerce_item_list(json.loads(cs_row["inventory_json"] or "[]"))
+                inv = coerce_item_list(
+                    json.loads(cs_row["inventory_json"] or "[]"),
+                    default_is_secret=True,
+                )
                 if all(it.id != item_inst.id for it in inv):
                     inv.append(item_inst)
                 conn.execute(

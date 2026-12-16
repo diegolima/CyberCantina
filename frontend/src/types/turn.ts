@@ -609,6 +609,7 @@ export interface TurnNodeRecord {
   depth_index: number;
   user_message: string;
   actor_id: string;
+  pov_actor_id?: string | null;
   raw_prose: string;
   cognition: CognitionBlock;
   cognitions?: Record<string, CognitionBlock>;
@@ -653,6 +654,8 @@ export interface CampaignRecord {
   world_settings?: CampaignWorldSettings;
   created_at: string;
   persona_id?: string | null;
+  persona_character_id?: string | null;
+  active_pov_actor_id?: string | null;
   persona_snapshot?: PersonaRecord | null;
 }
 

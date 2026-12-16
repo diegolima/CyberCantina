@@ -7,7 +7,8 @@ import re
 
 from app.engine.parties.lifecycle import get_player_party
 from app.schemas.character import CharacterRecord
-from app.schemas.party import PartyActionSpec, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import is_controlled_actor
+from app.schemas.party import PartyActionSpec, PartyRecord
 
 
 def is_party_slash_command(raw_text: str) -> bool:
@@ -100,6 +101,8 @@ def parse_party_slash_command(
     active_parties: Sequence[PartyRecord],
     location_name_by_id: Mapping[str, str] | None = None,
     char_locations: Mapping[str, str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[PartyActionSpec | None, str | None]:
     """Parse /party commands strictly without falling back to invite-all on bad targets."""
     if not is_party_slash_command(raw_text):
@@ -107,9 +110,21 @@ def parse_party_slash_command(
 
     trimmed = raw_text.strip()
     after_cmd = trimmed[len("/party") :].lstrip()
-    player_party = get_player_party(active_parties)
+    player_party = get_player_party(
+        active_parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     party_member_ids = (
-        set(player_party.member_ids) - {USER_PARTY_MEMBER_ID}
+        {
+            m
+            for m in player_party.member_ids
+            if not is_controlled_actor(
+                m,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        }
         if player_party
         else set()
     )
@@ -217,12 +232,26 @@ def validate_party_action(
     all_characters: Sequence[CharacterRecord],
     present_character_ids: set[str],
     active_parties: Sequence[PartyRecord],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> PartyActionSpec:
     """Validate and normalize an explicit PartyActionSpec against live room and party state."""
     char_by_id = {c.id: c for c in all_characters}
-    player_party = get_player_party(active_parties)
+    player_party = get_player_party(
+        active_parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     party_member_ids = (
-        set(player_party.member_ids) - {USER_PARTY_MEMBER_ID}
+        {
+            m
+            for m in player_party.member_ids
+            if not is_controlled_actor(
+                m,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        }
         if player_party
         else set()
     )

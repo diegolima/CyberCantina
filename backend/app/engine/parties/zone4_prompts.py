@@ -22,8 +22,9 @@ from app.engine.parties.route_departure import (
     is_unit_eligible_for_armed_route_departure,
 )
 from app.engine.parties.schedule_insight import render_zone4_schedule_context_block
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
-from app.schemas.party import PartyActionSpec, PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.party import PartyActionSpec, PartyRecord
 from app.schemas.turn import PreTurnAnalysis
 from app.schemas.world import LocationEdge
 
@@ -43,21 +44,41 @@ def _render_zone4_active_parties_block(
     co_located_parties: Sequence[PartyRecord],
     names: Mapping[str, str],
     player_label: str,
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     if not co_located_parties:
         return None
     p_lines: list[str] = []
     for p in co_located_parties:
-        kind_tag = "player_party" if USER_PARTY_MEMBER_ID in p.member_ids else "npc_party"
+        has_ctrl = party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+        kind_tag = "player_party" if has_ctrl else "npc_party"
         members_str = html.escape(
             ", ".join(
-                player_label if m == USER_PARTY_MEMBER_ID else names.get(m, m)
+                player_label
+                if is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                else names.get(m, m)
                 for m in p.member_ids
             ),
             quote=False,
         )
         leader_raw = (
-            player_label if p.leader_id == USER_PARTY_MEMBER_ID else names.get(p.leader_id, p.leader_id)
+            player_label
+            if is_controlled_actor(
+                p.leader_id,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            else names.get(p.leader_id, p.leader_id)
         )
         leader_attr = html.escape(" ".join(str(leader_raw).split()), quote=True)
         name_attr = html.escape(" ".join(str(p.name or kind_tag).split()), quote=True)
@@ -85,6 +106,8 @@ def _collect_zone4_excused_departures(
     world_edges: Sequence[LocationEdge],
     loc_names: Mapping[str, str],
     non_secret_reachable_location_ids: set[str] | None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[str], set[str], set[str]]:
     excused_lines: list[str] = []
     departing_party_ids: set[str] = set()
@@ -96,7 +119,11 @@ def _collect_zone4_excused_departures(
     valid_ids = set(loc_names.keys()) if loc_names else None
 
     for p in co_located_parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
+        if party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             continue
         lcog = cogs.get(p.leader_id)
         lst = character_states.get(p.leader_id) if character_states else None
@@ -202,6 +229,8 @@ def _collect_zone4_route_departures(
     is_narrator: bool,
     already_departing_party_ids: set[str],
     already_departing_solo_ids: set[str],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[str], set[str], set[str]]:
     route_lines: list[str] = []
     departing_party_ids: set[str] = set()
@@ -213,7 +242,14 @@ def _collect_zone4_route_departures(
     valid_ids = set(loc_names.keys()) if loc_names else None
 
     for p in co_located_parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.id in already_departing_party_ids:
+        if (
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or p.id in already_departing_party_ids
+        ):
             continue
         lst = character_states.get(p.leader_id) if character_states else None
         l_stance = lst.physical_stance if lst is not None else "unspecified"
@@ -353,6 +389,8 @@ def _render_zone4_movement_resolution_block(
     pre_turn: PreTurnAnalysis,
     cogs: Mapping[str, CognitionBlock],
     player_label: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     if pre_turn.spatial_intent == "stay" or not present_characters:
         return None
@@ -362,7 +400,11 @@ def _render_zone4_movement_resolution_block(
 
     npc_leader_following_player: dict[str, bool] = {}
     for p in co_located_parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
+        if party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             continue
         lcog = cogs.get(p.leader_id)
         l_int = getattr(lcog, "travel_intent", "default") if (lcog and not lcog.skipped) else "default"
@@ -373,7 +415,11 @@ def _render_zone4_movement_resolution_block(
         cog = cogs.get(ch.id)
         intent = getattr(cog, "travel_intent", "default") if (cog and not cog.skipped) else "default"
         if party is not None and party.location_id == active_location_id:
-            if USER_PARTY_MEMBER_ID in party.member_ids:
+            if party_contains_controlled_actor(
+                party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            ):
                 will_move = intent != "stay_behind"
             elif ch.id == party.leader_id:
                 will_move = intent == "follow_player"
@@ -421,12 +467,21 @@ def _render_zone4_schedule_pressure_block(
     non_secret_reachable_location_ids: set[str] | None,
     character_name_map: Mapping[str, str] | None = None,
     player_label: str = "the player",
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     sched_lines: list[str] = []
     party_member_ids = {m for p in active_parties for m in p.member_ids}
     party_names = {p.id: p.name or "Group" for p in active_parties}
     for p in co_located_parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.id in departing_party_ids:
+        if (
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or p.id in departing_party_ids
+        ):
             continue
         p_cue = format_active_appointment_cue_line(
             p.movement_plan,
@@ -453,9 +508,17 @@ def _render_zone4_schedule_pressure_block(
         player_party_member_ids = {
             m
             for p in co_located_parties
-            if USER_PARTY_MEMBER_ID in p.member_ids
+            if party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
             for m in p.member_ids
-            if m != USER_PARTY_MEMBER_ID
+            if not is_controlled_actor(
+                m,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
         }
         for ch in present_characters:
             st = character_states.get(ch.id)
@@ -533,6 +596,8 @@ def render_zone4_party_and_movement_blocks(
     is_solo: bool = False,
     user_message: str | None = None,
     addressed_character_ids: set[str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Render conditional Zone 4 <active_parties>, <schedule_pressure>, party events, and <movement_resolution> directives."""
     blocks: list[str] = []
@@ -549,7 +614,13 @@ def render_zone4_party_and_movement_blocks(
         if p.location_id == active_location_id
         and not (p.movement_plan is not None and p.movement_plan.in_transit)
     ]
-    active_parties_block = _render_zone4_active_parties_block(co_located_parties, names, player_label)
+    active_parties_block = _render_zone4_active_parties_block(
+        co_located_parties,
+        names,
+        player_label,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     if active_parties_block:
         blocks.append(active_parties_block)
 
@@ -567,40 +638,29 @@ def render_zone4_party_and_movement_blocks(
         world_edges=world_edges,
         loc_names=loc_names,
         non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     route_dep_lines, route_dep_party_ids, route_dep_solo_ids = _collect_zone4_route_departures(
-        active_parties=active_parties,
-        co_located_parties=co_located_parties,
-        active_location_id=active_location_id,
-        active_location_name=active_location_name,
-        present_characters=present_characters,
-        pre_turn=pre_turn,
-        names=names,
-        character_states=character_states,
-        world_edges=world_edges,
-        loc_names=loc_names,
-        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
-        is_narrator=is_narrator,
-        already_departing_party_ids=departing_party_ids,
-        already_departing_solo_ids=departing_solo_ids,
+        active_parties=active_parties, co_located_parties=co_located_parties,
+        active_location_id=active_location_id, active_location_name=active_location_name,
+        present_characters=present_characters, pre_turn=pre_turn, names=names,
+        character_states=character_states, world_edges=world_edges, loc_names=loc_names,
+        non_secret_reachable_location_ids=non_secret_reachable_location_ids, is_narrator=is_narrator,
+        already_departing_party_ids=departing_party_ids, already_departing_solo_ids=departing_solo_ids,
+        player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
     all_dep_party_ids = departing_party_ids | route_dep_party_ids
     all_dep_solo_ids = departing_solo_ids | route_dep_solo_ids
 
     pressure_block = _render_zone4_schedule_pressure_block(
-        active_parties=active_parties,
-        co_located_parties=co_located_parties,
-        active_location_id=active_location_id,
-        present_characters=present_characters,
-        character_states=character_states,
-        departing_party_ids=all_dep_party_ids,
-        departing_solo_ids=all_dep_solo_ids,
-        world_timestamp=world_timestamp,
-        world_edges=world_edges,
-        location_names=location_names,
-        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
-        character_name_map=names,
-        player_label=player_label,
+        active_parties=active_parties, co_located_parties=co_located_parties,
+        active_location_id=active_location_id, present_characters=present_characters,
+        character_states=character_states, departing_party_ids=all_dep_party_ids,
+        departing_solo_ids=all_dep_solo_ids, world_timestamp=world_timestamp, world_edges=world_edges,
+        location_names=location_names, non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        character_name_map=names, player_label=player_label,
+        player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
     if pressure_block:
         blocks.append(pressure_block)
@@ -620,22 +680,13 @@ def render_zone4_party_and_movement_blocks(
         )
 
     schedule_ctx_block = render_zone4_schedule_context_block(
-        active_parties=active_parties,
-        active_location_id=active_location_id,
-        present_characters=present_characters,
-        pre_turn=pre_turn,
-        cogs=cogs,
-        character_states=character_states,
-        player_label=player_label,
-        world_timestamp=world_timestamp,
-        location_names=location_names,
-        non_secret_reachable_location_ids=non_secret_reachable_location_ids,
-        is_narrator=is_narrator,
-        is_solo=is_solo,
-        user_message=user_message,
-        addressed_character_ids=addressed_character_ids,
-        departing_party_ids=all_dep_party_ids,
-        departing_solo_ids=all_dep_solo_ids,
+        active_parties=active_parties, active_location_id=active_location_id,
+        present_characters=present_characters, pre_turn=pre_turn, cogs=cogs,
+        character_states=character_states, player_label=player_label, world_timestamp=world_timestamp,
+        location_names=location_names, non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+        is_narrator=is_narrator, is_solo=is_solo, user_message=user_message,
+        addressed_character_ids=addressed_character_ids, departing_party_ids=all_dep_party_ids,
+        departing_solo_ids=all_dep_solo_ids, player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
     if schedule_ctx_block:
         blocks.append(schedule_ctx_block)
@@ -647,14 +698,10 @@ def render_zone4_party_and_movement_blocks(
         blocks.append(action_block)
 
     movement_block = _render_zone4_movement_resolution_block(
-        active_parties=active_parties,
-        co_located_parties=co_located_parties,
-        active_location_id=active_location_id,
-        active_location_name=active_location_name,
-        present_characters=present_characters,
-        pre_turn=pre_turn,
-        cogs=cogs,
-        player_label=player_label,
+        active_parties=active_parties, co_located_parties=co_located_parties,
+        active_location_id=active_location_id, active_location_name=active_location_name,
+        present_characters=present_characters, pre_turn=pre_turn, cogs=cogs,
+        player_label=player_label, player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
     if movement_block:
         blocks.append(movement_block)

@@ -12,6 +12,7 @@ export interface TurnTreeNodeSummary {
   parent_turn_id?: string | null;
   depth_index: number;
   actor_id: string;
+  pov_actor_id?: string | null;
   created_at: string;
   is_bookmarked: boolean;
   user_note?: string | null;

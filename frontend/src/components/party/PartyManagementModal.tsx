@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import { Users, X } from "lucide-react";
 import type {
   CharacterRecord, CharacterStateSnapshot, CreateNpcPartyPayload, LocationContainer,
@@ -6,7 +6,6 @@ import type {
   MovementPlanSuggestPayload, MovementPlanSuggestResponse, MovementPlanUpdatePayload,
   PartyActionSpec, PartyRecord,
 } from "../../types";
-import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { usePartyManagementState } from "./usePartyManagementState";
@@ -35,6 +34,8 @@ export interface PartyManagementModalProps {
   characterStates: Record<string, CharacterStateSnapshot>;
   worldTimestamp?: string | null;
   personaName?: string | null;
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
   isMutatingLocked?: boolean;
   onSubmitPartyTurn: (action: PartyActionSpec) => void | Promise<void>;
   onOverrideLocation?: (locationId: string, options?: LocationOverrideOptions) => void | Promise<void>;
@@ -73,6 +74,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
   characterStates,
   worldTimestamp = null,
   personaName,
+  activePovActorId = null,
+  personaCharacterId = null,
   isMutatingLocked = false,
   onSubmitPartyTurn,
   onOverrideLocation,
@@ -108,6 +111,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     characterStates,
     worldTimestamp,
     personaName,
+    activePovActorId,
+    personaCharacterId,
     isMutatingLocked,
     initialFocusPartyId,
     focusNonce,
@@ -119,12 +124,6 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
     onDisbandNpcParty,
     onSuggestMovementPlan,
   });
-
-  const scheduleParticipants = useMemo(() => Object.values(characterRecords), [characterRecords]);
-  const scheduleCopySources = useMemo(
-    () => buildCampaignScheduleCopySources({ characterRecords, characterStates, parties }),
-    [characterRecords, characterStates, parties]
-  );
 
   if (!isOpen) return null;
 
@@ -278,8 +277,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             onOpenMoveNpcParty={state.openMoveNpcPartyPicker}
             onPickBuilderLocation={state.openBuilderRoutinePicker}
             handleDisbandNpcGroup={state.handleDisbandNpcGroup}
-            copySources={scheduleCopySources}
-            participants={scheduleParticipants}
+            copySources={state.scheduleCopySources}
+            participants={state.scheduleParticipants}
             allParties={parties}
             personaName={personaName}
             characterStates={characterStates}
@@ -308,8 +307,8 @@ export const PartyManagementModal: React.FC<PartyManagementModalProps> = ({
             playerReachableIds={state.playerReachableIds}
             isLocked={state.isLocked}
             getCharCurrentLoc={state.getCharCurrentLoc}
-            copySources={scheduleCopySources}
-            participants={scheduleParticipants}
+            copySources={state.scheduleCopySources}
+            participants={state.scheduleParticipants}
             parties={parties}
             personaName={personaName}
             onOpenRelocateCharacter={(charId) => state.openRelocateCharacterPicker(charId, null)}

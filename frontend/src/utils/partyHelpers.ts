@@ -1,10 +1,14 @@
 import {
-  USER_PARTY_MEMBER_ID,
   type CampaignStateBundle,
   type NeighborLocationView,
   type PartyRecord,
   type WorldStateSnapshot,
 } from "../types";
+import {
+  filterOutControlledMemberIds,
+  isControlledParty,
+  type PovActorContext,
+} from "./actorIdentity";
 
 export function getActiveParties(
   source?:
@@ -21,12 +25,18 @@ export function getActiveParties(
   return source.parties ?? [];
 }
 
-export function getPlayerParty(parties: PartyRecord[]): PartyRecord | null {
-  return parties.find((p) => p.member_ids.includes(USER_PARTY_MEMBER_ID)) ?? null;
+export function getPlayerParty(
+  parties: PartyRecord[],
+  povContext?: PovActorContext
+): PartyRecord | null {
+  return parties.find((p) => isControlledParty(p, povContext)) ?? null;
 }
 
-export function getNpcOnlyParties(parties: PartyRecord[]): PartyRecord[] {
-  return parties.filter((p) => !p.member_ids.includes(USER_PARTY_MEMBER_ID));
+export function getNpcOnlyParties(
+  parties: PartyRecord[],
+  povContext?: PovActorContext
+): PartyRecord[] {
+  return parties.filter((p) => !isControlledParty(p, povContext));
 }
 
 export function getCharacterParty(
@@ -38,13 +48,14 @@ export function getCharacterParty(
 
 export function getCoLocatedPlayerPartyNpcs(
   parties: PartyRecord[],
-  activeLocationId: string
+  activeLocationId: string,
+  povContext?: PovActorContext
 ): string[] {
-  const playerParty = getPlayerParty(parties);
+  const playerParty = getPlayerParty(parties, povContext);
   if (!playerParty || playerParty.location_id !== activeLocationId) {
     return [];
   }
-  return playerParty.member_ids.filter((id) => id !== USER_PARTY_MEMBER_ID);
+  return filterOutControlledMemberIds(playerParty.member_ids, povContext);
 }
 
 export function formatQuickExitMessage(

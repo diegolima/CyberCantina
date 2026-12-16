@@ -13,6 +13,7 @@ from app.engine.spatial_access import (
     resolve_actor_edge_access,
     resolve_effective_edge_blocked,
 )
+from app.schemas.actor_identity import is_controlled_actor
 from app.schemas.character import ItemInstance
 from app.schemas.gm import GmSourceRef
 from app.schemas.gm_spatial_access import (
@@ -106,7 +107,7 @@ def mask_gm_spatial_access_proposals_for_player(
     for prop in proposals:
         touches_secret = False
         for ch in prop.draft.changes:
-            if ch.actor_id and ch.actor_id != USER_PARTY_MEMBER_ID and ch.actor_id not in visible_char_ids:
+            if ch.actor_id and not is_controlled_actor(ch.actor_id) and ch.actor_id not in visible_char_ids:
                 touches_secret = True
                 break
             if _edge_is_secret_hidden(
@@ -139,13 +140,18 @@ def _actor_items_and_bypass(
     actor_id: str,
     raw_states: dict[str, Any],
 ) -> tuple[str, list[ItemInstance | PersonaItemInstance], list[MovementLinkOverride]]:
-    if actor_id == USER_PARTY_MEMBER_ID:
+    persona_char_id = getattr(bundle.campaign, "persona_character_id", None)
+    if actor_id == USER_PARTY_MEMBER_ID or (persona_char_id and actor_id == persona_char_id):
         pts = bundle.current_persona_turn_state
         p_rec = bundle.campaign.persona_snapshot
+        st_p = raw_states.get(actor_id)
         name = p_rec.name if p_rec else "Player"
-        eq = list(pts.equipped if pts else (p_rec.equipped if p_rec else []))
-        inv = list(pts.inventory if pts else (p_rec.inventory if p_rec else []))
-        bypass = list(pts.player_bypass_blocked_links if pts else [])
+        eq = list(st_p.equipped if st_p else (pts.equipped if pts else (p_rec.equipped if p_rec else [])))
+        inv = list(st_p.inventory if st_p else (pts.inventory if pts else (p_rec.inventory if p_rec else [])))
+        bypass = list(
+            (st_p.bypass_blocked_links if (st_p and st_p.bypass_blocked_links) else None)
+            or (pts.player_bypass_blocked_links if pts else [])
+        )
         return name, [*eq, *inv], bypass
 
     c_rec = bundle.character_records.get(actor_id)
@@ -153,7 +159,11 @@ def _actor_items_and_bypass(
     name = c_rec.name if c_rec else actor_id
     eq_c = list(st.equipped if st else (c_rec.equipped if c_rec else []))
     inv_c = list(st.inventory if st else (c_rec.inventory if c_rec else []))
-    bypass_c = list(st.movement_plan.bypass_blocked_links) if (st and st.movement_plan) else []
+    bypass_c = list(
+        st.bypass_blocked_links
+        if (st and st.bypass_blocked_links)
+        else (st.movement_plan.bypass_blocked_links if (st and st.movement_plan) else [])
+    )
     return name, [*eq_c, *inv_c], bypass_c
 
 
@@ -187,8 +197,11 @@ def _resolve_actor_ref(
         return None, None, "Actor ID or name is required."
     low = raw.casefold()
     p_name = bundle.campaign.persona_snapshot.name if bundle.campaign.persona_snapshot else "Player"
-    if low in (USER_PARTY_MEMBER_ID, "player", "persona", "user", p_name.strip().casefold()):
-        return USER_PARTY_MEMBER_ID, p_name, None
+    persona_char_id = getattr(bundle.campaign, "persona_character_id", None)
+    if low in (USER_PARTY_MEMBER_ID, "player", "persona", "user", p_name.strip().casefold()) or (
+        persona_char_id and low == persona_char_id.casefold()
+    ):
+        return (persona_char_id or USER_PARTY_MEMBER_ID), p_name, None
     for cid in visible_char_ids:
         rec = bundle.character_records.get(cid)
         if rec and (cid == raw or cid.casefold() == low):
@@ -218,7 +231,11 @@ def _tool_get_spatial_access(
         repo, bundle=bundle, vis=vis
     )
     visible_locs = {l.id: l for l in full_locs if vis.unlock_lore or l.id in reachable_ids}
-    rev_ids: set[str] = {str(x) for x in (raw_snap.revealed_edge_ids or ()) if x}
+    rev_ids: set[str] = (
+        {str(x) for x in (raw_snap.revealed_edge_ids or ()) if x}
+        if vis.unlock_lore
+        else set(vis.revealed_edge_ids)
+    )
     rev_pairs = resolve_revealed_edge_pairs(edges, rev_ids)
     visible_edges = _visible_edge_set(
         edges,
@@ -234,7 +251,11 @@ def _tool_get_spatial_access(
     edge_filter = str(args.get("edge_id") or "").strip()
     actor_filter = str(args.get("actor_query") or args.get("actor_id_or_name") or "").strip()
 
-    target_actor_ids: list[str] = [USER_PARTY_MEMBER_ID, *sorted(visible_cids)]
+    player_actor_key = getattr(bundle.campaign, "persona_character_id", None) or USER_PARTY_MEMBER_ID
+    target_actor_ids: list[str] = [
+        player_actor_key,
+        *[cid for cid in sorted(visible_cids) if cid != player_actor_key],
+    ]
     sources: list[GmSourceRef] = []
     if actor_filter:
         aid, aname, err = _resolve_actor_ref(
@@ -243,7 +264,7 @@ def _tool_get_spatial_access(
         if err or aid is None:
             return {"error": err or f"Actor '{actor_filter}' not found."}, sources, None
         target_actor_ids = [aid]
-        if aid != USER_PARTY_MEMBER_ID and aname:
+        if not is_controlled_actor(aid, vis.persona_character_id, vis.pov_actor_id) and aname:
             sources.append(GmSourceRef(kind="character", id=aid, label=aname))
 
     actor_profiles: list[tuple[str, str, list[ItemInstance | PersonaItemInstance], list[MovementLinkOverride], list[MovementLinkOverride]]] = []
@@ -409,7 +430,7 @@ def _parse_single_proposed_access_change(
         if a_err or aid is None:
             return None, {"status": "validation_error", "error": a_err or "Valid actor_id is required."}
         actor_id, actor_name = aid, aname
-        if aid != USER_PARTY_MEMBER_ID and aname:
+        if not is_controlled_actor(aid, vis.persona_character_id, vis.pov_actor_id) and aname:
             sources.append(GmSourceRef(kind="character", id=aid, label=aname))
         if kind in ("bind_item_key", "unbind_item_key"):
             _, actor_items, _ = _actor_items_and_bypass(bundle, actor_id=aid, raw_states=raw_states)
@@ -492,7 +513,11 @@ def _tool_propose_spatial_access_change(
     )
     visible_locs = {l.id: l for l in full_locs if vis.unlock_lore or l.id in reachable_ids}
     visible_cids = _visible_character_ids(bundle, vis)
-    rev_ids: set[str] = {str(x) for x in (raw_snap.revealed_edge_ids or ()) if x}
+    rev_ids: set[str] = (
+        {str(x) for x in (raw_snap.revealed_edge_ids or ()) if x}
+        if vis.unlock_lore
+        else set(vis.revealed_edge_ids)
+    )
     rev_pairs = resolve_revealed_edge_pairs(edges, rev_ids)
     edge_lookup = {(e.from_location_id, e.to_location_id): e for e in edges}
 

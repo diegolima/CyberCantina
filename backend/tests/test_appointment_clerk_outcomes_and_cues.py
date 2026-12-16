@@ -469,9 +469,11 @@ async def test_clerk_stage4_explicit_end_propagates_offscreen_care_temperaments_
 
     # Double-jeopardy: c1's Stage 4A skipped D6 CARE shift (no care_state created/mutated for c1 by process_appointment_outcomes),
     # while off-screen c3 (paranoiac) received hydrated care_state + negative warmth/respect/trust + grievance!
+    persona_cid = camp.persona_character_id
+    assert persona_cid is not None
     c3_care = ctx.updated_states_by_char[c3.id].care_state
     assert c3_care is not None
-    edge_c3_user = c3_care.relations["user"]
+    edge_c3_user = c3_care.relations[persona_cid]
     assert edge_c3_user.warmth < 0.0
     assert edge_c3_user.respect < 0.0
     assert edge_c3_user.trust < 0.0
@@ -505,8 +507,8 @@ async def test_clerk_stage4_explicit_end_propagates_offscreen_care_temperaments_
         ],
         non_secret_reachable_ids={hub_id, plaza_id},
     )
-    w_conf = ctx_cmp.updated_states_by_char[c1.id].care_state.relations["user"].warmth  # type: ignore[union-attr]
-    w_para = ctx_cmp.updated_states_by_char[c3.id].care_state.relations["user"].warmth  # type: ignore[union-attr]
+    w_conf = ctx_cmp.updated_states_by_char[c1.id].care_state.relations[persona_cid].warmth  # type: ignore[union-attr]
+    w_para = ctx_cmp.updated_states_by_char[c3.id].care_state.relations[persona_cid].warmth  # type: ignore[union-attr]
     assert w_para < w_conf < 0.0
 
     # Stage 5 persists history rows & off-screen observer memories + CARE state atomically
@@ -815,7 +817,10 @@ async def test_phase7_gm_proposals_confirm_mirroring_query_masking_and_serializa
     )
     assert prop_res["status"] == "proposal_ready"
     assert mprop is not None
-    assert {a.key for a in mprop.draft.appointments[0].meeting_with} == {f"character:{c2.id}", "player"}
+    assert {a.key for a in mprop.draft.appointments[0].meeting_with} == {
+        f"character:{c2.id}",
+        f"character:{b0.campaign.persona_character_id}",
+    }
 
     _, asst_msg = repo.append_gm_message_pair(
         camp.id,

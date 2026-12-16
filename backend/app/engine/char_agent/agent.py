@@ -40,7 +40,8 @@ from app.schemas.character import (
     ItemInstance,
     MemoryShard,
 )
-from app.schemas.party import USER_PARTY_MEMBER_ID, PartyRecord
+from app.schemas.actor_identity import party_contains_controlled_actor
+from app.schemas.party import PartyRecord
 from app.schemas.physical import (
     extract_heuristic_physical_state,
 )
@@ -247,8 +248,11 @@ def heuristic_character_agent_delta(
     extracted_memories_fn=None,
     user_message_override: str | None = None,
     active_parties: Sequence[PartyRecord] | None = None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> CharacterAgentDelta:
     """Deterministic per-character state delta used when running without a live Clerk LLM."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     is_speaker = completed_turn.actor_id == character.id
     user_msg = user_message_override if user_message_override is not None else completed_turn.user_message
     raw_prose = completed_turn.raw_prose
@@ -394,10 +398,10 @@ def heuristic_character_agent_delta(
             combined_lower,
         ):
             note = "Views them with sharp distrust after the exposed betrayal."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="strong_neg",
                     trust_shift="strong_neg",
                     grievance_shift="grave_wrong",
@@ -410,10 +414,10 @@ def heuristic_character_agent_delta(
             combined_lower,
         ):
             note = "Holds cautious, deepening trust after restitution and shielding from harm."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="strong_pos",
                     respect_shift="strong_pos",
                     trust_shift="strong_pos",
@@ -427,10 +431,10 @@ def heuristic_character_agent_delta(
             user_msg_lower,
         ):
             note = "Bracing against overt hostility and physical intimidation."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="strong_neg",
                     trust_shift="strong_neg",
                     power_shift="mild_neg",
@@ -443,10 +447,10 @@ def heuristic_character_agent_delta(
             user_msg_lower,
         ):
             note = "Resents the open disrespect and sharp mockery."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="mild_neg",
                     respect_shift="mild_neg",
                     grievance_shift="slighted",
@@ -460,7 +464,7 @@ def heuristic_character_agent_delta(
             note = "Registers the casual flattery without dropping deeper guard."
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="mild_pos",
                     trust_shift="none",
                     note=note,
@@ -471,10 +475,10 @@ def heuristic_character_agent_delta(
             user_msg_lower,
         ):
             note = "Appreciates the practical goodwill extended to them."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="mild_pos",
                     trust_shift="mild_pos",
                     obligation_shift="mild_pos",
@@ -483,10 +487,10 @@ def heuristic_character_agent_delta(
             )
         elif "confrontational" in pre_turn.user_sentiment.lower():
             note = "Wary of their confrontational posture and watching their hands."
-            stances["user"] = note
+            stances[eff_primary] = note
             rel_events.append(
                 RelationalEventSpec(
-                    target="user",
+                    target=eff_primary,
                     warmth_shift="mild_neg",
                     trust_shift="mild_neg",
                     note=note,
@@ -529,7 +533,9 @@ def heuristic_character_agent_delta(
     char_party = find_member_party(active_parties or [], character.id)
     in_player_party = bool(
         char_party is not None
-        and USER_PARTY_MEMBER_ID in char_party.member_ids
+        and party_contains_controlled_actor(
+            char_party.member_ids, persona_character_id=persona_character_id, active_pov_actor_id=primary_target_id
+        )
         and char_party.location_id == active_location.id
     )
 
@@ -554,53 +560,28 @@ def heuristic_character_agent_delta(
         elif cog_intent == "follow_player" or (cog_intent != "stay_behind" and is_character_escorting_in_text(character.name, user_msg, raw_prose)):
             loc_transition = "follow_player"
 
-    # 5. Character-Specific Personal Memories
     memories: list[ExtractedCharacterMemory] = []
     if extracted_memories_fn is not None:
         all_candidates: list[ExtractedCharacterMemory] = extracted_memories_fn(
-            user_message=user_msg,
-            raw_prose=raw_prose,
-            present_characters=present_characters,
+            user_message=user_msg, raw_prose=raw_prose, present_characters=present_characters,
             active_character=next((c for c in present_characters if c.id == completed_turn.actor_id), character),
             mentioned_entities=pre_turn.mentioned_entities,
         )
         memories = [m for m in all_candidates if m.character_id == character.id]
 
-    # 6. Physical Stance & Context Heuristic (scoped to segments involving this character)
     heur_stance, heur_ctx = _extract_scoped_char_physical_state(
-        character_name=character.name,
-        is_speaker=is_speaker,
-        raw_prose=raw_prose,
-        prev_state=prev_state,
+        character_name=character.name, is_speaker=is_speaker, raw_prose=raw_prose, prev_state=prev_state,
     )
 
     return CharacterAgentDelta(
-        mood_label=mood,
-        affect_tone=affect_tone,
-        affect_intensity=affect_intensity,
-        affect_agency=affect_agency,
-        scene_threat=scene_threat,
-        scene_coping=scene_coping,
-        goal_congruence=goal_congruence,
-        scene_surprise=scene_surprise,
-        relational_events=rel_events,
-        valence_delta=val_delta,
-        arousal_delta=ar_delta,
-        updated_want=updated_want,
-        objective_action="keep",
-        objective_summary=None,
-        objective_deadline_cue=None,
-        stance_updates=stances,
-        items_equipped=eq_add,
-        items_unequipped=eq_unequip,
-        items_obtained=inv_obtain,
-        items_removed=inv_rem,
-        items_consumed=inv_consumed,
-        location_transition=loc_transition,
-        target_location_id=target_loc_id,
-        new_memories=memories,
-        physical_stance=heur_stance,
-        physical_context=heur_ctx,
+        mood_label=mood, affect_tone=affect_tone, affect_intensity=affect_intensity, affect_agency=affect_agency,
+        scene_threat=scene_threat, scene_coping=scene_coping, goal_congruence=goal_congruence,
+        scene_surprise=scene_surprise, relational_events=rel_events, valence_delta=val_delta, arousal_delta=ar_delta,
+        updated_want=updated_want, objective_action="keep", objective_summary=None, objective_deadline_cue=None,
+        stance_updates=stances, items_equipped=eq_add, items_unequipped=eq_unequip,
+        items_obtained=inv_obtain, items_removed=inv_rem, items_consumed=inv_consumed,
+        location_transition=loc_transition, target_location_id=target_loc_id,
+        new_memories=memories, physical_stance=heur_stance, physical_context=heur_ctx,
     )
 
 
@@ -623,9 +604,12 @@ async def run_character_post_turn_agent(
     active_parties: Sequence[PartyRecord] | None = None,
     world_time_label: str | None = None,
     disruption_note: str | None = None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> CharacterAgentDelta:
     """Execute a focused Post-Turn Character State Agent for a single present character."""
     clerk_prof = profile or settings.clerk_profile
+    eff_primary = (primary_target_id or "").strip() or "user"
     name_map = {c.id: c.name for c in all_participants}
     name_map[character.id] = character.name
 
@@ -633,6 +617,7 @@ async def run_character_post_turn_agent(
         prev_state,
         character.baseline_psyche,
         elapsed_minutes=campaign_elapsed_minutes,
+        primary_target_id=eff_primary,
     )
     co_present_ids = {c.id for c in present_characters if c.id != character.id}
     affective_block = render_zone4_affective_block(
@@ -642,6 +627,7 @@ async def run_character_post_turn_agent(
         character_name_map=name_map,
         active_speaker_id=completed_turn.actor_id,
         co_present_ids=co_present_ids,
+        primary_target_id=eff_primary,
     )
     eff_parties = (
         list(active_parties)
@@ -673,6 +659,8 @@ async def run_character_post_turn_agent(
         visible_user_msg=visible_user_msg,
         world_time_label=world_time_label,
         disruption_note=disruption_note,
+        primary_target_id=eff_primary,
+        persona_character_id=persona_character_id,
     )
 
     try:
@@ -706,6 +694,8 @@ async def run_character_post_turn_agent(
             extracted_memories_fn=extracted_memories_fn,
             user_message_override=visible_user_msg,
             active_parties=eff_parties,
+            primary_target_id=eff_primary,
+            persona_character_id=persona_character_id,
         )
 
     return finalize_character_agent_delta(
@@ -714,4 +704,5 @@ async def run_character_post_turn_agent(
         prev_state=prev_state,
         persona_name=persona_name,
         all_participants=all_participants,
+        primary_target_id=eff_primary,
     )

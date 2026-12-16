@@ -15,13 +15,14 @@ from app.routers.campaign_routes.guards import (
 )
 from app.routers.campaign_routes.schemas_and_gate import router
 from app.routers.campaign_routes.slim_context import project_campaign_response_for_slim
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.auth import UserProfile
 from app.schemas.gm import (
     GmMovementProposal,
     GmMovementProposalConfirmRequest,
     GmProposalActionRequest,
 )
-from app.schemas.party import SECRET_ROUTINE_LOCATION_SENTINEL, USER_PARTY_MEMBER_ID
+from app.schemas.party import SECRET_ROUTINE_LOCATION_SENTINEL
 from app.schemas.world import resolve_revealed_edge_pairs
 
 from app.engine.gm_tools import mask_gm_movement_proposals_for_player
@@ -140,7 +141,11 @@ async def confirm_campaign_gm_movement_proposal(
                 parties_by_id = {p.id: p for p in (bundle.current_world_snapshot.parties or ())}
                 for appt in eff_draft.appointments:
                     for att in appt.meeting_with:
-                        if att.kind == "character" and att.id not in vis.visible_character_ids:
+                        if (
+                            att.kind == "character"
+                            and not is_controlled_actor(att.id, vis.persona_character_id, vis.pov_actor_id)
+                            and att.id not in vis.visible_character_ids
+                        ):
                             raise HTTPException(
                                 status_code=403,
                                 detail="One or more appointment attendees are hidden while GM Mode is off. Enable GM Mode or meet them in play first.",
@@ -149,7 +154,11 @@ async def confirm_campaign_gm_movement_proposal(
                             att_party = parties_by_id.get(att.id)
                             if (
                                 att_party is not None
-                                and USER_PARTY_MEMBER_ID not in att_party.member_ids
+                                and not party_contains_controlled_actor(
+                                    att_party.member_ids,
+                                    persona_character_id=vis.persona_character_id,
+                                    active_pov_actor_id=vis.pov_actor_id,
+                                )
                                 and not is_party_visible_to_gm(att_party, vis)
                             ):
                                 raise HTTPException(

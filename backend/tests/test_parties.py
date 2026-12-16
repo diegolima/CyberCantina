@@ -348,7 +348,10 @@ def test_legacy_db_migration_and_branch_safety(tmp_path: Path, monkeypatch: pyte
     )
     b0 = repo.get_campaign_state_bundle(camp.id, owner_id=scen.user.id)
     assert len(b0.current_world_snapshot.parties) == 1
-    assert set(b0.current_world_snapshot.parties[0].member_ids) == {"user", scen.character.id}
+    assert set(b0.current_world_snapshot.parties[0].member_ids) == {
+        b0.campaign.persona_character_id,
+        scen.character.id,
+    }
 
     # Turn 1 disbands party -> explicit parties=[] MUST NOT resurrect parent parties
     root_turn = b0.active_branch_turns[-1]
@@ -379,7 +382,10 @@ def test_legacy_db_migration_and_branch_safety(tmp_path: Path, monkeypatch: pyte
     # Delete last turn cleanly restores Turn 0's party snapshot!
     b_reverted = repo.delete_last_turn(camp.id, owner_id=scen.user.id)
     assert len(b_reverted.current_world_snapshot.parties) == 1
-    assert set(b_reverted.current_world_snapshot.parties[0].member_ids) == {"user", scen.character.id}
+    assert set(b_reverted.current_world_snapshot.parties[0].member_ids) == {
+        b_reverted.campaign.persona_character_id,
+        scen.character.id,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -776,7 +782,10 @@ async def test_subset_location_override_via_stream_and_in_place(empty_repo: Cant
     assert b_sub.character_states[kira.id].current_location_id == loc_b.id
     assert b_sub.character_states[nyx.id].current_location_id == scen.locations[0].id
     assert len(b_sub.current_world_snapshot.parties) == 1
-    assert set(b_sub.current_world_snapshot.parties[0].member_ids) == {"user", kira.id}
+    assert set(b_sub.current_world_snapshot.parties[0].member_ids) == {
+        b_sub.campaign.persona_character_id,
+        kira.id,
+    }
 
     # Verify _execute_turn_stream_events handles post-override turn cleanly
     async for _ev in _execute_turn_stream_events(camp.id, TurnSubmitRequest(user_message="Let's check the clinic.")):

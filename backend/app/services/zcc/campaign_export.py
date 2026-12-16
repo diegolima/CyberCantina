@@ -69,6 +69,8 @@ def _extract_characters_and_memories(
     primary_char_id: str | None,
     exported_turn_ids: set[str],
     timeline_scope: Literal["full", "active"],
+    *,
+    state_only_char_ids: tuple[str | None, ...] = (),
 ) -> tuple[list[dict[str, Any]], list[str], set[str], list[dict[str, Any]]]:
     cc_rows = [
         dict(r)
@@ -95,7 +97,9 @@ def _extract_characters_and_memories(
     if primary_char_id and primary_char_id not in included_char_ids:
         included_char_ids.insert(0, primary_char_id)
 
-    included_char_set = set(included_char_ids)
+    included_char_set = set(included_char_ids) | {
+        cid for cid in state_only_char_ids if cid
+    }
     char_mem_rows: list[dict[str, Any]] = []
     for r in conn.execute(
         "SELECT * FROM campaign_character_memories WHERE campaign_id = ?",
@@ -497,10 +501,41 @@ def extract_campaign_export_bundle(
         exported_turns, exported_turn_ids = _extract_turns(
             conn, campaign_id, camp_row["active_leaf_turn_id"], timeline_scope, strip_bookmark_comments
         )
+        camp_keys = camp_row.keys()
         primary_char_id = str(camp_row["character_id"]) if camp_row["character_id"] else None
-        filtered_cc, included_char_ids, included_char_set, char_mem_rows = _extract_characters_and_memories(
-            conn, campaign_id, primary_char_id, exported_turn_ids, timeline_scope
+        persona_char_id = (
+            str(camp_row["persona_character_id"])
+            if "persona_character_id" in camp_keys and camp_row["persona_character_id"]
+            else None
         )
+        active_pov_actor_id = (
+            str(camp_row["active_pov_actor_id"])
+            if "active_pov_actor_id" in camp_keys and camp_row["active_pov_actor_id"]
+            else None
+        )
+        turn_pov_ids = tuple(
+            str(t["pov_actor_id"])
+            for t in exported_turns
+            if t.get("pov_actor_id")
+        )
+        filtered_cc, included_char_ids, included_char_set, char_mem_rows = _extract_characters_and_memories(
+            conn,
+            campaign_id,
+            primary_char_id,
+            exported_turn_ids,
+            timeline_scope,
+            state_only_char_ids=(persona_char_id, active_pov_actor_id, *turn_pov_ids),
+        )
+        persona_char_dump: dict[str, Any] | None = None
+        if persona_char_id:
+            try:
+                persona_char_rec = repo.get_character(
+                    persona_char_id, campaign_id=campaign_id, owner_id=owner_id
+                )
+                persona_char_dump = persona_char_rec.model_dump()
+                persona_char_dump.pop("seed_update", None)
+            except KeyError:
+                persona_char_dump = None
         scoped = _extract_turn_scoped_states_and_spatial(
             conn, campaign_id, str(camp_row["world_id"]), included_char_set, exported_turn_ids
         )
@@ -526,6 +561,9 @@ def extract_campaign_export_bundle(
         "character_id": primary_char_id,
         "character_name": campaign.character_name,
         "persona_id": persona_id,
+        "persona_character_id": persona_char_id,
+        "active_pov_actor_id": active_pov_actor_id,
+        "campaign_persona_character": persona_char_dump,
         "persona_snapshot_json": camp_row["persona_snapshot_json"],
         "active_leaf_turn_id": camp_row["active_leaf_turn_id"],
         "world_settings_json": camp_row["world_settings_json"],

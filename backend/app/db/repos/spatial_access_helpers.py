@@ -50,6 +50,61 @@ def _branch_scope_clause(valid_turn_ids: set[str]) -> tuple[str, list[Any]]:
     return clause, [*tids, *tids]
 
 
+def _load_leaf_pov_discovery_for_reachability(
+    conn: sqlite3.Connection,
+    leaf_turn_id: str,
+) -> tuple[set[str], set[str], str | None]:
+    """Load active POV's revealed edges, visited locations, and active location with legacy fallback."""
+    ws_row = conn.execute(
+        """
+        SELECT ws.revealed_edge_ids_json, ws.visited_location_ids_json, ws.active_location_id,
+               cs.discovered_state_json AS pov_discovered_state_json,
+               cs.current_location_id AS pov_current_location_id
+        FROM world_state_snapshots ws
+        JOIN turn_nodes tn ON tn.id = ws.turn_id
+        JOIN campaigns c ON c.id = tn.campaign_id
+        LEFT JOIN character_states cs
+          ON cs.turn_id = ws.turn_id
+         AND cs.character_id = COALESCE(c.active_pov_actor_id, c.persona_character_id)
+        WHERE ws.turn_id = ?
+        """,
+        (leaf_turn_id,),
+    ).fetchone()
+    revealed_ids: set[str] = set()
+    visited_ids: set[str] = set()
+    current_loc_id: str | None = None
+    if not ws_row:
+        return revealed_ids, visited_ids, current_loc_id
+    ws_keys = ws_row.keys()
+    pov_loc = ws_row["pov_current_location_id"] if "pov_current_location_id" in ws_keys else None
+    current_loc_id = str(pov_loc or ws_row["active_location_id"] or "") or None
+    pov_disc_raw = ws_row["pov_discovered_state_json"] if "pov_discovered_state_json" in ws_keys else None
+    parsed_pov_disc: dict[str, Any] = {}
+    if pov_disc_raw:
+        try:
+            loaded = json.loads(pov_disc_raw)
+            if isinstance(loaded, dict):
+                parsed_pov_disc = loaded
+        except Exception:
+            parsed_pov_disc = {}
+    if parsed_pov_disc:
+        revealed_ids.update(str(x) for x in (parsed_pov_disc.get("revealed_edge_ids") or ()) if x)
+        visited_ids.update(str(x) for x in (parsed_pov_disc.get("visited_location_ids") or ()) if x)
+        return revealed_ids, visited_ids, current_loc_id
+    for col_name, target_set in (
+        ("revealed_edge_ids_json", revealed_ids),
+        ("visited_location_ids_json", visited_ids),
+    ):
+        if ws_row[col_name]:
+            try:
+                parsed_ids = json.loads(ws_row[col_name] or "[]")
+                if isinstance(parsed_ids, list):
+                    target_set.update(str(x) for x in parsed_ids if x)
+            except Exception:
+                pass
+    return revealed_ids, visited_ids, current_loc_id
+
+
 def validate_campaign_spatial_link_overrides_conn(
     conn: sqlite3.Connection,
     *,
@@ -99,30 +154,9 @@ def validate_campaign_spatial_link_overrides_conn(
     revealed_pairs: set[tuple[str, str]] = set()
     reachable_loc_ids: set[str] = set(active_loc_ids)
     if not unlock_lore:
-        ws_row = conn.execute(
-            """
-            SELECT revealed_edge_ids_json, visited_location_ids_json, active_location_id
-            FROM world_state_snapshots
-            WHERE turn_id = ?
-            """,
-            (leaf_turn_id,),
-        ).fetchone()
-        visited_ids: set[str] = set()
-        current_loc_id: str | None = None
-        if ws_row:
-            if ws_row["active_location_id"]:
-                current_loc_id = str(ws_row["active_location_id"])
-            for col_name, target_set in (
-                ("revealed_edge_ids_json", revealed_ids),
-                ("visited_location_ids_json", visited_ids),
-            ):
-                if ws_row[col_name]:
-                    try:
-                        parsed_ids = json.loads(ws_row[col_name] or "[]")
-                        if isinstance(parsed_ids, list):
-                            target_set.update(str(x) for x in parsed_ids if x)
-                    except Exception:
-                        pass
+        revealed_ids, visited_ids, current_loc_id = _load_leaf_pov_discovery_for_reachability(
+            conn, leaf_turn_id
+        )
         if revealed_ids:
             revealed_pairs = {
                 canonical_edge_pair_key(src, dst)
@@ -215,27 +249,42 @@ def write_player_bypass_links_conn(
             "UPDATE persona_turn_states SET player_bypass_blocked_links_json = ? WHERE turn_id = ?",
             (bypass_json, leaf_turn_id),
         )
-        return
-
-    seed_eq = [PersonaItemInstance.model_validate(it).model_dump() for it in (persona_snapshot.equipped if persona_snapshot else [])]
-    seed_inv = [PersonaItemInstance.model_validate(it).model_dump() for it in (persona_snapshot.inventory if persona_snapshot else [])]
-    conn.execute(
-        """
-        INSERT INTO persona_turn_states (
-            turn_id, equipped_json, inventory_json, physical_stance, physical_context,
-            player_bypass_blocked_links_json
+    else:
+        seed_eq = [PersonaItemInstance.model_validate(it).model_dump() for it in (persona_snapshot.equipped if persona_snapshot else [])]
+        seed_inv = [PersonaItemInstance.model_validate(it).model_dump() for it in (persona_snapshot.inventory if persona_snapshot else [])]
+        conn.execute(
+            """
+            INSERT INTO persona_turn_states (
+                turn_id, equipped_json, inventory_json, physical_stance, physical_context,
+                player_bypass_blocked_links_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                leaf_turn_id,
+                json.dumps(seed_eq),
+                json.dumps(seed_inv),
+                normalize_physical_stance("unspecified"),
+                sanitize_physical_context(""),
+                bypass_json,
+            ),
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+
+    camp_row = conn.execute(
+        """
+        SELECT COALESCE(c.active_pov_actor_id, c.persona_character_id) AS pov_id
+        FROM turn_nodes tn
+        JOIN campaigns c ON c.id = tn.campaign_id
+        WHERE tn.id = ?
         """,
-        (
-            leaf_turn_id,
-            json.dumps(seed_eq),
-            json.dumps(seed_inv),
-            normalize_physical_stance("unspecified"),
-            sanitize_physical_context(""),
-            bypass_json,
-        ),
-    )
+        (leaf_turn_id,),
+    ).fetchone()
+    pov_id = str(camp_row["pov_id"]).strip() if camp_row and camp_row["pov_id"] else None
+    if pov_id:
+        conn.execute(
+            "UPDATE character_states SET bypass_blocked_links_json = ? WHERE turn_id = ? AND character_id = ?",
+            (bypass_json, leaf_turn_id, pov_id),
+        )
 
 
 def mutate_player_bypass_links_conn(
@@ -338,8 +387,18 @@ def mutate_npc_bypass_links_conn(
         )
     next_plan = plan.model_copy(update={"bypass_blocked_links": next_links})
     conn.execute(
-        "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
-        (next_plan.model_dump_json(), leaf_turn_id, actor_id),
+        """
+        UPDATE character_states
+        SET movement_plan_json = ?,
+            bypass_blocked_links_json = ?
+        WHERE turn_id = ? AND character_id = ?
+        """,
+        (
+            next_plan.model_dump_json(),
+            json.dumps([ov.model_dump() for ov in next_links]),
+            leaf_turn_id,
+            actor_id,
+        ),
     )
 
 
@@ -397,7 +456,21 @@ def mutate_actor_item_unlock_links_conn(
         to_location_id=to_location_id,
         bidirectional=bidirectional,
     )
-    if actor_id in (USER_PARTY_MEMBER_ID, "player"):
+    camp_row_check = conn.execute(
+        """
+        SELECT c.persona_character_id
+        FROM turn_nodes tn
+        JOIN campaigns c ON c.id = tn.campaign_id
+        WHERE tn.id = ?
+        """,
+        (leaf_turn_id,),
+    ).fetchone()
+    p_char_id = (
+        str(camp_row_check["persona_character_id"]).strip()
+        if camp_row_check and camp_row_check["persona_character_id"]
+        else None
+    )
+    if actor_id in (USER_PARTY_MEMBER_ID, "player") or (p_char_id and actor_id == p_char_id):
         pts_row = conn.execute(
             """
             SELECT equipped_json, inventory_json, physical_stance, physical_context,
@@ -456,6 +529,16 @@ def mutate_actor_item_unlock_links_conn(
                 pb_raw,
             ),
         )
+        if p_char_id:
+            conn.execute(
+                "UPDATE character_states SET equipped_json = ?, inventory_json = ? WHERE turn_id = ? AND character_id = ?",
+                (
+                    json.dumps([x.model_dump() for x in eq]),
+                    json.dumps([x.model_dump() for x in inv]),
+                    leaf_turn_id,
+                    p_char_id,
+                ),
+            )
         return
 
     cs_row = conn.execute(
@@ -464,8 +547,12 @@ def mutate_actor_item_unlock_links_conn(
     ).fetchone()
     if not cs_row:
         raise ValueError(f"Character '{actor_id}' has no state at active turn '{leaf_turn_id}'.")
-    eq_c: list[ItemInstance] = coerce_item_list(json.loads(cs_row["equipped_json"] or "[]"))
-    inv_c: list[ItemInstance] = coerce_item_list(json.loads(cs_row["inventory_json"] or "[]"))
+    eq_c: list[ItemInstance] = coerce_item_list(
+        json.loads(cs_row["equipped_json"] or "[]"), default_is_secret=False
+    )
+    inv_c: list[ItemInstance] = coerce_item_list(
+        json.loads(cs_row["inventory_json"] or "[]"), default_is_secret=True
+    )
     found_c = False
     for bucket in (eq_c, inv_c):
         for idx, it in enumerate(bucket):

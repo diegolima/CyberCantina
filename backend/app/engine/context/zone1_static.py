@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from app.prompts import (
     get_default_prompt,
     render_template,
@@ -9,6 +11,7 @@ from app.prompts import (
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
+    ItemInstance,
 )
 from app.schemas.persona import (
     PersonaItemInstance,
@@ -18,7 +21,6 @@ from app.schemas.persona import (
 )
 from app.schemas.turn import NarrativeVoice
 from app.schemas.world import WorldRecord
-from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class DiscoveredPersonaView:
@@ -28,19 +30,69 @@ class DiscoveredPersonaView:
     name: str
     physical_appearance: str
     revealed_age: str | None
-    visible_equipped: list[PersonaItemInstance]
-    known_inventory: list[PersonaItemInstance]
+    visible_equipped: list[PersonaItemInstance | ItemInstance]
+    known_inventory: list[PersonaItemInstance | ItemInstance]
     known_lore: list[PersonaLoreEntry]
+
+
+def _resolve_character_subject_view(
+    subject_character: CharacterRecord,
+    subject_state: CharacterStateSnapshot | None,
+    unlocked_keys: list[str] | set[str] | None,
+) -> DiscoveredPersonaView:
+    keys = set(unlocked_keys or ())
+    revealed_age = (
+        str(subject_character.age)
+        if subject_character.age and (not subject_character.age_is_secret or "age" in keys)
+        else None
+    )
+    eq_pool = subject_state.equipped if subject_state is not None else subject_character.equipped
+    inv_pool = subject_state.inventory if subject_state is not None else subject_character.inventory
+    visible_equipped: list[PersonaItemInstance | ItemInstance] = [
+        it for it in eq_pool if not it.is_secret or it.id in keys
+    ]
+    known_inventory: list[PersonaItemInstance | ItemInstance] = [
+        it for it in inv_pool if not it.is_secret or it.id in keys
+    ]
+    known_lore = [
+        l for l in subject_character.lore_entries if not l.is_secret or l.id in keys
+    ]
+    app_parts: list[str] = []
+    if subject_character.build_and_height and subject_character.build_and_height.strip():
+        app_parts.append(subject_character.build_and_height.strip())
+    if subject_character.distinctive_features:
+        app_parts.append(f"Distinctive features: {', '.join(subject_character.distinctive_features)}")
+    appearance_str = "; ".join(app_parts) if app_parts else subject_character.physical_appearance
+    return DiscoveredPersonaView(
+        persona_id=subject_character.id,
+        name=subject_character.name,
+        physical_appearance=appearance_str,
+        revealed_age=revealed_age,
+        visible_equipped=visible_equipped,
+        known_inventory=known_inventory,
+        known_lore=known_lore,
+    )
 
 
 def resolve_character_known_persona(
     persona_snapshot: PersonaRecord | None,
     current_player_state: PersonaTurnStateSnapshot | None,
     unlocked_keys: list[str] | set[str] | None,
+    *,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> DiscoveredPersonaView | None:
-    """Resolve the epistemically filtered view of the player persona for an NPC."""
+    """Resolve the epistemically filtered view of the player persona or POV actor for an NPC."""
+    if subject_character is not None and (
+        persona_snapshot is None or subject_character.character_scope != "campaign_persona"
+    ):
+        return _resolve_character_subject_view(subject_character, subject_state, unlocked_keys)
     if persona_snapshot is None:
-        return None
+        return (
+            _resolve_character_subject_view(subject_character, subject_state, unlocked_keys)
+            if subject_character is not None
+            else None
+        )
     keys = set(unlocked_keys or [])
 
     revealed_age = None
@@ -59,10 +111,10 @@ def resolve_character_known_persona(
         else persona_snapshot.inventory
     )
 
-    visible_equipped = [
+    visible_equipped: list[PersonaItemInstance | ItemInstance] = [
         it for it in equipped_pool if not it.is_secret or it.id in keys
     ]
-    known_inventory = [
+    known_inventory: list[PersonaItemInstance | ItemInstance] = [
         it for it in inventory_pool if not it.is_secret or it.id in keys
     ]
     known_lore = [
@@ -87,20 +139,46 @@ def resolve_character_known_persona(
     )
 
 
+def _keys_for_subject(
+    cstate: CharacterStateSnapshot,
+    *,
+    subject_actor_id: str | None,
+    persona_character_id: str | None,
+) -> list[str]:
+    if not subject_actor_id:
+        return list(cstate.unlocked_persona_keys)
+    scoped = list((cstate.actor_disclosures or {}).get(subject_actor_id, ()))
+    if not persona_character_id or subject_actor_id == persona_character_id:
+        return list(dict.fromkeys([*scoped, *cstate.unlocked_persona_keys]))
+    return scoped
+
+
 def build_all_character_known_personas(
     persona_snapshot: PersonaRecord | None,
     current_player_state: PersonaTurnStateSnapshot | None,
     all_character_states: dict[str, CharacterStateSnapshot],
+    *,
+    subject_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> dict[str, DiscoveredPersonaView]:
-    """Precompute known persona views for every character in the turn context."""
-    if persona_snapshot is None:
+    """Precompute known persona or active-POV views for every character in the turn context."""
+    if persona_snapshot is None and subject_character is None:
         return {}
     res: dict[str, DiscoveredPersonaView] = {}
     for cid, cstate in all_character_states.items():
+        keys = _keys_for_subject(
+            cstate,
+            subject_actor_id=subject_actor_id,
+            persona_character_id=persona_character_id,
+        )
         view = resolve_character_known_persona(
             persona_snapshot,
             current_player_state,
-            cstate.unlocked_persona_keys,
+            keys,
+            subject_character=subject_character,
+            subject_state=subject_state,
         )
         if view is not None:
             res[cid] = view

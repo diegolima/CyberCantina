@@ -18,12 +18,12 @@ from app.engine.movement.appointment_trace import (
 )
 from app.engine.spatial_access import resolve_unit_traversable_edges
 from app.engine.world_clock import format_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 from app.schemas.world import LocationEdge
@@ -73,6 +73,8 @@ def replay_released_units(
     moved_char_locations: dict[str, str],
     all_events: list[MovementEvent],
     edge_block_overrides: Mapping[str, bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> None:
     """Replay Pass 1 (at most once per unit) from release_dt -> new_dt for early-ended appointments."""
     seen: set[tuple[Literal["party", "solo"], str]] = set()
@@ -108,7 +110,12 @@ def replay_released_units(
                 member_states=[
                     character_states[m]
                     for m in p.member_ids
-                    if m != USER_PARTY_MEMBER_ID and m in character_states
+                    if not is_controlled_actor(
+                        m,
+                        active_pov_actor_id=player_actor_id,
+                        persona_character_id=persona_character_id,
+                    )
+                    and m in character_states
                 ],
             )
             loc, rep_plan, evs = advance_movement_plan(
@@ -131,7 +138,11 @@ def replay_released_units(
             )
             parties[idx] = p.model_copy(update={"location_id": loc, "movement_plan": rep_plan})
             for mid in p.member_ids:
-                if mid != USER_PARTY_MEMBER_ID:
+                if not is_controlled_actor(
+                    mid,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                ):
                     moved_char_locations[mid] = loc
             all_events.extend(evs)
             continue
@@ -190,10 +201,19 @@ def apply_post_pass2_unpause(
     new_world_timestamp: str | None,
     unpause_fn: Callable[..., MovementPlan | None],
     edge_block_overrides: Mapping[str, bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> None:
     """Unpause paused_on_scene units after Pass 2 unless an appointment is ongoing*."""
     for idx, p in enumerate(parties):
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.movement_plan is None:
+        if (
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or p.movement_plan is None
+        ):
             continue
         if has_live_ongoing_appointment(p.movement_plan):
             continue
@@ -203,7 +223,12 @@ def apply_post_pass2_unpause(
             member_states=[
                 character_states[m]
                 for m in p.member_ids
-                if m != USER_PARTY_MEMBER_ID and m in character_states
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                and m in character_states
             ],
         )
         unpaused = unpause_fn(

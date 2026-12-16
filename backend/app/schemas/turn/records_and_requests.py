@@ -66,6 +66,10 @@ class TurnNodeRecord(BaseModel):
     depth_index: int
     user_message: str
     actor_id: str
+    pov_actor_id: str | None = Field(
+        default=None,
+        description="Character ID acting as the POV author on this turn (null on unbackfilled legacy turns).",
+    )
     raw_prose: str
     cognition: CognitionBlock
     cognitions: dict[str, CognitionBlock] = Field(
@@ -107,6 +111,8 @@ class CampaignRecord(BaseModel):
     character_name: str | None = None
     character_portrait_url: str | None = None
     persona_id: str | None = None
+    persona_character_id: str | None = None
+    active_pov_actor_id: str | None = None
     persona_snapshot: PersonaRecord | None = None
     participant_character_ids: list[str] = Field(default_factory=list)
     active_leaf_turn_id: str | None = None

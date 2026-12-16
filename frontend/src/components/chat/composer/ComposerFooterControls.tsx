@@ -476,6 +476,7 @@ export const ComposerFooterControls: React.FC<ComposerFooterControlsProps> = ({
                       personaTurnState: travelBundle.current_persona_turn_state,
                       personaSnapshot: travelBundle.campaign.persona_snapshot,
                       activeLocationId: travelBundle.active_location.id,
+                      campaign: travelBundle.campaign,
                     })
                   : null;
                 return neighborLocations.map((nb) => {

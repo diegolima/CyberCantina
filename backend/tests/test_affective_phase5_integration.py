@@ -228,10 +228,12 @@ async def test_gottman_negative_sentiment_override_across_live_turns(
         pass
 
     b1 = empty_repo.get_campaign_state_bundle(camp_id)
+    persona_cid = b1.campaign.persona_character_id
+    assert persona_cid is not None
     care1 = b1.character_states[char.id].care_state
     assert care1 is not None
     assert care1.is_provisional is False
-    edge1 = care1.relations["user"]
+    edge1 = care1.relations[persona_cid]
     assert edge1.trust < -0.18
     assert edge1.warmth < -0.18
     assert edge1.grievance >= 0.28
@@ -248,7 +250,7 @@ async def test_gottman_negative_sentiment_override_across_live_turns(
     b2 = empty_repo.get_campaign_state_bundle(camp_id)
     care2 = b2.character_states[char.id].care_state
     assert care2 is not None
-    edge2 = care2.relations["user"]
+    edge2 = care2.relations[persona_cid]
     assert edge2.warmth <= edge1.warmth + 1e-4
     assert edge2.trust <= edge1.trust + 1e-4
     assert edge2.grievance >= edge1.grievance - 0.05
@@ -267,7 +269,7 @@ async def test_gottman_negative_sentiment_override_across_live_turns(
     b3 = empty_repo.get_campaign_state_bundle(camp_id)
     care3 = b3.character_states[char.id].care_state
     assert care3 is not None
-    edge3 = care3.relations["user"]
+    edge3 = care3.relations[persona_cid]
     assert edge3.trust > edge2.trust + 0.05
     assert edge3.warmth > edge2.warmth + 0.05
     assert edge3.grievance < edge2.grievance
@@ -325,7 +327,9 @@ async def test_epistemic_visibility_ceiling_passive_fast_path_and_remote_whisper
         extra_character_states=[viktor_seeded, bundle0.character_states[nyx.id]],
     )
     bundle0 = empty_repo.get_campaign_state_bundle(camp.id)
-    viktor_user_w0 = bundle0.character_states[viktor.id].care_state.relations["user"].warmth  # type: ignore[union-attr]
+    persona_cid = bundle0.campaign.persona_character_id
+    assert persona_cid is not None
+    viktor_user_w0 = bundle0.character_states[viktor.id].care_state.relations[persona_cid].warmth  # type: ignore[union-attr]
 
     # Case 1: Pure LOCAL whisper to Kira + unmentioned passive bystander Viktor
     # Viktor MUST be fast-pathed (0 CharacterAgentDelta LLM calls for Viktor) AND receive 0 witness coupling!
@@ -389,9 +393,9 @@ async def test_epistemic_visibility_ceiling_passive_fast_path_and_remote_whisper
     assert f"id='{kira.id}'" in llm_char_calls[0]
 
     b_whisper = empty_repo.get_campaign_state_bundle(camp.id)
-    assert b_whisper.character_states[kira.id].care_state.relations["user"].trust < -0.18  # type: ignore[union-attr]
+    assert b_whisper.character_states[kira.id].care_state.relations[persona_cid].trust < -0.18  # type: ignore[union-attr]
     # Because interaction was local_whisper, co-present ally Viktor did NOT overhear!
-    assert b_whisper.character_states[viktor.id].care_state.relations["user"].warmth == viktor_user_w0  # type: ignore[union-attr]
+    assert b_whisper.character_states[viktor.id].care_state.relations[persona_cid].warmth == viktor_user_w0  # type: ignore[union-attr]
 
     # Case 2: Public betrayal in main_bar + REMOTE comm whisper to off-screen Nyx (branching from root_turn)
     llm_char_calls.clear()
@@ -428,13 +432,13 @@ async def test_epistemic_visibility_ceiling_passive_fast_path_and_remote_whisper
         all_participants=[kira, viktor, nyx],
     )
     b_pub = empty_repo.get_campaign_state_bundle(camp.id)
-    # Public attack on Kira caused silent witness Viktor's warmth toward 'user' to drop via witness coupling!
-    assert b_pub.character_states[viktor.id].care_state.relations["user"].warmth < viktor_user_w0 - 0.05  # type: ignore[union-attr]
-    # Off-screen Nyx received the REMOTE comm whisper -> Nyx's trust/warmth toward 'user' rose while staying in ripper_bay!
+    # Public attack on Kira caused silent witness Viktor's warmth toward POV to drop via witness coupling!
+    assert b_pub.character_states[viktor.id].care_state.relations[persona_cid].warmth < viktor_user_w0 - 0.05  # type: ignore[union-attr]
+    # Off-screen Nyx received the REMOTE comm whisper -> Nyx's trust/warmth toward POV rose while staying in ripper_bay!
     nyx_after = b_pub.character_states[nyx.id]
     assert nyx_after.current_location_id == ripper_bay.id
     assert nyx_after.care_state is not None
-    assert nyx_after.care_state.relations["user"].trust > 0.08
+    assert nyx_after.care_state.relations[persona_cid].trust > 0.08
 
 
 @pytest.mark.asyncio
@@ -546,11 +550,13 @@ async def test_unrelinquished_seizure_grievance_and_persona_name_canonicalizatio
     viktor_care = bundle1.character_states[viktor.id].care_state
     assert kira_care is not None and viktor_care is not None
 
-    # 1. Persona name 'Vex Mercer' / 'Vex' canonicalized cleanly to 'user' (zero duplicate player keys)
-    kira_trust0 = bundle0.character_states[kira.id].care_state.relations["user"].trust  # type: ignore[union-attr]
+    # 1. Persona name 'Vex Mercer' / 'Vex' canonicalized cleanly to real persona_character_id (zero duplicate player keys)
+    persona_cid = bundle0.campaign.persona_character_id
+    assert persona_cid is not None
+    kira_trust0 = bundle0.character_states[kira.id].care_state.relations[persona_cid].trust  # type: ignore[union-attr]
     assert "Vex Mercer" not in kira_care.relations
     assert "Vex" not in kira_care.relations
-    assert kira_care.relations["user"].trust > kira_trust0 + 0.04
+    assert kira_care.relations[persona_cid].trust > kira_trust0 + 0.04
     assert "Vex" not in bundle1.character_states[kira.id].relationship_notes
 
     # 2. Mechanical unrelinquished_transfer automatically generated grievance & trust drop in victim Viktor toward Kira

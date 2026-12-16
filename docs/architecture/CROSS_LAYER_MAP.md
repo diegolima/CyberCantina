@@ -310,6 +310,7 @@ erDiagram
     users ||--o{ staged_character_ownership : references
     users ||--o{ system_prompt_overrides : references
     campaigns ||--o{ turn_nodes : references
+    characters ||--o{ turn_nodes : references
     turn_nodes ||--o{ turn_nodes : references
     prompt_presets ||--o{ user_model_settings : references
     users ||--o{ user_model_settings : references
@@ -351,7 +352,7 @@ erDiagram
 | `lore_nodes` | `campaigns`, `location_containers`, `location_nodes`, `worlds` |
 | `campaign_location_lore_overrides` | `campaigns`, `location_nodes` |
 | `campaign_container_lore_overrides` | `campaigns`, `location_containers` |
-| `turn_nodes` | `campaigns`, `turn_nodes` |
+| `turn_nodes` | `campaigns`, `characters`, `turn_nodes` |
 | `world_state_snapshots` | `location_nodes`, `turn_nodes` |
 | `campaign_lore_tombstones` | `campaigns`, `turn_nodes` |
 | `campaign_spatial_overrides` | `campaigns`, `turn_nodes` |
@@ -448,6 +449,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0011_spatial_access_core.py` | Add unlocks_links_json, edge_block_overrides_json, and player_bypass_blocked_links_json columns. |
 | `backend/app/db/migrations/versions/m0012_gm_spatial_access_proposals.py` | Add spatial_access_proposals_json column to gm_chat_messages. |
 | `backend/app/db/migrations/versions/m0013_neuromancer_npc_creation.py` | Add characters.origin_campaign_id and gm_chat_messages.character_proposals_json. |
+| `backend/app/db/migrations/versions/m0014_unified_actors_and_fog_of_war.py` | Add campaign_persona scope, actor POV columns, retirement flags, and fog-of-war state. |
 
 #### `app.db.repos`
 
@@ -480,9 +482,11 @@ erDiagram
 | `backend/app/db/repos/campaigns.py` | Campaign creation, membership, and prompt preset assignment. |
 | `backend/app/db/repos/chapters.py` | Compatibility shim preserving ``ChapterBoundaryConflictError`` import path. |
 | `backend/app/db/repos/character_clone_helpers.py` | Extracted character row hydration, SQL insert, and campaign usage helpers. |
+| `backend/app/db/repos/character_draft_helpers.py` | Extracted character draft conversion and library/cast cloning helpers. |
 | `backend/app/db/repos/character_routine_helpers.py` | Validation, serialization, and remapping helpers for character default routines. |
 | `backend/app/db/repos/character_versions.py` | Character updates, version history snapshots/restores, and campaign memory edits. |
 | `backend/app/db/repos/characters.py` | Character creation, access checks, media staging, portraits/gallery, and soft-deletion. |
+| `backend/app/db/repos/fog_of_war.py` | Deterministic fog-of-war discovery seeding, merging, and legacy fallback helpers. |
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
@@ -598,9 +602,11 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/engine/clerk/__init__.py` | Phase 5 async post-turn clerk & character state package. |
+| `backend/app/engine/clerk/actor_disclosures.py` | Generalized pairwise secret disclosure detection and gossip propagation. |
 | `backend/app/engine/clerk/appointment_outcomes.py` | Phase 5 Clerk post-lifecycle appointment outcomes: memories, CARE shifts, and history rows. |
 | `backend/app/engine/clerk/context.py` | Shared execution context and resolution helpers for the Phase 5 clerk pipeline. |
 | `backend/app/engine/clerk/episodic.py` | Episodic chunk witnesses, salience scoring, and structured LLM chunk summarization. |
+| `backend/app/engine/clerk/fog_of_war_updates.py` | Per-character Fog-of-War live updates on travel, witnessed reveals, and gossip. |
 | `backend/app/engine/clerk/gossip.py` | Scene-flag merging, prose-verified persona gossip exchange, and persona unlock tracking. |
 | `backend/app/engine/clerk/heuristics.py` | Offline heuristic post-turn world and spatial/inventory delta extraction. |
 | `backend/app/engine/clerk/inventory.py` | Inventory item normalization, removal matching, merging, and heuristic item deltas. |
@@ -1003,6 +1009,7 @@ erDiagram
 | File | Summary |
 | :--- | :--- |
 | `backend/app/schemas/__init__.py` | Pydantic v2 data contracts for CyberCantina. |
+| `backend/app/schemas/actor_identity.py` | Deterministic legacy actor-identity resolution helpers for unified actor IDs. |
 | `backend/app/schemas/admin_messages.py` | Pydantic v2 schemas for Admin Communication Messages. |
 | `backend/app/schemas/affective.py` | Core Pydantic schemas, enums, and archetype presets for the CARE psychology engine. |
 | `backend/app/schemas/appointments.py` | Leaf schemas and write-path validation helpers for dated appointments and attendees. |
@@ -1013,6 +1020,7 @@ erDiagram
 | `backend/app/schemas/character/records.py` | Canonical character records, objectives, memory shards, and update payloads. |
 | `backend/app/schemas/character/runtime.py` | Runtime character cognition blocks, join metadata, and snapshot contracts. |
 | `backend/app/schemas/character/wizard.py` | Character wizard pass outputs, extraction DTOs, and seed conversion. |
+| `backend/app/schemas/character/world_cast_payloads.py` | World-bundled cast creation, import, and library copy payload schemas. |
 | `backend/app/schemas/enrich.py` | Pydantic schemas for the AI Magic Wand text enrichment endpoint. |
 | `backend/app/schemas/gm.py` | Leaf Pydantic v2 schemas for GM Talk ('Neuromancer') out-of-character chat. |
 | `backend/app/schemas/gm_spatial_access.py` | Leaf Pydantic v2 schemas for Neuromancer GM Talk spatial access & lock proposals. |
@@ -1582,6 +1590,7 @@ erDiagram
 | `frontend/src/components/world/codex/useWorldCodexData.ts` |
 | `frontend/src/components/world/codex/useWorldCodexState.ts` |
 | `frontend/src/components/world/codexCastHelpers.ts` |
+| `frontend/src/components/world/codexCharacter/ActorDisclosuresCard.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterItemEditForm.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignCharacterMediaTab.tsx` |
@@ -1591,6 +1600,7 @@ erDiagram
 | `frontend/src/components/world/codexCharacter/CampaignCharacterStateTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CampaignPersonaInventoryTab.tsx` |
 | `frontend/src/components/world/codexCharacter/CharacterLocationPill.tsx` |
+| `frontend/src/components/world/codexCharacter/CodexCharacterLoreSection.tsx` |
 | `frontend/src/components/world/codexCharacter/CodexDossierHeader.tsx` |
 | `frontend/src/components/world/codexCharacter/PersonaInventoryItemCard.tsx` |
 | `frontend/src/components/world/codexCharacter/RelationalBondChart.tsx` |
@@ -1716,6 +1726,7 @@ erDiagram
 
 | File |
 | :--- |
+| `frontend/src/utils/actorIdentity.ts` |
 | `frontend/src/utils/adminMessageState.ts` |
 | `frontend/src/utils/appShellHelpers.ts` |
 | `frontend/src/utils/appointmentAttendeeHelpers.ts` |

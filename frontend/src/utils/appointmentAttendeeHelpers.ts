@@ -8,6 +8,12 @@ import {
   type MovementPlan,
   type PartyRecord,
 } from "../types";
+import {
+  filterOutControlledMemberIds,
+  isControlledActorId,
+  isControlledParty,
+  type PovActorContext,
+} from "./actorIdentity";
 import { parseWorldTimestamp } from "./movementHelpers";
 
 export const APPOINTMENT_EARLY_START_WINDOW_MINS = 15;
@@ -60,6 +66,7 @@ export function buildAttendeeOptions(params: {
   participants?: readonly CharacterRecord[];
   parties?: readonly PartyRecord[];
   personaName?: string | null;
+  povContext?: PovActorContext;
 }): AttendeeOption[] {
   const {
     unitKind = "solo",
@@ -67,6 +74,7 @@ export function buildAttendeeOptions(params: {
     participants = [],
     parties = [],
     personaName,
+    povContext,
   } = params;
   const options: AttendeeOption[] = [
     {
@@ -83,13 +91,15 @@ export function buildAttendeeOptions(params: {
       : undefined;
   const ownerExcl = new Set<string>(
     ownerParty
-      ? ownerParty.member_ids.filter((m) => m !== USER_PARTY_MEMBER_ID)
+      ? filterOutControlledMemberIds(ownerParty.member_ids, povContext)
       : unitKind === "solo" && unitId
       ? [unitId]
       : []
   );
 
   for (const ch of participants) {
+    if (ch.character_scope === "campaign_persona") continue;
+    if (isControlledActorId(ch.id, povContext)) continue;
     if (ownerExcl.has(ch.id)) continue;
     options.push({
       kind: "character",
@@ -100,7 +110,7 @@ export function buildAttendeeOptions(params: {
     });
   }
   for (const party of parties) {
-    if (party.member_ids.includes(USER_PARTY_MEMBER_ID)) continue;
+    if (isControlledParty(party, povContext)) continue;
     if (unitKind === "party" && party.id === unitId) continue;
     options.push({
       kind: "party",
@@ -119,10 +129,15 @@ export function formatAppointmentAttendeeLabel(
     charNameById?: Readonly<Record<string, string>>;
     partyNameById?: Readonly<Record<string, string>>;
     personaName?: string | null;
+    povContext?: PovActorContext;
   }
 ): string {
-  if (att.kind === "player") {
-    return lookups.personaName?.trim() || "Player";
+  if (att.kind === "player" || isControlledActorId(att.id, lookups.povContext)) {
+    return (
+      (att.kind === "character" ? lookups.charNameById?.[att.id] : undefined) ||
+      lookups.personaName?.trim() ||
+      "Player"
+    );
   }
   if (att.kind === "party") {
     return lookups.partyNameById?.[att.id] || "NPC Party";
@@ -184,7 +199,7 @@ export function sanitizeImportedAppointment(
   const selfCharExcl = new Set<string>(
     targetUnitKind === "solo" && targetUnitId
       ? [targetUnitId]
-      : targetPartyMemberIds.filter((m) => m !== USER_PARTY_MEMBER_ID)
+      : filterOutControlledMemberIds(targetPartyMemberIds)
   );
   const linger = Math.max(15, Math.min(1440, Math.round(appt.linger_minutes ?? 30)));
   const grace = Math.max(

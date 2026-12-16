@@ -423,6 +423,59 @@ def _remap_imported_character_items(
     return cleaned
 
 
+def _build_draft_from_zcc_character(
+    c: dict[str, Any],
+    *,
+    final_name: str,
+    clean_default_loc_id: str | None,
+    default_routine: Any,
+    clean_equipped: list[Any],
+    clean_inventory: list[Any],
+    new_portraits: dict[str, str],
+    new_gallery: list[GalleryImage],
+    unsupported_fields: dict[str, Any],
+) -> CharacterWizardDraft:
+    raw_char_age = c.get("age")
+    return CharacterWizardDraft(
+        name=final_name,
+        default_starting_location_id=clean_default_loc_id,
+        default_routine=default_routine,
+        tagline=c.get("tagline") or "",
+        character_bio=c.get("character_bio") or "",
+        physical_appearance="",
+        species=c.get("species") or "Human",
+        sex=c.get("sex") or "",
+        pronouns=c.get("pronouns") or "",
+        age=str(raw_char_age) if raw_char_age is not None else "",
+        age_is_secret=bool(c.get("age_is_secret", False)),
+        build_and_height=c.get("build_and_height") or "",
+        distinctive_features=c.get("distinctive_features") or [],
+        posture=c.get("posture") or "",
+        mannerisms=c.get("mannerisms") or [],
+        modifications=[],
+        visual_aesthetic=c.get("visual_aesthetic") or "",
+        personality_traits=c.get("personality_traits") or [],
+        core_persona=c.get("core_persona") or "",
+        moral_code=c.get("moral_code") or [],
+        quirks_flaws=c.get("quirks_flaws") or [],
+        communication_style=c.get("communication_style") or [],
+        initial_message=c.get("initial_message") or "",
+        equipped=clean_equipped,
+        inventory=clean_inventory,
+        voice_anchors=c.get("voice_anchors") or [],
+        baseline_psyche=c.get("baseline_psyche") or {},
+        memory_shards=c.get("memory_shards") or [],
+        lore_entries=c.get("lore_entries") or [],
+        tags=c.get("tags") or [],
+        address_aliases=c.get("address_aliases") or [],
+        creator=c.get("creator") or "",
+        creator_notes=c.get("creator_notes") or "",
+        portraits=new_portraits,
+        gallery=new_gallery,
+        unsupported_fields=unsupported_fields,
+    )
+
+
 def _ingest_single_character(
     repo: CantinaRepository,
     zf: zipfile.ZipFile,
@@ -455,7 +508,7 @@ def _ingest_single_character(
         if existing:
             final_name = f"{c_name} (Imported)"
 
-    raw_world_id = c.get("world_id")
+    raw_world_id = None if character_scope == "campaign_persona" else c.get("world_id")
     new_world_id = id_remap.get(raw_world_id) if raw_world_id else None
     clean_default_loc_id = _resolve_imported_default_starting_location_id(
         repo,
@@ -528,41 +581,15 @@ def _ingest_single_character(
             status_code=400, detail="Character unsupported fields failed validation bounds."
         ) from exc
 
-    raw_char_age = c.get("age")
-    draft = CharacterWizardDraft(
-        name=final_name,
-        default_starting_location_id=clean_default_loc_id,
+    draft = _build_draft_from_zcc_character(
+        c,
+        final_name=final_name,
+        clean_default_loc_id=clean_default_loc_id,
         default_routine=_resolve_imported_default_routine(repo, new_world_id, c.get("default_routine"), id_remap),
-        tagline=c.get("tagline") or "",
-        character_bio=c.get("character_bio") or "",
-        physical_appearance="",
-        species=c.get("species") or "Human",
-        sex=c.get("sex") or "",
-        pronouns=c.get("pronouns") or "",
-        age=str(raw_char_age) if raw_char_age is not None else "",
-        build_and_height=c.get("build_and_height") or "",
-        distinctive_features=c.get("distinctive_features") or [],
-        posture=c.get("posture") or "",
-        mannerisms=c.get("mannerisms") or [],
-        modifications=[],
-        visual_aesthetic=c.get("visual_aesthetic") or "",
-        personality_traits=c.get("personality_traits") or [],
-        core_persona=c.get("core_persona") or "",
-        moral_code=c.get("moral_code") or [],
-        quirks_flaws=c.get("quirks_flaws") or [],
-        communication_style=c.get("communication_style") or [],
-        initial_message=c.get("initial_message") or "",
-        equipped=clean_equipped,
-        inventory=clean_inventory,
-        voice_anchors=c.get("voice_anchors") or [],
-        baseline_psyche=c.get("baseline_psyche") or {},
-        memory_shards=c.get("memory_shards") or [],
-        tags=c.get("tags") or [],
-        address_aliases=c.get("address_aliases") or [],
-        creator=c.get("creator") or "",
-        creator_notes=c.get("creator_notes") or "",
-        portraits=new_portraits,
-        gallery=new_gallery,
+        clean_equipped=clean_equipped,
+        clean_inventory=clean_inventory,
+        new_portraits=new_portraits,
+        new_gallery=new_gallery,
         unsupported_fields=unsupported_fields,
     )
     repo.create_character_from_draft(
@@ -604,6 +631,8 @@ def ingest_characters(
         old_c_id = str(c.get("id") or "")
         c_name = str(c.get("name") or "Unnamed Character").strip()
         char_scope = normalize_imported_character_scope(c.get("character_scope"))
+        if char_scope == "campaign_persona":
+            continue
         raw_origin_camp_id = str(c.get("origin_campaign_id") or "").strip() or None
 
         if raw_origin_camp_id is not None and (

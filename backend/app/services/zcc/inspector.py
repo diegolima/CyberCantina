@@ -140,7 +140,7 @@ def _detect_archive_conflicts(
         for c in repo.list_characters(include_pending_deletion=False, owner_id=user_id)
     }
     for c in characters_raw:
-        if c.get("character_scope") == "world_bundled":
+        if c.get("character_scope") in ("world_bundled", "campaign_persona"):
             continue
         c_name = str(c.get("name") or "").strip()
         if c_name.lower() in user_char_names:
@@ -282,7 +282,7 @@ def _build_entity_summaries(
             extra_info={"tags": c.get("tags", []), "has_portraits": bool(c.get("portraits"))},
         )
         for c in characters_raw
-        if normalize_imported_character_scope(c.get("character_scope")) != "world_bundled"
+        if normalize_imported_character_scope(c.get("character_scope")) not in ("world_bundled", "campaign_persona")
     ]
     world_summaries = [
         EntitySummary(

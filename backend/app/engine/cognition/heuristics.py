@@ -30,8 +30,8 @@ from app.schemas.character import (
     CharacterStateSnapshot,
     CognitionBlock,
 )
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.party import (
-    USER_PARTY_MEMBER_ID,
     PartyInviteDecision,
     PartyRecord,
     TravelIntent,
@@ -64,10 +64,15 @@ def compute_heuristic_party_invite_decision(
     pre_turn: PreTurnAnalysis,
     active_parties: Sequence[PartyRecord] | None = None,
     active_location_id: str | None = None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> PartyInviteDecision:
     """Deterministically weigh CARE trust/warmth/grievance, roll tier, and NPC-party loyalty."""
-    care = ensure_snapshot_care_state(previous_state, character.baseline_psyche)
-    user_edge = care.relations.get(USER_PARTY_MEMBER_ID)
+    eff_primary = (primary_target_id or "").strip() or "user"
+    care = ensure_snapshot_care_state(
+        previous_state, character.baseline_psyche, primary_target_id=eff_primary
+    )
+    user_edge = care.relations.get(eff_primary) or care.relations.get("user")
     warmth = float(user_edge.warmth) if user_edge else 0.0
     trust = float(user_edge.trust) if user_edge else 0.35
     grievance = float(user_edge.grievance) if user_edge else 0.0
@@ -95,7 +100,11 @@ def compute_heuristic_party_invite_decision(
     existing_party = find_member_party(active_parties or [], character.id)
     if (
         existing_party is not None
-        and USER_PARTY_MEMBER_ID not in existing_party.member_ids
+        and not party_contains_controlled_actor(
+            existing_party.member_ids,
+            active_pov_actor_id=primary_target_id,
+            persona_character_id=persona_character_id,
+        )
         and existing_party.location_id == eff_loc
     ):
         npc_party_penalty = -0.32 if existing_party.leader_id == character.id else -0.22

@@ -14,6 +14,7 @@ from app.engine.context.lore_scope import (
 )
 from app.engine.context.zone1_static import (
     DiscoveredPersonaView,
+    _keys_for_subject,
     build_all_character_known_personas,
 )
 from app.engine.mentions import DecomposedUserMessage
@@ -82,7 +83,7 @@ def _item_matches_turn_signal(
 
 
 def _persona_item_matches_turn_signal(
-    item: PersonaItemInstance,
+    item: PersonaItemInstance | ItemInstance,
     signal_lower: str,
     artifact_lore: LoreNode | None,
     revealed_keys: set[str],
@@ -199,12 +200,25 @@ def _inject_npc_item_lore(
                     prov_title = f"{artifact_lore.title} (held by {c.name} as '{item.name}')"
                 else:
                     prov_title = f"{artifact_lore.title} (held by {c.name})"
-                updated_shared = _upsert_shared_artifact_lore(
-                    updated_shared,
-                    artifact_lore=artifact_lore,
-                    prov_title=prov_title,
-                    shared_window=shared_window,
-                )
+                if not item.is_secret:
+                    updated_shared = _upsert_shared_artifact_lore(
+                        updated_shared,
+                        artifact_lore=artifact_lore,
+                        prov_title=prov_title,
+                        shared_window=shared_window,
+                    )
+                elif not is_lore_substantively_in_working_window(artifact_lore.content, c_window):
+                    _append_char_recalled_if_missing(
+                        updated_per_char,
+                        char_id=c.id,
+                        mem=RecalledMemoryItem(
+                            id=artifact_lore.id,
+                            source_type="lore",
+                            title=prov_title,
+                            content=artifact_lore.content,
+                            score=1.0,
+                        ),
+                    )
             clean_note = item.note.strip()
             if clean_note:
                 eff_window = shared_window if is_narrator else c_window
@@ -245,22 +259,36 @@ def _inject_persona_item_lore(
     updated_per_char: dict[str, list[RecalledMemoryItem]],
     is_narrator: bool,
     working_memory_turns: int | None,
+    subject_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> list[RecalledMemoryItem]:
-    if current_player_state is not None:
+    if subject_character is not None and (
+        persona_snapshot is None or subject_character.character_scope != "campaign_persona"
+    ):
+        player_items: list[PersonaItemInstance | ItemInstance] = (
+            [*subject_state.equipped, *subject_state.inventory]
+            if subject_state is not None
+            else [*subject_character.equipped, *subject_character.inventory]
+        )
+        player_label = subject_character.name.strip() or "Player"
+    elif current_player_state is not None:
         player_items = [*current_player_state.equipped, *current_player_state.inventory]
+        player_label = (
+            persona_snapshot.name.strip()
+            if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+            else "Player"
+        )
     elif persona_snapshot is not None:
         player_items = [*persona_snapshot.equipped, *persona_snapshot.inventory]
+        player_label = persona_snapshot.name.strip() or "Player"
     else:
         return updated_shared
 
     if not player_items:
         return updated_shared
 
-    player_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Player"
-    )
     is_omniscient_player_scene = is_narrator or len(present_characters) == 0
 
     char_windows: dict[str, Sequence[TurnNodeRecord]] = {}
@@ -333,27 +361,21 @@ def _inject_persona_item_lore(
             if c_state is None:
                 continue
             if item.is_secret:
-                eff_keys = set(c_state.unlocked_persona_keys)
-                if c.id in audience_ids:
-                    eff_keys |= revealed_keys
+                eff_keys = set(
+                    _keys_for_subject(c_state, subject_actor_id=subject_actor_id, persona_character_id=persona_character_id)
+                ) | (revealed_keys if c.id in audience_ids else set())
                 if item.id not in eff_keys:
                     continue
             c_window = char_windows.get(c.id, shared_window)
-            if item.is_secret and artifact_lore is not None:
-                if not is_lore_substantively_in_working_window(
-                    artifact_lore.content, c_window
-                ):
-                    _append_char_recalled_if_missing(
-                        updated_per_char,
-                        char_id=c.id,
-                        mem=RecalledMemoryItem(
-                            id=artifact_lore.id,
-                            source_type="lore",
-                            title=prov_title,
-                            content=artifact_lore.content,
-                            score=1.0,
-                        ),
-                    )
+            if item.is_secret and artifact_lore is not None and not is_lore_substantively_in_working_window(artifact_lore.content, c_window):
+                _append_char_recalled_if_missing(
+                    updated_per_char,
+                    char_id=c.id,
+                    mem=RecalledMemoryItem(
+                        id=artifact_lore.id, source_type="lore", title=prov_title,
+                        content=artifact_lore.content, score=1.0,
+                    ),
+                )
             if clean_note and not is_lore_substantively_in_working_window(
                 clean_note, c_window
             ):
@@ -389,6 +411,10 @@ def resolve_triggered_item_lore(
     persona_snapshot: PersonaRecord | None = None,
     current_player_state: PersonaTurnStateSnapshot | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
+    subject_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> tuple[list[RecalledMemoryItem], dict[str, list[RecalledMemoryItem]]]:
     """Conditionally inject relevant NPC and player item notes and linked artifact lore."""
     signal_parts = [
@@ -481,6 +507,10 @@ def resolve_triggered_item_lore(
         updated_per_char=updated_per_char,
         is_narrator=is_narrator,
         working_memory_turns=working_memory_turns,
+        subject_actor_id=subject_actor_id,
+        persona_character_id=persona_character_id,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
 
     return updated_shared, updated_per_char
@@ -503,6 +533,10 @@ def resolve_phase2_item_lore_and_known_personas(
     persona_snapshot: PersonaRecord | None = None,
     current_player_state: PersonaTurnStateSnapshot | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
+    subject_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> tuple[
     list[RecalledMemoryItem],
     dict[str, list[RecalledMemoryItem]],
@@ -525,26 +559,33 @@ def resolve_phase2_item_lore_and_known_personas(
         persona_snapshot=persona_snapshot,
         current_player_state=current_player_state,
         decomposed_message=decomposed_message,
+        subject_actor_id=subject_actor_id,
+        persona_character_id=persona_character_id,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
     revealed_keys = list(pre_turn.revealed_persona_keys or []) if pre_turn else []
-    if revealed_keys and persona_snapshot is not None:
+    if revealed_keys and (persona_snapshot is not None or subject_character is not None):
         audience_ids = resolve_same_turn_reveal_audience_ids(
             present_characters, decomposed_message
         )
-        effective_states = {
-            cid: (
-                cst.model_copy(
-                    update={
-                        "unlocked_persona_keys": list(
-                            dict.fromkeys([*cst.unlocked_persona_keys, *revealed_keys])
-                        )
-                    }
+        effective_states: dict[str, CharacterStateSnapshot] = {}
+        for cid, cst in all_character_states.items():
+            if cid not in audience_ids:
+                effective_states[cid] = cst
+                continue
+            upd: dict[str, object] = {}
+            if subject_actor_id:
+                disc = dict(cst.actor_disclosures or {})
+                disc[subject_actor_id] = list(
+                    dict.fromkeys([*disc.get(subject_actor_id, ()), *revealed_keys])
                 )
-                if cid in audience_ids
-                else cst
-            )
-            for cid, cst in all_character_states.items()
-        }
+                upd["actor_disclosures"] = disc
+            if not subject_actor_id or not persona_character_id or subject_actor_id == persona_character_id:
+                upd["unlocked_persona_keys"] = list(
+                    dict.fromkeys([*cst.unlocked_persona_keys, *revealed_keys])
+                )
+            effective_states[cid] = cst.model_copy(update=upd) if upd else cst
     else:
         effective_states = all_character_states
 
@@ -552,5 +593,9 @@ def resolve_phase2_item_lore_and_known_personas(
         persona_snapshot=persona_snapshot,
         current_player_state=current_player_state,
         all_character_states=effective_states,
+        subject_actor_id=subject_actor_id,
+        persona_character_id=persona_character_id,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
     return shared_items, per_char_items, per_char_known

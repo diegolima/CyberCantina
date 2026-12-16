@@ -18,6 +18,7 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
     run_remote_character_post_turn_agent,
 )
+from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.objectives import (
@@ -36,6 +37,12 @@ from app.engine.spatial_access import (
     resolve_multi_occupant_door_outcome,
     resolve_player_access_inputs,
 )
+from app.schemas.actor_identity import (
+    is_controlled_actor,
+    is_legacy_player_sentinel,
+    party_contains_controlled_actor,
+    resolve_legacy_actor_key_map,
+)
 from app.schemas.affective import VisibilityScope
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import (
@@ -43,7 +50,6 @@ from app.schemas.party import (
     MovementPlan,
     PartyEventDelta,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 from app.schemas.spatial_links import directed_edge_key
@@ -144,14 +150,29 @@ def build_clerk_threshold_visitors_block(ctx: ClerkTurnContext) -> str:
         location_names=loc_names,
         active_location_id=ctx.active_location.id,
         visible_neighbor_ids=vis_nb_ids if vis_nb_ids else None,
+        player_actor_id=ctx.effective_pov_actor_id(),
+        persona_character_id=ctx.persona_character_id,
     )
     if not visitors:
         return ""
+    eff_pov = ctx.effective_pov_actor_id()
     lines: list[str] = []
     for vis in visitors:
         if vis.unit_kind == "party":
             party = next((p for p in (ws.parties or ()) if p.id == vis.unit_id), None)
-            ids_str = ", ".join(m for m in party.member_ids if m != USER_PARTY_MEMBER_ID) if party else vis.unit_id
+            ids_str = (
+                ", ".join(
+                    m
+                    for m in party.member_ids
+                    if not is_controlled_actor(
+                        m,
+                        active_pov_actor_id=eff_pov,
+                        persona_character_id=ctx.persona_character_id,
+                    )
+                )
+                if party
+                else vis.unit_id
+            )
         else:
             ids_str = vis.unit_id
         lines.append(
@@ -387,10 +408,15 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
         if cleaned_delta.remote_comms_recap:
             ctx.threshold_recaps[ch.id] = cleaned_delta.remote_comms_recap
 
-        allowed_targets = {"user", *(p.id for p in ctx.known_participants if p.id != ch.id)}
-        user_up = {k: v for k, v in cleaned_delta.stance_updates.items() if k == "user"}
+        eff_primary = ctx.effective_pov_actor_id() or "user"
+        allowed_targets = {eff_primary, *(p.id for p in ctx.known_participants if p.id != ch.id)}
+        user_up: dict[str, str] = {}
+        for k, v in cleaned_delta.stance_updates.items():
+            if k == eff_primary or is_legacy_player_sentinel(k):
+                user_up[eff_primary] = v
+        prev_rel = resolve_legacy_actor_key_map(prev_st.relationship_notes, eff_primary)
         merged_rel = {
-            k: v for k, v in {**prev_st.relationship_notes, **user_up}.items() if k in allowed_targets
+            k: v for k, v in {**prev_rel, **user_up}.items() if k in allowed_targets
         }
         vis_scope: VisibilityScope = (
             "public_room"
@@ -399,7 +425,8 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
             else "remote_comm"
         )
         prior_care = ensure_snapshot_care_state(
-            prev_st, ch.baseline_psyche, elapsed_minutes=ctx.prior_elapsed, allowed_target_ids=allowed_targets,
+            prev_st, ch.baseline_psyche, elapsed_minutes=ctx.prior_elapsed,
+            allowed_target_ids=allowed_targets, primary_target_id=eff_primary,
         )
         post_care, _ = resolve_post_turn_care_state(
             prior_care,
@@ -412,12 +439,13 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
                 roll_outcome=char_roll.outcome_tier if char_roll else None,
                 roll_check_role=char_roll.check_role if char_roll else None,
                 extracted_memories=tuple(cleaned_delta.new_memories),
-                visibility_ceiling_by_target={"user": vis_scope},
+                visibility_ceiling_by_target={eff_primary: vis_scope},
             ),
             turn_elapsed_minutes=ctx.turn_elapsed,
             target_elapsed_minutes=ctx.new_campaign_elapsed,
             self_id=ch.id, self_name=ch.name, persona_name=ctx.eff_persona_name,
-            allowed_target_ids={"user"}, character_name_map=ctx.char_name_map,
+            allowed_target_ids={eff_primary}, character_name_map=ctx.char_name_map,
+            primary_target_id=eff_primary,
         )
         new_want = cleaned_delta.updated_want or (
             char_cog.want if (char_cog and char_cog.want and not char_cog.skipped) else prev_st.active_want
@@ -432,8 +460,7 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
             active_want=new_want, active_plan=new_plan, arc_objective=next_arc,
             movement_plan=prev_st.movement_plan, relationship_notes=merged_rel,
             equipped=list(prev_st.equipped), inventory=list(prev_st.inventory),
-            unlocked_persona_keys=list(prev_st.unlocked_persona_keys),
-            persona_knowledge_provenance=dict(prev_st.persona_knowledge_provenance),
+            **snapshot_preservation_fields(prev_st),
             physical_stance=prev_st.physical_stance, physical_context=prev_st.physical_context,
             join_meta=(prev_st.join_meta.without_pending_arrival_cue() if prev_st.join_meta else None),
         )
@@ -578,7 +605,15 @@ def _resolve_admit_candidate_ids(ctx: ClerkTurnContext) -> list[str]:
         if vis.unit_kind == "party":
             party = next((p for p in (ws.parties or ()) if p.id == vis.unit_id), None)
             if party:
-                npc_mids = [m for m in party.member_ids if m != USER_PARTY_MEMBER_ID]
+                npc_mids = [
+                    m
+                    for m in party.member_ids
+                    if not is_controlled_actor(
+                        m,
+                        active_pov_actor_id=ctx.effective_pov_actor_id(),
+                        persona_character_id=ctx.persona_character_id,
+                    )
+                ]
                 if npc_mids:
                     out.append(npc_mids[0])
         else:
@@ -646,8 +681,13 @@ def reconcile_threshold_post_turn(ctx: ClerkTurnContext) -> None:
         if outcome.step_out_character_ids:
             stepped_set = set(outcome.step_out_character_ids)
             updated_parties: list[PartyRecord] = []
+            eff_pov = ctx.effective_pov_actor_id()
             for party in (ws.parties or []):
-                if USER_PARTY_MEMBER_ID in party.member_ids or not any(m in stepped_set for m in party.member_ids):
+                if party_contains_controlled_actor(
+                    party.member_ids,
+                    active_pov_actor_id=eff_pov,
+                    persona_character_id=ctx.persona_character_id,
+                ) or not any(m in stepped_set for m in party.member_ids):
                     updated_parties.append(party)
                     continue
                 remaining = [m for m in party.member_ids if m not in stepped_set]
@@ -694,15 +734,11 @@ def _apply_admit_waiting_visitors(
     updated_parties: list[PartyRecord] = list(ws.parties or [])
     admitted_party_ids: set[str] = set()
     for cid in admit_ids:
-        # First check party match
         matched_party_idx = next(
             (
-                i
-                for i, p in enumerate(updated_parties)
-                if cid in p.member_ids
-                and p.id not in admitted_party_ids
-                and p.movement_plan is not None
-                and p.movement_plan.status == "waiting_at_threshold"
+                i for i, p in enumerate(updated_parties)
+                if cid in p.member_ids and p.id not in admitted_party_ids
+                and p.movement_plan is not None and p.movement_plan.status == "waiting_at_threshold"
                 and p.movement_plan.blocked_target_location_id == ctx.active_location.id
             ),
             None,
@@ -713,69 +749,49 @@ def _apply_admit_waiting_visitors(
             admitted_party_ids.add(party.id)
             prev_loc = party.location_id
             next_plan = _clear_admitted_plan(
-                party.movement_plan,
-                active_location_id=eff_new_loc_id,
-                new_timestamp=ctx.new_timestamp,
-                turn_depth=ctx.completed_turn.depth_index,
+                party.movement_plan, active_location_id=eff_new_loc_id,
+                new_timestamp=ctx.new_timestamp, turn_depth=ctx.completed_turn.depth_index,
             )
             updated_parties[matched_party_idx] = party.model_copy(
                 update={"location_id": eff_new_loc_id, "movement_plan": next_plan}
             )
             ctx.threshold_skip_party_ids.add(party.id)
+            eff_pov = ctx.effective_pov_actor_id()
             for mid in party.member_ids:
-                if mid == USER_PARTY_MEMBER_ID:
+                if is_controlled_actor(mid, ctx.persona_character_id, eff_pov):
                     continue
                 _ensure_snapshot_for_relocation(ctx, mid, new_location_id=eff_new_loc_id, new_plan=None)
                 ctx.threshold_skip_char_ids.add(mid)
             label = party.name or ctx.char_name_map.get(cid, cid)
-            _record_threshold_arrival_event(
-                ctx,
-                MovementEvent(
-                    unit_kind="party",
-                    unit_id=party.id,
-                    unit_name=label,
-                    party_id=party.id,
-                    kind="arrived_at_player_location",
-                    from_location_id=prev_loc,
-                    to_location_id=eff_new_loc_id,
-                    note=f"{label} was admitted inside {dest_loc_name}.",
-                ),
-            )
+            _record_threshold_arrival_event(ctx, MovementEvent(
+                unit_kind="party", unit_id=party.id, unit_name=label, party_id=party.id,
+                kind="arrived_at_player_location", from_location_id=prev_loc, to_location_id=eff_new_loc_id,
+                note=f"{label} was admitted inside {dest_loc_name}.",
+            ))
             continue
 
-        # Standalone waiting NPC check
         cur_st = (
             ctx.updated_states_by_char.get(cid)
             or (ctx.completed_turn.character_states or {}).get(cid)
             or ctx.prev_states_by_char.get(cid)
         )
         if (
-            cur_st is not None
-            and cur_st.movement_plan is not None
+            cur_st is not None and cur_st.movement_plan is not None
             and cur_st.movement_plan.status == "waiting_at_threshold"
             and cur_st.movement_plan.blocked_target_location_id == ctx.active_location.id
         ):
             prev_loc = cur_st.current_location_id
             next_plan = _clear_admitted_plan(
-                cur_st.movement_plan,
-                active_location_id=eff_new_loc_id,
-                new_timestamp=ctx.new_timestamp,
-                turn_depth=ctx.completed_turn.depth_index,
+                cur_st.movement_plan, active_location_id=eff_new_loc_id,
+                new_timestamp=ctx.new_timestamp, turn_depth=ctx.completed_turn.depth_index,
             )
             _ensure_snapshot_for_relocation(ctx, cid, new_location_id=eff_new_loc_id, new_plan=next_plan)
             ctx.threshold_skip_char_ids.add(cid)
             label = ctx.char_name_map.get(cid, cid)
-            _record_threshold_arrival_event(
-                ctx,
-                MovementEvent(
-                    unit_kind="solo",
-                    unit_id=cid,
-                    unit_name=label,
-                    kind="arrived_at_player_location",
-                    from_location_id=prev_loc,
-                    to_location_id=eff_new_loc_id,
-                    note=f"{label} was admitted inside {dest_loc_name}.",
-                ),
-            )
+            _record_threshold_arrival_event(ctx, MovementEvent(
+                unit_kind="solo", unit_id=cid, unit_name=label,
+                kind="arrived_at_player_location", from_location_id=prev_loc, to_location_id=eff_new_loc_id,
+                note=f"{label} was admitted inside {dest_loc_name}.",
+            ))
 
     ws.parties = updated_parties

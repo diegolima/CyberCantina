@@ -11,13 +11,13 @@ import uuid
 
 from app.engine.movement import compute_shortest_path, execute_route_departure_step
 from app.engine.parties.lifecycle import default_party_name, elect_party_leader
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyActionSpec,
     PartyRecord,
     SECRET_ROUTINE_LOCATION_SENTINEL,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 from app.schemas.turn import ChoiceResolution, PreTurnAnalysis
@@ -444,6 +444,8 @@ def resolve_narrator_armed_route_departures(
     prior_char_movement_plans: Mapping[str, MovementPlan | None] | None,
     is_suppressed: Callable[[str], bool],
     is_following_player: Callable[[str], bool],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[PartyRecord]:
     """Execute or disarm armed Route departures for co-located NPC parties & solos on Narrator turns."""
     handled_party_ids: set[str] = set()
@@ -451,7 +453,11 @@ def resolve_narrator_armed_route_departures(
     disarmed_party_updates: dict[str, PartyRecord] = {}
     for p in prior_parties:
         if (
-            USER_PARTY_MEMBER_ID in p.member_ids
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
             or p.location_id != state.start_location_id  # type: ignore[attr-defined]
             or (p.movement_plan and p.movement_plan.in_transit)
             or p.movement_plan is None

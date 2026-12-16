@@ -96,6 +96,30 @@ class AppointmentAttendee(BaseModel):
             return "player"
         return f"{self.kind}:{self.id}"
 
+    def resolved_actor_id(self, persona_character_id: str | None = None) -> str:
+        """Resolve attendee ID, mapping legacy kind='player' to persona_character_id when present."""
+        if self.kind == "player":
+            clean_persona = (persona_character_id or "").strip()
+            return clean_persona or USER_PARTY_MEMBER_ID
+        return self.id
+
+    def matches_actor(
+        self,
+        actor_id: str | None,
+        *,
+        persona_character_id: str | None = None,
+    ) -> bool:
+        """Return True when this attendee refers to actor_id (accounting for legacy 'player')."""
+        clean_actor = str(actor_id or "").strip()
+        if not clean_actor:
+            return False
+        if self.kind == "character":
+            return self.id == clean_actor
+        if self.kind == "player":
+            clean_persona = (persona_character_id or "").strip()
+            return clean_actor in (USER_PARTY_MEMBER_ID, "player", clean_persona)
+        return False
+
     @model_validator(mode="after")
     def _normalize_attendee(self) -> AppointmentAttendee:
         if self.kind == "player":

@@ -6,6 +6,11 @@ import type {
   TurnNodeRecord,
   TurnTreeNodeSummary,
 } from "../types";
+import {
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveActorBypassBlockedLinks,
+} from "./actorIdentity";
 import { resolvePlayerMapEdgeAccess } from "./spatialAccessHelpers";
 
 export const FAST_MOVE_EXITS_STORAGE_KEY = "cybercantina.fastMoveExits";
@@ -90,7 +95,7 @@ export function isOriginClearForFastTravelCue(
 
   const parties = bundle.current_world_snapshot?.parties ?? [];
   for (const p of parties) {
-    if (p.member_ids.includes("user")) {
+    if (isControlledParty(p, bundle.campaign)) {
       if (
         p.movement_plan?.appointments?.some(
           (a) => a.status === "ongoing" || a.status === "ongoing_partial"
@@ -152,11 +157,17 @@ export function isExitFastTravelCueEligible(params: {
 
   const playerState = bundle.current_persona_turn_state;
   const persona = bundle.campaign?.persona_snapshot;
+  const effPovId = resolveActivePovActorId(bundle.campaign);
+  const povState = effPovId ? bundle.character_states?.[effPovId] : undefined;
   const playerItems = [
-    ...(playerState?.equipped ?? persona?.equipped ?? []),
-    ...(playerState?.inventory ?? persona?.inventory ?? []),
+    ...(povState?.equipped ?? playerState?.equipped ?? persona?.equipped ?? []),
+    ...(povState?.inventory ?? playerState?.inventory ?? persona?.inventory ?? []),
   ];
-  const playerBypass = playerState?.player_bypass_blocked_links ?? [];
+  const playerBypass = resolveActorBypassBlockedLinks({
+    characterStates: bundle.character_states,
+    activePovActorId: effPovId,
+    personaTurnState: playerState,
+  });
 
   const escortItems = [];
   const escortBypass = [];

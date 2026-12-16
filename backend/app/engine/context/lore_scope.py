@@ -285,8 +285,8 @@ _ITEM_SIGNAL_ADJECTIVES = {
 
 
 def was_character_present_on_turn(turn: TurnNodeRecord, character_id: str) -> bool:
-    """Return True if character_id was present in the turn's active_location (or was the speaker)."""
-    if turn.actor_id == character_id:
+    """Return True if character_id was present in the turn's active_location (or was the speaker/POV)."""
+    if turn.actor_id == character_id or (turn.pov_actor_id and turn.pov_actor_id == character_id):
         return True
     in_transit_ids = get_in_transit_character_ids(
         turn.world_snapshot.parties,

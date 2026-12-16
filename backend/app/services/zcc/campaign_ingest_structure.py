@@ -7,7 +7,9 @@ import sqlite3
 import uuid
 from typing import Any
 
+from app.db.repos.character_clone_helpers import insert_character_row_conn
 from app.db.repository import CantinaRepository
+from app.schemas.character import CharacterWizardDraft, dump_items_json
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.world import (
     extract_edge_consistency_fields,
@@ -157,6 +159,60 @@ def _prepare_campaign_ids(
     }
 
 
+def _materialize_imported_campaign_persona_conn(
+    conn: sqlite3.Connection,
+    *,
+    raw_persona_char: dict[str, Any],
+    campaign_id: str,
+    user_id: str,
+    id_remap: dict[str, str],
+    now: str,
+) -> str:
+    old_id = str(raw_persona_char.get("id") or "").strip()
+    new_id = f"char_{uuid.uuid4().hex[:10]}"
+    if old_id:
+        id_remap[old_id] = new_id
+    draft_input = {
+        k: v
+        for k, v in raw_persona_char.items()
+        if k
+        not in (
+            "id",
+            "world_id",
+            "character_scope",
+            "origin_campaign_id",
+            "pending_deletion",
+            "version",
+            "created_at",
+            "seed_update",
+        )
+    }
+    draft_input["default_starting_location_id"] = None
+    draft_input["default_routine"] = None
+    draft = CharacterWizardDraft.model_validate(draft_input)
+    insert_character_row_conn(
+        conn,
+        character_id=new_id,
+        owner_id=user_id,
+        character_scope="campaign_persona",
+        origin_campaign_id=campaign_id,
+        world_id=None,
+        default_loc_id=None,
+        default_routine_json=None,
+        draft=draft,
+        equipped_json=dump_items_json(draft.equipped),
+        inventory_json=dump_items_json(draft.inventory),
+        clean_tags=list(draft.tags),
+        address_aliases_json=json.dumps(draft.address_aliases),
+        creator_str=draft.creator,
+        creator_notes_str=draft.creator_notes,
+        portraits_json=json.dumps(draft.portraits or {}),
+        gallery_json=json.dumps([g.model_dump() for g in draft.gallery]),
+        now=str(raw_persona_char.get("created_at") or now),
+    )
+    return new_id
+
+
 def _insert_campaign_header_and_cast(
     conn: sqlite3.Connection,
     camp: dict[str, Any],
@@ -169,15 +225,18 @@ def _insert_campaign_header_and_cast(
     new_camp_id = ctx["new_camp_id"]
     new_char_id = ctx["new_char_id"]
     old_camp_id = str(camp.get("id") or "")
+    old_persona_char_id = str(camp.get("persona_character_id") or "").strip()
+    old_active_pov_id = str(camp.get("active_pov_actor_id") or "").strip()
 
     conn.execute(
         """
         INSERT INTO campaigns (
             id, owner_id, name, world_id, character_id, persona_id,
+            persona_character_id, active_pov_actor_id,
             persona_snapshot_json, active_leaf_turn_id, prompt_preset_id,
             world_settings_json, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?, ?)
         """,
         (
             new_camp_id,
@@ -192,6 +251,19 @@ def _insert_campaign_header_and_cast(
             str(camp.get("created_at") or now),
         ),
     )
+    raw_persona_char = camp.get("campaign_persona_character")
+    if isinstance(raw_persona_char, dict):
+        new_persona_char_id: str | None = _materialize_imported_campaign_persona_conn(
+            conn,
+            raw_persona_char=raw_persona_char,
+            campaign_id=new_camp_id,
+            user_id=user_id,
+            id_remap=id_remap,
+            now=now,
+        )
+    else:
+        new_persona_char_id = id_remap.get(old_persona_char_id) if old_persona_char_id else None
+
     if pending_origin_campaign_remaps and old_camp_id:
         for remapped_char_id, old_origin_cid in pending_origin_campaign_remaps.items():
             if old_origin_cid == old_camp_id:
@@ -200,22 +272,44 @@ def _insert_campaign_header_and_cast(
                     (new_camp_id, remapped_char_id),
                 )
 
+    new_active_pov_id = (
+        (id_remap.get(old_active_pov_id) if old_active_pov_id else None)
+        or new_persona_char_id
+    )
+    if new_persona_char_id or new_active_pov_id:
+        conn.execute(
+            "UPDATE campaigns SET persona_character_id = ?, active_pov_actor_id = ? WHERE id = ?",
+            (new_persona_char_id, new_active_pov_id, new_camp_id),
+        )
+
     seen_cc: set[str] = set()
     for cc in camp.get("campaign_characters") or []:
         if not isinstance(cc, dict):
             continue
         mapped_cid = id_remap.get(str(cc.get("character_id") or ""))
-        if not mapped_cid or mapped_cid in seen_cc:
+        if not mapped_cid or mapped_cid in seen_cc or mapped_cid == new_persona_char_id:
             continue
         seen_cc.add(mapped_cid)
         old_joined = cc.get("joined_at_turn_id")
         mapped_joined = id_remap.get(str(old_joined)) if old_joined else None
+        old_retired_tid = cc.get("retired_at_turn_id")
+        mapped_retired_tid = id_remap.get(str(old_retired_tid)) if old_retired_tid else None
+        is_retired_int = 1 if cc.get("is_retired") else 0
         conn.execute(
             """
-            INSERT INTO campaign_characters (campaign_id, character_id, joined_at_turn_id, created_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO campaign_characters (
+                campaign_id, character_id, joined_at_turn_id, is_retired, retired_at_turn_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (new_camp_id, mapped_cid, mapped_joined, str(cc.get("created_at") or now)),
+            (
+                new_camp_id,
+                mapped_cid,
+                mapped_joined,
+                is_retired_int,
+                mapped_retired_tid,
+                str(cc.get("created_at") or now),
+            ),
         )
     if new_char_id and new_char_id not in seen_cc:
         conn.execute(
@@ -256,6 +350,10 @@ def _insert_turn_nodes(
         old_parent = t.get("parent_turn_id")
         new_parent = id_remap.get(str(old_parent)) if old_parent else None
         mapped_actor = str(_remap_id(str(t.get("actor_id") or new_char_id), id_remap))
+        raw_pov = t.get("pov_actor_id")
+        mapped_pov = (
+            str(_remap_id(str(raw_pov), id_remap)) if raw_pov else None
+        )
         recalled_json = _remap_recalled_items_json(t.get("recalled_items_json"), id_remap)
         cognitions_json = _remap_cognitions_json(t.get("cognitions_json"), id_remap)
         pre_turn_json = _remap_pre_turn_json(t.get("pre_turn_json"), id_remap)
@@ -280,12 +378,12 @@ def _insert_turn_nodes(
         conn.execute(
             """
             INSERT INTO turn_nodes (
-                id, campaign_id, parent_turn_id, depth_index, user_message, actor_id,
+                id, campaign_id, parent_turn_id, depth_index, user_message, actor_id, pov_actor_id,
                 raw_prose, cognition_json, cognitions_json, whispers_json,
                 pre_turn_json, post_turn_json, recalled_items_json, telemetry_json,
                 routing_json, is_bookmarked, user_note, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_tid,
@@ -294,6 +392,7 @@ def _insert_turn_nodes(
                 int(t.get("depth_index") or 0),
                 str(t.get("user_message") or ""),
                 mapped_actor,
+                mapped_pov,
                 str(t.get("raw_prose") or ""),
                 str(t.get("cognition_json") or "{}"),
                 cognitions_json,

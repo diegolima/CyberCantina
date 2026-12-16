@@ -8,10 +8,11 @@ import re
 import sys
 
 from app.engine.mentions import DecomposedUserMessage, MentionTargetScope, decompose_user_message
-from app.schemas.character import CharacterRecord
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, ItemInstance
 from app.schemas.persona import (
     DisclosureDetectionMode,
     PersonaItemInstance,
+    PersonaLoreEntry,
     PersonaRecord,
 )
 from app.schemas.turn import (
@@ -24,31 +25,72 @@ from app.schemas.turn import (
 )
 
 
+def _resolve_subject_secret_material(
+    *,
+    persona_snapshot: PersonaRecord | None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
+) -> tuple[
+    str | None,
+    bool,
+    list[PersonaItemInstance | ItemInstance],
+    list[PersonaLoreEntry],
+]:
+    if subject_character is not None:
+        age = subject_character.age or (persona_snapshot.age if persona_snapshot else None)
+        age_secret = bool(subject_character.age_is_secret)
+        if current_player_items is not None:
+            items: list[PersonaItemInstance | ItemInstance] = list(current_player_items)
+        elif subject_state is not None:
+            items = [*subject_state.equipped, *subject_state.inventory]
+        else:
+            items = [*subject_character.equipped, *subject_character.inventory]
+        lore = list(subject_character.lore_entries or ())
+        return age, age_secret, items, lore
+    if persona_snapshot is not None:
+        items = (
+            list(current_player_items)
+            if current_player_items is not None
+            else [*persona_snapshot.equipped, *persona_snapshot.inventory]
+        )
+        return (
+            persona_snapshot.age,
+            bool(persona_snapshot.age_is_secret),
+            items,
+            list(persona_snapshot.lore_entries or ()),
+        )
+    return None, False, list(current_player_items or ()), []
+
+
 def detect_persona_disclosures_token_matching(
     *,
     user_message: str,
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None = None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None = None,
     already_unlocked_keys: set[str] | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> list[str]:
-    """Word-boundary regex & stemmed keyword matching for persona secrets."""
-    if persona_snapshot is None:
+    """Word-boundary regex & stemmed keyword matching for persona or POV actor secrets."""
+    if persona_snapshot is None and subject_character is None:
         return []
 
     msg_lower = user_message.lower()
     already = already_unlocked_keys or set()
     disclosed: list[str] = []
+    age_val, age_is_secret, items_pool, lore_pool = _resolve_subject_secret_material(
+        persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items,
+        subject_character=subject_character,
+        subject_state=subject_state,
+    )
 
-    if persona_snapshot.age and persona_snapshot.age_is_secret and "age" not in already:
-        age_str = str(persona_snapshot.age).strip().lower()
+    if age_val and age_is_secret and "age" not in already:
+        age_str = str(age_val).strip().lower()
         if age_str and re.search(rf"\b{re.escape(age_str)}\b", msg_lower):
             disclosed.append("age")
 
-    items_pool = (
-        current_player_items
-        if current_player_items is not None
-        else (persona_snapshot.equipped + persona_snapshot.inventory)
-    )
     for it in items_pool:
         if not it.is_secret or it.id in already or it.id in disclosed:
             continue
@@ -59,7 +101,7 @@ def detect_persona_disclosures_token_matching(
                 disclosed.append(it.id)
                 break
 
-    for lore in persona_snapshot.lore_entries:
+    for lore in lore_pool:
         if not lore.is_secret or lore.id in already or lore.id in disclosed:
             continue
         kws = list(lore.trigger_keywords) or [lore.title.lower()]
@@ -76,14 +118,16 @@ def detect_persona_disclosures(
     *,
     user_message: str,
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None = None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None = None,
     already_unlocked_keys: set[str] | None = None,
     present_characters_count: int = 1,
     mode: DisclosureDetectionMode = "llm_intent",
     llm_revealed_keys: list[str] | None = None,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> list[str]:
-    """Resolve disclosed persona keys using selected strategy and Solitary Action Guard."""
-    if persona_snapshot is None or present_characters_count <= 0:
+    """Resolve disclosed persona/POV keys using selected strategy and Solitary Action Guard."""
+    if (persona_snapshot is None and subject_character is None) or present_characters_count <= 0:
         return []
 
     token_matches = detect_persona_disclosures_token_matching(
@@ -91,22 +135,25 @@ def detect_persona_disclosures(
         persona_snapshot=persona_snapshot,
         current_player_items=current_player_items,
         already_unlocked_keys=already_unlocked_keys,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
     if mode == "token_matching":
         return token_matches
 
-    candidate_keys: set[str] = set()
-    if persona_snapshot.age_is_secret and persona_snapshot.age:
-        candidate_keys.add("age")
-    items_pool = (
-        current_player_items
-        if current_player_items is not None
-        else (persona_snapshot.equipped + persona_snapshot.inventory)
+    age_val, age_is_secret, items_pool, lore_pool = _resolve_subject_secret_material(
+        persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
+    candidate_keys: set[str] = set()
+    if age_is_secret and age_val:
+        candidate_keys.add("age")
     for it in items_pool:
         if it.is_secret:
             candidate_keys.add(it.id)
-    for l in persona_snapshot.lore_entries:
+    for l in lore_pool:
         if l.is_secret:
             candidate_keys.add(l.id)
 

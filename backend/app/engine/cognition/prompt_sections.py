@@ -21,7 +21,8 @@ from app.engine.mentions import DecomposedUserMessage
 from app.engine.parties import resolve_character_travel_intent_enum
 from app.engine.phase2_context import resolve_character_previous_state
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
-from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import party_contains_controlled_actor
+from app.schemas.party import PartyRecord
 from app.schemas.turn import ChoiceResolution, PreTurnAnalysis
 from app.schemas.world import LocationNode, WorldRecord
 
@@ -126,6 +127,8 @@ def compute_eligible_excuse_party_ids(
     world: WorldRecord,
     world_timestamp: str,
     non_secret_reachable_location_ids: set[str] | None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> set[str]:
     """Identify NPC-only parties whose leader is eligible for excuse_self departure."""
     eligible: set[str] = set()
@@ -133,7 +136,14 @@ def compute_eligible_excuse_party_ids(
         return eligible
     valid_loc_ids = {loc.id for loc in world.locations}
     for p in active_parties or ():
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.location_id != active_location_id:
+        if (
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or p.location_id != active_location_id
+        ):
             continue
         leader_char = char_lookup.get(p.leader_id)
         if leader_char is None:

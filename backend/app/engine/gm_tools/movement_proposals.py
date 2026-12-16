@@ -20,6 +20,7 @@ from app.engine.gm_tools.movement_queries import (
 )
 from app.engine.movement import compute_shortest_path, is_world_clock_parseable
 from app.engine.parties import default_party_name, find_member_party
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterRecord
 from app.schemas.gm import (
     GmChapterProposal,
@@ -136,7 +137,12 @@ def _resolve_movement_unit(
     c_party = find_member_party(raw_parties, matched_char.id)
     party_warning: str | None = None
     if c_party is not None:
-        p_label = "your party" if USER_PARTY_MEMBER_ID in c_party.member_ids else (c_party.name or "an NPC party")
+        is_player_party = party_contains_controlled_actor(
+            c_party.member_ids,
+            persona_character_id=vis.persona_character_id,
+            active_pov_actor_id=vis.pov_actor_id,
+        )
+        p_label = "your party" if is_player_party else (c_party.name or "an NPC party")
         party_warning = (
             f"{matched_char.name} is currently in {p_label}; "
             "this personal schedule will remain paused until they leave."
@@ -213,6 +219,8 @@ def _parse_meeting_with_for_proposal(
     owner_id: str,
     char_records: dict[str, CharacterRecord],
     parties: Sequence[PartyRecord],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[AppointmentAttendee], str | None]:
     if not isinstance(raw_mw, list) or not raw_mw:
         return [], None
@@ -220,8 +228,17 @@ def _parse_meeting_with_for_proposal(
     owner_excl = (
         {owner_id}
         if owner_kind == "character"
-        else ({m for m in parties_by_id[owner_id].member_ids if m != USER_PARTY_MEMBER_ID} if owner_id in parties_by_id else set())
+        else (
+            {
+                m
+                for m in parties_by_id[owner_id].member_ids
+                if not is_controlled_actor(m, persona_character_id, player_actor_id)
+            }
+            if owner_id in parties_by_id
+            else set()
+        )
     )
+    eff_player_id = (player_actor_id or "").strip() or (persona_character_id or "").strip() or None
     out: list[AppointmentAttendee] = []
     seen_keys: set[str] = set()
     for raw_item in raw_mw[:MAX_APPOINTMENT_ATTENDEES]:
@@ -237,7 +254,10 @@ def _parse_meeting_with_for_proposal(
         low = tok.casefold()
         att: AppointmentAttendee | None = None
         if kind == "player" or low in ("player", "user", USER_PARTY_MEMBER_ID.casefold()):
-            att = AppointmentAttendee(kind="player", id=USER_PARTY_MEMBER_ID)
+            if eff_player_id:
+                att = AppointmentAttendee(kind="character", id=eff_player_id)
+            else:
+                att = AppointmentAttendee(kind="player", id=USER_PARTY_MEMBER_ID)
         elif kind == "party" or low.startswith("party:") or tok in parties_by_id:
             pid = tok[6:].strip() if low.startswith("party:") else tok
             if pid not in parties_by_id:
@@ -247,7 +267,12 @@ def _parse_meeting_with_for_proposal(
                 return [], f"Unknown appointment attendee party '{tok}'."
             if owner_kind == "party" and pid == owner_id:
                 return [], "An appointment cannot list its own party in meeting_with."
-            fb = [m for m in parties_by_id[pid].member_ids if m not in owner_excl and m != USER_PARTY_MEMBER_ID]
+            fb = [
+                m
+                for m in parties_by_id[pid].member_ids
+                if m not in owner_excl
+                and not is_controlled_actor(m, persona_character_id, player_actor_id)
+            ]
             att = AppointmentAttendee(kind="party", id=pid, fallback_member_ids=fb)
         else:
             cid = tok[10:].strip() if low.startswith("character:") else (tok[5:].strip() if low.startswith("char:") else tok)
@@ -273,6 +298,8 @@ def _parse_appointments_for_proposal(
     owner_id: str = "",
     char_records: dict[str, CharacterRecord] | None = None,
     parties: Sequence[PartyRecord] = (),
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[AppointmentEntry] | None, dict[str, Any] | None]:
     if not isinstance(raw_appts, list) or not raw_appts:
         return None, None
@@ -323,6 +350,8 @@ def _parse_appointments_for_proposal(
             owner_id=owner_id,
             char_records=chars_map,
             parties=parties,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         if mw_err is not None:
             return None, {"status": "validation_error", "error": mw_err}
@@ -352,11 +381,14 @@ def _parse_appointments_for_proposal(
     try:
         sorted_appts = _sort_and_validate_appointments(parsed)
         validate_appointment_windows_no_overlap(sorted_appts)
+        valid_cids = set(chars_map.keys()) | {
+            cid for cid in (player_actor_id, persona_character_id) if cid and cid.strip()
+        }
         validate_meeting_with_targets(
             sorted_appts,
             owner_kind="solo" if owner_kind == "character" else "party",
             owner_id=owner_id,
-            valid_character_ids=set(chars_map.keys()),
+            valid_character_ids=valid_cids,
             valid_party_ids={p.id for p in parties},
         )
         return sorted_appts, None
@@ -441,26 +473,18 @@ def _build_validated_set_draft(
     is_in_transit: bool,
     char_records: dict[str, CharacterRecord] | None = None,
     parties: Sequence[PartyRecord] = (),
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[GmMovementPlanProposalDraft | None, dict[str, Any] | None]:
     has_raw_routine = isinstance(args.get("routine_entries"), list) and len(args.get("routine_entries") or []) > 0
     has_raw_appts = isinstance(args.get("appointments"), list) and len(args.get("appointments") or []) > 0
-    has_raw_route = (
-        isinstance(args.get("route_stops"), list) and len(args.get("route_stops") or []) > 0
-    ) or (
-        isinstance(args.get("target_location_ids"), list) and len(args.get("target_location_ids") or []) > 0
-    )
-
+    has_raw_route = bool(args.get("route_stops")) or bool(args.get("target_location_ids"))
     if has_raw_appts and not clock_parseable:
-        return None, {
-            "status": "validation_error",
-            "error": "One-time appointments require a parseable world clock (YYYY-MM-DD HH:MM).",
-        }
+        return None, {"status": "validation_error", "error": "One-time appointments require a parseable world clock (YYYY-MM-DD HH:MM)."}
 
     routine_entries: list[RoutineEntry] = []
     if has_raw_routine and clock_parseable:
-        parsed_r, err_r = _parse_routine_entries_for_proposal(
-            args.get("routine_entries"), allowed_locs=allowed_locs
-        )
+        parsed_r, err_r = _parse_routine_entries_for_proposal(args.get("routine_entries"), allowed_locs=allowed_locs)
         if err_r is not None:
             return None, err_r
         routine_entries = parsed_r or []
@@ -474,6 +498,8 @@ def _build_validated_set_draft(
             owner_id=unit_id,
             char_records=char_records,
             parties=parties,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         if err_a is not None:
             return None, err_a
@@ -482,10 +508,7 @@ def _build_validated_set_draft(
     route_stops: list[RouteStop] = []
     if has_raw_route or (eff_mode == "manual" and has_raw_routine):
         parsed_s, err_s = _parse_route_stops_for_proposal(
-            args,
-            dwell=dwell,
-            allowed_locs=allowed_locs,
-            fallback_from_entries=(not has_raw_route and eff_mode == "manual"),
+            args, dwell=dwell, allowed_locs=allowed_locs, fallback_from_entries=(not has_raw_route and eff_mode == "manual"),
         )
         if err_s is not None:
             return None, err_s
@@ -591,17 +614,16 @@ def _filter_visible_movement_context(
     raw_parties: list[PartyRecord],
     vis: _BranchVisibility,
 ) -> tuple[dict[str, CharacterRecord], list[PartyRecord], list[PartyRecord]]:
-    visible_char_records = {
-        cid: c
-        for cid, c in bundle.character_records.items()
-        if cid in vis.visible_character_ids
-    }
+    visible_char_records = {cid: c for cid, c in bundle.character_records.items() if cid in vis.visible_character_ids}
+    p_cid, pov_cid = vis.persona_character_id, vis.pov_actor_id
     visible_raw_parties = [
-        p
-        for p in raw_parties
-        if USER_PARTY_MEMBER_ID in p.member_ids or is_party_visible_to_gm(p, vis)
+        p for p in raw_parties
+        if party_contains_controlled_actor(p.member_ids, persona_character_id=p_cid, active_pov_actor_id=pov_cid) or is_party_visible_to_gm(p, vis)
     ]
-    npc_parties = [p for p in visible_raw_parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+    npc_parties = [
+        p for p in visible_raw_parties
+        if not party_contains_controlled_actor(p.member_ids, persona_character_id=p_cid, active_pov_actor_id=pov_cid)
+    ]
     return visible_char_records, visible_raw_parties, npc_parties
 
 
@@ -671,7 +693,7 @@ def _tool_propose_movement_plan(
     action_raw = str(args.get("action") or "set").strip().lower()
     if unit_kind not in ("party", "character"):
         return {"status": "validation_error", "error": "unit_kind must be 'party' or 'character'."}, sources, None
-    if not unit_q or unit_q.lower() == USER_PARTY_MEMBER_ID:
+    if not unit_q or is_controlled_actor(unit_q, vis.persona_character_id, vis.pov_actor_id):
         return {"status": "validation_error", "error": "Must name a valid NPC party or solo character."}, sources, None
     if action_raw not in ("set", "clear", "clear_route", "clear_routine", "clear_appointments"):
         action_raw = "set"
@@ -737,6 +759,8 @@ def _tool_propose_movement_plan(
             is_in_transit=bool(existing_raw_plan and existing_raw_plan.in_transit),
             char_records=visible_char_records,
             parties=visible_raw_parties,
+            player_actor_id=vis.pov_actor_id,
+            persona_character_id=vis.persona_character_id,
         )
         if err_payload is not None or maybe_draft is None:
             return err_payload or {"status": "validation_error", "error": "Invalid movement plan."}, sources, None

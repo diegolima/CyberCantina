@@ -1,5 +1,4 @@
 import {
-  USER_PARTY_MEMBER_ID,
   type CampaignStateBundle,
   type CharacterMapFocusTarget,
   type CharacterRecord,
@@ -8,6 +7,13 @@ import {
   type PartyRecord,
   type PersonaRecord,
 } from "../../types";
+import {
+  isControlledActorId,
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveBundleDiscoveredState,
+  resolveCampaignPersonaActorId,
+} from "../../utils/actorIdentity";
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
 import {
   computeBundleMapPresence,
@@ -205,6 +211,8 @@ export function buildCampaignCharacterEntries(
   const branchStateIds = Object.keys(effectiveStates);
   const participantIds = bundle.campaign.participant_character_ids;
   const primaryId = primaryCharacter?.id ?? bundle.campaign.character_id ?? null;
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
   const ids =
     branchStateIds.length > 0
       ? participantIds?.length
@@ -217,9 +225,15 @@ export function buildCampaignCharacterEntries(
         : primaryId
           ? [primaryId]
           : [];
-  const orderedIds = primaryId
+  const orderedIds = (primaryId
     ? [primaryId, ...ids.filter((id) => id !== primaryId)]
-    : Array.from(new Set(ids));
+    : Array.from(new Set(ids))
+  ).filter(
+    (id) =>
+      !isControlledActorId(id, bundle.campaign) &&
+      (!personaCharId || id !== personaCharId) &&
+      (!activePovId || id !== activePovId)
+  );
   const hasExplicitPresentIds = bundle.present_character_ids !== undefined;
   const presentIds = new Set(bundle.present_character_ids ?? []);
   const locNames = new Map(
@@ -227,9 +241,8 @@ export function buildCampaignCharacterEntries(
   );
   const activeLocId = bundle.active_location.id;
   const activeParties = getActiveParties(bundle);
-  const metCharacterIds = new Set(
-    bundle.current_world_snapshot.met_character_ids ?? []
-  );
+  const discovered = resolveBundleDiscoveredState(bundle);
+  const metCharacterIds = new Set(discovered.met_character_ids);
 
   const locNameRecord = Object.fromEntries(locNames);
   const presence = computeBundleMapPresence(bundle, effectiveStates, Object.fromEntries(byId));
@@ -242,7 +255,7 @@ export function buildCampaignCharacterEntries(
       (primaryCharacter && id === primaryCharacter.id
         ? bundle.current_character_state ?? undefined
         : undefined);
-    if (!record || !state) return [];
+    if (!record || !state || record.character_scope === "campaign_persona") return [];
     const vis = resolveCharacterMapVisibility({
       characterId: record.id,
       currentLocationId: state.current_location_id,
@@ -258,7 +271,8 @@ export function buildCampaignCharacterEntries(
     const movementPlan = getCharacterEffectiveMovementPlan(
       record.id,
       activeParties,
-      effectiveStates
+      effectiveStates,
+      bundle.campaign
     );
     const worldTs = bundle.current_world_snapshot.world_timestamp;
     const clockEval = movementPlan
@@ -275,7 +289,7 @@ export function buildCampaignCharacterEntries(
     const schedulePill = isPresent ? clockEval?.herePill ?? null : null;
     const routineScheduleSummary = clockEval?.codexSummary ?? null;
     const partyRole = cParty
-      ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
+      ? isControlledParty(cParty, bundle.campaign)
         ? "player_party"
         : cParty.leader_id === record.id
         ? "npc_leader"
@@ -289,6 +303,7 @@ export function buildCampaignCharacterEntries(
         metCharacterIds,
         activeParties,
         movementPlan,
+        povContext: bundle.campaign,
       });
     return [
       {

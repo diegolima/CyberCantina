@@ -97,6 +97,8 @@ async def run_phase5_post_turn_clerk(
     newly_discovered_edge_ids: set[str] | None = None,
     on_progress: Phase5ProgressCallback | Phase4ProgressCallback | None = None,
     dormant_bundled_character_ids: set[str] | None = None,
+    pov_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[TurnNodeRecord, list[EpisodicChunkRecord]]:
     """Phase 5: Async Post-Turn Global World Clerk + Character State Agents & Arbitration."""
     ctx = ClerkTurnContext(
@@ -127,6 +129,8 @@ async def run_phase5_post_turn_clerk(
         newly_discovered_edge_ids=newly_discovered_edge_ids,
         on_progress=on_progress,
         dormant_bundled_character_ids=set(dormant_bundled_character_ids or ()),
+        pov_actor_id=pov_actor_id,
+        persona_character_id=persona_character_id,
     )
     await prepare_clerk_context(ctx)
     await dispatch_clerk_and_character_agents(ctx)

@@ -233,6 +233,10 @@ class TurnExecutionContext:
     valid_turn_ids: set[str] = field(default_factory=set)
     parent_turn: TurnNodeRecord = None  # type: ignore[assignment]
     persona_snapshot: PersonaRecord | None = None
+    persona_character_id: str | None = None
+    pov_actor_id: str | None = None
+    pov_actor_record: CharacterRecord | None = None
+    pov_discovered_state: Any = None
     current_player_state: PersonaTurnStateSnapshot | None = None
     world: WorldRecord = None  # type: ignore[assignment]
     primary_character: CharacterRecord | None = None

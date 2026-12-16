@@ -13,12 +13,12 @@ from app.engine.movement.routing import (
     is_edge_traversable,
 )
 from app.engine.world_clock import advance_world_timestamp, parse_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     MovementLinkOverride,
     MovementPlan,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 from app.schemas.world import LocationEdge, LocationNode
@@ -220,6 +220,8 @@ def collect_waiting_threshold_visitors(
     location_names: Mapping[str, str],
     active_location_id: str,
     visible_neighbor_ids: set[str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[ThresholdVisitorInfo]:
     """Collect NPCs/parties currently `waiting_at_threshold` outside active_location_id."""
     if not active_location_id:
@@ -229,8 +231,20 @@ def collect_waiting_threshold_visitors(
     target_name = location_names.get(active_location_id, active_location_id)
 
     for party in parties or ():
-        if USER_PARTY_MEMBER_ID in party.member_ids:
-            party_member_ids.update(m for m in party.member_ids if m != USER_PARTY_MEMBER_ID)
+        if party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
+            party_member_ids.update(
+                m
+                for m in party.member_ids
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+            )
             continue
         party_member_ids.update(party.member_ids)
         if not is_unit_waiting_at_threshold_for(party.movement_plan, active_location_id):
@@ -293,8 +307,9 @@ def _preexisting_waiting_unit_keys(
 ) -> set[tuple[str, str]]:
     waiting: set[tuple[str, str]] = set()
     for p in parties:
-        if USER_PARTY_MEMBER_ID not in p.member_ids and is_unit_waiting_at_threshold_for(
-            p.movement_plan, active_location_id
+        if (
+            not party_contains_controlled_actor(p.member_ids)
+            and is_unit_waiting_at_threshold_for(p.movement_plan, active_location_id)
         ):
             waiting.add(("party", p.id))
     for cid, st in character_states.items():

@@ -34,6 +34,7 @@ import {
   resolveCampaignFastTravelTopology,
 } from "../../utils/fastTravelRouting";
 import { extractActivePlayerPartyAccessContext } from "../../utils/spatialAccessHelpers";
+import { resolveBundleDiscoveredState } from "../../utils/actorIdentity";
 import { useMagicWand } from "../../hooks/useMagicWand";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { ComposerDrawers } from "./composer/ComposerDrawers";
@@ -462,6 +463,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             fastMove.travelBundle,
             fastMove.travelWorld
           );
+          const travelDiscovered = resolveBundleDiscoveredState(
+            fastMove.travelBundle
+          );
           const accessCtx = extractActivePlayerPartyAccessContext({
             edgeBlockOverrides:
               fastMove.travelBundle.current_world_snapshot?.edge_block_overrides,
@@ -470,6 +474,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             personaTurnState: fastMove.travelBundle.current_persona_turn_state,
             personaSnapshot: fastMove.travelBundle.campaign.persona_snapshot,
             activeLocationId: fastMove.travelBundle.active_location.id,
+            campaign: fastMove.travelBundle.campaign,
           });
           return (
           <MapLocationPickerModal
@@ -486,12 +491,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             unlockLore={Boolean(
               fastMove.travelBundle.campaign.world_settings?.unlock_lore
             )}
-            revealedEdgeIds={
-              fastMove.travelBundle.current_world_snapshot?.revealed_edge_ids ?? []
-            }
-            visitedLocationIds={
-              fastMove.travelBundle.current_world_snapshot?.visited_location_ids ?? []
-            }
+            revealedEdgeIds={travelDiscovered.revealed_edge_ids}
+            visitedLocationIds={travelDiscovered.visited_location_ids}
             edgeBlockOverrides={
               fastMove.travelBundle.current_world_snapshot?.edge_block_overrides ??
               null

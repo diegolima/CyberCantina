@@ -29,6 +29,7 @@ from app.routers.campaign_routes.guards import (
 )
 from app.routers.campaign_routes.schemas_and_gate import router
 from app.routers.campaign_routes.slim_context import project_campaign_response_for_slim
+from app.schemas.actor_identity import is_controlled_actor
 from app.schemas.auth import UserProfile
 from app.schemas.gm import (
     GmChapterProposal,
@@ -311,16 +312,37 @@ def _apply_changes_atomically_conn(
         actor_id = ch.actor_id or ""
         if ch.kind in ("actor_access_granted", "actor_access_revoked"):
             grant = ch.kind == "actor_access_granted"
-            if actor_id in (USER_PARTY_MEMBER_ID, "player"):
-                mutate_player_bypass_links_conn(
-                    conn,
-                    leaf_turn_id=leaf_turn_id,
-                    persona_snapshot=bundle.campaign.persona_snapshot,
-                    from_location_id=ch.from_location_id,
-                    to_location_id=ch.to_location_id,
-                    bidirectional=ch.bidirectional,
-                    grant=grant,
-                )
+            if is_controlled_actor(
+                actor_id,
+                bundle.campaign.persona_character_id,
+                bundle.campaign.active_pov_actor_id,
+            ):
+                if (
+                    actor_id in (USER_PARTY_MEMBER_ID, "player")
+                    or (
+                        bundle.campaign.persona_character_id
+                        and actor_id == bundle.campaign.persona_character_id
+                    )
+                ):
+                    mutate_player_bypass_links_conn(
+                        conn,
+                        leaf_turn_id=leaf_turn_id,
+                        persona_snapshot=bundle.campaign.persona_snapshot,
+                        from_location_id=ch.from_location_id,
+                        to_location_id=ch.to_location_id,
+                        bidirectional=ch.bidirectional,
+                        grant=grant,
+                    )
+                if actor_id not in (USER_PARTY_MEMBER_ID, "player"):
+                    mutate_npc_bypass_links_conn(
+                        conn,
+                        leaf_turn_id=leaf_turn_id,
+                        actor_id=actor_id,
+                        from_location_id=ch.from_location_id,
+                        to_location_id=ch.to_location_id,
+                        bidirectional=ch.bidirectional,
+                        grant=grant,
+                    )
             else:
                 mutate_npc_bypass_links_conn(
                     conn,

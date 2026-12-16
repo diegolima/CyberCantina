@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db.repos.fog_of_war import (
+    collect_ancestor_container_ids,
+    merge_discovered_states,
+    resolve_pov_discovered_state_for_turn,
+)
 from app.db.repos.turns import resolve_effective_location_props
 from app.engine.phase1_pre import (
     collect_adjacent_threshold_character_ids,
@@ -16,9 +21,111 @@ from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_access import collect_player_party_escort_access
 from app.engine.world_clock import format_wait_duration_label
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
-from app.schemas.character import format_item_names
+from app.schemas.actor_identity import is_controlled_actor, resolve_turn_pov_actor_id
+from app.schemas.character import (
+    CharacterDiscoveredState,
+    CharacterRecord,
+    format_item_names,
+)
 from app.schemas.turn import MechanicsTrigger, PreTurnAnalysis
 from app.schemas.world import NeighborLocationView
+
+
+def resolve_pov_and_filter_participants(
+    ctx: TurnExecutionContext,
+    participant_ids: list[str],
+) -> tuple[str | None, str | None, CharacterRecord | None, list[CharacterRecord]]:
+    """Resolve persona/POV IDs and filter controlled actors out of AI NPC participants."""
+    persona_char_id = getattr(ctx.campaign, "persona_character_id", None) or (
+        ctx.persona_snapshot.id if ctx.persona_snapshot is not None else None
+    )
+    pov_actor_id = resolve_turn_pov_actor_id(
+        getattr(ctx.parent_turn, "pov_actor_id", None),
+        persona_character_id=persona_char_id,
+        fallback_active_pov_actor_id=getattr(ctx.campaign, "active_pov_actor_id", None),
+    )
+    pov_actor_record: CharacterRecord | None = (
+        ctx.primary_character
+        if (ctx.primary_character is not None and ctx.primary_character.id == pov_actor_id)
+        else None
+    )
+    if pov_actor_id and pov_actor_record is None:
+        try:
+            pov_actor_record = ctx.repo.get_character(
+                pov_actor_id, campaign_id=ctx.campaign.id, valid_turn_ids=ctx.valid_turn_ids
+            )
+        except KeyError:
+            pov_actor_record = None
+
+    participants: list[CharacterRecord] = []
+    for cid in participant_ids:
+        try:
+            char_rec = ctx.repo.get_character(
+                cid, campaign_id=ctx.campaign.id, valid_turn_ids=ctx.valid_turn_ids
+            )
+        except KeyError:
+            continue
+        if char_rec.id == pov_actor_id and pov_actor_record is None:
+            pov_actor_record = char_rec
+        if char_rec.character_scope == "campaign_persona" or is_controlled_actor(
+            char_rec.id,
+            active_pov_actor_id=pov_actor_id,
+            persona_character_id=persona_char_id,
+        ):
+            continue
+        participants.append(char_rec)
+
+    if (
+        not participants
+        and ctx.primary_character is not None
+        and ctx.primary_character.character_scope != "campaign_persona"
+        and not is_controlled_actor(
+            ctx.primary_character.id,
+            active_pov_actor_id=pov_actor_id,
+            persona_character_id=persona_char_id,
+        )
+    ):
+        participants = [ctx.primary_character]
+    return persona_char_id, pov_actor_id, pov_actor_record, participants
+
+
+def compute_turn_setup_fow_state(
+    ctx: TurnExecutionContext,
+) -> tuple[list[str], list[str], list[str]]:
+    """Compute effective POV FoW lists (or omniscient lists in GM Mode)."""
+    _, pov_disc, _ = resolve_pov_discovered_state_for_turn(ctx.campaign, ctx.parent_turn)
+    if ctx.location_changed:
+        locs_by_id = {loc.id: loc for loc in ctx.world.locations}
+        conts_by_id = {c.id: c for c in ctx.world.containers}
+        ancestors = collect_ancestor_container_ids(
+            ctx.active_location.id, locs_by_id, conts_by_id
+        )
+        pov_disc = merge_discovered_states(
+            pov_disc,
+            CharacterDiscoveredState(
+                visited_location_ids=[ctx.active_location.id],
+                visited_container_ids=ancestors,
+            ),
+        )
+        if ctx.pov_actor_id and ctx.pov_actor_id in ctx.parent_turn.character_states:
+            pov_st = ctx.parent_turn.character_states[ctx.pov_actor_id]
+            ctx.parent_turn.character_states[ctx.pov_actor_id] = pov_st.model_copy(
+                update={"discovered_state": pov_disc}
+            )
+    ctx.pov_discovered_state = pov_disc
+
+    if ctx.campaign.world_settings.unlock_lore:
+        ws = ctx.parent_turn.world_snapshot
+        return (
+            list(ws.revealed_edge_ids or []),
+            list(ws.visited_location_ids or []),
+            list(ws.met_character_ids or []),
+        )
+    return (
+        list(pov_disc.revealed_edge_ids or []),
+        list(pov_disc.visited_location_ids or []),
+        list(pov_disc.met_character_ids or []),
+    )
 
 
 def collect_scene_and_world_entities(ctx: TurnExecutionContext) -> None:
@@ -133,6 +240,32 @@ def build_narrator_pre_turn(ctx: TurnExecutionContext) -> None:
         )
 
 
+def _resolve_pov_items_and_bypass(ctx: TurnExecutionContext) -> tuple[list[Any], tuple[Any, ...]]:
+    pov_st = (
+        ctx.parent_turn.character_states.get(ctx.pov_actor_id)
+        if ctx.pov_actor_id
+        else None
+    )
+    if pov_st is not None:
+        items = [*pov_st.equipped, *pov_st.inventory]
+        bypass = tuple(pov_st.bypass_blocked_links or ())
+        if (
+            not bypass
+            and ctx.current_player_state is not None
+            and ctx.pov_actor_id == ctx.persona_character_id
+        ):
+            bypass = tuple(ctx.current_player_state.player_bypass_blocked_links or ())
+        return items, bypass
+    if ctx.current_player_state is not None:
+        return (
+            [*ctx.current_player_state.equipped, *ctx.current_player_state.inventory],
+            tuple(ctx.current_player_state.player_bypass_blocked_links or ()),
+        )
+    if ctx.persona_snapshot is not None:
+        return [*ctx.persona_snapshot.equipped, *ctx.persona_snapshot.inventory], ()
+    return [], ()
+
+
 def build_phase1_kwargs(
     ctx: TurnExecutionContext,
     *,
@@ -146,6 +279,19 @@ def build_phase1_kwargs(
         ctx.parent_turn.world_snapshot.parties,
         char_states,
         active_location_id=ctx.active_location.id,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
+    )
+    pov_items, pov_bypass = _resolve_pov_items_and_bypass(ctx)
+    pov_st = (
+        ctx.parent_turn.character_states.get(ctx.pov_actor_id)
+        if ctx.pov_actor_id
+        else None
+    )
+    eff_revealed_edges = (
+        list(ctx.pov_discovered_state.revealed_edge_ids)
+        if (ctx.pov_discovered_state is not None and not ctx.campaign.world_settings.unlock_lore)
+        else ctx.parent_turn.world_snapshot.revealed_edge_ids
     )
     return dict(
         user_message=ctx.effective_user_message,
@@ -163,11 +309,7 @@ def build_phase1_kwargs(
         character_choices=ctx.applied_choices,
         message_is_synthetic=ctx.message_is_synthetic,
         persona_snapshot=ctx.persona_snapshot,
-        current_player_items=(
-            (ctx.current_player_state.equipped + ctx.current_player_state.inventory)
-            if ctx.current_player_state
-            else None
-        ),
+        current_player_items=pov_items or None,
         disclosure_detection_mode=ctx.eff_disclosure_mode,
         decomposed_message=ctx.decomposed_msg,
         party_action=ctx.effective_party_action,
@@ -180,13 +322,12 @@ def build_phase1_kwargs(
         remote_characters=ctx.remote_comms_characters,
         remote_overflow_names=ctx.remote_comms_overflow_names,
         edge_block_overrides=ctx.parent_turn.world_snapshot.edge_block_overrides,
-        player_bypass_blocked_links=(
-            ctx.current_player_state.player_bypass_blocked_links
-            if ctx.current_player_state is not None
-            else ()
-        ),
+        player_bypass_blocked_links=pov_bypass,
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
+        subject_character=ctx.pov_actor_record,
+        subject_state=pov_st,
+        primary_target_id=ctx.pov_actor_id,
         waiting_visitors=collect_waiting_visitor_targets(
             participants=ctx.participants,
             present_character_ids=ctx.present_char_ids,
@@ -195,7 +336,7 @@ def build_phase1_kwargs(
             active_location_id=ctx.active_location.id,
             neighbors=ctx.neighbors,
             world_edges=ctx.world.edges,
-            revealed_edge_ids=ctx.parent_turn.world_snapshot.revealed_edge_ids,
+            revealed_edge_ids=eff_revealed_edges,
             unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),
         ),
     )
@@ -207,21 +348,10 @@ def resolve_player_blocked_neighbors(ctx: TurnExecutionContext) -> list[Neighbor
         ctx.active_parties,
         ctx.parent_turn.character_states,
         active_location_id=ctx.active_location.id,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
     )
-    p_items = (
-        [*ctx.current_player_state.equipped, *ctx.current_player_state.inventory]
-        if ctx.current_player_state is not None
-        else (
-            [*ctx.persona_snapshot.equipped, *ctx.persona_snapshot.inventory]
-            if ctx.persona_snapshot is not None
-            else []
-        )
-    )
-    p_bypass = (
-        ctx.current_player_state.player_bypass_blocked_links
-        if ctx.current_player_state is not None
-        else ()
-    )
+    p_items, p_bypass = _resolve_pov_items_and_bypass(ctx)
     return get_blocked_visible_neighbors(
         ctx.neighbors,
         active_location_id=ctx.active_location.id,

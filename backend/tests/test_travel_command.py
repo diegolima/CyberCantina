@@ -152,26 +152,41 @@ def _seed_graph_campaign(
     bundle = repo.get_campaign_state_bundle(camp.id, owner_id=owner_id)
     assert bundle is not None and bundle.current_persona_turn_state is not None
     root = bundle.active_branch_turns[0]
+    eff_player_id = camp.persona_character_id or USER_PARTY_MEMBER_ID
+    visited_ids = [loc.id for loc in ordered_locs]
     snap = root.world_snapshot.model_copy(
         update={
-            "visited_location_ids": [loc.id for loc in ordered_locs],
+            "visited_location_ids": visited_ids,
             "met_character_ids": [comp.id],
             "parties": [
                 PartyRecord(
                     id="party_user",
                     name="Player Party",
-                    member_ids=[USER_PARTY_MEMBER_ID, comp.id],
+                    member_ids=[eff_player_id, comp.id],
                     location_id=ordered_locs[0].id,
                 )
             ],
         }
     )
+    updated_cstates = dict(root.character_states)
+    if camp.persona_character_id and camp.persona_character_id in updated_cstates:
+        pstate_cs = updated_cstates[camp.persona_character_id]
+        updated_cstates[camp.persona_character_id] = pstate_cs.model_copy(
+            update={
+                "discovered_state": pstate_cs.discovered_state.model_copy(
+                    update={
+                        "visited_location_ids": visited_ids,
+                        "met_character_ids": [comp.id],
+                    }
+                )
+            }
+        )
     repo.update_turn_post_clerk(
         turn_id=root.id,
         post_turn=PostTurnStateDelta(),
         updated_world_snapshot=snap,
         updated_character_state=None,
-        extra_character_states=list(root.character_states.values()),
+        extra_character_states=list(updated_cstates.values()),
         updated_persona_turn_state=bundle.current_persona_turn_state,
     )
     return {
@@ -199,8 +214,23 @@ def _mutate_root_state(
     cstates = (
         mutate_char_states(dict(root.character_states))
         if mutate_char_states
-        else root.character_states
+        else dict(root.character_states)
     )
+    pov_id = bundle.campaign.active_pov_actor_id or bundle.campaign.persona_character_id
+    if mutate_snap and pov_id and pov_id in cstates:
+        pov_cs = cstates[pov_id]
+        cstates[pov_id] = pov_cs.model_copy(
+            update={
+                "discovered_state": pov_cs.discovered_state.model_copy(
+                    update={
+                        "visited_location_ids": list(snap.visited_location_ids),
+                        "revealed_edge_ids": list(snap.revealed_edge_ids),
+                        "revealed_prop_ids": list(snap.revealed_prop_ids),
+                        "met_character_ids": list(snap.met_character_ids),
+                    }
+                )
+            }
+        )
     pstate = (
         mutate_player_state(bundle.current_persona_turn_state)
         if mutate_player_state
@@ -873,14 +903,14 @@ def test_curated_validation_errors_and_no_raw_trace_leak(
         assert "Traceback" not in resp.text and 'File "' not in resp.text
 
     # Unvisited target -> curated 422 + SSE error without leaks
-    b_cur = repo.get_campaign_state_bundle(camp.id, owner_id=uid)
-    assert b_cur is not None
-    with repo._connect() as conn:
-        conn.execute(
-            "UPDATE world_state_snapshots SET visited_location_ids_json = ? WHERE turn_id = ?",
-            (json.dumps([locs[0].id, locs[1].id]), b_cur.active_branch_turns[-1].id),
-        )
-        conn.commit()
+    _mutate_root_state(
+        repo,
+        camp.id,
+        uid,
+        mutate_snap=lambda s: s.model_copy(
+            update={"visited_location_ids": [locs[0].id, locs[1].id]}
+        ),
+    )
     r_unvis = client.post(
         f"/api/campaigns/{camp.id}/turns",
         headers=headers,

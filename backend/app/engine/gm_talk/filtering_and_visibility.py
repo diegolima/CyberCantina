@@ -8,7 +8,11 @@ from typing import Any
 
 from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.movement import compute_non_secret_reachable_location_ids
-from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import (
+    is_controlled_actor,
+    resolve_turn_pov_actor_id,
+)
+from app.schemas.party import PartyRecord
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 from app.schemas.world import (
     LocationContainer,
@@ -174,6 +178,8 @@ class _BranchVisibility:
     turn_by_id: dict[str, TurnNodeRecord]
     non_secret_reachable_ids: set[str] = field(default_factory=set)
     visible_character_ids: set[str] = field(default_factory=set)
+    persona_character_id: str | None = None
+    pov_actor_id: str | None = None
 
 
 def _container_ancestors(
@@ -204,15 +210,27 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
     snap = bundle.current_world_snapshot
     valid_turn_ids = {t.id for t in bundle.active_branch_turns}
     unlock_lore = bool(bundle.campaign.world_settings.unlock_lore)
+    persona_snap = getattr(bundle.campaign, "persona_snapshot", None)
+    persona_char_id = getattr(bundle.campaign, "persona_character_id", None) or (
+        persona_snap.id if persona_snap is not None else None
+    )
+    leaf_turn = bundle.active_branch_turns[-1] if getattr(bundle, "active_branch_turns", None) else None
+    pov_actor_id = resolve_turn_pov_actor_id(
+        getattr(leaf_turn, "pov_actor_id", None) if leaf_turn is not None else None,
+        persona_character_id=persona_char_id,
+        fallback_active_pov_actor_id=getattr(bundle.campaign, "active_pov_actor_id", None),
+    )
+    cont_by_id = {c.id: c for c in (getattr(bundle, "containers", None) or ())}
+    active_ancestors = _container_ancestors(bundle.active_location.container_id, cont_by_id)
     revealed_lore_ids = set(snap.revealed_lore_ids or [])
     revealed_edge_ids = set(snap.revealed_edge_ids or [])
+    visited_location_ids = set(snap.visited_location_ids or []) | {bundle.active_location.id}
+    visited_container_ids = set(snap.visited_container_ids or []) | set(active_ancestors)
+    met_character_ids = list(getattr(snap, "met_character_ids", None) or [])
+
     revealed_edge_pairs = resolve_revealed_edge_pairs(
         bundle.visible_edges, revealed_edge_ids
     )
-    visited_location_ids = set(snap.visited_location_ids or []) | {bundle.active_location.id}
-    cont_by_id = {c.id: c for c in bundle.containers}
-    active_ancestors = _container_ancestors(bundle.active_location.container_id, cont_by_id)
-    visited_container_ids = set(snap.visited_container_ids or []) | set(active_ancestors)
     loc_by_id = {loc.id: loc for loc in bundle.visible_locations}
     loc_by_id[bundle.active_location.id] = bundle.active_location
     turn_by_id = {t.id: t for t in bundle.active_branch_turns}
@@ -230,10 +248,16 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         current_location_id=bundle.active_location.id,
     )
     char_records_map = getattr(bundle, "character_records", None) or {}
+    ai_cast = [
+        c
+        for c in char_records_map.values()
+        if c.character_scope != "campaign_persona"
+        and not is_controlled_actor(c.id, persona_char_id, pov_actor_id)
+    ]
     visible_chars = filter_eligible_mention_characters(
-        list(char_records_map.values()),
+        ai_cast,
         present_character_ids=set(getattr(bundle, "present_character_ids", None) or ()),
-        met_character_ids=getattr(snap, "met_character_ids", None) or [],
+        met_character_ids=met_character_ids,
         parties=getattr(snap, "parties", None) or [],
         character_states=getattr(bundle, "character_states", None) or {},
         unlock_lore=unlock_lore,
@@ -254,6 +278,8 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         turn_by_id=turn_by_id,
         non_secret_reachable_ids=non_secret_reachable_ids,
         visible_character_ids=visible_character_ids,
+        persona_character_id=persona_char_id,
+        pov_actor_id=pov_actor_id,
     )
 
 
@@ -262,7 +288,8 @@ def is_party_visible_to_gm(party: PartyRecord, vis: _BranchVisibility) -> bool:
     if vis.unlock_lore:
         return True
     return any(
-        mid != USER_PARTY_MEMBER_ID and mid in vis.visible_character_ids
+        not is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+        and mid in vis.visible_character_ids
         for mid in party.member_ids
     )
 
@@ -274,7 +301,8 @@ def visible_party_member_ids(party: PartyRecord, vis: _BranchVisibility) -> list
     return [
         mid
         for mid in party.member_ids
-        if mid == USER_PARTY_MEMBER_ID or mid in vis.visible_character_ids
+        if is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+        or mid in vis.visible_character_ids
     ]
 
 

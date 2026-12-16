@@ -1,4 +1,5 @@
 import React from "react";
+import { Eye, EyeOff, Lock } from "lucide-react";
 import type {
   CharacterDefaultRoutineSpec,
   CharacterScope,
@@ -25,6 +26,7 @@ export interface CharacterBaseData {
   sex?: string;
   pronouns?: string;
   age?: string;
+  age_is_secret?: boolean;
   initial_message?: string;
   creator?: string;
   creator_notes?: string;
@@ -56,6 +58,7 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
   const sexValue = data.sex ?? "";
   const pronounsValue = data.pronouns ?? "";
   const ageValue = data.age ?? "";
+  const ageIsSecret = Boolean(data.age_is_secret);
   const tagsValue = data.tags ?? [];
   const addressAliasesValue = data.address_aliases ?? [];
   const isWorldBundled = data.character_scope === "world_bundled";
@@ -251,15 +254,47 @@ export const CharacterBaseTab: React.FC<CharacterBaseTabProps> = ({
             onChange={(val) => handleFieldChange("species", val)}
           />
 
-          {/* Age */}
-          <ClickToEditField
-            label="Age"
-            value={ageValue}
-            placeholder="Click to set age (e.g. 28, Unknown, Ageless...)"
-            readOnly={readOnly}
-            suggestions={ageShortcuts}
-            onChange={(val) => handleFieldChange("age", val)}
-          />
+          {/* Age (with opt-in secret toggle) */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <span style={{ fontSize: "0.75rem", color: "var(--text-secondary)", fontWeight: 500 }}>
+                Age
+              </span>
+              {readOnly ? (
+                ageIsSecret ? (
+                  <span className="badge" style={{ fontSize: "0.66rem", padding: "1px 6px", color: "var(--accent-amber)" }}>
+                    <Lock size={10} /> Secret
+                  </span>
+                ) : null
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{
+                    fontSize: "0.68rem",
+                    padding: "1px 6px",
+                    color: ageIsSecret ? "var(--accent-amber)" : "var(--accent-emerald)",
+                  }}
+                  onClick={() => handleFieldChange("age_is_secret", !ageIsSecret)}
+                  title={
+                    ageIsSecret
+                      ? "Age is concealed until disclosed in-game"
+                      : "Age is publicly apparent"
+                  }
+                >
+                  {ageIsSecret ? <EyeOff size={11} /> : <Eye size={11} />}
+                  {ageIsSecret ? "Secret" : "Public"}
+                </button>
+              )}
+            </div>
+            <ClickToEditField
+              value={ageValue}
+              placeholder="Click to set age (e.g. 28, Unknown, Ageless...)"
+              readOnly={readOnly}
+              suggestions={ageShortcuts}
+              onChange={(val) => handleFieldChange("age", val)}
+            />
+          </div>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>

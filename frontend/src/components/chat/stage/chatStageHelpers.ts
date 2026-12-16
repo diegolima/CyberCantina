@@ -12,6 +12,7 @@ import {
   type TurnNodeRecord,
 } from "../../../types";
 import { isChoiceSlashCommand } from "../../../utils/choiceCommand";
+import { isControlledActorId, type PovActorContext } from "../../../utils/actorIdentity";
 
 export interface StashedComposerDraft {
   inputText: string;
@@ -44,15 +45,23 @@ export function buildPresentCharacters(
 
 export function buildAllCampaignCharacters(
   characterRecords: Record<string, CharacterRecord> | undefined,
-  fallbackCharacter: CharacterRecord | null
+  fallbackCharacter: CharacterRecord | null,
+  povContext?: PovActorContext
 ): CharacterRecord[] {
   const map = new Map<string, CharacterRecord>();
+  const shouldInclude = (c: CharacterRecord | null | undefined): c is CharacterRecord =>
+    Boolean(
+      c &&
+        c.id &&
+        c.character_scope !== "campaign_persona" &&
+        !isControlledActorId(c.id, povContext)
+    );
   if (characterRecords) {
     Object.values(characterRecords).forEach((c) => {
-      if (c && c.id) map.set(c.id, c);
+      if (shouldInclude(c)) map.set(c.id, c);
     });
   }
-  if (fallbackCharacter && fallbackCharacter.id) {
+  if (shouldInclude(fallbackCharacter)) {
     map.set(fallbackCharacter.id, fallbackCharacter);
   }
   return Array.from(map.values());

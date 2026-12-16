@@ -15,6 +15,7 @@ import type {
   GalleryImage,
   ItemInstance,
   MemoryShard,
+  PersonaLoreEntry,
   VoiceAnchor,
   WorldRecord,
 } from "../../types";
@@ -23,6 +24,7 @@ import {
   sanitizeDefaultRoutineForSave,
   sanitizeDefaultStartingLocationForSave,
   sanitizeInspectorItemsForSave,
+  sanitizeInspectorLoreEntriesForSave,
   unlinkForeignArtifactsForWorld,
 } from "./characterInspectorHelpers";
 import { CharacterMemoriesTab } from "./CharacterMemoriesTab";
@@ -82,9 +84,8 @@ export const CharacterInspectorModal: React.FC<
   const [sex, setSex] = useState(character.sex ?? "");
   const [pronouns, setPronouns] = useState(character.pronouns ?? "");
   const [age, setAge] = useState(character.age ?? "");
-  const [buildAndHeight, setBuildAndHeight] = useState(
-    character.build_and_height ?? ""
-  );
+  const [ageIsSecret, setAgeIsSecret] = useState<boolean>(Boolean(character.age_is_secret));
+  const [buildAndHeight, setBuildAndHeight] = useState(character.build_and_height ?? "");
   const [distinctiveFeatures, setDistinctiveFeatures] = useState<string[]>(
     character.distinctive_features ?? []
   );
@@ -118,19 +119,23 @@ export const CharacterInspectorModal: React.FC<
     character.initial_message ?? ""
   );
   const [equipped, setEquipped] = useState<ItemInstance[]>(() =>
-    normalizeItemList(character.equipped)
+    normalizeItemList(character.equipped, false)
   );
   const [inventory, setInventory] = useState<ItemInstance[]>(() =>
-    normalizeItemList(character.inventory)
+    normalizeItemList(character.inventory, true)
   );
-  const [baselinePsyche, setBaselinePsyche] = useState({
-    ...character.baseline_psyche,
-  });
+  const [baselinePsyche, setBaselinePsyche] = useState({ ...character.baseline_psyche });
   const [voiceAnchors, setVoiceAnchors] = useState<VoiceAnchor[]>(
     character.voice_anchors.map((v) => ({ ...v }))
   );
   const [memoryShards, setMemoryShards] = useState<MemoryShard[]>(
     character.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] }))
+  );
+  const [loreEntries, setLoreEntries] = useState<PersonaLoreEntry[]>(
+    (character.lore_entries ?? []).map((l) => ({
+      ...l,
+      trigger_keywords: [...(l.trigger_keywords ?? [])],
+    }))
   );
 
   const [tags, setTags] = useState<string[]>(character.tags ?? []);
@@ -228,6 +233,7 @@ export const CharacterInspectorModal: React.FC<
     setSex(snap.sex ?? "");
     setPronouns(snap.pronouns ?? "");
     setAge(snap.age ?? "");
+    setAgeIsSecret(Boolean(snap.age_is_secret));
     setBuildAndHeight(snap.build_and_height ?? "");
     setDistinctiveFeatures(snap.distinctive_features ?? []);
     const nextUnsupported = buildUnsupportedFieldsState(snap);
@@ -245,11 +251,17 @@ export const CharacterInspectorModal: React.FC<
     setQuirksFlaws(snap.quirks_flaws ?? []);
     setCommunicationStyle(snap.communication_style ?? []);
     setInitialMessage(snap.initial_message ?? "");
-    setEquipped(normalizeItemList(snap.equipped));
-    setInventory(normalizeItemList(snap.inventory));
+    setEquipped(normalizeItemList(snap.equipped, false));
+    setInventory(normalizeItemList(snap.inventory, true));
     setBaselinePsyche({ ...snap.baseline_psyche });
     setVoiceAnchors(snap.voice_anchors.map((v) => ({ ...v })));
     setMemoryShards(snap.memory_shards.map((m) => ({ ...m, keywords: [...m.keywords] })));
+    setLoreEntries(
+      (snap.lore_entries ?? []).map((l) => ({
+        ...l,
+        trigger_keywords: [...(l.trigger_keywords ?? [])],
+      }))
+    );
     setTags(snap.tags ?? []);
     setAddressAliases(snap.address_aliases ?? []);
     setCreator(snap.creator ?? "");
@@ -356,6 +368,7 @@ export const CharacterInspectorModal: React.FC<
         sex: sex.trim(),
         pronouns: pronouns.trim(),
         age: age.trim(),
+        age_is_secret: ageIsSecret,
         build_and_height: buildAndHeight.trim(),
         distinctive_features: distinctiveFeatures,
         posture: posture.trim(),
@@ -373,6 +386,7 @@ export const CharacterInspectorModal: React.FC<
         voice_anchors: voiceAnchors,
         baseline_psyche: baselinePsyche,
         memory_shards: memoryShards,
+        lore_entries: sanitizeInspectorLoreEntriesForSave(loreEntries),
         tags: tags,
         address_aliases: addressAliases,
         creator: creator.trim(),
@@ -394,8 +408,10 @@ export const CharacterInspectorModal: React.FC<
       setDefaultRoutine(updated.default_routine ?? null);
       setPortraits(updated.portraits ?? {});
       setGallery(updated.gallery ?? []);
-      setEquipped(normalizeItemList(updated.equipped));
-      setInventory(normalizeItemList(updated.inventory));
+      setEquipped(normalizeItemList(updated.equipped, false));
+      setInventory(normalizeItemList(updated.inventory, true));
+      setAgeIsSecret(Boolean(updated.age_is_secret));
+      setLoreEntries(updated.lore_entries ?? []);
       const nextUnsupported = buildUnsupportedFieldsState(updated);
       setUnsupportedFields(nextUnsupported);
       setStagedUnsupportedDeletes(new Set());
@@ -425,6 +441,7 @@ export const CharacterInspectorModal: React.FC<
     if (updated.sex !== undefined) setSex(updated.sex);
     if (updated.pronouns !== undefined) setPronouns(updated.pronouns);
     if (updated.age !== undefined) setAge(updated.age);
+    if (updated.age_is_secret !== undefined) setAgeIsSecret(updated.age_is_secret);
     if (updated.initial_message !== undefined) setInitialMessage(updated.initial_message);
     if (updated.creator !== undefined) setCreator(updated.creator);
     if (updated.creator_notes !== undefined) setCreatorNotes(updated.creator_notes);
@@ -729,7 +746,7 @@ export const CharacterInspectorModal: React.FC<
           >
             <Database size={14} />
             <span>Memories</span>
-            <span className="modal-tab-badge">{memoryShards.length}</span>
+            <span className="modal-tab-badge">{memoryShards.length + loreEntries.length}</span>
           </button>
           <button
             type="button"
@@ -773,110 +790,49 @@ export const CharacterInspectorModal: React.FC<
 
         <div className="modal-body">
           {/* Base Tab */}
-          <div
-            style={{
-              display: activeTab === "base" ? "flex" : "none",
-              flexDirection: "column",
-              gap: 14,
-            }}
-          >
-            <div
-              style={{
-                fontSize: "0.76rem",
-                color: "var(--text-secondary)",
-                background: "var(--bg-card)",
-                padding: "8px 12px",
-                borderRadius: 6,
-                border: "1px solid var(--border-subtle)",
-              }}
-            >
+          <div style={{ display: activeTab === "base" ? "flex" : "none", flexDirection: "column", gap: 14 }}>
+            <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)", background: "var(--bg-card)", padding: "8px 12px", borderRadius: 6, border: "1px solid var(--border-subtle)" }}>
               Click on any field below to edit it. Active campaigns using this
               character remain pinned to their original snapshot automatically.
             </div>
-
             <CharacterBaseTab
               characterId={characterId}
               data={{
                 name, tagline, character_scope: character.character_scope, world_id: worldId,
                 default_starting_location_id: defaultStartingLocationId || null,
                 default_routine: defaultRoutine, address_aliases: addressAliases,
-                character_bio: characterBio, species, sex, pronouns, age,
+                character_bio: characterBio, species, sex, pronouns, age, age_is_secret: ageIsSecret,
                 initial_message: initialMessage, creator, creator_notes: creatorNotes, tags,
               }}
-              onChange={handleBaseChange}
-              readOnly={viewingHistory}
-              worlds={worlds}
+              onChange={handleBaseChange} readOnly={viewingHistory} worlds={worlds}
             />
           </div>
-
-          {/* Appearance Tab */}
-          <div
-            style={{
-              display: activeTab === "appearance" ? "flex" : "none",
-              flexDirection: "column",
-              gap: 14,
-            }}
-          >
+          <div style={{ display: activeTab === "appearance" ? "flex" : "none", flexDirection: "column", gap: 14 }}>
             <CharacterAppearanceTab
-              data={{
-                character_bio: characterBio,
-                build_and_height: buildAndHeight,
-                distinctive_features: distinctiveFeatures,
-                posture,
-                mannerisms,
-                visual_aesthetic: visualAesthetic,
-              }}
-              onChange={handleAppearanceChange}
-              readOnly={viewingHistory}
+              data={{ character_bio: characterBio, build_and_height: buildAndHeight, distinctive_features: distinctiveFeatures, posture, mannerisms, visual_aesthetic: visualAesthetic }}
+              onChange={handleAppearanceChange} readOnly={viewingHistory}
             />
           </div>
-
-          {/* Personality Tab */}
-          <div
-            style={{
-              display: activeTab === "personality" ? "flex" : "none",
-              flexDirection: "column",
-              gap: 14,
-            }}
-          >
+          <div style={{ display: activeTab === "personality" ? "flex" : "none", flexDirection: "column", gap: 14 }}>
             <CharacterPersonalityTab
-              data={{
-                personality_traits: personalityTraits,
-                core_persona: corePersona,
-                moral_code: moralCode,
-                quirks_flaws: quirksFlaws,
-                baseline_psyche: baselinePsyche,
-              }}
-              onChange={handlePersonalityChange}
-              readOnly={viewingHistory}
+              data={{ personality_traits: personalityTraits, core_persona: corePersona, moral_code: moralCode, quirks_flaws: quirksFlaws, baseline_psyche: baselinePsyche }}
+              onChange={handlePersonalityChange} readOnly={viewingHistory}
             />
           </div>
-
-          {/* Voice Tab */}
-          <div
-            style={{
-              display: activeTab === "voice" ? "flex" : "none",
-              flexDirection: "column",
-              gap: 14,
-            }}
-          >
+          <div style={{ display: activeTab === "voice" ? "flex" : "none", flexDirection: "column", gap: 14 }}>
             <CharacterVoiceTab
-              data={{
-                communication_style: communicationStyle,
-                voice_anchors: voiceAnchors,
-              }}
-              onChange={handleVoiceChange}
-              readOnly={viewingHistory}
+              data={{ communication_style: communicationStyle, voice_anchors: voiceAnchors }}
+              onChange={handleVoiceChange} readOnly={viewingHistory}
             />
           </div>
-
-          {/* Memories Tab */}
           <CharacterMemoriesTab
             isActive={activeTab === "memories"}
             memoryShards={memoryShards}
+            loreEntries={loreEntries}
             viewingHistory={viewingHistory}
             markDirty={markDirty}
             setMemoryShards={setMemoryShards}
+            setLoreEntries={setLoreEntries}
           />
           <CharacterInventoryTab
             isActive={activeTab === "inventory"}

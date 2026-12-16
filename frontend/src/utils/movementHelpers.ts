@@ -1,7 +1,6 @@
 import {
   isPlanPausedInParty,
   SECRET_ROUTINE_LOCATION_SENTINEL,
-  USER_PARTY_MEMBER_ID,
   type CharacterRecord,
   type CharacterStateSnapshot,
   type LocationEdge,
@@ -13,6 +12,7 @@ import {
   type PostTurnStateDelta,
   type RoutineEntry,
 } from "../types";
+import { isControlledParty, type PovActorContext } from "./actorIdentity";
 
 const WALKING_METERS_PER_MINUTE = 70;
 const MIN_EFFECTIVE_LEG_MINUTES = 0.01;
@@ -194,13 +194,13 @@ export function computeNonSecretReachableLocationIds(
 export function isCharacterInTransit(
   characterId: string,
   parties: PartyRecord[],
-  characterStates: Record<string, CharacterStateSnapshot>
+  characterStates: Record<string, CharacterStateSnapshot>,
+  povContext?: PovActorContext
 ): boolean {
   for (const p of parties) {
     if (p.member_ids.includes(characterId)) {
       return Boolean(
-        p.member_ids.every((m) => m !== USER_PARTY_MEMBER_ID) &&
-          p.movement_plan?.in_transit
+        !isControlledParty(p, povContext) && p.movement_plan?.in_transit
       );
     }
   }
@@ -211,11 +211,12 @@ export function isCharacterInTransit(
 export function getCharacterEffectiveMovementPlan(
   characterId: string,
   parties: PartyRecord[],
-  characterStates: Record<string, CharacterStateSnapshot>
+  characterStates: Record<string, CharacterStateSnapshot>,
+  povContext?: PovActorContext
 ): MovementPlan | null {
   for (const p of parties) {
     if (p.member_ids.includes(characterId)) {
-      if (p.member_ids.includes(USER_PARTY_MEMBER_ID)) {
+      if (isControlledParty(p, povContext)) {
         return characterStates[characterId]?.movement_plan ?? null;
       }
       return p.movement_plan ?? null;
@@ -954,14 +955,15 @@ export function buildUnitMovementOverlays(
   parties: PartyRecord[],
   characterStates: Record<string, CharacterStateSnapshot>,
   characterRecords: Record<string, CharacterRecord>,
-  edges: LocationEdge[]
+  edges: LocationEdge[],
+  povContext?: PovActorContext
 ): UnitMovementOverlayData[] {
   const overlays: UnitMovementOverlayData[] = [];
   const partyMemberIds = new Set<string>();
 
   for (const p of parties) {
     for (const mid of p.member_ids) partyMemberIds.add(mid);
-    if (p.member_ids.includes(USER_PARTY_MEMBER_ID) || !p.movement_plan) continue;
+    if (isControlledParty(p, povContext) || !p.movement_plan) continue;
     const plan = p.movement_plan;
     const inTransitEdge = plan.in_transit && plan.waypoints.length >= 2
       ? { fromId: plan.waypoints[0], toId: plan.waypoints[1], ratio: computeLegProgressRatio(plan, edges) }

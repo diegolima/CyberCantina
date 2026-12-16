@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from app.config import ModelProfile, settings
 from app.db.repository import CantinaRepository
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.engine.choices import (
     build_directed_cognition_schema,
     build_undirected_cognition_schema,
@@ -1614,7 +1615,15 @@ async def test_adversarial_audit_regression_fixes(
     # 3. propose_movement_plan warns (paused) for player-party members while unknown/player-party suggest still 404/422
     bundle_now = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
     vis_now = _compute_branch_visibility(bundle_now)
-    player_party = next(p for p in bundle_now.current_world_snapshot.parties if USER_PARTY_MEMBER_ID in p.member_ids)
+    player_party = next(
+        p
+        for p in bundle_now.current_world_snapshot.parties
+        if party_contains_controlled_actor(
+            p.member_ids,
+            persona_character_id=bundle_now.campaign.persona_character_id,
+            active_pov_actor_id=bundle_now.campaign.active_pov_actor_id,
+        )
+    )
     ok_dict, _, paused_prop = await execute_gm_tool(
         repo,
         bundle=bundle_now,

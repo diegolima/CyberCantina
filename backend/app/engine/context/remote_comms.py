@@ -355,10 +355,12 @@ def build_zone4_remote_comms_block(
     active_parties: Sequence[PartyRecord] | None,
     world: WorldRecord | None,
     campaign_elapsed_minutes: int,
+    primary_target_id: str | None = None,
 ) -> str:
     """Render compact Zone 4 <remote_comms_participants> cards preserving Zone 1 KV cache."""
     if not remote_characters:
         return ""
+    eff_primary = (primary_target_id or "").strip() or "user"
     medium_clean = " ".join((remote_comms_medium or "").split()).strip()
     medium_attr = f' medium="{medium_clean}"' if medium_clean else ""
     player_label = (
@@ -389,6 +391,7 @@ def build_zone4_remote_comms_block(
                 rc_state,
                 rc.baseline_psyche,
                 elapsed_minutes=campaign_elapsed_minutes,
+                primary_target_id=eff_primary,
             )
             rc_cog = (established_cognitions or {}).get(rc.id)
             if rc_cog is not None and not rc_cog.skipped:
@@ -399,7 +402,7 @@ def build_zone4_remote_comms_block(
                     roll_outcome=rc_roll.outcome_tier if rc_roll else None,
                     composure_resilience=rc.baseline_psyche.temperament.composure_resilience,
                 )
-            p_edge = rc_care.relations.get("user")
+            p_edge = rc_care.relations.get(eff_primary) or rc_care.relations.get("user")
             stance_str = (
                 f" | Stance toward {player_label}: {describe_edge_stance(p_edge)} "
                 f"(Trust: {describe_trust_tier(p_edge.trust)})"

@@ -4,6 +4,7 @@ import {
   type ItemFlag,
   type ItemInstance,
   type MovementLinkOverride,
+  type PersonaLoreEntry,
   type WorldRecord,
 } from "../../types";
 
@@ -83,6 +84,13 @@ export function sanitizeInspectorItemsForSave(
         selectedWorld !== undefined
           ? sanitizeItemUnlockLinksForWorld(it.unlocks_links, selectedWorld)
           : it.unlocks_links ?? [];
+      const cleanKeywords = Array.from(
+        new Set(
+          (it.trigger_keywords ?? [])
+            .map((kw) => kw.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
       return {
         ...it,
         name: cleanName,
@@ -90,9 +98,32 @@ export function sanitizeInspectorItemsForSave(
         flags: cleanFlags,
         lore_id: validArtifact ? it.lore_id ?? null : null,
         unlocks_links: cleanUnlocks,
+        ...(it.is_secret !== undefined ? { is_secret: Boolean(it.is_secret) } : {}),
+        ...(it.trigger_keywords !== undefined ? { trigger_keywords: cleanKeywords } : {}),
       };
     })
     .filter((it) => it.name.length > 0);
+}
+
+/** Sanitize character disclosable lore entries prior to saving via `api.updateCharacter`. */
+export function sanitizeInspectorLoreEntriesForSave(
+  entries: readonly PersonaLoreEntry[]
+): PersonaLoreEntry[] {
+  return entries
+    .map((entry, idx) => ({
+      id: entry.id?.trim() || `lore_${Date.now()}_${idx}`,
+      title: (entry.title ?? "").trim(),
+      content: (entry.content ?? "").trim(),
+      is_secret: entry.is_secret !== undefined ? Boolean(entry.is_secret) : true,
+      trigger_keywords: Array.from(
+        new Set(
+          (entry.trigger_keywords ?? [])
+            .map((kw) => kw.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      ),
+    }))
+    .filter((entry) => entry.title.length > 0 && entry.content.length > 0);
 }
 
 /**

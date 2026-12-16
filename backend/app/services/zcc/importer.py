@@ -65,9 +65,16 @@ def _collect_campaign_asset_refs(
             continue
         if camp_item.get("character_id"):
             campaign_char_ids.add(str(camp_item["character_id"]))
+        if camp_item.get("persona_character_id"):
+            campaign_char_ids.add(str(camp_item["persona_character_id"]))
+        if camp_item.get("active_pov_actor_id"):
+            campaign_char_ids.add(str(camp_item["active_pov_actor_id"]))
         for cc in camp_item.get("campaign_characters") or []:
             if isinstance(cc, dict) and cc.get("character_id"):
                 campaign_char_ids.add(str(cc["character_id"]))
+        for turn in camp_item.get("turns") or []:
+            if isinstance(turn, dict) and turn.get("pov_actor_id"):
+                campaign_char_ids.add(str(turn["pov_actor_id"]))
         if camp_item.get("persona_id"):
             campaign_persona_ids.add(str(camp_item["persona_id"]))
     return campaign_world_ids, campaign_char_ids, campaign_persona_ids

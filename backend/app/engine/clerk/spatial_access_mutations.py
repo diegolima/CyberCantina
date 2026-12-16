@@ -83,12 +83,15 @@ def build_spatial_access_candidates_prompt_block(
     ws = ctx.completed_turn.world_snapshot
     overrides = ws.edge_block_overrides or {}
     parties = ws.parties or ()
+    eff_pov = ctx.effective_pov_actor_id()
     player_items, player_bypass, escort_items, escort_bypass = resolve_player_access_inputs(
         ctx.current_player_state,
         ctx.persona_snapshot,
         parties,
         ctx.prev_states_by_char,
         active_location_id=ctx.active_location.id,
+        player_actor_id=eff_pov,
+        persona_character_id=ctx.persona_character_id,
     )
 
     candidate_lines: list[str] = []
@@ -217,7 +220,7 @@ def settle_player_post_turn_state(
             )
         )
     if player_reset_reason is not None:
-        ctx.physical_reset_reasons["user"] = player_reset_reason
+        ctx.physical_reset_reasons[ctx.effective_pov_actor_id() or "user"] = player_reset_reason
 
     if ctx.current_player_state is None and ctx.prior_branch_turns:
         get_pts = getattr(ctx.repo, "get_campaign_persona_turn_state", None)
@@ -499,7 +502,12 @@ def _apply_actor_access_mutation(
     allowed_actor_ids: set[str],
 ) -> ResolvedSpatialAccessMutation | None:
     raw_actor = (spec.actor_id or "").strip()
-    actor_id = "player" if raw_actor.lower() in ("player", "user") else raw_actor
+    eff_pov = ctx.effective_pov_actor_id()
+    actor_id = (
+        "player"
+        if (raw_actor.lower() in ("player", "user") or (eff_pov and raw_actor == eff_pov))
+        else raw_actor
+    )
     if not actor_id or actor_id not in allowed_actor_ids:
         logger.warning(
             "Ignored spatial access mutation for ineligible actor_id='%s'",
@@ -662,7 +670,12 @@ def _apply_bind_item_key_mutation(
         bidirectional=bool(spec.bidirectional),
     )
     raw_actor = (spec.actor_id or "").strip()
-    preferred_actor = "player" if raw_actor.lower() in ("player", "user") else raw_actor
+    eff_pov = ctx.effective_pov_actor_id()
+    preferred_actor = (
+        "player"
+        if (raw_actor.lower() in ("player", "user") or (eff_pov and raw_actor == eff_pov))
+        else raw_actor
+    )
 
     search_order: list[str] = []
     if preferred_actor == "player" or not preferred_actor:

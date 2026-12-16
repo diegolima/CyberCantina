@@ -7,6 +7,7 @@ import re
 
 from app.config import settings
 from app.db.repository import CantinaRepository
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.db.turn_verbatim import extract_turn_id_from_vector_entry_id
 from app.engine.game_mechanics import (
     CARRYOVER_MATCH_MIN_SCORE,
@@ -434,8 +435,16 @@ def _build_gm_world_scene_and_party_blocks(
     else:
         party_lines.append("Player Persona: Standard unnamed protagonist")
 
-    player_party = get_player_party(snap.parties or [])
-    party_char_ids = [mid for mid in (player_party.member_ids if player_party else []) if mid != "user"]
+    player_party = get_player_party(
+        snap.parties or [],
+        player_actor_id=vis.pov_actor_id,
+        persona_character_id=vis.persona_character_id,
+    )
+    party_char_ids = [
+        mid
+        for mid in (player_party.member_ids if player_party else [])
+        if not is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+    ]
     if party_char_ids:
         party_lines.append(f"Player's Party ({player_party.name if player_party else 'Party'}):")
         for cid in party_char_ids:
@@ -447,7 +456,12 @@ def _build_gm_world_scene_and_party_blocks(
     else:
         party_lines.append("Player's Party: Traveling solo (no active party companions).")
 
-    other_present = [cid for cid in bundle.present_character_ids if cid not in party_char_ids]
+    other_present = [
+        cid
+        for cid in bundle.present_character_ids
+        if cid not in party_char_ids
+        and not is_controlled_actor(cid, vis.persona_character_id, vis.pov_actor_id)
+    ]
     if other_present:
         party_lines.append("Other Present Characters:")
         for cid in other_present:
@@ -460,7 +474,11 @@ def _build_gm_world_scene_and_party_blocks(
     offscreen_lines: list[str] = []
     npc_member_ids: set[str] = set()
     for np_party in snap.parties or []:
-        if "user" in np_party.member_ids or not is_party_visible_to_gm(np_party, vis):
+        if party_contains_controlled_actor(
+            np_party.member_ids,
+            persona_character_id=vis.persona_character_id,
+            active_pov_actor_id=vis.pov_actor_id,
+        ) or not is_party_visible_to_gm(np_party, vis):
             continue
         npc_member_ids.update(np_party.member_ids)
         if np_party.movement_plan is not None:

@@ -41,7 +41,9 @@ def test_seed_turn0_care_state_and_campaign_elapsed_minutes(empty_repo: CantinaR
     assert kira_state.care_state is not None
     assert kira_state.care_state.is_provisional is False
     assert kira_state.care_state.state_elapsed_minutes == 0
-    assert "user" in kira_state.care_state.relations
+    persona_cid = bundle.campaign.persona_character_id
+    assert persona_cid is not None
+    assert persona_cid in kira_state.care_state.relations
     assert bundle.current_world_snapshot.campaign_elapsed_minutes == 0
 
 
@@ -131,12 +133,14 @@ def test_absent_character_carry_forward_preserves_care_state_and_idle_clock(
         extra_character_states=[],  # Marcus is absent from active room!
     )
 
+    persona_cid = bundle.campaign.persona_character_id
+    assert persona_cid is not None
     carried = t1.character_states[marcus.id]
     assert carried.care_state is not None
     assert carried.care_state.state_elapsed_minutes == 15  # Preserved for Δt_idle = 20 - 15 = 5m!
     assert carried.care_state.composure == pytest.approx(0.32)
-    assert carried.care_state.relations["user"].grievance == pytest.approx(0.80)
-    assert carried.care_state.relations["user"].obligation == pytest.approx(0.65)
+    assert carried.care_state.relations[persona_cid].grievance == pytest.approx(0.80)
+    assert carried.care_state.relations[persona_cid].obligation == pytest.approx(0.65)
 
 
 def test_branch_isolation_preserves_divergent_worldviews_and_relations(
@@ -216,15 +220,17 @@ def test_branch_isolation_preserves_divergent_worldviews_and_relations(
         recalled_items=[],
     )
 
+    persona_cid = bundle.campaign.persona_character_id
+    assert persona_cid is not None
     checked_a = empty_repo.checkout_turn_branch(bundle.campaign.id, "turn_branch_a")
     assert checked_a.current_character_state.care_state is not None
-    assert checked_a.current_character_state.care_state.relations["user"].grievance == pytest.approx(0.92)
+    assert checked_a.current_character_state.care_state.relations[persona_cid].grievance == pytest.approx(0.92)
     assert checked_a.current_character_state.care_state.active_worldview.benevolence == pytest.approx(-0.75)
 
     checked_b = empty_repo.checkout_turn_branch(bundle.campaign.id, "turn_branch_b")
     assert checked_b.current_character_state.care_state is not None
-    assert checked_b.current_character_state.care_state.relations["user"].grievance == pytest.approx(0.0)
-    assert checked_b.current_character_state.care_state.relations["user"].trust == pytest.approx(0.72)
+    assert checked_b.current_character_state.care_state.relations[persona_cid].grievance == pytest.approx(0.0)
+    assert checked_b.current_character_state.care_state.relations[persona_cid].trust == pytest.approx(0.72)
 
     # Static character definition in `characters` table remains untouched!
     kira_static = empty_repo.get_character(kira.id)

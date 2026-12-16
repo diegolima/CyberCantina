@@ -242,7 +242,7 @@ CREATE TABLE IF NOT EXISTS characters (
     id TEXT PRIMARY KEY,
     owner_id TEXT NULL REFERENCES users(id) ON DELETE CASCADE,
     world_id TEXT NULL REFERENCES worlds(id) ON DELETE SET NULL,
-    character_scope TEXT NOT NULL DEFAULT 'library' CHECK (character_scope IN ('library', 'world_bundled')),
+    character_scope TEXT NOT NULL DEFAULT 'library' CHECK (character_scope IN ('library', 'world_bundled', 'campaign_persona')),
     origin_campaign_id TEXT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
     default_starting_location_id TEXT NULL REFERENCES location_nodes(id) ON DELETE SET NULL,
     default_routine_json TEXT NULL,
@@ -253,6 +253,7 @@ CREATE TABLE IF NOT EXISTS characters (
     sex TEXT NOT NULL DEFAULT '',
     pronouns TEXT NOT NULL DEFAULT '',
     age TEXT NOT NULL DEFAULT '',
+    age_is_secret INTEGER NOT NULL DEFAULT 0,
     character_bio TEXT NOT NULL DEFAULT '',
     physical_appearance TEXT NOT NULL DEFAULT '',
     build_and_height TEXT NOT NULL DEFAULT '',
@@ -272,6 +273,7 @@ CREATE TABLE IF NOT EXISTS characters (
     voice_anchors_json TEXT NOT NULL DEFAULT '[]',
     baseline_psyche_json TEXT NOT NULL,
     memory_shards_json TEXT NOT NULL DEFAULT '[]',
+    lore_entries_json TEXT NOT NULL DEFAULT '[]',
     pending_deletion INTEGER NOT NULL DEFAULT 0,
     tags_json TEXT NOT NULL DEFAULT '[]',
     creator TEXT NOT NULL DEFAULT '',
@@ -286,7 +288,8 @@ CREATE TABLE IF NOT EXISTS characters (
     version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     CHECK (character_scope != 'world_bundled' OR world_id IS NOT NULL),
-    CHECK (origin_campaign_id IS NULL OR character_scope = 'world_bundled')
+    CHECK (character_scope != 'campaign_persona' OR (origin_campaign_id IS NOT NULL AND world_id IS NULL)),
+    CHECK (origin_campaign_id IS NULL OR character_scope IN ('world_bundled', 'campaign_persona'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_characters_scope_world ON characters(character_scope, world_id, pending_deletion);
@@ -337,6 +340,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     world_id TEXT NOT NULL REFERENCES worlds(id) ON DELETE RESTRICT,
     character_id TEXT NULL REFERENCES characters(id) ON DELETE RESTRICT,
     persona_id TEXT NULL REFERENCES personas(id) ON DELETE SET NULL,
+    persona_character_id TEXT NULL REFERENCES characters(id) ON DELETE SET NULL,
+    active_pov_actor_id TEXT NULL REFERENCES characters(id) ON DELETE SET NULL,
     persona_snapshot_json TEXT NULL,
     active_leaf_turn_id TEXT NULL,
     prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
@@ -348,6 +353,8 @@ CREATE TABLE IF NOT EXISTS campaign_characters (
     campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
     character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE RESTRICT,
     joined_at_turn_id TEXT NULL,
+    is_retired INTEGER NOT NULL DEFAULT 0,
+    retired_at_turn_id TEXT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (campaign_id, character_id)
 );
@@ -418,6 +425,7 @@ CREATE TABLE IF NOT EXISTS turn_nodes (
     depth_index INTEGER NOT NULL DEFAULT 0,
     user_message TEXT NOT NULL,
     actor_id TEXT NOT NULL,
+    pov_actor_id TEXT NULL REFERENCES characters(id) ON DELETE RESTRICT,
     raw_prose TEXT NOT NULL,
     cognition_json TEXT NOT NULL,
     cognitions_json TEXT NULL,
@@ -500,6 +508,10 @@ CREATE TABLE IF NOT EXISTS character_states (
     arc_objective_json TEXT NULL,
     movement_plan_json TEXT NULL,
     join_meta_json TEXT NULL,
+    bypass_blocked_links_json TEXT NOT NULL DEFAULT '[]',
+    discovered_state_json TEXT NOT NULL DEFAULT '{}',
+    actor_disclosures_json TEXT NOT NULL DEFAULT '{}',
+    actor_disclosure_provenance_json TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (turn_id, character_id)
 );
 

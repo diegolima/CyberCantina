@@ -17,6 +17,7 @@ from app.db.repos.turns.slim_projections import (
     slim_telemetry,
     slim_turn_node,
 )
+from app.schemas.actor_identity import resolve_legacy_actor_id
 from app.schemas.chapter import CampaignChapterRecord, ChapterMarkdownExportResponse
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.turn import (
@@ -726,6 +727,7 @@ class TurnsSlimBundleMixin:
         finally:
             conn.close()
 
+        persona_char_id = (campaign.persona_character_id or "").strip() or None
         series_by_target: dict[str, list[CharacterBondHistoryPoint]] = {}
         for r in rows:
             if str(r["actor_id"]) in SYNTHETIC_WAYPOINT_ACTORS:
@@ -753,8 +755,17 @@ class TurnsSlimBundleMixin:
             for target_id, edge in relations.items():
                 if not isinstance(edge, dict):
                     continue
-                note = str(edge.get("episodic_note") or rel_notes.get(target_id) or "")
-                series_by_target.setdefault(str(target_id), []).append(
+                eff_target_id = (
+                    resolve_legacy_actor_id(str(target_id), persona_char_id)
+                    or str(target_id)
+                )
+                note = str(
+                    edge.get("episodic_note")
+                    or rel_notes.get(eff_target_id)
+                    or rel_notes.get(target_id)
+                    or ""
+                )
+                series_by_target.setdefault(eff_target_id, []).append(
                     CharacterBondHistoryPoint(
                         turn_id=tid,
                         depth_index=depth,

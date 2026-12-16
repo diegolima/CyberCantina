@@ -19,7 +19,7 @@ import type {
   PartyInviteDecision,
   TravelIntent,
 } from "./party";
-import type { PersonaKnowledgeProvenance } from "./persona";
+import type { PersonaKnowledgeProvenance, PersonaLoreEntry } from "./persona";
 import type { PhysicalStance } from "./physical";
 import type { WorldWizardDraft } from "./world";
 
@@ -124,6 +124,8 @@ export interface ItemInstance {
   flags: ItemFlag[];
   lore_id?: string | null;
   unlocks_links?: MovementLinkOverride[];
+  is_secret?: boolean;
+  trigger_keywords?: string[];
 }
 
 export type InventoryItemInput = string | ItemInstance;
@@ -139,11 +141,28 @@ export interface ItemEquipActionPayload {
   flags?: ItemFlag[] | null;
   lore_id?: string | null;
   unlocks_links?: MovementLinkOverride[] | null;
+  is_secret?: boolean | null;
+  trigger_keywords?: string[] | null;
+}
+
+function normalizeTriggerKeywords(raw?: readonly string[] | null): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const kw of raw) {
+    const clean = String(kw ?? "").trim().toLowerCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
 }
 
 export function normalizeItemInstance(
   raw: InventoryItemInput,
-  fallbackIndex = 0
+  fallbackIndex = 0,
+  defaultIsSecret?: boolean
 ): ItemInstance {
   if (typeof raw === "string") {
     const trimmed = raw.trim();
@@ -153,6 +172,9 @@ export function normalizeItemInstance(
       note: "",
       flags: [],
       lore_id: null,
+      ...(defaultIsSecret !== undefined
+        ? { is_secret: defaultIsSecret, trigger_keywords: [] }
+        : {}),
     };
   }
   const cleanFlags = Array.from(
@@ -162,6 +184,8 @@ export function normalizeItemInstance(
       )
     )
   );
+  const resolvedSecret =
+    raw.is_secret !== undefined ? Boolean(raw.is_secret) : defaultIsSecret;
   return {
     id: raw.id || `item_${fallbackIndex}_${(raw.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
     name: (raw.name ?? "").trim(),
@@ -169,15 +193,20 @@ export function normalizeItemInstance(
     flags: cleanFlags,
     lore_id: raw.lore_id ?? null,
     ...(raw.unlocks_links ? { unlocks_links: raw.unlocks_links } : {}),
+    ...(resolvedSecret !== undefined ? { is_secret: resolvedSecret } : {}),
+    ...(raw.trigger_keywords !== undefined
+      ? { trigger_keywords: normalizeTriggerKeywords(raw.trigger_keywords) }
+      : {}),
   };
 }
 
 export function normalizeItemList(
-  raw?: readonly InventoryItemInput[] | null
+  raw?: readonly InventoryItemInput[] | null,
+  defaultIsSecret?: boolean
 ): ItemInstance[] {
   if (!raw || raw.length === 0) return [];
   return raw
-    .map((entry, idx) => normalizeItemInstance(entry, idx))
+    .map((entry, idx) => normalizeItemInstance(entry, idx, defaultIsSecret))
     .filter((it) => it.name.length > 0);
 }
 
@@ -226,7 +255,7 @@ export const BASELINE_MOOD_PRESETS: MoodPreset[] = [
   { id: "elated_triumphant", label: "Elated & Triumphant", valence: 0.8, arousal: 0.7 },
 ];
 
-export type CharacterScope = "library" | "world_bundled";
+export type CharacterScope = "library" | "world_bundled" | "campaign_persona";
 
 export interface CharacterWizardDraft {
   name: string;
@@ -241,6 +270,7 @@ export interface CharacterWizardDraft {
   sex?: string;
   pronouns?: string;
   age?: string;
+  age_is_secret?: boolean;
   build_and_height?: string;
   distinctive_features?: string[];
   posture?: string;
@@ -258,6 +288,7 @@ export interface CharacterWizardDraft {
   voice_anchors: VoiceAnchor[];
   baseline_psyche: BaselinePsyche;
   memory_shards: MemoryShard[];
+  lore_entries?: PersonaLoreEntry[];
   tags?: string[];
   creator?: string;
   creator_notes?: string;
@@ -277,6 +308,7 @@ export interface CharacterRecord extends Omit<CharacterWizardDraft, "equipped" |
   id: string;
   world_id?: string | null;
   character_scope?: CharacterScope;
+  origin_campaign_id?: string | null;
   address_aliases?: string[];
   pending_deletion?: boolean;
   version: number;
@@ -301,6 +333,8 @@ export interface WorldCastCreatePayload {
   voice_anchors?: VoiceAnchor[];
   temperament_archetype?: TemperamentArchetype | null;
   baseline_psyche?: BaselinePsyche | null;
+  age_is_secret?: boolean;
+  lore_entries?: PersonaLoreEntry[];
   tags?: string[];
   creator_notes?: string;
 }
@@ -361,6 +395,17 @@ export interface CharacterJoinMetadata {
   arrival_cue_pending?: boolean;
 }
 
+export type ActorDisclosureProvenance = PersonaKnowledgeProvenance;
+
+export interface CharacterDiscoveredState {
+  visited_location_ids: string[];
+  visited_container_ids: string[];
+  revealed_lore_ids: string[];
+  revealed_edge_ids: string[];
+  revealed_prop_ids: string[];
+  met_character_ids: string[];
+}
+
 export interface CharacterStateSnapshot {
   turn_id: string;
   character_id: string;
@@ -378,6 +423,10 @@ export interface CharacterStateSnapshot {
   inventory: ItemInstance[];
   unlocked_persona_keys?: string[];
   persona_knowledge_provenance?: Record<string, PersonaKnowledgeProvenance>;
+  bypass_blocked_links?: MovementLinkOverride[];
+  discovered_state?: CharacterDiscoveredState;
+  actor_disclosures?: Record<string, string[]>;
+  actor_disclosure_provenance?: Record<string, ActorDisclosureProvenance>;
   care_state?: AffectiveCareState | null;
   physical_stance?: PhysicalStance;
   physical_context?: string;

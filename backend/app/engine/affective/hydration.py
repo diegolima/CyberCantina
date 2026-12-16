@@ -76,8 +76,10 @@ def seed_initial_care_state(
     *,
     initial_elapsed_minutes: int = 0,
     initial_user_note: str = "Acquaintance / Uncertain trust",
+    primary_target_id: str = "user",
 ) -> AffectiveCareState:
     """Construct Turn-0 authoritative AffectiveCareState from immutable CharacterRecord seed."""
+    eff_target = (primary_target_id or "").strip() or "user"
     wv = psyche.initial_worldview.model_copy()
     v0 = round(_clamp(psyche.valence, -1.0, 1.0), 4)
     a0 = round(_clamp(psyche.arousal, 0.0, 1.0), 4)
@@ -86,7 +88,7 @@ def seed_initial_care_state(
         _clamp(0.82 + 0.06 * (psyche.temperament.composure_resilience - 1.0), 0.55, 0.96),
         4,
     )
-    user_edge = build_stranger_edge("user", wv, episodic_note=initial_user_note)
+    user_edge = build_stranger_edge(eff_target, wv, episodic_note=initial_user_note)
     base = AffectiveCareState(
         schema_version=1,
         is_provisional=False,
@@ -98,9 +100,13 @@ def seed_initial_care_state(
         mood_variance=(0.08, 0.08, 0.08),
         active_worldview=wv,
         appraisal=SituationalAppraisal(),
-        relations={"user": user_edge},
+        relations={eff_target: user_edge},
     )
-    return _refresh_derived_care_fields(base, preferred_mood_label=psyche.mood_label)
+    return _refresh_derived_care_fields(
+        base,
+        preferred_mood_label=psyche.mood_label,
+        primary_target_id=eff_target,
+    )
 
 
 def _infer_edge_from_legacy_note(
@@ -156,17 +162,21 @@ def hydrate_legacy_care_state(
     psyche: BaselinePsyche,
     elapsed_minutes: int = 0,
     allowed_target_ids: AbstractSet[str] | None = None,
+    primary_target_id: str | None = None,
 ) -> AffectiveCareState:
     """Deterministically upgrade a pre-CARE SQLite row (affective_state_json == '{}')."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     seeded = seed_initial_care_state(
-        psyche, initial_elapsed_minutes=max(0, int(elapsed_minutes))
+        psyche,
+        initial_elapsed_minutes=max(0, int(elapsed_minutes)),
+        primary_target_id=eff_primary,
     )
     relations = dict(seeded.relations)
     for raw_key, raw_note in (relationship_notes or {}).items():
         key = str(raw_key or "").strip()
         if not key:
             continue
-        canon_key = "user" if key.lower() in _USER_ALIASES else key
+        canon_key = eff_primary if key.lower() in _USER_ALIASES else key
         if canon_key.lower() in _NARRATOR_ALIASES:
             continue
         if allowed_target_ids is not None and canon_key not in allowed_target_ids:
@@ -182,7 +192,11 @@ def hydrate_legacy_care_state(
         }
     )
     pref_label = mood_label if mood_label and mood_label != "Objective / Detached" else None
-    return _refresh_derived_care_fields(updated, preferred_mood_label=pref_label)
+    return _refresh_derived_care_fields(
+        updated,
+        preferred_mood_label=pref_label,
+        primary_target_id=eff_primary,
+    )
 
 
 def ensure_snapshot_care_state(
@@ -191,23 +205,35 @@ def ensure_snapshot_care_state(
     *,
     elapsed_minutes: int = 0,
     allowed_target_ids: AbstractSet[str] | None = None,
+    primary_target_id: str | None = None,
 ) -> AffectiveCareState:
     """Return snapshot.care_state if present (syncing any newly injected relationship_notes), else hydrate."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     if snapshot.care_state is not None:
         care = snapshot.care_state
         updated_rels: dict[str, RelationalEdge] | None = None
-        if allowed_target_ids is not None and any(
-            k not in allowed_target_ids for k in care.relations
-        ):
-            updated_rels = {
-                k: v for k, v in care.relations.items() if k in allowed_target_ids
-            }
+        if eff_primary != "user":
+            for leg_key in ("user", "player"):
+                if leg_key in care.relations:
+                    if updated_rels is None:
+                        updated_rels = dict(care.relations)
+                    leg_edge = updated_rels.pop(leg_key)
+                    if eff_primary not in updated_rels:
+                        updated_rels[eff_primary] = leg_edge.model_copy(
+                            update={"target_id": eff_primary}
+                        )
+        if allowed_target_ids is not None:
+            cur_rels = updated_rels if updated_rels is not None else care.relations
+            if any(k not in allowed_target_ids for k in cur_rels):
+                updated_rels = {
+                    k: v for k, v in cur_rels.items() if k in allowed_target_ids
+                }
         raw_notes = snapshot.relationship_notes or {}
         for raw_key, raw_note in raw_notes.items():
             key = str(raw_key or "").strip()
             if not key:
                 continue
-            canon_key = "user" if key.lower() in _USER_ALIASES else key
+            canon_key = eff_primary if key.lower() in _USER_ALIASES else key
             if canon_key.lower() in _NARRATOR_ALIASES:
                 continue
             if allowed_target_ids is not None and canon_key not in allowed_target_ids:
@@ -215,14 +241,8 @@ def ensure_snapshot_care_state(
             note_str = str(raw_note or "").strip()
             active_rels = updated_rels if updated_rels is not None else care.relations
             existing = active_rels.get(canon_key)
-            if existing is None:
-                if updated_rels is None:
-                    updated_rels = dict(care.relations)
-                updated_rels[canon_key] = _infer_edge_from_legacy_note(
-                    canon_key, note_str, care.active_worldview
-                )
-            elif (
-                canon_key == "user"
+            if existing is None or (
+                canon_key in ("user", eff_primary)
                 and existing.episodic_note == "Acquaintance / Uncertain trust"
                 and note_str
                 and note_str != existing.episodic_note
@@ -230,13 +250,14 @@ def ensure_snapshot_care_state(
             ):
                 if updated_rels is None:
                     updated_rels = dict(care.relations)
-                updated_rels["user"] = _infer_edge_from_legacy_note(
-                    "user", note_str, care.active_worldview
+                updated_rels[canon_key] = _infer_edge_from_legacy_note(
+                    canon_key, note_str, care.active_worldview
                 )
         if updated_rels is not None:
             return _refresh_derived_care_fields(
                 care.model_copy(update={"relations": updated_rels}),
                 preferred_mood_label=care.short_mood_label,
+                primary_target_id=eff_primary,
             )
         return care
     return hydrate_legacy_care_state(
@@ -247,18 +268,27 @@ def ensure_snapshot_care_state(
         psyche=psyche,
         elapsed_minutes=elapsed_minutes,
         allowed_target_ids=allowed_target_ids,
+        primary_target_id=eff_primary,
     )
 
 
 def materialize_snapshot_with_care(
     snapshot: CharacterStateSnapshot,
     care_state: AffectiveCareState,
+    *,
+    primary_target_id: str | None = None,
 ) -> CharacterStateSnapshot:
     """One-way projection syncing top-level valence, arousal, mood_label & relationship_notes."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     merged_notes = dict(snapshot.relationship_notes or {})
+    if eff_primary != "user":
+        for leg_key in ("user", "player"):
+            if leg_key in merged_notes:
+                leg_note = merged_notes.pop(leg_key)
+                merged_notes.setdefault(eff_primary, leg_note)
     for target_id, edge in care_state.relations.items():
         summary = _edge_compact_summary(edge)
-        if edge.episodic_note or target_id in merged_notes or target_id != "user":
+        if edge.episodic_note or target_id in merged_notes or target_id not in ("user", eff_primary):
             if (
                 edge.episodic_note
                 and merged_notes.get(target_id) == edge.episodic_note

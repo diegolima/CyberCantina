@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     APPOINTMENT_EARLY_START_MINUTES,
@@ -19,7 +20,6 @@ from app.schemas.party import (
     MovementPlan,
     MovementPlanStatus,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
 )
 
 
@@ -374,13 +374,20 @@ def resolve_direct_window_and_suspension(
 def collect_appointment_relevant_unit_keys(
     parties: Sequence[PartyRecord],
     character_states: Mapping[str, CharacterStateSnapshot],
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> set[tuple[Literal["party", "solo"], str]]:
     """Return all (unit_kind, unit_id) pairs that own appointments or appear in meeting_with."""
     relevant: set[tuple[Literal["party", "solo"], str]] = set()
     char_to_party: dict[str, str] = {}
     for party in parties:
         for mid in party.member_ids:
-            if mid != USER_PARTY_MEMBER_ID:
+            if not is_controlled_actor(
+                mid,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            ):
                 char_to_party[mid] = party.id
 
     def _scan(okind: Literal["party", "solo"], oid: str, appts: Sequence[AppointmentEntry]) -> None:
@@ -394,11 +401,19 @@ def collect_appointment_relevant_unit_keys(
                 if att.kind == "party":
                     relevant.add(("party", att.id))
                     for fb in att.fallback_member_ids:
-                        if fb != USER_PARTY_MEMBER_ID:
+                        if not is_controlled_actor(
+                            fb,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        ):
                             relevant.add(("solo", fb))
                             if fb in char_to_party:
                                 relevant.add(("party", char_to_party[fb]))
-                elif att.kind == "character":
+                elif att.kind == "character" and not is_controlled_actor(
+                    att.id,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                ):
                     relevant.add(("solo", att.id))
                     if att.id in char_to_party:
                         relevant.add(("party", char_to_party[att.id]))
@@ -428,6 +443,8 @@ class LifecycleContext:
     location_names: Mapping[str, str]
     prev_dt: datetime
     new_dt: datetime
+    player_actor_id: str | None = None
+    persona_character_id: str | None = None
 
 
 def has_live_ongoing_appointment(plan: MovementPlan | None) -> bool:
@@ -569,13 +586,23 @@ def resolve_owner_trace(
 ) -> Sequence[TraceSegment]:
     if unit_kind == "party":
         party = ctx.parties_by_id.get(unit_id)
-        if party is not None and USER_PARTY_MEMBER_ID in party.member_ids:
+        if party is not None and party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=ctx.player_actor_id,
+            persona_character_id=ctx.persona_character_id,
+        ):
             return ctx.player_trace
         tr = ctx.unit_traces.get(("party", unit_id))
         if tr is not None:
             return tr
         loc = party.location_id if party is not None else None
         return build_constant_trace(loc, ctx.prev_dt, ctx.new_dt, travel_group=f"party:{unit_id}")
+    if is_controlled_actor(
+        unit_id,
+        active_pov_actor_id=ctx.player_actor_id,
+        persona_character_id=ctx.persona_character_id,
+    ):
+        return ctx.player_trace
     return resolve_character_trace(ctx, unit_id)
 
 
@@ -587,18 +614,32 @@ def resolve_attendee_traces(
     if att.kind == "player":
         return [ctx.player_trace]
     if att.kind == "character":
+        if is_controlled_actor(
+            att.id,
+            active_pov_actor_id=ctx.player_actor_id,
+            persona_character_id=ctx.persona_character_id,
+        ):
+            return [ctx.player_trace]
         tr = resolve_character_trace(ctx, att.id)
         return [tr] if tr else []
     party = ctx.parties_by_id.get(att.id)
     if party is not None:
-        if USER_PARTY_MEMBER_ID in party.member_ids:
+        if party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=ctx.player_actor_id,
+            persona_character_id=ctx.persona_character_id,
+        ):
             return [ctx.player_trace]
         return [resolve_owner_trace(ctx, "party", party.id)]
     # D1 fallback: disbanded party counts as present if ANY non-owner fallback member is present
     out: list[Sequence[TraceSegment]] = []
     owner_set = set(owner_char_ids)
     for fb_id in att.fallback_member_ids:
-        if fb_id == USER_PARTY_MEMBER_ID:
+        if is_controlled_actor(
+            fb_id,
+            active_pov_actor_id=ctx.player_actor_id,
+            persona_character_id=ctx.persona_character_id,
+        ):
             out.append(ctx.player_trace)
         elif fb_id not in owner_set:
             tr = resolve_character_trace(ctx, fb_id)

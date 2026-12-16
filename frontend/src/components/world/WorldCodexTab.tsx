@@ -301,6 +301,10 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             scheduleContext={scheduleContext}
             campaignCharacters={props.campaignCharacters ?? []}
+            activePovActorId={props.activePovActorId ?? null}
+            personaCharacterId={props.personaCharacterId ?? null}
+            characterRecords={props.characterRecords}
+            characterStates={props.characterStates}
             hasUnsavedCodexEditor={s.hasUnsavedCodexEditor}
             scheduleDiscardEpoch={s.scheduleDiscardEpoch}
           />
@@ -333,11 +337,7 @@ export const WorldCodexTab: React.FC<WorldCodexTabProps> = (props) => {
       )}
 
       <NavigationGuardModal
-        prompt={
-          isActive && s.pendingCodexNav
-            ? CODEX_SCHEDULE_LEAVE_GUARD_PROMPT
-            : null
-        }
+        prompt={isActive && s.pendingCodexNav ? CODEX_SCHEDULE_LEAVE_GUARD_PROMPT : null}
         onConfirm={s.confirmPendingCodexNav}
         onCancel={s.cancelPendingCodexNav}
       />

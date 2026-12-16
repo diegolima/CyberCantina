@@ -19,6 +19,7 @@ from app.db.repos.base import (
     _parse_care_state_json,
     _parse_join_meta_json,
 )
+from app.db.repos.fog_of_war import sync_post_clerk_pov_discoveries_conn
 from app.db.repos.turns.props_and_hydration import _merge_spawned_props
 from app.schemas.character import (
     CharacterStateSnapshot,
@@ -236,6 +237,165 @@ class TurnsPostClerkMixin:
 
         return _overlay(clerk_equipped), _overlay(clerk_inventory)
 
+    @staticmethod
+    def _sync_post_clerk_pov_location_and_persona_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        clerk_by_cid: Mapping[str, CharacterStateSnapshot],
+        updated_persona_turn_state: PersonaTurnStateSnapshot | None,
+        merged_p_eq: list[PersonaItemInstance],
+        merged_p_inv: list[PersonaItemInstance],
+    ) -> None:
+        camp_row = conn.execute(
+            """
+            SELECT c.persona_character_id, c.active_pov_actor_id, tn.pov_actor_id
+            FROM turn_nodes tn
+            JOIN campaigns c ON c.id = tn.campaign_id
+            WHERE tn.id = ?
+            """,
+            (turn_id,),
+        ).fetchone()
+        camp_keys = camp_row.keys() if camp_row else ()
+        persona_char_id = (
+            str(camp_row["persona_character_id"]).strip() or None
+            if camp_row and "persona_character_id" in camp_keys and camp_row["persona_character_id"]
+            else None
+        )
+        turn_pov_id = (
+            (str(camp_row["pov_actor_id"]).strip() or None if camp_row and "pov_actor_id" in camp_keys and camp_row["pov_actor_id"] else None)
+            or (str(camp_row["active_pov_actor_id"]).strip() or None if camp_row and "active_pov_actor_id" in camp_keys and camp_row["active_pov_actor_id"] else None)
+            or persona_char_id
+        )
+        if turn_pov_id and turn_pov_id in clerk_by_cid:
+            pov_loc = clerk_by_cid[turn_pov_id].current_location_id
+            if pov_loc:
+                conn.execute(
+                    "UPDATE world_state_snapshots SET active_location_id = ? WHERE turn_id = ?",
+                    (pov_loc, turn_id),
+                )
+        if (
+            updated_persona_turn_state is not None
+            and persona_char_id
+            and persona_char_id not in clerk_by_cid
+        ):
+            conn.execute(
+                """
+                UPDATE character_states
+                SET equipped_json = ?,
+                    inventory_json = ?,
+                    physical_stance = ?,
+                    physical_context = ?,
+                    bypass_blocked_links_json = ?
+                WHERE turn_id = ? AND character_id = ?
+                """,
+                (
+                    json.dumps([it.model_dump() for it in merged_p_eq]),
+                    json.dumps([it.model_dump() for it in merged_p_inv]),
+                    normalize_physical_stance(updated_persona_turn_state.physical_stance),
+                    sanitize_physical_context(updated_persona_turn_state.physical_context),
+                    json.dumps(
+                        [
+                            ov.model_dump()
+                            for ov in (updated_persona_turn_state.player_bypass_blocked_links or [])
+                        ]
+                    ),
+                    turn_id,
+                    persona_char_id,
+                ),
+            )
+
+    @staticmethod
+    def _upsert_single_post_clerk_character_state_conn(
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        st: CharacterStateSnapshot,
+    ) -> None:
+        live_row = conn.execute(
+            "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
+            (turn_id, st.character_id),
+        ).fetchone()
+        eff_care = st.care_state
+        eff_join_meta = st.join_meta
+        if live_row:
+            live_eq = coerce_item_list(json.loads(live_row["equipped_json"] or "[]"), default_is_secret=False)
+            live_inv = coerce_item_list(json.loads(live_row["inventory_json"] or "[]"), default_is_secret=True)
+            merged_eq, merged_inv = _merge_live_clerk_state_items(
+                st.equipped, st.inventory, live_eq, live_inv
+            )
+            if eff_care is None and "affective_state_json" in live_row.keys():
+                eff_care = _parse_care_state_json(live_row["affective_state_json"])
+            if eff_join_meta is None and "join_meta_json" in live_row.keys():
+                eff_join_meta = _parse_join_meta_json(live_row["join_meta_json"])
+        else:
+            merged_eq, merged_inv = list(st.equipped), list(st.inventory)
+        if eff_join_meta is not None and eff_join_meta.arrival_cue_pending:
+            eff_join_meta = eff_join_meta.without_pending_arrival_cue()
+
+        conn.execute(
+            """
+            INSERT INTO character_states (
+                turn_id, character_id, current_location_id, mood_label,
+                valence, arousal, active_want, active_plan,
+                relationship_notes_json, equipped_json, inventory_json,
+                unlocked_persona_keys_json, persona_knowledge_provenance_json,
+                affective_state_json, physical_stance, physical_context,
+                arc_objective_json, movement_plan_json, join_meta_json,
+                bypass_blocked_links_json, discovered_state_json,
+                actor_disclosures_json, actor_disclosure_provenance_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(turn_id, character_id) DO UPDATE SET
+                current_location_id = excluded.current_location_id,
+                mood_label = excluded.mood_label,
+                valence = excluded.valence,
+                arousal = excluded.arousal,
+                active_want = excluded.active_want,
+                active_plan = excluded.active_plan,
+                relationship_notes_json = excluded.relationship_notes_json,
+                equipped_json = excluded.equipped_json,
+                inventory_json = excluded.inventory_json,
+                unlocked_persona_keys_json = excluded.unlocked_persona_keys_json,
+                persona_knowledge_provenance_json = excluded.persona_knowledge_provenance_json,
+                affective_state_json = excluded.affective_state_json,
+                physical_stance = excluded.physical_stance,
+                physical_context = excluded.physical_context,
+                arc_objective_json = excluded.arc_objective_json,
+                movement_plan_json = excluded.movement_plan_json,
+                join_meta_json = excluded.join_meta_json,
+                bypass_blocked_links_json = excluded.bypass_blocked_links_json,
+                discovered_state_json = excluded.discovered_state_json,
+                actor_disclosures_json = excluded.actor_disclosures_json,
+                actor_disclosure_provenance_json = excluded.actor_disclosure_provenance_json
+            """,
+            (
+                turn_id,
+                st.character_id,
+                st.current_location_id,
+                st.mood_label,
+                st.valence,
+                st.arousal,
+                st.active_want,
+                st.active_plan,
+                json.dumps(st.relationship_notes),
+                dump_items_json(merged_eq),
+                dump_items_json(merged_inv),
+                json.dumps(st.unlocked_persona_keys),
+                _dump_provenance_json(st.persona_knowledge_provenance),
+                _dump_care_state_json(eff_care),
+                normalize_physical_stance(st.physical_stance),
+                sanitize_physical_context(st.physical_context),
+                _dump_arc_objective_json(st.arc_objective),
+                _dump_movement_plan_json(st.movement_plan),
+                _dump_join_meta_json(eff_join_meta),
+                json.dumps([ov.model_dump() for ov in st.bypass_blocked_links]),
+                st.discovered_state.model_dump_json(),
+                json.dumps(st.actor_disclosures),
+                _dump_provenance_json(st.actor_disclosure_provenance),
+            ),
+        )
+
     @classmethod
     def _upsert_post_clerk_persona_and_characters_conn(
         cls,
@@ -249,6 +409,8 @@ class TurnsPostClerkMixin:
         removed_player_item_ids: set[str] | None = None,
     ) -> None:
         """Upsert updated persona_turn_states and live-merged character_states rows."""
+        merged_p_eq: list[PersonaItemInstance] = []
+        merged_p_inv: list[PersonaItemInstance] = []
         if updated_persona_turn_state is not None:
             live_pts = conn.execute(
                 "SELECT equipped_json, inventory_json FROM persona_turn_states WHERE turn_id = ?",
@@ -306,80 +468,30 @@ class TurnsPostClerkMixin:
         clerk_states = (
             [updated_character_state] if updated_character_state is not None else []
         ) + list(extra_character_states or [])
+        clerk_by_cid = {st.character_id: st for st in clerk_states}
+        cls._sync_post_clerk_pov_location_and_persona_conn(
+            conn,
+            turn_id=turn_id,
+            clerk_by_cid=clerk_by_cid,
+            updated_persona_turn_state=updated_persona_turn_state,
+            merged_p_eq=merged_p_eq,
+            merged_p_inv=merged_p_inv,
+        )
         for st in clerk_states:
-            live_row = conn.execute(
-                "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
-                (turn_id, st.character_id),
-            ).fetchone()
-            eff_care = st.care_state
-            eff_join_meta = st.join_meta
-            if live_row:
-                live_eq = coerce_item_list(json.loads(live_row["equipped_json"] or "[]"))
-                live_inv = coerce_item_list(json.loads(live_row["inventory_json"] or "[]"))
-                merged_eq, merged_inv = _merge_live_clerk_state_items(
-                    st.equipped, st.inventory, live_eq, live_inv
-                )
-                if eff_care is None and "affective_state_json" in live_row.keys():
-                    eff_care = _parse_care_state_json(live_row["affective_state_json"])
-                if eff_join_meta is None and "join_meta_json" in live_row.keys():
-                    eff_join_meta = _parse_join_meta_json(live_row["join_meta_json"])
-            else:
-                merged_eq, merged_inv = list(st.equipped), list(st.inventory)
-            if eff_join_meta is not None and eff_join_meta.arrival_cue_pending:
-                eff_join_meta = eff_join_meta.without_pending_arrival_cue()
-
-            conn.execute(
-                """
-                INSERT INTO character_states (
-                    turn_id, character_id, current_location_id, mood_label,
-                    valence, arousal, active_want, active_plan,
-                    relationship_notes_json, equipped_json, inventory_json,
-                    unlocked_persona_keys_json, persona_knowledge_provenance_json,
-                    affective_state_json, physical_stance, physical_context,
-                    arc_objective_json, movement_plan_json, join_meta_json
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(turn_id, character_id) DO UPDATE SET
-                    current_location_id = excluded.current_location_id,
-                    mood_label = excluded.mood_label,
-                    valence = excluded.valence,
-                    arousal = excluded.arousal,
-                    active_want = excluded.active_want,
-                    active_plan = excluded.active_plan,
-                    relationship_notes_json = excluded.relationship_notes_json,
-                    equipped_json = excluded.equipped_json,
-                    inventory_json = excluded.inventory_json,
-                    unlocked_persona_keys_json = excluded.unlocked_persona_keys_json,
-                    persona_knowledge_provenance_json = excluded.persona_knowledge_provenance_json,
-                    affective_state_json = excluded.affective_state_json,
-                    physical_stance = excluded.physical_stance,
-                    physical_context = excluded.physical_context,
-                    arc_objective_json = excluded.arc_objective_json,
-                    movement_plan_json = excluded.movement_plan_json,
-                    join_meta_json = excluded.join_meta_json
-                """,
-                (
-                    turn_id,
-                    st.character_id,
-                    st.current_location_id,
-                    st.mood_label,
-                    st.valence,
-                    st.arousal,
-                    st.active_want,
-                    st.active_plan,
-                    json.dumps(st.relationship_notes),
-                    dump_items_json(merged_eq),
-                    dump_items_json(merged_inv),
-                    json.dumps(st.unlocked_persona_keys),
-                    _dump_provenance_json(st.persona_knowledge_provenance),
-                    _dump_care_state_json(eff_care),
-                    normalize_physical_stance(st.physical_stance),
-                    sanitize_physical_context(st.physical_context),
-                    _dump_arc_objective_json(st.arc_objective),
-                    _dump_movement_plan_json(st.movement_plan),
-                    _dump_join_meta_json(eff_join_meta),
-                ),
+            cls._upsert_single_post_clerk_character_state_conn(
+                conn, turn_id=turn_id, st=st
             )
+        camp_pov_row = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(tn.pov_actor_id, ''), NULLIF(c.active_pov_actor_id, ''), c.persona_character_id) AS pov_id
+            FROM turn_nodes tn
+            JOIN campaigns c ON c.id = tn.campaign_id
+            WHERE tn.id = ?
+            """,
+            (turn_id,),
+        ).fetchone()
+        eff_pov_id = str(camp_pov_row["pov_id"]).strip() if camp_pov_row and camp_pov_row["pov_id"] else None
+        return eff_pov_id, clerk_by_cid
 
     def update_turn_post_clerk(
         self,
@@ -413,7 +525,7 @@ class TurnsPostClerkMixin:
             self._merge_and_update_post_clerk_world_snapshot_conn(
                 conn, turn_id=turn_id, updated_world_snapshot=updated_world_snapshot
             )
-            self._upsert_post_clerk_persona_and_characters_conn(
+            eff_pov_id, clerk_by_cid = self._upsert_post_clerk_persona_and_characters_conn(
                 conn,
                 turn_id=turn_id,
                 updated_character_state=updated_character_state,
@@ -421,6 +533,13 @@ class TurnsPostClerkMixin:
                 updated_persona_turn_state=updated_persona_turn_state,
                 claimed_player_items=claimed_player_items,
                 removed_player_item_ids=removed_player_item_ids,
+            )
+            sync_post_clerk_pov_discoveries_conn(
+                conn,
+                turn_id=turn_id,
+                pov_actor_id=eff_pov_id,
+                clerk_by_cid=clerk_by_cid,
+                updated_world_snapshot=updated_world_snapshot,
             )
             if appointment_history_rows:
                 AppointmentHistoryMixin.upsert_appointment_history_rows_conn(

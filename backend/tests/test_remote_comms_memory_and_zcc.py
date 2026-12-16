@@ -164,9 +164,12 @@ def test_witnessing_join_meta_and_chunk_physical_boundary(
     )
     assert did_character_witness_chunk(chunk, kira.id, [mixed_remote_turn]) is True
     assert did_character_witness_chunk(chunk, nyx.id, [mixed_remote_turn]) is False
-    # compute_episodic_chunk_witnesses keeps chunk witnesses strictly physical (even without join_meta)
-    assert compute_episodic_chunk_witnesses([solo_remote_turn, mixed_remote_turn]) == [kira.id]
-    assert compute_episodic_chunk_witnesses([solo_remote_turn], join_metas={nyx.id: late_join}) == []
+    # compute_episodic_chunk_witnesses keeps chunk witnesses strictly physical (+ turn POV actor)
+    pov_id = bundle.campaign.persona_character_id
+    expected_mix = {kira.id, pov_id} if pov_id else {kira.id}
+    assert set(compute_episodic_chunk_witnesses([solo_remote_turn, mixed_remote_turn])) == expected_mix
+    expected_solo = [pov_id] if pov_id else []
+    assert compute_episodic_chunk_witnesses([solo_remote_turn], join_metas={nyx.id: late_join}) == expected_solo
 
 
 def test_zone3_mixed_storyteller_and_elevation_anti_leak_rendering(

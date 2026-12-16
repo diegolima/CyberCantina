@@ -16,8 +16,9 @@ from app.engine.parties import (
     resolve_phase5_spatial_and_parties,
 )
 from app.engine.spatial_access import apply_edge_block_overrides
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import CharacterRecord
-from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
+from app.schemas.party import MovementPlan
 from app.schemas.turn import Phase4ProgressEvent
 from app.schemas.turn.post_turn_world import strip_leaked_location_id_suffix
 
@@ -113,6 +114,7 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
                     contested_agent_keys=contested_keys,
                 )
             )
+            eff_pov = ctx.effective_pov_actor_id()
             ctx.char_deltas, arb_notes, rulings = await arbitrate_inventory_disputes_detailed(
                 disputes=disputes,
                 scene_characters=ctx.scene_characters,
@@ -120,6 +122,7 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
                 completed_turn=ctx.completed_turn,
                 profile=ctx.clerk_prof,
                 prompt_template=ctx.arbitration_prompt_template,
+                primary_target_id=eff_pov,
             )
             ctx.arbitration_rulings = rulings
             ctx.arbitration_notes.extend(arb_notes)
@@ -159,10 +162,15 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
     ctx.prior_char_movement_plans = prior_char_movement_plans
     ctx.phase5_char_plans = {}
 
+    eff_pov = ctx.effective_pov_actor_id()
     ctx.pre_on_scene_party_ids = {
         p.id
         for p in (ctx.completed_turn.world_snapshot.parties or ())
-        if USER_PARTY_MEMBER_ID not in p.member_ids
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
         and p.location_id == ctx.active_location.id
         and not (p.movement_plan is not None and p.movement_plan.in_transit)
     }
@@ -219,6 +227,8 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
         choice_target_ids=set(ctx.completed_turn.pre_turn.choice_resolutions.keys()),
         world_accompanying_char_ids=world_accompanying_char_ids,
         prose_engaged_char_ids=prose_engaged_char_ids,
+        player_actor_id=eff_pov,
+        persona_character_id=ctx.persona_character_id,
     )
     ctx.updated_world_snapshot.parties = resolved_parties
     ctx.resolved_end_locs = resolved_end_locs

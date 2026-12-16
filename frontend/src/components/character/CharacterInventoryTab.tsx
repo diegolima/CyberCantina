@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
+  Eye,
+  EyeOff,
   FileText,
   Lock,
   Plus,
@@ -16,6 +18,7 @@ import {
   hasItemFlag,
 } from "../../types";
 import { ItemUnlockLinksPicker } from "../ItemUnlockLinksPicker";
+import { TagChipsInput } from "../TagChipsInput";
 import { ClickToEditField } from "../shared/ClickToEditField";
 
 export interface CharacterInventoryTabProps {
@@ -92,6 +95,8 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                           note: "",
                           flags: [],
                           lore_id: null,
+                          is_secret: false,
+                          trigger_keywords: [],
                         },
                       ]);
                       markDirty();
@@ -119,6 +124,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                     const isExpanded = expandedTemplateItemKey === rowKey;
                     const isPerm = hasItemFlag(item, "permanent");
                     const isArt = hasItemFlag(item, "artifact");
+                    const isSecret = Boolean(item.is_secret);
                     const hasNote = Boolean(item.note && item.note.trim());
                     return (
                       <div
@@ -185,8 +191,16 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                             </button>
                           )}
                         </div>
-                        {(isPerm || isArt || hasNote) && !isExpanded && (
+                        {(isPerm || isArt || isSecret || hasNote) && !isExpanded && (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingLeft: 4 }}>
+                            {isSecret && (
+                              <span
+                                className="item-flag-pill"
+                                style={{ color: "var(--accent-amber)", borderColor: "rgba(245, 158, 11, 0.35)" }}
+                              >
+                                <EyeOff size={10} /> Secret
+                              </span>
+                            )}
                             {isPerm && (
                               <span className="item-flag-pill item-flag-permanent">
                                 <Lock size={10} /> Permanent
@@ -236,6 +250,23 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                               />
                             </div>
                             <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{
+                                  fontSize: "0.73rem",
+                                  color: isSecret ? "var(--accent-amber)" : "var(--accent-emerald)",
+                                }}
+                                onClick={() => {
+                                  const next = [...equipped];
+                                  next[idx] = { ...next[idx], is_secret: !isSecret };
+                                  setEquipped(next);
+                                  markDirty();
+                                }}
+                              >
+                                {isSecret ? <EyeOff size={11} /> : <Eye size={11} />}
+                                {isSecret ? "Secret (Concealed)" : "Public (Visible)"}
+                              </button>
                               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.75rem", cursor: "pointer" }}>
                                 <input
                                   type="checkbox"
@@ -297,6 +328,22 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 </select>
                               )}
                             </div>
+                            {isSecret && (
+                              <div className="field-group">
+                                <label>Trigger Keywords to Reveal in Conversation</label>
+                                <TagChipsInput
+                                  value={item.trigger_keywords ?? []}
+                                  onChange={(tags) => {
+                                    const next = [...equipped];
+                                    next[idx] = { ...next[idx], trigger_keywords: tags };
+                                    setEquipped(next);
+                                    markDirty();
+                                  }}
+                                  placeholder="Add trigger keyword..."
+                                  accentVariant="amber"
+                                />
+                              </div>
+                            )}
                             {worldId && selectedWorld && selectedWorld.edges.length > 0 && (
                               <ItemUnlockLinksPicker
                                 value={item.unlocks_links ?? []}
@@ -359,6 +406,8 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                           note: "",
                           flags: [],
                           lore_id: null,
+                          is_secret: true,
+                          trigger_keywords: [],
                         },
                       ]);
                       markDirty();
@@ -386,6 +435,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                     const isExpanded = expandedTemplateItemKey === rowKey;
                     const isPerm = hasItemFlag(item, "permanent");
                     const isArt = hasItemFlag(item, "artifact");
+                    const isSecret = Boolean(item.is_secret);
                     const hasNote = Boolean(item.note && item.note.trim());
                     return (
                       <div
@@ -452,8 +502,16 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                             </button>
                           )}
                         </div>
-                        {(isPerm || isArt || hasNote) && !isExpanded && (
+                        {(isPerm || isArt || isSecret || hasNote) && !isExpanded && (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingLeft: 4 }}>
+                            {isSecret && (
+                              <span
+                                className="item-flag-pill"
+                                style={{ color: "var(--accent-amber)", borderColor: "rgba(245, 158, 11, 0.35)" }}
+                              >
+                                <EyeOff size={10} /> Secret
+                              </span>
+                            )}
                             {isPerm && (
                               <span className="item-flag-pill item-flag-permanent">
                                 <Lock size={10} /> Permanent
@@ -503,6 +561,23 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                               />
                             </div>
                             <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{
+                                  fontSize: "0.73rem",
+                                  color: isSecret ? "var(--accent-amber)" : "var(--accent-emerald)",
+                                }}
+                                onClick={() => {
+                                  const next = [...inventory];
+                                  next[idx] = { ...next[idx], is_secret: !isSecret };
+                                  setInventory(next);
+                                  markDirty();
+                                }}
+                              >
+                                {isSecret ? <EyeOff size={11} /> : <Eye size={11} />}
+                                {isSecret ? "Secret (Concealed)" : "Public (Openly Held)"}
+                              </button>
                               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "0.75rem", cursor: "pointer" }}>
                                 <input
                                   type="checkbox"
@@ -564,6 +639,22 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 </select>
                               )}
                             </div>
+                            {isSecret && (
+                              <div className="field-group">
+                                <label>Trigger Keywords to Reveal in Conversation</label>
+                                <TagChipsInput
+                                  value={item.trigger_keywords ?? []}
+                                  onChange={(tags) => {
+                                    const next = [...inventory];
+                                    next[idx] = { ...next[idx], trigger_keywords: tags };
+                                    setInventory(next);
+                                    markDirty();
+                                  }}
+                                  placeholder="Add trigger keyword..."
+                                  accentVariant="amber"
+                                />
+                              </div>
+                            )}
                             {worldId && selectedWorld && selectedWorld.edges.length > 0 && (
                               <ItemUnlockLinksPicker
                                 value={item.unlocks_links ?? []}

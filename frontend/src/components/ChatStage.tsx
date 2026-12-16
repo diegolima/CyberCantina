@@ -174,8 +174,8 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   );
 
   const allCampaignCharacters = useMemo(
-    () => buildAllCampaignCharacters(bundle.character_records, character),
-    [bundle.character_records, character]
+    () => buildAllCampaignCharacters(bundle.character_records, character, bundle.campaign),
+    [bundle.character_records, character, bundle.campaign]
   );
 
   const presentCharacterIds = useMemo(
@@ -784,15 +784,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           isUpdatingSettings: proseVarietyAuto.isUpdatingSettings,
           diagnosticsRefreshNonce: proseVarietyAuto.diagnosticsRefreshNonce,
           actorProfile,
-          onToggleAutoMode: (enabled) => {
-            void proseVarietyAuto.toggleAutoMode(enabled);
-          },
-          onChangeSensitivity: (sensitivity) => {
-            void proseVarietyAuto.setSensitivity(sensitivity);
-          },
-          onUnmuteSnooze: (hintId) => {
-            void proseVarietyAuto.unmuteAutoHint(hintId);
-          },
+          onToggleAutoMode: (enabled) => { void proseVarietyAuto.toggleAutoMode(enabled); },
+          onChangeSensitivity: (sensitivity) => { void proseVarietyAuto.setSensitivity(sensitivity); },
+          onUnmuteSnooze: (hintId) => { void proseVarietyAuto.unmuteAutoHint(hintId); },
         }}
       />
     </main>

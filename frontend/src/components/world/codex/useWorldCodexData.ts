@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../../../api";
 import type {
   CharacterObjectiveOverridePayload,
+  CharacterRecord,
+  CharacterStateSnapshot,
   ItemEquipActionPayload,
   LocationContainer,
   LocationLoreNodeDraft,
@@ -9,6 +11,7 @@ import type {
   LoreNode,
   MechanicsSubcategoryId,
   MemoryShard,
+  PartyRecord,
   PersonaItemActionPayload,
   PersonaRecord,
   PersonaTurnStateSnapshot,
@@ -67,6 +70,12 @@ export interface WorldCodexTabProps {
   activePersona?: PersonaRecord | null;
   activePersonaTurnState?: PersonaTurnStateSnapshot | null;
   campaignCharacters?: CodexCampaignCharacterEntry[];
+  metCharacterIds?: readonly string[];
+  activeParties?: readonly PartyRecord[];
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
+  characterStates?: Readonly<Record<string, CharacterStateSnapshot>>;
   characterNameMap?: Record<string, string>;
   activeBranchTurns?: readonly TurnNodeRecord[];
   externalFocusRequest?: CodexFocusRequest | null;
@@ -147,6 +156,8 @@ export function useWorldCodexData({
     activePersona,
     activePersonaTurnState,
     campaignCharacters = [],
+    metCharacterIds,
+    activeParties,
     characterNameMap,
     activeBranchTurns = [],
     campaignPrimaryCharacterId,
@@ -217,6 +228,8 @@ export function useWorldCodexData({
     const castItems = isCampaignMode
       ? buildCodexMajorCharacterList(activePersona, campaignCharacters, "", {
           unlockLore,
+          metCharacterIds,
+          activeParties,
         })
       : [];
 
@@ -280,6 +293,8 @@ export function useWorldCodexData({
     loreNodes,
     pendingWorldLoreTagDrafts,
     invalidCountsBySection,
+    metCharacterIds,
+    activeParties,
   ]);
 
   const globalSearchHits = useMemo(() => {
@@ -374,7 +389,7 @@ export function useWorldCodexData({
       activePersona,
       campaignCharacters,
       categoryQuery,
-      { unlockLore }
+      { unlockLore, metCharacterIds, activeParties }
     );
   }, [
     activeSection,
@@ -383,6 +398,8 @@ export function useWorldCodexData({
     campaignCharacters,
     categoryQuery,
     unlockLore,
+    metCharacterIds,
+    activeParties,
   ]);
 
   const mechanicsTree = useMemo(() => {

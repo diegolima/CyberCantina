@@ -11,8 +11,12 @@ from app.schemas.character import CharacterScope
 
 def normalize_imported_character_scope(raw_scope: Any) -> CharacterScope:
     """Normalize imported character_scope, defaulting unknown values to 'library'."""
-    if isinstance(raw_scope, str) and raw_scope.strip() == "world_bundled":
-        return "world_bundled"
+    if isinstance(raw_scope, str):
+        cleaned = raw_scope.strip()
+        if cleaned == "world_bundled":
+            return "world_bundled"
+        if cleaned == "campaign_persona":
+            return "campaign_persona"
     return "library"
 
 

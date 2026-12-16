@@ -615,3 +615,85 @@ def _resolve_embedding_blob(
     combined = combine_entry_text(title, content, [str(k) for k in kws])
     vec = embed_text_sync(combined)
     return np.asarray(vec, dtype=np.float32).tobytes(), current_fp
+
+
+def _remap_discovered_state_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    """Remap all world/character IDs inside CharacterDiscoveredState JSON."""
+    if not raw_json:
+        return "{}"
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+    except Exception:
+        return "{}"
+    if not isinstance(parsed, dict) or not parsed:
+        return "{}"
+    out: dict[str, list[str]] = {}
+    for field in (
+        "visited_location_ids",
+        "visited_container_ids",
+        "revealed_lore_ids",
+        "revealed_edge_ids",
+        "revealed_prop_ids",
+        "met_character_ids",
+    ):
+        vals = parsed.get(field)
+        if not isinstance(vals, list):
+            out[field] = []
+            continue
+        remapped: list[str] = []
+        seen: set[str] = set()
+        for item in vals:
+            m = str(_remap_id(str(item), id_remap))
+            if m and m not in seen:
+                seen.add(m)
+                remapped.append(m)
+        out[field] = remapped
+    return json.dumps(out)
+
+
+def _remap_actor_disclosures_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    """Remap subject actor keys inside actor_disclosures_json."""
+    if not raw_json:
+        return "{}"
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+    except Exception:
+        return "{}"
+    if not isinstance(parsed, dict) or not parsed:
+        return "{}"
+    out: dict[str, list[str]] = {}
+    for subject_id, keys in parsed.items():
+        mapped_subject = str(_remap_id(str(subject_id), id_remap))
+        if isinstance(keys, list):
+            out[mapped_subject] = [str(k) for k in keys if str(k or "").strip()]
+    return json.dumps(out)
+
+
+def _remap_actor_disclosure_provenance_json(raw_json: Any, id_remap: dict[str, str]) -> str:
+    """Remap subject prefixes and learned_from actor IDs inside actor_disclosure_provenance_json."""
+    if not raw_json:
+        return "{}"
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+    except Exception:
+        return "{}"
+    if not isinstance(parsed, dict) or not parsed:
+        return "{}"
+    out: dict[str, Any] = {}
+    for raw_key, meta in parsed.items():
+        key_str = str(raw_key)
+        if ":" in key_str:
+            prefix, rest = key_str.split(":", 1)
+            new_key = f"{_remap_id(prefix, id_remap)}:{rest}"
+        else:
+            new_key = key_str
+        if isinstance(meta, dict):
+            meta_copy = dict(meta)
+            if isinstance(meta_copy.get("learned_from"), str) and meta_copy["learned_from"]:
+                meta_copy["learned_from"] = str(
+                    _remap_id(meta_copy["learned_from"], id_remap)
+                )
+            out[new_key] = meta_copy
+        else:
+            out[new_key] = meta
+    return json.dumps(out)

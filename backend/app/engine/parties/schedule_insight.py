@@ -12,6 +12,7 @@ from app.engine.parties.lifecycle import (
     find_member_party,
     is_character_mentioned_word_bounded,
 )
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import (
     AppointmentEntry,
@@ -19,7 +20,6 @@ from app.schemas.party import (
     PartyRecord,
     RoutineEntry,
     SECRET_ROUTINE_LOCATION_SENTINEL,
-    USER_PARTY_MEMBER_ID,
     format_routine_hhmm,
     parse_canonical_world_timestamp,
     parse_routine_hhmm,
@@ -407,6 +407,8 @@ def render_cognition_schedule_awareness(
     location_names: Mapping[str, str] | None,
     non_secret_reachable_location_ids: set[str] | None,
     expanded: bool,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     """Render Tier 1 (compact) or Tier 2 (expanded bounded) passive schedule awareness for Phase 3."""
     now_dt = _parse_now(world_timestamp)
@@ -414,7 +416,11 @@ def render_cognition_schedule_awareness(
     lines: list[str] = []
 
     if char_party is not None and char_party.location_id == active_location_id:
-        if USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if party_contains_controlled_actor(
+            char_party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             p_plan = character_state.movement_plan if character_state is not None else None
             if _has_applicable_schedule(p_plan, now_dt):
                 assert p_plan is not None
@@ -548,6 +554,8 @@ def _select_zone4_relevant_char_ids(
     addressed_character_ids: set[str] | None,
     departing_party_ids: set[str],
     departing_solo_ids: set[str],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> set[str]:
     present_ids = {c.id for c in present_characters}
     selected: set[str] = set()
@@ -580,7 +588,11 @@ def _select_zone4_relevant_char_ids(
         if (
             c_party is not None
             and c_party.location_id == active_location_id
-            and USER_PARTY_MEMBER_ID not in c_party.member_ids
+            and not party_contains_controlled_actor(
+                c_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
         ):
             plans.append(c_party.movement_plan)
         if cognition_references_schedule(
@@ -623,6 +635,8 @@ def render_zone4_schedule_context_block(
     addressed_character_ids: set[str] | None = None,
     departing_party_ids: set[str] | None = None,
     departing_solo_ids: set[str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     """Render scoped Zone 4 Tier 2 schedule context strictly for relevant scene characters."""
     if (
@@ -648,6 +662,8 @@ def render_zone4_schedule_context_block(
         addressed_character_ids=addressed_character_ids,
         departing_party_ids=departing_party_ids or set(),
         departing_solo_ids=departing_solo_ids or set(),
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     if not selected_ids:
         return None
@@ -662,7 +678,11 @@ def render_zone4_schedule_context_block(
         if (
             c_party is not None
             and c_party.location_id == active_location_id
-            and USER_PARTY_MEMBER_ID not in c_party.member_ids
+            and not party_contains_controlled_actor(
+                c_party.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
         ):
             if c_party.id not in rendered_npc_party_ids and _has_applicable_schedule(
                 c_party.movement_plan, now_dt
@@ -704,7 +724,11 @@ def render_zone4_schedule_context_block(
                 if (
                     c_party is not None
                     and c_party.location_id == active_location_id
-                    and USER_PARTY_MEMBER_ID in c_party.member_ids
+                    and party_contains_controlled_actor(
+                        c_party.member_ids,
+                        active_pov_actor_id=player_actor_id,
+                        persona_character_id=persona_character_id,
+                    )
                 )
                 else None
             )

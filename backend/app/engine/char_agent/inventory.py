@@ -588,10 +588,13 @@ async def arbitrate_inventory_disputes_detailed(
     completed_turn: TurnNodeRecord,
     profile: ModelProfile | None = None,
     prompt_template: str | None = None,
+    primary_target_id: str | None = None,
 ) -> tuple[dict[str, CharacterAgentDelta], list[str], list[ArbitrationRulingRecord]]:
     """Tier 2 Clerk Arbitrator: resolve contested item custody and return reconciled deltas, audit notes, and structured rulings."""
     if not disputes:
         return character_deltas, [], []
+
+    eff_primary = (primary_target_id or "").strip() or "user"
 
     chars_by_id = {c.id: c for c in scene_characters}
     clerk_prof = profile or settings.clerk_profile
@@ -650,8 +653,8 @@ async def arbitrate_inventory_disputes_detailed(
             resolved_winner = "none"
             if w_low in ("none", "nobody", "environment", "floor", "table"):
                 resolved_winner = "none"
-            elif w_low in _USER_ALIASES:
-                resolved_winner = "user"
+            elif w_low in _USER_ALIASES or w_low == eff_primary.lower():
+                resolved_winner = eff_primary
             else:
                 for ch in scene_characters:
                     if ch.id.lower() == w_low or ch.name.lower() == w_low or ch.name.split()[0].lower() == w_low:
@@ -692,44 +695,31 @@ async def arbitrate_inventory_disputes_detailed(
 
         query_set = {case.norm_key, case.display_name.lower()}
 
-        # Strip losing claims from all non-winning characters
         for cid in case.claimant_ids:
             if cid == winner_id or cid not in reconciled:
                 continue
             d = reconciled[cid]
-            d.items_equipped = [
-                it for it in d.items_equipped if not matches_inventory_query(it, query_set)
-            ]
-            d.items_obtained = [
-                it for it in d.items_obtained if not matches_inventory_query(it, query_set)
-            ]
+            d.items_equipped = [it for it in d.items_equipped if not matches_inventory_query(it, query_set)]
+            d.items_obtained = [it for it in d.items_obtained if not matches_inventory_query(it, query_set)]
 
-        # Enforce item conservation if a prior holder lost custody to another character or the player
         if (
-            case.prior_holder_id
-            and winner_id != case.prior_holder_id
-            and winner_id != "none"
-            and case.prior_holder_id in reconciled
+            case.prior_holder_id and winner_id != case.prior_holder_id
+            and winner_id != "none" and case.prior_holder_id in reconciled
         ):
             holder_delta = reconciled[case.prior_holder_id]
             if not any(matches_inventory_query(r, query_set) for r in holder_delta.items_removed):
                 holder_delta.items_removed.append(case.display_name)
 
         winner_label = (
-            chars_by_id[winner_id].name
-            if winner_id in chars_by_id
-            else ("Player" if winner_id == "user" else "Unclaimed")
+            chars_by_id[winner_id].name if winner_id in chars_by_id
+            else ("Player" if winner_id in ("user", eff_primary) else "Unclaimed")
         )
         note = f"[{case.display_name}] Custody -> {winner_label}" + (f": {rationale}" if rationale else "")
         audit_notes.append(note)
         rulings.append(
             ArbitrationRulingRecord(
-                item_name=case.display_name,
-                reason=case.reason,
-                claimant_ids=list(case.claimant_ids),
-                prior_holder_id=case.prior_holder_id,
-                winner_id=winner_id,
-                winner_label=winner_label,
+                item_name=case.display_name, reason=case.reason, claimant_ids=list(case.claimant_ids),
+                prior_holder_id=case.prior_holder_id, winner_id=winner_id, winner_label=winner_label,
                 rationale=rationale or "",
             )
         )
@@ -745,6 +735,7 @@ async def arbitrate_inventory_disputes(
     completed_turn: TurnNodeRecord,
     profile: ModelProfile | None = None,
     prompt_template: str | None = None,
+    primary_target_id: str | None = None,
 ) -> tuple[dict[str, CharacterAgentDelta], list[str]]:
     """Tier 2 Clerk Arbitrator: resolve contested item custody and mutate character_deltas in-place safely."""
     reconciled, audit_notes, _ = await arbitrate_inventory_disputes_detailed(
@@ -754,5 +745,6 @@ async def arbitrate_inventory_disputes(
         completed_turn=completed_turn,
         profile=profile,
         prompt_template=prompt_template,
+        primary_target_id=primary_target_id,
     )
     return reconciled, audit_notes

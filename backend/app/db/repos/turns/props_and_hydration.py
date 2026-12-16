@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
 import sqlite3
 from typing import Any
@@ -13,7 +14,17 @@ from app.db.repos.base import (
     _parse_join_meta_json,
     _parse_movement_plan_json,
 )
+from app.db.repos.fog_of_war import (
+    resolve_effective_bypass_blocked_links,
+    resolve_legacy_disclosures,
+    resolve_legacy_discovered_state,
+)
 from app.errors import DomainBadRequestError
+from app.schemas.actor_identity import (
+    is_legacy_player_sentinel,
+    resolve_legacy_actor_key_map,
+    resolve_legacy_party_record,
+)
 from app.schemas.character import CharacterStateSnapshot, CognitionBlock
 from app.schemas.party import PartyRecord
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
@@ -34,18 +45,96 @@ from app.schemas.turn import (
 from app.schemas.world import LocationNode, LocationProp
 
 
+def _remap_legacy_care_relations(
+    care_state: Any,
+    persona_character_id: str | None,
+) -> Any:
+    """Remap legacy 'user'/'player' CARE relation keys to persona_character_id on read."""
+    clean_persona = (persona_character_id or "").strip()
+    if care_state is None or not clean_persona or not getattr(care_state, "relations", None):
+        return care_state
+    if not any(is_legacy_player_sentinel(k) for k in care_state.relations):
+        return care_state
+    next_relations: dict[str, Any] = {}
+    for raw_key, rel in care_state.relations.items():
+        eff_key = clean_persona if is_legacy_player_sentinel(raw_key) else raw_key
+        eff_rel = (
+            rel.model_copy(update={"target_id": eff_key})
+            if getattr(rel, "target_id", eff_key) != eff_key
+            else rel
+        )
+        if eff_key not in next_relations or not is_legacy_player_sentinel(raw_key):
+            next_relations[eff_key] = eff_rel
+    return care_state.model_copy(update={"relations": next_relations})
+
+
 def _row_to_character_snapshot(
     pcs: sqlite3.Row,
     *,
     turn_id: str,
     character_id: str,
     clear_pending_arrival_cue: bool = False,
+    persona_character_id: str | None = None,
+    world_snapshot: WorldStateSnapshot | None = None,
+    legacy_persona_bypass_json: str | None = None,
+    is_active_pov: bool = False,
 ) -> CharacterStateSnapshot:
-    """Hydrate a CharacterStateSnapshot from a character_states SQLite row."""
+    """Hydrate a CharacterStateSnapshot from a character_states SQLite row with legacy fallbacks."""
     pcs_keys = pcs.keys()
     raw_join = _parse_join_meta_json(pcs["join_meta_json"] if "join_meta_json" in pcs_keys else None)
     if clear_pending_arrival_cue and raw_join is not None:
         raw_join = raw_join.without_pending_arrival_cue()
+    raw_unlocked = (
+        pcs["unlocked_persona_keys_json"]
+        if "unlocked_persona_keys_json" in pcs_keys
+        else None
+    )
+    raw_prov = (
+        pcs["persona_knowledge_provenance_json"]
+        if "persona_knowledge_provenance_json" in pcs_keys
+        else None
+    )
+    actor_disclosures, actor_disclosure_prov = resolve_legacy_disclosures(
+        raw_actor_disclosures_json=(
+            pcs["actor_disclosures_json"]
+            if "actor_disclosures_json" in pcs_keys
+            else None
+        ),
+        raw_actor_disclosure_provenance_json=(
+            pcs["actor_disclosure_provenance_json"]
+            if "actor_disclosure_provenance_json" in pcs_keys
+            else None
+        ),
+        raw_unlocked_persona_keys_json=raw_unlocked,
+        raw_persona_knowledge_provenance_json=raw_prov,
+        persona_character_id=persona_character_id,
+    )
+    discovered_state = resolve_legacy_discovered_state(
+        pcs["discovered_state_json"] if "discovered_state_json" in pcs_keys else None,
+        world_snapshot=world_snapshot,
+        current_location_id=pcs["current_location_id"],
+        is_active_pov=is_active_pov,
+    )
+    bypass_links = resolve_effective_bypass_blocked_links(
+        raw_state_bypass_json=(
+            pcs["bypass_blocked_links_json"]
+            if "bypass_blocked_links_json" in pcs_keys
+            else None
+        ),
+        raw_legacy_persona_bypass_json=legacy_persona_bypass_json,
+    )
+    raw_rel_notes = json.loads(pcs["relationship_notes_json"] or "{}")
+    rel_notes = (
+        resolve_legacy_actor_key_map(raw_rel_notes, persona_character_id)
+        if persona_character_id
+        else raw_rel_notes
+    )
+    care_state = _remap_legacy_care_relations(
+        _parse_care_state_json(
+            pcs["affective_state_json"] if "affective_state_json" in pcs_keys else None
+        ),
+        persona_character_id,
+    )
     return CharacterStateSnapshot(
         turn_id=turn_id,
         character_id=character_id,
@@ -55,20 +144,20 @@ def _row_to_character_snapshot(
         arousal=pcs["arousal"],
         active_want=pcs["active_want"],
         active_plan=pcs["active_plan"],
-        relationship_notes=json.loads(pcs["relationship_notes_json"] or "{}"),
+        relationship_notes=rel_notes,
         equipped=json.loads(pcs["equipped_json"] or "[]") if "equipped_json" in pcs_keys else [],
         inventory=json.loads(pcs["inventory_json"] or "[]") if "inventory_json" in pcs_keys else [],
         unlocked_persona_keys=(
-            json.loads(pcs["unlocked_persona_keys_json"] or "[]")
-            if "unlocked_persona_keys_json" in pcs_keys
-            else []
+            json.loads(raw_unlocked or "[]") if raw_unlocked else []
         ),
         persona_knowledge_provenance=(
-            json.loads(pcs["persona_knowledge_provenance_json"] or "{}")
-            if "persona_knowledge_provenance_json" in pcs_keys
-            else {}
+            json.loads(raw_prov or "{}") if raw_prov else {}
         ),
-        care_state=_parse_care_state_json(pcs["affective_state_json"] if "affective_state_json" in pcs_keys else None),
+        bypass_blocked_links=bypass_links,
+        discovered_state=discovered_state,
+        actor_disclosures=actor_disclosures,
+        actor_disclosure_provenance=actor_disclosure_prov,
+        care_state=care_state,
         physical_stance=normalize_physical_stance(
             pcs["physical_stance"] if "physical_stance" in pcs_keys else "unspecified"
         ),
@@ -87,6 +176,7 @@ def resolve_effective_location_props(
     *,
     include_hidden: bool = True,
     preserve_hidden_flag: bool = False,
+    revealed_prop_ids_override: Sequence[str] | None = None,
 ) -> list[LocationProp]:
     """Resolve unclaimed effective LocationProps for a Level 0 location against a branch snapshot."""
     base_props = list(getattr(location, "props", None) or [])
@@ -94,7 +184,11 @@ def resolve_effective_location_props(
         return [p for p in base_props if include_hidden or not p.is_hidden]
 
     claimed_set = set(world_snapshot.claimed_prop_ids or [])
-    revealed_set = set(world_snapshot.revealed_prop_ids or [])
+    revealed_set = (
+        set(revealed_prop_ids_override)
+        if revealed_prop_ids_override is not None
+        else set(world_snapshot.revealed_prop_ids or [])
+    )
     spawned_by_id: dict[str, LocationProp] = {}
     for sp in world_snapshot.spawned_props or []:
         if sp.location_id == location.id:
@@ -171,70 +265,86 @@ class TurnsHydrationMixin:
         """Batch-load all character_states rows for the given turn nodes."""
         if not turns:
             return turns
+        turn_ids = [t.id for t in turns]
+        turn_by_id = {t.id: t for t in turns}
+        campaign_id = turns[0].campaign_id
+        camp_row = conn.execute(
+            "SELECT persona_character_id, active_pov_actor_id FROM campaigns WHERE id = ?",
+            (campaign_id,),
+        ).fetchone()
+        camp_keys = camp_row.keys() if camp_row else ()
+        persona_char_id = (
+            str(camp_row["persona_character_id"]).strip() or None
+            if camp_row and "persona_character_id" in camp_keys and camp_row["persona_character_id"]
+            else None
+        )
+        camp_active_pov = (
+            str(camp_row["active_pov_actor_id"]).strip() or None
+            if camp_row and "active_pov_actor_id" in camp_keys and camp_row["active_pov_actor_id"]
+            else None
+        )
         placeholders = ",".join("?" for _ in turns)
+        pts_bypass_by_turn: dict[str, str | None] = {}
+        for pr in conn.execute(
+            f"SELECT turn_id, player_bypass_blocked_links_json FROM persona_turn_states WHERE turn_id IN ({placeholders})",
+            turn_ids,
+        ).fetchall():
+            pts_keys = pr.keys()
+            pts_bypass_by_turn[pr["turn_id"]] = (
+                pr["player_bypass_blocked_links_json"]
+                if "player_bypass_blocked_links_json" in pts_keys
+                else None
+            )
         cs_rows = conn.execute(
-            f"SELECT * FROM character_states WHERE turn_id IN ({placeholders})",
-            [t.id for t in turns],
+            f"""
+            SELECT *
+            FROM character_states
+            WHERE turn_id IN ({placeholders})
+            ORDER BY CASE WHEN character_id = ? THEN 1 ELSE 0 END, rowid ASC
+            """,
+            [*turn_ids, persona_char_id or ""],
         ).fetchall()
         states_by_turn: dict[str, dict[str, CharacterStateSnapshot]] = {}
         for r in cs_rows:
             tid = r["turn_id"]
             cid = r["character_id"]
-            r_keys = r.keys()
-            states_by_turn.setdefault(tid, {})[cid] = CharacterStateSnapshot(
+            t_node = turn_by_id.get(tid)
+            turn_pov_id = (
+                (t_node.pov_actor_id if t_node else None)
+                or camp_active_pov
+                or persona_char_id
+            )
+            states_by_turn.setdefault(tid, {})[cid] = _row_to_character_snapshot(
+                r,
                 turn_id=tid,
                 character_id=cid,
-                current_location_id=r["current_location_id"],
-                mood_label=r["mood_label"],
-                valence=r["valence"],
-                arousal=r["arousal"],
-                active_want=r["active_want"],
-                active_plan=r["active_plan"],
-                relationship_notes=json.loads(r["relationship_notes_json"] or "{}"),
-                equipped=json.loads(r["equipped_json"] or "[]")
-                if "equipped_json" in r_keys
-                else [],
-                inventory=json.loads(r["inventory_json"] or "[]")
-                if "inventory_json" in r_keys
-                else [],
-                unlocked_persona_keys=(
-                    json.loads(r["unlocked_persona_keys_json"] or "[]")
-                    if "unlocked_persona_keys_json" in r_keys
-                    else []
-                ),
-                persona_knowledge_provenance=(
-                    json.loads(r["persona_knowledge_provenance_json"] or "{}")
-                    if "persona_knowledge_provenance_json" in r_keys
-                    else {}
-                ),
-                care_state=_parse_care_state_json(
-                    r["affective_state_json"]
-                    if "affective_state_json" in r_keys
+                persona_character_id=persona_char_id,
+                world_snapshot=t_node.world_snapshot if t_node else None,
+                legacy_persona_bypass_json=(
+                    pts_bypass_by_turn.get(tid)
+                    if persona_char_id and cid == persona_char_id
                     else None
                 ),
-                physical_stance=normalize_physical_stance(
-                    r["physical_stance"] if "physical_stance" in r_keys else "unspecified"
-                ),
-                physical_context=sanitize_physical_context(
-                    r["physical_context"] if "physical_context" in r_keys else ""
-                ),
-                arc_objective=_parse_arc_objective_json(
-                    r["arc_objective_json"] if "arc_objective_json" in r_keys else None
-                ),
-                movement_plan=_parse_movement_plan_json(
-                    r["movement_plan_json"] if "movement_plan_json" in r_keys else None
-                ),
-                join_meta=_parse_join_meta_json(
-                    r["join_meta_json"] if "join_meta_json" in r_keys else None
-                ),
+                is_active_pov=bool(turn_pov_id and cid == turn_pov_id),
             )
         for t in turns:
+            if persona_char_id and t.world_snapshot.parties:
+                remapped_parties = [
+                    resolve_legacy_party_record(p, persona_char_id)
+                    for p in t.world_snapshot.parties
+                ]
+                if remapped_parties != t.world_snapshot.parties:
+                    t.world_snapshot = t.world_snapshot.model_copy(
+                        update={"parties": remapped_parties}
+                    )
             t.character_states = states_by_turn.get(
                 t.id,
                 {t.character_state.character_id: t.character_state}
                 if t.character_state is not None
                 else {},
             )
+            if t.character_state is not None and t.character_state.character_id in t.character_states:
+                t.character_state = t.character_states[t.character_state.character_id]
         return turns
 
     def get_turn_node(self, turn_id: str) -> TurnNodeRecord:
@@ -632,6 +742,11 @@ class TurnsHydrationMixin:
             depth_index=r["depth_index"],
             user_message=r["user_message"],
             actor_id=r["actor_id"],
+            pov_actor_id=(
+                r["pov_actor_id"]
+                if "pov_actor_id" in keys and r["pov_actor_id"]
+                else None
+            ),
             raw_prose=r["raw_prose"],
             cognition=base_cog,
             cognitions=cognitions_map,

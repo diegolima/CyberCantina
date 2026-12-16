@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import { AlertCircle } from "lucide-react";
 import type { WorldTab } from "../../types/appShell";
 import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
+import { resolveActorBypassBlockedLinks } from "../../utils/actorIdentity";
 import { DEPRECATED_WORLD_KEYS } from "../../utils/unsupportedFields";
 import { UnsupportedFieldsTab } from "../shared/UnsupportedFieldsTab";
 import { WorldCodexTab } from "./WorldCodexTab";
@@ -34,6 +35,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     onSaveCampaignLocationProps, onToggleCampaignPropReveal,
     onTransferCampaignProp, onSaveCampaignMap,
     revealedLoreIds = [], revealedEdgeIds = [], revealedPropIds = [], visitedLocationIds = [],
+    metCharacterIds, activePovActorId = null, personaCharacterId = null,
     parties = [], characterStates = {}, characterRecords = {}, worldTimestamp = null,
     isMutatingLocked = false, onBackToSeed, activePersona, activePersonaTurnState,
     campaignId, isSlimBundle = false, campaignCharacters = [], activeLocationId,
@@ -65,9 +67,13 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             characterStates,
             campaignCharacterEntries: campaignCharacters,
             parties,
+            povContext: {
+              active_pov_actor_id: activePovActorId,
+              persona_character_id: personaCharacterId,
+            },
           })
         : [],
-    [s.isCampaignMode, characterRecords, characterStates, campaignCharacters, parties]
+    [s.isCampaignMode, characterRecords, characterStates, campaignCharacters, parties, activePovActorId, personaCharacterId]
   );
 
   return (
@@ -217,6 +223,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onSaveWorldToLibrary={onSaveWorldToLibrary}
             edgeBlockOverrides={edgeBlockOverrides}
             activePersonaTurnState={activePersonaTurnState}
+            activePovActorId={activePovActorId}
             onUpdateEdgeBranchLock={onUpdateEdgeBranchLock}
           />
 
@@ -246,6 +253,12 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             activePersonaTurnState={activePersonaTurnState}
             isSlimBundle={isSlimBundle}
             campaignCharacters={campaignCharacters}
+            metCharacterIds={metCharacterIds}
+            activeParties={parties}
+            activePovActorId={activePovActorId}
+            personaCharacterId={personaCharacterId}
+            characterRecords={characterRecords}
+            characterStates={characterStates}
             characterNameMap={s.characterNameMap}
             activeBranchTurns={activeBranchTurns}
             externalFocusRequest={s.codexFocusRequest}
@@ -279,8 +292,11 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
                     onSuggestMovementPlan,
                     onOpenPartyModal,
                     edgeBlockOverrides,
-                    playerBypassBlockedLinks:
-                      activePersonaTurnState?.player_bypass_blocked_links ?? [],
+                    playerBypassBlockedLinks: resolveActorBypassBlockedLinks({
+                      characterStates,
+                      activePovActorId,
+                      personaTurnState: activePersonaTurnState,
+                    }),
                     onUpdatePlayerAccess,
                     isUpdatingAccess,
                     accessActionError,

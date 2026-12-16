@@ -38,7 +38,12 @@ import {
   resolveActiveCampaignCharacterStates,
 } from "../utils/mapPresence";
 import { extractActivePlayerPartyAccessContext } from "../utils/spatialAccessHelpers";
-import { USER_PARTY_MEMBER_ID } from "../types";
+import {
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveBundleDiscoveredState,
+  resolveCampaignPersonaActorId,
+} from "../utils/actorIdentity";
 import { isBundledCharacterVisibleOnMapOrElsewhere } from "../utils/bundledCastVisibility";
 import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
 import { getEntityPrimaryImage } from "../utils/entityImages";
@@ -343,18 +348,12 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   );
 
   const propTransferTargets = useMemo(() => {
-    const playerLabel = bundle.campaign.persona_snapshot?.name
-      ? `Player (${bundle.campaign.persona_snapshot.name})`
-      : "Player";
+    const playerLabel = bundle.campaign.persona_snapshot?.name ? `Player (${bundle.campaign.persona_snapshot.name})` : "Player";
     return [
       { id: "player", label: playerLabel },
       ...[...presentRows, ...absentRows].map((row) => ({
         id: row.record.id,
-        label: row.isPresent
-          ? row.record.name
-          : row.transitStatusLabel && row.transitStatusLabel.startsWith("In transit")
-          ? `${row.record.name} (${row.transitStatusLabel})`
-          : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
+        label: row.isPresent ? row.record.name : row.transitStatusLabel?.startsWith("In transit") ? `${row.record.name} (${row.transitStatusLabel})` : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
       })),
     ];
   }, [bundle.campaign.persona_snapshot?.name, presentRows, absentRows]);
@@ -430,6 +429,10 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     [immediateNeighbors, selectedLocation.id]
   );
 
+  const activeDiscovery = useMemo(() => resolveBundleDiscoveredState(bundle), [bundle]);
+  const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  const personaCharacterId = resolveCampaignPersonaActorId(bundle.campaign);
+
   const mapPresence = useMemo(
     () =>
       computeVisibleMapPresence({
@@ -440,19 +443,17 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         characterRecords: effectiveCharacterRecords,
         activeLocationId: activeLoc.id,
         unlockLore: Boolean(bundle.campaign.world_settings?.unlock_lore),
-        revealedEdgeIds: bundle.current_world_snapshot.revealed_edge_ids ?? [],
-        visitedLocationIds: bundle.current_world_snapshot.visited_location_ids ?? [],
+        revealedEdgeIds: activeDiscovery.revealed_edge_ids,
+        visitedLocationIds: activeDiscovery.visited_location_ids,
+        activePovActorId,
+        personaCharacterId,
       }),
     [
-      bundle.visible_locations,
-      activeEdges,
-      activeParties,
-      effectiveCharacterStates,
-      effectiveCharacterRecords,
-      activeLoc.id,
+      bundle.visible_locations, activeEdges, activeParties,
+      effectiveCharacterStates, effectiveCharacterRecords, activeLoc.id,
       bundle.campaign.world_settings?.unlock_lore,
-      bundle.current_world_snapshot.revealed_edge_ids,
-      bundle.current_world_snapshot.visited_location_ids,
+      activeDiscovery.revealed_edge_ids, activeDiscovery.visited_location_ids,
+      activePovActorId, personaCharacterId,
     ]
   );
 
@@ -461,21 +462,18 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   const minimapHoverHighlight = useMemo(
     () =>
       computeMinimapHoverHighlight({
-        hoveredCharacterId,
-        activeLocationId: activeLoc.id,
-        neighborIds: immediateNeighbors.map((n) => n.destination.id),
-        presence: mapPresence,
+        hoveredCharacterId, activeLocationId: activeLoc.id,
+        neighborIds: immediateNeighbors.map((n) => n.destination.id), presence: mapPresence,
       }),
     [hoveredCharacterId, activeLoc.id, immediateNeighbors, mapPresence]
   );
 
   const coLocatedPartyNpcs = useMemo(() => {
-    const npcIds = getCoLocatedPlayerPartyNpcs(activeParties, activeLoc.id);
-    return npcIds.map((cid) => ({
+    return getCoLocatedPlayerPartyNpcs(activeParties, activeLoc.id, bundle.campaign).map((cid) => ({
       id: cid,
       name: bundle.character_records?.[cid]?.name || cid,
     }));
-  }, [activeParties, activeLoc.id, bundle.character_records]);
+  }, [activeParties, activeLoc.id, bundle.character_records, bundle.campaign]);
 
   const handleOverrideClick = async (
     targetLocId: string,
@@ -541,7 +539,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   ) => {
     const cParty = getCharacterParty(activeParties, row.record.id);
     const partyRole = cParty
-      ? cParty.member_ids.includes(USER_PARTY_MEMBER_ID)
+      ? isControlledParty(cParty, bundle.campaign)
         ? "player_party"
         : cParty.leader_id === row.record.id
         ? "npc_leader"
@@ -681,11 +679,11 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 onSaveCampaignLocationLore={onSaveCampaignLocationLore}
                 onSaveCampaignContainerLore={onSaveCampaignContainerLore}
                 unlockLore={Boolean(bundle.campaign.world_settings?.unlock_lore)}
-                revealedLoreIds={bundle.current_world_snapshot.revealed_lore_ids ?? []}
+                revealedLoreIds={activeDiscovery.revealed_lore_ids}
                 onToggleLoreReveal={onToggleCampaignLoreReveal}
-                revealedEdgeIds={bundle.current_world_snapshot.revealed_edge_ids ?? []}
+                revealedEdgeIds={activeDiscovery.revealed_edge_ids}
                 onToggleEdgeReveal={onToggleCampaignEdgeReveal}
-                revealedPropIds={bundle.current_world_snapshot.revealed_prop_ids ?? []}
+                revealedPropIds={activeDiscovery.revealed_prop_ids}
                 worldArtifactLore={worldArtifactLore}
                 propTransferTargets={propTransferTargets}
                 onSaveCampaignLocationProps={onSaveCampaignLocationProps}
@@ -694,7 +692,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 isMutatingLocked={isMutatingLocked}
                 onSaveWorldToLibrary={onSaveWorldToLibrary}
                 isSaveWorldLocked={isMutatingLocked}
-                visitedContainerIds={bundle.current_world_snapshot.visited_container_ids ?? []}
+                visitedContainerIds={activeDiscovery.visited_container_ids}
                 parties={activeParties}
                 characterStates={bundle.character_states ?? {}}
                 characterRecords={bundle.character_records ?? {}}
@@ -706,6 +704,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                   personaTurnState: bundle.current_persona_turn_state,
                   personaSnapshot: bundle.campaign.persona_snapshot,
                   activeLocationId: activeLoc.id,
+                  campaign: bundle.campaign,
                   onUpdateEdgeBranchLock,
                 })}
                 onOpenMechanicsHelp={

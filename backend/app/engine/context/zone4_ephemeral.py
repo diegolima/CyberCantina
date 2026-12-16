@@ -98,12 +98,16 @@ def resolve_character_previous_state(
     branch_turns: list[TurnNodeRecord],
     character: CharacterRecord,
     fallback_location_id: str,
+    *,
+    primary_target_id: str | None = None,
 ) -> CharacterStateSnapshot:
     """Resolve a character's state before the current turn, preserving valid CARE states across narrator turns."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     if not branch_turns:
         seeded = seed_initial_care_state(
             character.baseline_psyche,
             initial_elapsed_minutes=0,
+            primary_target_id=eff_primary,
         )
         return CharacterStateSnapshot(
             turn_id="turn_root",
@@ -115,7 +119,7 @@ def resolve_character_previous_state(
             active_want=character.baseline_psyche.default_want,
             active_plan=character.baseline_psyche.default_plan,
             arc_objective=_seed_turn0_arc_objective(character),
-            relationship_notes={"user": "Acquaintance / Uncertain trust"},
+            relationship_notes={eff_primary: "Acquaintance / Uncertain trust"},
             equipped=list(character.equipped),
             inventory=list(character.inventory),
             care_state=seeded,
@@ -133,6 +137,7 @@ def resolve_character_previous_state(
         seeded = seed_initial_care_state(
             character.baseline_psyche,
             initial_elapsed_minutes=parent_elapsed,
+            primary_target_id=eff_primary,
         )
         current_state = CharacterStateSnapshot(
             turn_id=parent_turn.id,
@@ -144,7 +149,7 @@ def resolve_character_previous_state(
             active_want=character.baseline_psyche.default_want,
             active_plan=character.baseline_psyche.default_plan,
             arc_objective=_seed_turn0_arc_objective(character),
-            relationship_notes={"user": "Acquaintance / Uncertain trust"},
+            relationship_notes={eff_primary: "Acquaintance / Uncertain trust"},
             equipped=list(character.equipped),
             inventory=list(character.inventory),
             care_state=seeded,
@@ -213,6 +218,7 @@ def resolve_character_previous_state(
                     current_state,
                     character.baseline_psyche,
                     elapsed_minutes=parent_elapsed,
+                    primary_target_id=eff_primary,
                 )
             }
         )
@@ -232,6 +238,8 @@ def _resolve_and_format_zone4_exits(
     persona_snapshot: PersonaRecord | None,
     eff_parties: list[PartyRecord],
     z4_states: dict[str, CharacterStateSnapshot],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[str, str, str]:
     player_items, player_bypass, escort_items, escort_bypass = resolve_player_access_inputs(
         current_player_state,
@@ -239,6 +247,8 @@ def _resolve_and_format_zone4_exits(
         eff_parties,
         z4_states,
         active_location_id=active_location_id,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     return format_zone4_exits_and_rng(
         neighbors=neighbors,
@@ -297,6 +307,8 @@ def build_zone4_ephemeral_tail_frame(
     threshold_empty_room: bool = False,
     wait_interruption_notes: Sequence[str] = (),
     threshold_visitors_cue: str | None = None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Zone 4: Dynamic turn-specific context injected at the tail of the prompt."""
     name_lookup_local = dict(character_name_map or {})
@@ -315,6 +327,7 @@ def build_zone4_ephemeral_tail_frame(
         active_location_id=active_location.id, world_snapshot=world_snapshot,
         current_player_state=current_player_state, persona_snapshot=persona_snapshot,
         eff_parties=eff_parties, z4_states=z4_states,
+        player_actor_id=primary_target_id, persona_character_id=persona_character_id,
     )
 
     env_tags = ", ".join(active_location.environmental_tags) if active_location.environmental_tags else "None"
@@ -338,6 +351,7 @@ def build_zone4_ephemeral_tail_frame(
         persona_snapshot=persona_snapshot,
         campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
         narrative_voice=narrative_voice,
+        primary_target_id=primary_target_id,
     )
 
     if is_narrator:
@@ -373,6 +387,7 @@ def build_zone4_ephemeral_tail_frame(
             character_state,
             character.baseline_psyche,
             elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
+            primary_target_id=primary_target_id,
         )
         active_cog = (established_cognitions or {}).get(character.id) or established_cognition
         if active_cog is not None and not active_cog.skipped:
@@ -394,6 +409,7 @@ def build_zone4_ephemeral_tail_frame(
             active_speaker_id=pre_turn.active_speaker_id,
             co_present_ids=co_present_npc_ids,
             max_npc_edges=2,
+            primary_target_id=primary_target_id,
         )
         indented_affective = "\n".join("  " + ln for ln in affective_block.splitlines())
 
@@ -653,6 +669,7 @@ def build_zone4_ephemeral_tail_frame(
             active_parties=eff_parties,
             world=world,
             campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
+            primary_target_id=primary_target_id,
         )
         if not is_narrator and remote_comms_characters
         else ""
@@ -693,6 +710,8 @@ def build_zone4_ephemeral_tail_frame(
         is_solo=is_solo,
         user_message=user_message,
         addressed_character_ids=addressed_ids,
+        player_actor_id=primary_target_id,
+        persona_character_id=persona_character_id,
     )
 
     location_props_block = format_zone4_location_props_block(
@@ -744,6 +763,7 @@ def build_zone4_ephemeral_tail_frame(
         threshold_characters=threshold_characters, threshold_target_location_id=threshold_target_location_id,
         threshold_empty_room=threshold_empty_room, wait_interruption_notes=wait_interruption_notes,
         visitors_cue_override=threshold_visitors_cue, is_narrator=is_narrator,
+        primary_target_id=primary_target_id, persona_character_id=persona_character_id,
     )
 
     return (

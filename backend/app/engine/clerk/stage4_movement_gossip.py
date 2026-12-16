@@ -9,15 +9,16 @@ from app.engine.affective_engine import (
     materialize_snapshot_with_care,
     project_care_to_minute,
 )
+from app.engine.clerk.actor_disclosures import apply_generalized_disclosures_and_gossip
 from app.engine.clerk.appointment_outcomes import process_appointment_outcomes
 from app.engine.clerk.context import (
     ClerkTurnContext,
     resolve_appointment_extractor_fn,
     resolve_routine_extractor_fn,
 )
-from app.engine.clerk.gossip import (
-    apply_turn_persona_state_and_gossip,
-    verify_prose_gossip_exchanges,
+from app.engine.clerk.fog_of_war_updates import (
+    _ensure_pov_snapshot_in_updated,
+    apply_turn_fog_of_war_updates,
 )
 from app.engine.movement import (
     AppointmentOutcome,
@@ -29,13 +30,12 @@ from app.engine.movement import (
 )
 from app.engine.parties import find_member_party
 from app.engine.spatial_access import resolve_unit_traversable_edges
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
-from app.schemas.persona import PersonaKnowledgeProvenance
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyEventDelta,
-    USER_PARTY_MEMBER_ID,
     pause_plan_in_party,
 )
 from app.schemas.physical import resolve_post_turn_physical_state
@@ -78,11 +78,16 @@ async def _extract_auto_routines_for_new_parties(
         p.id: p for p in (ctx.completed_turn.world_snapshot.parties or [])
     }
     formed_set = set(ctx.party_event_delta.formed_party_ids or [])
+    eff_pov = ctx.effective_pov_actor_id()
     converted_set = {
         pid
         for pid in (ctx.party_event_delta.updated_party_ids or [])
         if pid in prior_parties_by_id
-        and USER_PARTY_MEMBER_ID in prior_parties_by_id[pid].member_ids
+        and party_contains_controlled_actor(
+            prior_parties_by_id[pid].member_ids,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
     }
     newly_npc_party_ids = formed_set | converted_set
     if not newly_npc_party_ids:
@@ -96,7 +101,11 @@ async def _extract_auto_routines_for_new_parties(
     for p in ctx.updated_world_snapshot.parties:
         if (
             p.id in newly_npc_party_ids
-            and USER_PARTY_MEMBER_ID not in p.member_ids
+            and not party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=eff_pov,
+                persona_character_id=ctx.persona_character_id,
+            )
             and p.movement_plan is None
             and p.location_id in ext_valid_loc_ids
             and len(ext_allowed_locs) >= 2
@@ -132,7 +141,11 @@ async def _extract_auto_routines_for_new_parties(
                     routine_member_states = [
                         st
                         for m in p.member_ids
-                        if m != USER_PARTY_MEMBER_ID
+                        if not is_controlled_actor(
+                            m,
+                            active_pov_actor_id=eff_pov,
+                            persona_character_id=ctx.persona_character_id,
+                        )
                         and (
                             st := ctx.updated_states_by_char.get(m)
                             or (ctx.completed_turn.character_states or {}).get(m)
@@ -321,7 +334,13 @@ def _record_missed_appointment_memories(
             target_cids = [ev.character_id]
         elif ev.unit_kind == "party" and ev.party_id and ev.party_id in parties_by_id:
             target_cids = [
-                m for m in parties_by_id[ev.party_id].member_ids if m != USER_PARTY_MEMBER_ID
+                m
+                for m in parties_by_id[ev.party_id].member_ids
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=ctx.effective_pov_actor_id(),
+                    persona_character_id=ctx.persona_character_id,
+                )
             ]
         else:
             continue
@@ -372,10 +391,15 @@ async def _extract_auto_appointments_from_dialogue(
     }
     parties = list(ctx.updated_world_snapshot.parties or [])
     pre_scene_party_ids = set(ctx.pre_on_scene_party_ids or ())
+    eff_pov = ctx.effective_pov_actor_id()
     co_present_npc_parties = [
         p
         for p in parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
         and (p.location_id == ctx.new_location_id or p.id in pre_scene_party_ids)
     ]
     chars_by_id: dict[str, CharacterRecord] = {}
@@ -447,6 +471,8 @@ async def _extract_auto_appointments_from_dialogue(
         "all_parties": parties,
         "remote_comms_characters": remote_chars,
         "touches_schedule": touches_schedule,
+        "player_actor_id": eff_pov,
+        "persona_character_id": ctx.persona_character_id,
     }
     if ctx.appointment_extractor_prompt_template is not None:
         optional_kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template
@@ -477,7 +503,11 @@ async def _extract_auto_appointments_from_dialogue(
                 if c_party is not None:
                     pause_status = (
                         "paused_in_player_party"
-                        if USER_PARTY_MEMBER_ID in c_party.member_ids
+                        if party_contains_controlled_actor(
+                            c_party.member_ids,
+                            active_pov_actor_id=ctx.effective_pov_actor_id(),
+                            persona_character_id=ctx.persona_character_id,
+                        )
                         else "paused_in_npc_party"
                     )
                     next_plan = pause_plan_in_party(next_plan, pause_status)
@@ -517,11 +547,16 @@ def _finalize_requested_ends_for_turn(
         eff_locs[cid] = moved_char_locs.get(
             cid, ctx.resolved_end_locs.get(cid, st.current_location_id)
         )
+    eff_pov = ctx.effective_pov_actor_id()
     has_end_req = any(
         p.movement_plan is not None
         and any(a.end_requested_at is not None for a in p.movement_plan.appointments)
         for p in parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
     ) or any(
         pl is not None and any(a.end_requested_at is not None for a in pl.appointments)
         for pl in eff_plans.values()
@@ -540,6 +575,8 @@ def _finalize_requested_ends_for_turn(
         valid_location_ids={loc.id for loc in ctx.world_rec.locations},
         location_names={loc.id: loc.name for loc in ctx.world_rec.locations},
         world_timestamp=ctx.new_timestamp,
+        player_actor_id=eff_pov,
+        persona_character_id=ctx.persona_character_id,
     )
     ctx.updated_world_snapshot.parties = end_res.parties
     for cid, next_plan in end_res.char_plans.items():
@@ -567,12 +604,21 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
     moved_char_locs: dict[str, str] = {}
     movement_events: list[MovementEvent] = []
     all_outcomes: list[AppointmentOutcome] = []
+    eff_pov = ctx.effective_pov_actor_id()
     player_follower_char_ids = {
         m
         for p in (ctx.updated_world_snapshot.parties or [])
-        if USER_PARTY_MEMBER_ID in p.member_ids
+        if party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
         for m in p.member_ids
-        if m != USER_PARTY_MEMBER_ID
+        if not is_controlled_actor(
+            m,
+            active_pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
+        )
     }
 
     if ctx.world_rec is not None:
@@ -612,6 +658,8 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             player_follower_char_ids=player_follower_char_ids,
             active_character_ids=set(offscreen_input_states.keys()),
             edge_block_overrides=ctx.updated_world_snapshot.edge_block_overrides,
+            player_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
         )
         ctx.updated_world_snapshot.parties = adv_res.parties
         tick_char_plans = adv_res.char_plans
@@ -652,49 +700,27 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
             if mv_ev.kind in ("arrived_at_player_location", "knocked_at_threshold", "auto_extracted_appointment") and mv_ev.note:
                 ctx.party_event_delta.notes.append(mv_ev.note)
 
-    ctx.verified_gossip = []
-    if ctx.persona_snapshot is not None:
-        gossip_speaker_id = (
-            ctx.completed_turn.actor_id
-            if ctx.completed_turn.actor_id not in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
-            else None
-        )
-        ctx.verified_gossip = verify_prose_gossip_exchanges(
+    if eff_pov:
+        _ensure_pov_snapshot_in_updated(ctx, eff_pov)
+    gossip_speaker_id = (
+        ctx.completed_turn.actor_id
+        if ctx.completed_turn.actor_id not in ("__narrator__", "__solo__", "__arrival__", "__fast_travel__")
+        else None
+    )
+    ctx.updated_states_by_char, ctx.current_player_state, ctx.verified_gossip = (
+        apply_generalized_disclosures_and_gossip(
+            turn_id=ctx.completed_turn.id,
             raw_prose=ctx.completed_turn.raw_prose,
             present_characters=ctx.scene_characters,
-            all_character_states=ctx.updated_states_by_char,
+            all_participants=ctx.known_participants,
+            character_states=ctx.updated_states_by_char,
+            pov_actor_id=eff_pov,
+            persona_character_id=ctx.persona_character_id,
             persona_snapshot=ctx.persona_snapshot,
             current_player_state=ctx.current_player_state,
+            player_revealed_keys=ctx.completed_turn.pre_turn.revealed_persona_keys,
             speaker_id=gossip_speaker_id,
+            whisper_secret_player_unlocks=ctx.whisper_secret_player_unlocks,
         )
-        ctx.updated_states_by_char, ctx.current_player_state = (
-            apply_turn_persona_state_and_gossip(
-                turn_id=ctx.completed_turn.id,
-                present_characters=ctx.scene_characters,
-                character_states=ctx.updated_states_by_char,
-                current_player_state=ctx.current_player_state,
-                player_revealed_keys=ctx.completed_turn.pre_turn.revealed_persona_keys,
-                verified_gossip_events=ctx.verified_gossip,
-                persona_snapshot=ctx.persona_snapshot,
-            )
-        )
-    if ctx.whisper_secret_player_unlocks:
-        for donor_id, item_id, item_name in ctx.whisper_secret_player_unlocks:
-            st = ctx.updated_states_by_char.get(donor_id)
-            if st is None:
-                continue
-            keys = list(st.unlocked_persona_keys)
-            prov = dict(st.persona_knowledge_provenance)
-            if item_id not in keys:
-                keys.append(item_id)
-                prov[item_id] = PersonaKnowledgeProvenance(
-                    unlocked_at_turn_id=ctx.completed_turn.id,
-                    learned_from="player",
-                    display_label=f"Item: {item_name.strip()}"[:200],
-                )
-                ctx.updated_states_by_char[donor_id] = st.model_copy(
-                    update={
-                        "unlocked_persona_keys": keys,
-                        "persona_knowledge_provenance": prov,
-                    }
-                )
+    )
+    apply_turn_fog_of_war_updates(ctx)

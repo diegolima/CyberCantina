@@ -11,6 +11,7 @@ import {
   extractActivePlayerPartyAccessContext,
   resolvePlayerMapEdgeAccess,
 } from "./spatialAccessHelpers";
+import { resolveBundleDiscoveredState } from "./actorIdentity";
 
 export interface BlockedKnockTarget {
   locationId: string;
@@ -66,9 +67,10 @@ export function isNeighborVisibleAndBlocked(
   const activeLocId = bundle.active_location?.id;
   if (!activeLocId) return false;
   const unlockLore = Boolean(bundle.campaign?.world_settings?.unlock_lore);
+  const discovered = resolveBundleDiscoveredState(bundle);
   const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
     bundle.visible_edges ?? [],
-    bundle.current_world_snapshot?.revealed_edge_ids
+    discovered.revealed_edge_ids
   );
   if (!isNeighborEdgeVisible(nb, activeLocId, unlockLore, revealedIds, revealedPairs)) {
     return false;
@@ -82,6 +84,7 @@ export function isNeighborVisibleAndBlocked(
       personaTurnState: bundle.current_persona_turn_state,
       personaSnapshot: bundle.campaign?.persona_snapshot,
       activeLocationId: activeLocId,
+      campaign: bundle.campaign,
     });
   const access = resolvePlayerMapEdgeAccess({
     fromLocationId: activeLocId,
@@ -110,6 +113,7 @@ export function collectBlockedKnockTargets(
     personaTurnState: bundle.current_persona_turn_state,
     personaSnapshot: bundle.campaign?.persona_snapshot,
     activeLocationId: activeLocId,
+    campaign: bundle.campaign,
   });
   const containersById = new Map<string, LocationContainer>();
   for (const c of bundle.containers ?? []) {
@@ -141,9 +145,10 @@ export function collectAdjacentThresholdCharacterIds(
   if (!bundle || !activeLocId) return ids;
 
   const unlockLore = Boolean(bundle.campaign?.world_settings?.unlock_lore);
+  const discovered = resolveBundleDiscoveredState(bundle);
   const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
     bundle.visible_edges ?? [],
-    bundle.current_world_snapshot?.revealed_edge_ids
+    discovered.revealed_edge_ids
   );
   const visibleNeighborIds = new Set<string>();
   for (const nb of bundle.neighbor_locations ?? []) {

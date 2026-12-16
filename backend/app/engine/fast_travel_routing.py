@@ -7,12 +7,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import heapq
 
-from app.engine.movement import compute_edge_routing_weight
+from app.engine.movement import (
+    compute_edge_routing_weight,
+    get_in_transit_character_ids,
+)
 from app.engine.spatial_access import (
     collect_player_party_escort_access,
     resolve_actor_edge_access,
 )
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
+from app.schemas.party import PartyRecord
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.turn import WorldStateSnapshot
 from app.schemas.world import (
@@ -53,16 +58,33 @@ def _build_static_fast_travel_adjacency(
     player_state: PersonaTurnStateSnapshot,
     char_states: Mapping[str, CharacterStateSnapshot],
     origin_location_id: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    gm_unlocked_spatial: bool = False,
 ) -> tuple[dict[str, LocationNode], set[str], dict[str, list[LocationEdge]]]:
     loc_by_id = {loc.id: loc for loc in world.locations}
-    visited_ids = set(world_snapshot.visited_location_ids or ())
-    revealed_ids = set(world_snapshot.revealed_edge_ids or ())
+    eff_actor_id = (player_actor_id or "").strip() or (persona_character_id or "").strip()
+    pov_snap = char_states.get(eff_actor_id) if eff_actor_id else None
+    pov_disc = pov_snap.discovered_state if (pov_snap is not None and not gm_unlocked_spatial) else None
+    visited_ids = set(pov_disc.visited_location_ids if pov_disc is not None else (world_snapshot.visited_location_ids or ()))
+    revealed_ids = set(pov_disc.revealed_edge_ids if pov_disc is not None else (world_snapshot.revealed_edge_ids or ()))
     revealed_pairs = resolve_revealed_edge_pairs(world.edges, revealed_ids)
-    actor_items = [*(player_state.equipped or ()), *(player_state.inventory or ())]
+    actor_items = (
+        [*(pov_snap.equipped or ()), *(pov_snap.inventory or ())]
+        if pov_snap is not None and (pov_snap.equipped or pov_snap.inventory)
+        else [*(player_state.equipped or ()), *(player_state.inventory or ())]
+    )
+    actor_bypass = (
+        list(pov_snap.bypass_blocked_links)
+        if pov_snap is not None and pov_snap.bypass_blocked_links
+        else list(player_state.player_bypass_blocked_links)
+    )
     escort_items, escort_bypass = collect_player_party_escort_access(
         world_snapshot.parties,
         char_states,
         active_location_id=origin_location_id,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
 
     adj: dict[str, list[LocationEdge]] = {}
@@ -84,7 +106,7 @@ def _build_static_fast_travel_adjacency(
             base_is_blocked=edge.is_blocked,
             edge_block_overrides=world_snapshot.edge_block_overrides,
             actor_items=actor_items,
-            actor_bypass_links=player_state.player_bypass_blocked_links,
+            actor_bypass_links=actor_bypass,
             escort_items=escort_items,
             escort_bypass_links=escort_bypass,
         )
@@ -126,6 +148,9 @@ def compute_fast_travel_shortest_path(
     player_state: PersonaTurnStateSnapshot,
     char_states: Mapping[str, CharacterStateSnapshot],
     max_hops: int = MAX_FAST_TRAVEL_HOPS,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    gm_unlocked_spatial: bool = False,
 ) -> FastTravelRoutePlan:
     """Compute shortest-time fast-travel route obeying strict static subgraph rules."""
     target_id = target_location_id.strip()
@@ -135,6 +160,9 @@ def compute_fast_travel_shortest_path(
         player_state=player_state,
         char_states=char_states,
         origin_location_id=origin_location_id,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+        gm_unlocked_spatial=gm_unlocked_spatial,
     )
     if target_id not in loc_by_id:
         raise FastTravelValidationError("Destination location not found.")
@@ -193,3 +221,109 @@ def compute_fast_travel_shortest_path(
     raise FastTravelValidationError(
         "No unlocked fast-travel route reaches that destination."
     )
+
+
+def find_player_party_and_companions(
+    parties: Sequence[PartyRecord],
+    char_states: Mapping[str, CharacterStateSnapshot],
+    *,
+    location_id: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> tuple[PartyRecord | None, list[str]]:
+    player_party = next(
+        (
+            p
+            for p in parties
+            if party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ),
+        None,
+    )
+    if player_party is None or player_party.location_id != location_id:
+        return player_party, []
+    in_transit = get_in_transit_character_ids(
+        parties,
+        char_states,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
+    companions = [
+        mid
+        for mid in player_party.member_ids
+        if not is_controlled_actor(
+            mid,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+        and mid not in in_transit
+        and (st := char_states.get(mid)) is not None
+        and st.current_location_id == location_id
+    ]
+    return player_party, companions
+
+
+def has_ongoing_appointment_at_location(
+    *,
+    location_id: str,
+    parties: Sequence[PartyRecord],
+    char_states: Mapping[str, CharacterStateSnapshot],
+    player_party_id: str | None,
+    companion_ids: set[str],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> bool:
+    for p in parties:
+        if p.movement_plan is None:
+            continue
+        is_player_unit = p.id == player_party_id
+        for appt in p.movement_plan.appointments:
+            if appt.status not in ("ongoing", "ongoing_partial"):
+                continue
+            if appt.location_id == location_id or is_player_unit:
+                return True
+            if p.location_id == location_id and any(
+                a.kind == "player"
+                or (
+                    a.kind == "character"
+                    and (
+                        a.id in companion_ids
+                        or is_controlled_actor(
+                            a.id,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        )
+                    )
+                )
+                or (a.kind == "party" and a.id == player_party_id)
+                for a in appt.meeting_with
+            ):
+                return True
+    for cid, st in char_states.items():
+        if st.movement_plan is None:
+            continue
+        for appt in st.movement_plan.appointments:
+            if appt.status not in ("ongoing", "ongoing_partial"):
+                continue
+            if (appt.location_id == location_id and st.current_location_id == location_id) or cid in companion_ids:
+                return True
+            if st.current_location_id == location_id and any(
+                a.kind == "player"
+                or (
+                    a.kind == "character"
+                    and (
+                        a.id in companion_ids
+                        or is_controlled_actor(
+                            a.id,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        )
+                    )
+                )
+                for a in appt.meeting_with
+            ):
+                return True
+    return False

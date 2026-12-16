@@ -258,10 +258,14 @@ def heuristic_threshold_cognition(
     pre_turn: PreTurnAnalysis,
     can_open: bool,
     location_label: str = "inside locked room",
+    primary_target_id: str | None = None,
 ) -> CognitionBlock:
     """Deterministic CARE-aware fallback cognition for a threshold occupant."""
-    care = ensure_snapshot_care_state(previous_state, character.baseline_psyche)
-    user_edge = care.relations.get("user")
+    eff_primary = (primary_target_id or "").strip() or "user"
+    care = ensure_snapshot_care_state(
+        previous_state, character.baseline_psyche, primary_target_id=eff_primary
+    )
+    user_edge = care.relations.get(eff_primary) or care.relations.get("user")
     trust = user_edge.trust if user_edge is not None else 0.0
     char_roll = pre_turn.character_rolls.get(character.id)
     seed = impulse_from_legacy_floats(previous_state.valence, previous_state.arousal)

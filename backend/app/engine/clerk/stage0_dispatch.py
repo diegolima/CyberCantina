@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 import asyncio
 import inspect
 
@@ -12,6 +11,7 @@ from app.engine.bundled_activation import filter_eligible_mention_characters
 from app.engine.character_agent import resolve_roll_for_character
 from app.engine.clerk.context import (
     ClerkTurnContext,
+    format_clerk_neighbor_line as _format_clerk_neighbor_line,
     resolve_character_agent_fn,
     resolve_clerk_llm_client,
     resolve_summarize_chunk_structured_fn,
@@ -44,8 +44,6 @@ from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.mentions import decompose_user_message
 from app.engine.phase2_context import resolve_character_previous_state
 from app.engine.spatial_access import (
-    format_exit_access_tag,
-    resolve_actor_edge_access,
     resolve_player_access_inputs,
 )
 from app.engine.spatial_geometry import (
@@ -60,14 +58,13 @@ from app.engine.world_clock import (
     parse_world_timestamp,
 )
 from app.prompts import get_default_prompt, render_template
-from app.schemas.character import CharacterRecord, ItemInstance
-from app.schemas.persona import PersonaItemInstance
+from app.schemas.actor_identity import is_controlled_actor
+from app.schemas.character import CharacterRecord
 from app.schemas.physical import (
     format_physical_state_prompt_value,
     normalize_physical_stance,
     sanitize_physical_context,
 )
-from app.schemas.spatial_links import MovementLinkOverride
 from app.schemas.turn import (
     CharacterAgentDelta,
     Phase4ProgressEvent,
@@ -78,9 +75,6 @@ from app.schemas.turn import (
 from app.schemas.world import (
     LocationProp,
     LoreNode,
-    NeighborLocationView,
-    format_distance_meters,
-    format_exit_travel_phrase,
 )
 
 
@@ -89,27 +83,24 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
     is_solo = ctx.completed_turn.actor_id == "__solo__"
     ctx.is_narrator_turn = is_narr
     ctx.is_solo_turn = is_solo
+    eff_pov = ctx.effective_pov_actor_id()
+
+    def _is_ai_npc(ch: CharacterRecord) -> bool:
+        if ch.id in ("__narrator__", "__solo__") or ch.character_scope == "campaign_persona":
+            return False
+        return not is_controlled_actor(ch.id, active_pov_actor_id=eff_pov, persona_character_id=ctx.persona_character_id)
 
     if ctx.present_characters is not None:
-        scene_chars = [
-            c for c in ctx.present_characters if c.id not in ("__narrator__", "__solo__")
-        ]
-    elif (
-        not is_narr
-        and not is_solo
-        and ctx.character is not None
-        and ctx.character.id not in ("__narrator__", "__solo__")
-    ):
+        scene_chars = [c for c in ctx.present_characters if _is_ai_npc(c)]
+    elif not is_narr and not is_solo and ctx.character is not None and _is_ai_npc(ctx.character):
         scene_chars = [ctx.character]
     else:
         scene_chars = []
 
     if (
-        not is_narr
-        and not is_solo
+        not is_narr and not is_solo
         and (ctx.present_characters is None or len(ctx.present_characters) > 0)
-        and ctx.character is not None
-        and ctx.character.id not in ("__narrator__", "__solo__")
+        and ctx.character is not None and _is_ai_npc(ctx.character)
         and all(c.id != ctx.character.id for c in scene_chars)
     ):
         scene_chars = [ctx.character, *scene_chars]
@@ -120,44 +111,6 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
             known_parts.append(ch)
     ctx.scene_characters = scene_chars
     ctx.known_participants = known_parts
-
-
-def _format_clerk_neighbor_line(
-    n: NeighborLocationView,
-    *,
-    active_location_id: str | None = None,
-    edge_block_overrides: Mapping[str, bool] | None = None,
-    player_items: Sequence[ItemInstance | PersonaItemInstance] = (),
-    player_bypass_links: Sequence[MovementLinkOverride] = (),
-    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
-    escort_bypass_links: Sequence[MovementLinkOverride] = (),
-) -> str:
-    meta = [
-        format_distance_meters(n.distance_meters),
-        format_exit_travel_phrase(n.distance_meters, n.speed_modifier, n.travel_mode),
-    ]
-    if n.obstacles:
-        meta.append(f"obstacles: {', '.join(n.obstacles)}")
-    if active_location_id:
-        res = resolve_actor_edge_access(
-            active_location_id,
-            n.destination.id,
-            base_is_blocked=n.is_blocked,
-            edge_block_overrides=edge_block_overrides,
-            actor_items=player_items,
-            actor_bypass_links=player_bypass_links,
-            escort_items=escort_items,
-            escort_bypass_links=escort_bypass_links,
-        )
-        tag = format_exit_access_tag(res)
-        if tag:
-            meta.append(tag)
-    elif n.is_blocked:
-        meta.append("BLOCKED")
-    return (
-        f"- [{n.compass_direction or 'N'}] id='{n.destination.id}': {n.destination.name} "
-        f"(via {n.direction_label}; {'; '.join(meta)})"
-    )
 
 
 def _collect_candidate_secrets_and_locations(ctx: ClerkTurnContext) -> None:
@@ -265,7 +218,8 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
             f"- id='{p.id}': {p.name}" + (f" — {p.note[:160]}" if p.note else "")
             for p in visible_props
         )
-        holder_options = [f"'player' ({ctx.eff_persona_name or 'Player'})"] + [
+        eff_pov = ctx.effective_pov_actor_id()
+        holder_options = [f"'{eff_pov or 'player'}' ({ctx.eff_persona_name or 'Player'})"] + [
             f"'{c.id}' ({c.name})" for c in ctx.scene_characters
         ]
         visible_props_block = (
@@ -275,12 +229,15 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         )
 
     ws_dispatch = ctx.completed_turn.world_snapshot
+    eff_pov_access = ctx.effective_pov_actor_id()
     p_items, p_bypass, e_items, e_bypass = resolve_player_access_inputs(
         ctx.current_player_state,
         ctx.persona_snapshot,
         ws_dispatch.parties or (),
         ctx.prev_states_by_char,
         active_location_id=ctx.active_location.id,
+        player_actor_id=eff_pov_access,
+        persona_character_id=ctx.persona_character_id,
     )
     neighbor_options = "\n".join(
         _format_clerk_neighbor_line(
@@ -351,19 +308,13 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
             f"{end_clock_note}. Do NOT alter elapsed time; evaluate only scene_flags and notable_event_summary.\n"
         )
     transferable_items_block = build_transferable_items_prompt_block(
-        persona_name=ctx.eff_persona_name,
-        current_player_state=ctx.current_player_state,
-        persona_snapshot=ctx.persona_snapshot,
-        scene_characters=ctx.scene_characters,
-        prev_states_by_char=ctx.prev_states_by_char,
-        dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+        persona_name=ctx.eff_persona_name, current_player_state=ctx.current_player_state,
+        persona_snapshot=ctx.persona_snapshot, scene_characters=ctx.scene_characters,
+        prev_states_by_char=ctx.prev_states_by_char, dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
         is_narrator_turn=ctx.is_narrator_turn,
         is_describe_turn=ctx.completed_turn.user_message.strip().lower().startswith("[describe"),
     )
-    spatial_access_candidates_block = build_spatial_access_candidates_prompt_block(
-        ctx,
-        visible_props=visible_props,
-    )
+    spatial_access_candidates_block = build_spatial_access_candidates_prompt_block(ctx, visible_props=visible_props)
     prev_turn_block = build_previous_turn_disambiguation_block(ctx.prior_branch_turns)
     threshold_visitors_block = build_clerk_threshold_visitors_block(ctx)
     ctx.world_system_prompt = render_template(
@@ -410,6 +361,16 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
             ae_ov = ctx.repo.get_system_prompt_override("appointment_extractor_system")
             if ae_ov is not None:
                 ctx.appointment_extractor_prompt_template = ae_ov.template
+    try:
+        camp_rec_early = ctx.repo.get_campaign(ctx.campaign_id)
+        if ctx.persona_character_id is None:
+            ctx.persona_character_id = camp_rec_early.persona_character_id
+        if ctx.active_pov_actor_id is None:
+            ctx.active_pov_actor_id = camp_rec_early.active_pov_actor_id
+        if ctx.pov_actor_id is None:
+            ctx.pov_actor_id = ctx.completed_turn.pov_actor_id or camp_rec_early.active_pov_actor_id or camp_rec_early.persona_character_id
+    except Exception:
+        pass
     _resolve_scene_and_participants(ctx)
     resolve_clerk_remote_comms_characters(ctx)
     resolve_clerk_threshold_characters(ctx)
@@ -471,8 +432,13 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     parent_snap = prior_turns[-1].world_snapshot if prior_turns else ctx.completed_turn.world_snapshot
     parent_states = prior_turns[-1].character_states if prior_turns else ctx.completed_turn.character_states
     threshold_allow_ids = {c.id for c in ctx.threshold_characters}
+    eff_pov = ctx.effective_pov_actor_id()
+    mention_pool = [
+        p for p in ctx.known_participants
+        if p.character_scope != "campaign_persona" and not is_controlled_actor(p.id, active_pov_actor_id=eff_pov, persona_character_id=ctx.persona_character_id)
+    ]
     eligible_mention_chars = filter_eligible_mention_characters(
-        ctx.known_participants,
+        mention_pool,
         present_character_ids={c.id for c in ctx.scene_characters},
         met_character_ids=parent_snap.met_character_ids,
         parties=parent_snap.parties,
@@ -489,7 +455,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     )
     ctx.player_moved_intent = ctx.completed_turn.pre_turn.spatial_intent != "stay"
     ctx.prev_states_by_char = {
-        ch.id: resolve_character_previous_state(prior_turns, ch, ctx.active_location.id)
+        ch.id: resolve_character_previous_state(prior_turns, ch, ctx.active_location.id, primary_target_id=eff_pov or "user")
         for ch in ctx.scene_characters
     }
     for ch in ctx.scene_characters:
@@ -643,6 +609,10 @@ async def _invoke_char_agent(
             kwargs["world_time_label"] = ctx.current_time_str
         if has_varkw or "disruption_note" in sig.parameters:
             kwargs["disruption_note"] = disruption_note
+        if has_varkw or "primary_target_id" in sig.parameters:
+            kwargs["primary_target_id"] = ctx.effective_pov_actor_id() or "user"
+        if has_varkw or "persona_character_id" in sig.parameters:
+            kwargs["persona_character_id"] = ctx.persona_character_id
     except (TypeError, ValueError):
         pass
     return await agent_fn(**kwargs)
@@ -676,6 +646,8 @@ async def _run_single_char_agent(
                 has_mechanics_roll=has_char_roll,
                 player_moved_location=ctx.player_moved_intent,
                 dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+                player_actor_id=ctx.effective_pov_actor_id(),
+                persona_character_id=ctx.persona_character_id,
             )
         ):
             ctx.fast_pathed_char_ids.add(ch.id)

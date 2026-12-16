@@ -9,6 +9,7 @@ import {
   type PersonaRecord,
 } from "../../../types";
 import { getCharacterEmotionPortrait, getEntityPrimaryImage } from "../../../utils/entityImages";
+import { isCharacterAgeVisibleToViewer } from "../../../utils/actorIdentity";
 import { CharacterLocationPill } from "./CharacterLocationPill";
 
 export interface CodexDossierHeaderProps {
@@ -22,6 +23,9 @@ export interface CodexDossierHeaderProps {
   elsewhereLocationName?: string;
   mapFocusTarget?: CharacterMapFocusTarget | null;
   isCampaignMode?: boolean;
+  unlockLore?: boolean;
+  activePovActorId?: string | null;
+  activePovDisclosures?: Readonly<Record<string, readonly string[]>> | null;
   onOpenOnMap?: (req: MapExternalFocusIntent) => void;
   partyRole?: "player_party" | "npc_leader" | "npc_party" | null;
   partyName?: string | null;
@@ -41,6 +45,9 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
   elsewhereLocationName,
   mapFocusTarget = null,
   isCampaignMode = true,
+  unlockLore = false,
+  activePovActorId = null,
+  activePovDisclosures = null,
   onOpenOnMap,
   partyRole = null,
   partyName = null,
@@ -152,11 +159,21 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
     const temperamentMeta = getTemperamentPresetMeta(
       character.baseline_psyche.temperament?.archetype
     );
+    const showAgeBadge = Boolean(
+      character.age?.trim() &&
+        (!isCampaignMode ||
+          isCharacterAgeVisibleToViewer({
+            character,
+            activePovActorId,
+            unlockLore,
+            activePovDisclosures,
+          }))
+    );
     const hasDemographics = Boolean(
       character.species?.trim() ||
         character.sex?.trim() ||
         character.pronouns?.trim() ||
-        character.age?.trim()
+        showAgeBadge
     );
     const tags = character.tags ?? [];
 
@@ -294,8 +311,16 @@ export const CodexDossierHeader: React.FC<CodexDossierHeaderProps> = ({
                 {character.pronouns?.trim() && (
                   <span className="badge codex-badge--muted">{character.pronouns}</span>
                 )}
-                {character.age?.trim() && (
-                  <span className="badge codex-badge--muted">Age: {character.age}</span>
+                {showAgeBadge && (
+                  <span className="badge codex-badge--muted">
+                    Age: {character.age}
+                    {character.age_is_secret && (
+                      <>
+                        {" "}
+                        <Lock size={10} />
+                      </>
+                    )}
+                  </span>
                 )}
               </div>
             )}

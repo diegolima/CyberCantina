@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 import uuid
 
+from app.db.repos.fog_of_war import collect_ancestor_container_ids, merge_discovered_states
 from app.engine.fast_travel import (
     FastTravelSimulationPlan,
     check_origin_fast_travel_readiness,
@@ -24,7 +25,8 @@ from app.routers.campaign_routes.prose_diagnostics_routes import (
 from app.routers.campaign_routes.slim_context import project_turn_delta_for_slim
 from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
-from app.schemas.party import USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
+from app.schemas.character import CharacterDiscoveredState, CharacterStateSnapshot
 from app.schemas.turn import TurnNodeRecord, TurnSubmitRequest
 from app.schemas.world import LocationEdge, LocationNode
 
@@ -33,15 +35,33 @@ def _has_co_located_companions(
     *,
     location_id: str,
     parent_turn: TurnNodeRecord,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> bool:
     parties = parent_turn.world_snapshot.parties or ()
     char_states = parent_turn.character_states or {}
-    player_party = next((p for p in parties if USER_PARTY_MEMBER_ID in p.member_ids), None)
+    player_party = next(
+        (
+            p
+            for p in parties
+            if party_contains_controlled_actor(
+                p.member_ids,
+                persona_character_id=persona_character_id,
+                active_pov_actor_id=player_actor_id,
+            )
+        ),
+        None,
+    )
     if player_party is None or player_party.location_id != location_id:
         return False
-    in_transit = get_in_transit_character_ids(parties, char_states)
+    in_transit = get_in_transit_character_ids(
+        parties,
+        char_states,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     return any(
-        mid != USER_PARTY_MEMBER_ID
+        not is_controlled_actor(mid, persona_character_id, player_actor_id)
         and mid not in in_transit
         and (st := char_states.get(mid)) is not None
         and st.current_location_id == location_id
@@ -68,6 +88,83 @@ async def _commit_fast_travel_hop(
     user_message: str,
     plan: FastTravelSimulationPlan,
 ) -> TurnNodeRecord:
+    locs_by_id = {loc.id: loc for loc in ctx.world.locations}
+    conts_by_id = {c.id: c for c in ctx.world.containers}
+    origin_id = plan.edge.from_location_id or ctx.active_location.id
+    origin_anc = collect_ancestor_container_ids(origin_id, locs_by_id, conts_by_id)
+    dest_anc = collect_ancestor_container_ids(plan.destination.id, locs_by_id, conts_by_id)
+
+    extra_by_id: dict[str, CharacterStateSnapshot] = {
+        st.character_id: st for st in plan.updated_character_states
+    }
+    in_transit_after = get_in_transit_character_ids(
+        plan.world_snapshot.parties or (),
+        {
+            **ctx.parent_turn.character_states,
+            **extra_by_id,
+        },
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
+    )
+    dest_npc_ids = [
+        cid
+        for cid, st in {**ctx.parent_turn.character_states, **extra_by_id}.items()
+        if cid != ctx.pov_actor_id
+        and cid not in in_transit_after
+        and st.current_location_id == plan.destination.id
+    ]
+    dest_disc = CharacterDiscoveredState(
+        visited_location_ids=[plan.destination.id],
+        visited_container_ids=dest_anc,
+        met_character_ids=dest_npc_ids,
+    )
+    for cid, st in list(extra_by_id.items()):
+        if cid == ctx.pov_actor_id:
+            continue
+        if st.current_location_id == plan.destination.id and cid not in in_transit_after:
+            co_ids = [oid for oid in dest_npc_ids if oid != cid]
+            if ctx.pov_actor_id:
+                co_ids.append(ctx.pov_actor_id)
+            extra_by_id[cid] = st.model_copy(
+                update={
+                    "discovered_state": merge_discovered_states(
+                        st.discovered_state,
+                        CharacterDiscoveredState(
+                            visited_location_ids=[plan.destination.id],
+                            visited_container_ids=dest_anc,
+                            met_character_ids=co_ids,
+                        ),
+                    )
+                }
+            )
+
+    if ctx.pov_actor_id:
+        base_pov = extra_by_id.get(ctx.pov_actor_id) or ctx.parent_turn.character_states.get(
+            ctx.pov_actor_id
+        )
+        if base_pov is not None:
+            pov_disc = merge_discovered_states(
+                ctx.pov_discovered_state or base_pov.discovered_state,
+                CharacterDiscoveredState(
+                    visited_location_ids=[origin_id, plan.destination.id],
+                    visited_container_ids=[*origin_anc, *dest_anc],
+                    met_character_ids=dest_disc.met_character_ids,
+                ),
+            )
+            extra_by_id[ctx.pov_actor_id] = base_pov.model_copy(
+                update={
+                    "turn_id": turn_id,
+                    "current_location_id": plan.destination.id,
+                    "discovered_state": pov_disc,
+                    "join_meta": (
+                        base_pov.join_meta.without_pending_arrival_cue()
+                        if base_pov.join_meta is not None
+                        else None
+                    ),
+                }
+            )
+            ctx.pov_discovered_state = pov_disc
+
     saved_turn = ctx.repo.save_fast_travel_turn(
         turn_id=turn_id,
         campaign_id=ctx.campaign.id,
@@ -77,9 +174,10 @@ async def _commit_fast_travel_hop(
         pre_turn=plan.pre_turn,
         post_turn=plan.post_turn,
         world_snapshot=plan.world_snapshot,
-        extra_character_states=plan.updated_character_states,
+        extra_character_states=list(extra_by_id.values()),
         updated_persona_turn_state=plan.updated_persona_turn_state,
         appointment_history_rows=plan.appointment_history_rows,
+        pov_actor_id=ctx.pov_actor_id,
     )
     for cid in sorted(plan.modified_memory_char_ids):
         shards = plan.updated_raw_shards_by_char.get(cid)
@@ -186,6 +284,8 @@ async def _execute_single_edge_fast_travel(
             ctx.campaign.id, cid
         ),
         load_char_fn=_safe_load_char,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
     )
     if not res.eligible or res.plan is None:
         return
@@ -229,6 +329,8 @@ async def _execute_multi_hop_fast_travel(
         parent_turn=ctx.parent_turn,
         participants=ctx.participants,
         world_snapshot=ctx.parent_turn.world_snapshot,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
     )
     if block_reason == "ongoing_appointment":
         raise FastTravelValidationError(
@@ -246,6 +348,9 @@ async def _execute_multi_hop_fast_travel(
         world_snapshot=ctx.parent_turn.world_snapshot,
         player_state=ctx.current_player_state,
         char_states=ctx.parent_turn.character_states,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
+        gm_unlocked_spatial=bool(ctx.campaign.world_settings.unlock_lore),
     )
 
     def _safe_load_char(cid: str):
@@ -265,6 +370,8 @@ async def _execute_multi_hop_fast_travel(
             has_companions=_has_co_located_companions(
                 location_id=ctx.active_location.id,
                 parent_turn=ctx.parent_turn,
+                player_actor_id=ctx.pov_actor_id,
+                persona_character_id=ctx.persona_character_id,
             ),
         )
         hop_req = TurnSubmitRequest(
@@ -293,6 +400,8 @@ async def _execute_multi_hop_fast_travel(
                 ctx.campaign.id, cid
             ),
             load_char_fn=_safe_load_char,
+            player_actor_id=ctx.pov_actor_id,
+            persona_character_id=ctx.persona_character_id,
         )
         if not res.eligible or res.plan is None:
             yield {

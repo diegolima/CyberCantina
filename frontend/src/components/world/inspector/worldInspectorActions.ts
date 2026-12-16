@@ -99,6 +99,9 @@ export interface WorldInspectorModalProps {
   revealedEdgeIds?: readonly string[];
   revealedPropIds?: readonly string[];
   visitedLocationIds?: readonly string[];
+  metCharacterIds?: readonly string[];
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
   parties?: PartyRecord[];
   characterStates?: Record<string, CharacterStateSnapshot>;
   characterRecords?: Record<string, CharacterRecord>;

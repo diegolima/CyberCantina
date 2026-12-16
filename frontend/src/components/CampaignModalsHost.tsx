@@ -21,6 +21,12 @@ import {
 } from "../utils/appShellHelpers";
 import { formatPartyActionTurnMessage } from "../utils/partyCommand";
 import { getActiveParties } from "../utils/partyHelpers";
+import {
+  resolveActivePovActorId,
+  resolveActorBypassBlockedLinks,
+  resolveBundleDiscoveredState,
+  resolveCampaignPersonaActorId,
+} from "../utils/actorIdentity";
 import { getActiveBranchTreeNodes } from "../utils/turnTree";
 import { resolveActiveCampaignCharacterStates } from "../utils/mapPresence";
 import { AppModals } from "./AppModals";
@@ -95,6 +101,14 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         : [],
     [bundle, campaignCharacter, campaignParticipants]
   );
+  const activeDiscovery = useMemo(
+    () => (bundle ? resolveBundleDiscoveredState(bundle) : null),
+    [bundle]
+  );
+  const activePovActorId = bundle ? resolveActivePovActorId(bundle.campaign) : null;
+  const personaCharacterId = bundle
+    ? resolveCampaignPersonaActorId(bundle.campaign)
+    : null;
 
   if (!auth.currentUser) {
     return null;
@@ -269,20 +283,25 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             activeBranchTurns={bundle.active_branch_turns}
             activeLocationId={bundle.active_location.id}
             visitedContainerIds={
-              bundle.current_world_snapshot.visited_container_ids ?? []
+              activeDiscovery?.visited_container_ids ?? EMPTY_STRING_ARRAY
             }
             revealedLoreIds={
-              bundle.current_world_snapshot.revealed_lore_ids ?? []
+              activeDiscovery?.revealed_lore_ids ?? EMPTY_STRING_ARRAY
             }
             revealedEdgeIds={
-              bundle.current_world_snapshot.revealed_edge_ids ?? []
+              activeDiscovery?.revealed_edge_ids ?? EMPTY_STRING_ARRAY
             }
             revealedPropIds={
-              bundle.current_world_snapshot.revealed_prop_ids ?? []
+              activeDiscovery?.revealed_prop_ids ?? EMPTY_STRING_ARRAY
             }
             visitedLocationIds={
-              bundle.current_world_snapshot.visited_location_ids ?? []
+              activeDiscovery?.visited_location_ids ?? EMPTY_STRING_ARRAY
             }
+            metCharacterIds={
+              activeDiscovery?.met_character_ids ?? EMPTY_STRING_ARRAY
+            }
+            activePovActorId={activePovActorId}
+            personaCharacterId={personaCharacterId}
             parties={getActiveParties(bundle)}
             characterStates={resolveActiveCampaignCharacterStates(
               bundle,
@@ -415,11 +434,11 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               locations={bundle.visible_locations}
               edges={bundle.visible_edges}
               revealedEdgeIds={
-                bundle.current_world_snapshot.revealed_edge_ids ??
+                activeDiscovery?.revealed_edge_ids ??
                 EMPTY_STRING_ARRAY
               }
               visitedLocationIds={
-                bundle.current_world_snapshot.visited_location_ids ??
+                activeDiscovery?.visited_location_ids ??
                 EMPTY_STRING_ARRAY
               }
               unlockLore={bundle.campaign.world_settings?.unlock_lore ?? false}
@@ -428,6 +447,8 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               characterStates={bundle.character_states ?? {}}
               worldTimestamp={bundle.current_world_snapshot.world_timestamp}
               personaName={bundle.campaign.persona_snapshot?.name ?? null}
+              activePovActorId={activePovActorId}
+              personaCharacterId={personaCharacterId}
               isMutatingLocked={
                 turnActions.isStreaming || turnActions.isPhase4Running
               }
@@ -459,7 +480,11 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
               onOpenCharacterSchedule={shellModals.handleOpenCharacterSchedule}
               onOpenMechanicsHelp={shellModals.handleOpenMechanicsGuide}
               edgeBlockOverrides={bundle.current_world_snapshot.edge_block_overrides ?? undefined}
-              playerBypassBlockedLinks={bundle.current_persona_turn_state?.player_bypass_blocked_links ?? []}
+              playerBypassBlockedLinks={resolveActorBypassBlockedLinks({
+                characterStates: bundle.character_states,
+                activePovActorId,
+                personaTurnState: bundle.current_persona_turn_state,
+              })}
               onUpdatePlayerAccess={spatialAccessActions?.handleUpdatePlayerAccess}
               isUpdatingAccess={spatialAccessActions?.isUpdatingAccess}
               accessActionError={spatialAccessActions?.accessActionError}

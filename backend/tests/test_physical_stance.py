@@ -530,7 +530,8 @@ async def test_phase5_clerk_updates_carry_forward_and_staleness_resets(
     assert last_post is not None
     assert last_post.previous_player_physical_stance == "kneeling"
     assert last_post.player_physical_stance == "standing"
-    assert last_post.physical_state_reset_reasons.get("user") == "location_changed"
+    eff_player_id = b3.campaign.persona_character_id or "user"
+    assert last_post.physical_state_reset_reasons.get(eff_player_id) == "location_changed"
 
     # Turn 4: Offline heuristic fallback updates stances when provider fails
     t4 = _save_raw_turn(t3.id, 4, "I sit down on a crate.", "Kira drops to one knee beside the drain.")

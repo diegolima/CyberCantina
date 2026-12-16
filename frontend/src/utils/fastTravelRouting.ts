@@ -8,6 +8,13 @@ import type {
   LocationNode,
   WorldRecord,
 } from "../types";
+import {
+  isAppointmentAttendeeControlled,
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveActorBypassBlockedLinks,
+  resolveBundleDiscoveredState,
+} from "./actorIdentity";
 import { isOriginClearForFastTravelCue } from "./fastTravelHelpers";
 import {
   buildRevealedEdgeSetAndPairs,
@@ -171,22 +178,29 @@ export function computeFastTravelReachabilityMap(params: {
     containers.map((c) => [c.id, c])
   );
   const snapshot = bundle.current_world_snapshot;
-  const visitedIds = new Set(snapshot?.visited_location_ids ?? []);
+  const discovered = resolveBundleDiscoveredState(bundle);
+  const visitedIds = new Set(discovered.visited_location_ids);
   if (visitedIds.size === 0) {
     visitedIds.add(originId);
   }
   const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
     edges,
-    snapshot?.revealed_edge_ids
+    discovered.revealed_edge_ids
   );
 
   const playerState = bundle.current_persona_turn_state;
   const persona = bundle.campaign?.persona_snapshot;
+  const effPovId = resolveActivePovActorId(bundle.campaign);
+  const povState = effPovId ? bundle.character_states?.[effPovId] : undefined;
   const playerItems: AccessCapableItem[] = [
-    ...(playerState?.equipped ?? persona?.equipped ?? []),
-    ...(playerState?.inventory ?? persona?.inventory ?? []),
+    ...(povState?.equipped ?? playerState?.equipped ?? persona?.equipped ?? []),
+    ...(povState?.inventory ?? playerState?.inventory ?? persona?.inventory ?? []),
   ];
-  const playerBypass = playerState?.player_bypass_blocked_links ?? [];
+  const playerBypass = resolveActorBypassBlockedLinks({
+    characterStates: bundle.character_states,
+    activePovActorId: effPovId,
+    personaTurnState: playerState,
+  });
   const escortItems: AccessCapableItem[] = [];
   const escortBypass = [];
   for (const cid of coLocatedPartyNpcIds) {
@@ -369,7 +383,7 @@ export function resolveOriginFastTravelBlockReason(params: {
   const parties = bundle.current_world_snapshot?.parties ?? [];
   const hasPartyAppt = parties.some(
     (p) =>
-      p.member_ids.includes("user") &&
+      isControlledParty(p, bundle.campaign) &&
       p.movement_plan?.appointments?.some(
         (a) => a.status === "ongoing" || a.status === "ongoing_partial"
       )
@@ -386,7 +400,7 @@ export function resolveOriginFastTravelBlockReason(params: {
     (bundle.present_character_ids ?? []).some((cid) => !companionSet.has(cid)) ||
     parties.some(
       (p) =>
-        !p.member_ids.includes("user") &&
+        !isControlledParty(p, bundle.campaign) &&
         p.location_id === bundle.active_location.id &&
         !p.movement_plan?.in_transit
     );
@@ -467,7 +481,7 @@ export function findUpcomingAppointmentConflict(params: {
 
   const arrivalMs = nowDt.getTime() + Math.max(1, route.travelMinutes) * 60_000;
   const parties = bundle.current_world_snapshot?.parties ?? [];
-  const playerParty = parties.find((p) => p.member_ids.includes("user"));
+  const playerParty = parties.find((p) => isControlledParty(p, bundle.campaign));
   const playerPartyId = playerParty?.id ?? null;
   const companionSet = new Set(coLocatedPartyNpcIds);
 
@@ -483,7 +497,7 @@ export function findUpcomingAppointmentConflict(params: {
         Boolean(
           appt.meeting_with?.some(
             (m) =>
-              m.kind === "player" ||
+              isAppointmentAttendeeControlled(m, bundle.campaign) ||
               (playerPartyId !== null && m.kind === "party" && m.id === playerPartyId) ||
               (m.kind === "character" && companionSet.has(m.id))
           )

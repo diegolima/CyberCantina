@@ -1,11 +1,15 @@
 import {
-  USER_PARTY_MEMBER_ID,
   type AppointmentEntry,
   type AppointmentStatus,
   type CharacterRecord,
   type MovementPlan,
   type PartyRecord,
 } from "../types";
+import {
+  isAppointmentAttendeeControlled,
+  isControlledParty,
+  type PovActorContext,
+} from "./actorIdentity";
 
 const ACTIVE_APPOINTMENT_STATUSES: ReadonlySet<AppointmentStatus> = new Set([
   "pending",
@@ -19,21 +23,27 @@ export function isBundledCharacter(
   return char?.character_scope === "world_bundled";
 }
 
-function isActivePlayerAppointment(appt: AppointmentEntry): boolean {
+function isActivePlayerAppointment(
+  appt: AppointmentEntry,
+  povContext?: PovActorContext
+): boolean {
   if (appt.status && !ACTIVE_APPOINTMENT_STATUSES.has(appt.status)) {
     return false;
   }
   if (!appt.meeting_with || appt.meeting_with.length === 0) {
     return true;
   }
-  return appt.meeting_with.some((att) => att.kind === "player");
+  return appt.meeting_with.some((att) =>
+    isAppointmentAttendeeControlled(att, povContext)
+  );
 }
 
 function hasActivePlayerAppointment(
-  plan: MovementPlan | null | undefined
+  plan: MovementPlan | null | undefined,
+  povContext?: PovActorContext
 ): boolean {
   if (!plan?.appointments?.length) return false;
-  return plan.appointments.some(isActivePlayerAppointment);
+  return plan.appointments.some((appt) => isActivePlayerAppointment(appt, povContext));
 }
 
 /**
@@ -44,15 +54,14 @@ export function isBundledCharacterPromoted(params: {
   characterId: string;
   activeParties?: readonly PartyRecord[];
   movementPlan?: MovementPlan | null;
+  povContext?: PovActorContext;
 }): boolean {
-  const { characterId, activeParties = [], movementPlan = null } = params;
+  const { characterId, activeParties = [], movementPlan = null, povContext } = params;
   if (!characterId) return false;
 
   for (const party of activeParties) {
-    if (
-      party.member_ids.includes(USER_PARTY_MEMBER_ID) &&
-      party.member_ids.includes(characterId)
-    ) {
+    const isControlled = isControlledParty(party, povContext);
+    if (isControlled && party.member_ids.includes(characterId)) {
       return true;
     }
     const partyContainsChar = party.member_ids.includes(characterId);
@@ -61,11 +70,11 @@ export function isBundledCharacterPromoted(params: {
         if (appt.status && !ACTIVE_APPOINTMENT_STATUSES.has(appt.status)) {
           continue;
         }
-        if (partyContainsChar && isActivePlayerAppointment(appt)) {
+        if (partyContainsChar && isActivePlayerAppointment(appt, povContext)) {
           return true;
         }
         if (
-          party.member_ids.includes(USER_PARTY_MEMBER_ID) &&
+          isControlled &&
           appt.meeting_with?.some(
             (att) => att.kind === "character" && att.id === characterId
           )
@@ -76,7 +85,7 @@ export function isBundledCharacterPromoted(params: {
     }
   }
 
-  return hasActivePlayerAppointment(movementPlan);
+  return hasActivePlayerAppointment(movementPlan, povContext);
 }
 
 export function isBundledCharacterVisibleOnMapOrElsewhere(params: {
@@ -84,6 +93,7 @@ export function isBundledCharacterVisibleOnMapOrElsewhere(params: {
   unlockLore: boolean;
   activeParties?: readonly PartyRecord[];
   movementPlan?: MovementPlan | null;
+  povContext?: PovActorContext;
 }): boolean {
   if (!isBundledCharacter(params.char)) return true;
   if (params.unlockLore) return true;
@@ -91,6 +101,7 @@ export function isBundledCharacterVisibleOnMapOrElsewhere(params: {
     characterId: params.char.id,
     activeParties: params.activeParties,
     movementPlan: params.movementPlan,
+    povContext: params.povContext,
   });
 }
 
@@ -100,6 +111,7 @@ export function isBundledCharacterVisibleInCodex(params: {
   metCharacterIds?: ReadonlySet<string> | readonly string[];
   activeParties?: readonly PartyRecord[];
   movementPlan?: MovementPlan | null;
+  povContext?: PovActorContext;
 }): boolean {
   if (!isBundledCharacter(params.char)) return true;
   if (params.unlockLore) return true;
@@ -114,6 +126,7 @@ export function isBundledCharacterVisibleInCodex(params: {
     characterId: params.char.id,
     activeParties: params.activeParties,
     movementPlan: params.movementPlan,
+    povContext: params.povContext,
   });
 }
 
@@ -124,6 +137,7 @@ export function isBundledCharacterEligibleForRemoteMention(params: {
   metCharacterIds?: ReadonlySet<string> | readonly string[];
   activeParties?: readonly PartyRecord[];
   movementPlan?: MovementPlan | null;
+  povContext?: PovActorContext;
 }): boolean {
   if (!isBundledCharacter(params.char)) return true;
   if (params.isColocated) return true;
@@ -133,5 +147,6 @@ export function isBundledCharacterEligibleForRemoteMention(params: {
     metCharacterIds: params.metCharacterIds,
     activeParties: params.activeParties,
     movementPlan: params.movementPlan,
+    povContext: params.povContext,
   });
 }

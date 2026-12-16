@@ -46,6 +46,9 @@ def compute_episodic_chunk_witnesses(
     candidate_ids: list[str] = []
     seen: set[str] = set()
     for t in turns:
+        if t.pov_actor_id and t.pov_actor_id not in NON_CHARACTER_ACTORS and t.pov_actor_id not in seen:
+            seen.add(t.pov_actor_id)
+            candidate_ids.append(t.pov_actor_id)
         if t.actor_id and t.actor_id not in NON_CHARACTER_ACTORS and t.actor_id not in seen:
             seen.add(t.actor_id)
             candidate_ids.append(t.actor_id)

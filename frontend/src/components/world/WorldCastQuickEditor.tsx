@@ -63,6 +63,8 @@ export function buildWorldCastQuickPayload({
     default_routine: defaultRoutine,
     voice_anchors: nextVoiceAnchors,
     temperament_archetype: preset.archetype,
+    age_is_secret: editingChar?.age_is_secret ?? false,
+    lore_entries: editingChar?.lore_entries ?? [],
     tags: editingChar?.tags ?? [],
     creator_notes: editingChar?.creator_notes ?? "",
   };

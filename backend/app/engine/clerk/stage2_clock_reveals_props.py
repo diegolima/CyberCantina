@@ -220,7 +220,10 @@ def _reconcile_secret_and_edge_reveals(ctx: ClerkTurnContext) -> tuple[list[str]
 
 
 def _reconcile_claimed_props(ctx: ClerkTurnContext) -> list[str]:
+    eff_pov = ctx.effective_pov_actor_id()
     valid_holder_ids = {"player"} | {c.id for c in ctx.scene_characters}
+    if eff_pov:
+        valid_holder_ids.add(eff_pov)
     validated_claimed_props: list[PropClaim] = []
     seen_claimed_prop_ids: set[str] = set()
     if not ctx.is_narrator_turn and ctx.visible_prop_by_id:
@@ -233,7 +236,8 @@ def _reconcile_claimed_props(ctx: ClerkTurnContext) -> list[str]:
                 and pid not in seen_claimed_prop_ids
             ):
                 seen_claimed_prop_ids.add(pid)
-                validated_claimed_props.append(PropClaim(prop_id=pid, holder_id=hid))
+                norm_hid = "player" if (eff_pov and hid == eff_pov) else hid
+                validated_claimed_props.append(PropClaim(prop_id=pid, holder_id=norm_hid))
 
     claimed_props_by_holder: dict[str, list[LocationProp]] = {}
     for claim in validated_claimed_props:

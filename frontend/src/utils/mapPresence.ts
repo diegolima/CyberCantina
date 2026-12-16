@@ -1,5 +1,4 @@
 import {
-  USER_PARTY_MEMBER_ID,
   type CampaignStateBundle,
   type CharacterMapFocusTarget,
   type CharacterRecord,
@@ -8,6 +7,15 @@ import {
   type LocationNode,
   type PartyRecord,
 } from "../types";
+import {
+  filterOutControlledMemberIds,
+  isControlledActorId,
+  isControlledParty,
+  resolveActivePovActorId,
+  resolveBundleDiscoveredState,
+  resolveCampaignPersonaActorId,
+  type PovActorContext,
+} from "./actorIdentity";
 import {
   addUnitToTransitBucket,
   canonicalLocationPairKey,
@@ -53,11 +61,14 @@ export interface CharacterMapVisibilityResult {
   mapFocusTarget: CharacterMapFocusTarget | null;
 }
 
-function buildPartyLookup(parties: readonly PartyRecord[]): Map<string, PartyRecord> {
+function buildPartyLookup(
+  parties: readonly PartyRecord[],
+  povContext?: PovActorContext
+): Map<string, PartyRecord> {
   const partyByMemberId = new Map<string, PartyRecord>();
   for (const p of parties) {
     for (const mid of p.member_ids) {
-      if (mid === USER_PARTY_MEMBER_ID) continue;
+      if (isControlledActorId(mid, povContext)) continue;
       if (!partyByMemberId.has(mid)) {
         partyByMemberId.set(mid, p);
       }
@@ -164,6 +175,8 @@ export function computeVisibleMapPresence(params: {
   unlockLore: boolean;
   revealedEdgeIds?: readonly string[];
   visitedLocationIds?: readonly string[];
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
 }): VisibleMapPresenceModel {
   const {
     locations,
@@ -175,7 +188,13 @@ export function computeVisibleMapPresence(params: {
     unlockLore,
     revealedEdgeIds = [],
     visitedLocationIds,
+    activePovActorId = null,
+    personaCharacterId = null,
   } = params;
+  const povContext: PovActorContext = {
+    active_pov_actor_id: activePovActorId,
+    persona_character_id: personaCharacterId,
+  };
 
   const locById = new Map(locations.map((l) => [l.id, l]));
   const { revealedIds, revealedPairs } = buildRevealedEdgeSetAndPairs(
@@ -214,7 +233,7 @@ export function computeVisibleMapPresence(params: {
     return playerReachableIds ? playerReachableIds.has(locId) : false;
   };
 
-  const partyByMemberId = buildPartyLookup(parties);
+  const partyByMemberId = buildPartyLookup(parties, povContext);
   const handledPartyTransitMemberIds = new Set<string>();
   const hiddenCharacterIds = new Set<string>();
   const visibleStationaryLocationByCharId: Record<string, string> = {};
@@ -231,8 +250,8 @@ export function computeVisibleMapPresence(params: {
 
   // 1. Evaluate NPC party transit units
   for (const p of parties) {
-    if (p.member_ids.includes(USER_PARTY_MEMBER_ID) || !p.movement_plan?.in_transit) continue;
-    const rawMemberIds = p.member_ids.filter((m) => m !== USER_PARTY_MEMBER_ID);
+    if (isControlledParty(p, povContext) || !p.movement_plan?.in_transit) continue;
+    const rawMemberIds = filterOutControlledMemberIds(p.member_ids, povContext);
     const memberIds: string[] = [];
     for (const mid of rawMemberIds) {
       handledPartyTransitMemberIds.add(mid);
@@ -244,6 +263,7 @@ export function computeVisibleMapPresence(params: {
           unlockLore,
           activeParties: parties,
           movementPlan: characterStates[mid]?.movement_plan ?? p.movement_plan,
+          povContext,
         })
       ) {
         hiddenCharacterIds.add(mid);
@@ -275,8 +295,13 @@ export function computeVisibleMapPresence(params: {
   // 2. Evaluate character states (stationary & solo transit)
   const partiesArr = [...parties];
   for (const [cid, st] of Object.entries(characterStates)) {
-    if (cid === USER_PARTY_MEMBER_ID) continue;
     const rec = characterRecords[cid];
+    if (
+      isControlledActorId(cid, povContext) ||
+      rec?.character_scope === "campaign_persona"
+    ) {
+      continue;
+    }
     if (
       rec &&
       !isBundledCharacterVisibleOnMapOrElsewhere({
@@ -284,13 +309,14 @@ export function computeVisibleMapPresence(params: {
         unlockLore,
         activeParties: parties,
         movementPlan: st.movement_plan ?? null,
+        povContext,
       })
     ) {
       hiddenCharacterIds.add(cid);
       continue;
     }
     const charName = rec?.name || cid;
-    const inTransit = isCharacterInTransit(cid, partiesArr, characterStates);
+    const inTransit = isCharacterInTransit(cid, partiesArr, characterStates, povContext);
 
     if (inTransit) {
       if (handledPartyTransitMemberIds.has(cid)) continue;
@@ -354,17 +380,28 @@ export function resolveActiveCampaignCharacterStates(
   primaryCharacterId?: string
 ): Record<string, CharacterStateSnapshot> {
   const primaryId = primaryCharacterId ?? bundle.campaign.character_id;
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
   const allStates = bundle.character_states ?? {};
   const withPrimary =
     !primaryId || allStates[primaryId] || !bundle.current_character_state
       ? allStates
       : { ...allStates, [primaryId]: bundle.current_character_state };
   const participantIds = bundle.campaign.participant_character_ids;
-  if (!participantIds || participantIds.length === 0) return withPrimary;
-  const allowed = new Set(participantIds);
+  const hasParticipantFilter = Boolean(participantIds && participantIds.length > 0);
+  const allowed = new Set(participantIds ?? []);
   const filtered: Record<string, CharacterStateSnapshot> = {};
   for (const [cid, st] of Object.entries(withPrimary)) {
-    if (cid === primaryId || allowed.has(cid)) {
+    const rec = bundle.character_records?.[cid];
+    if (
+      isControlledActorId(cid, bundle.campaign) ||
+      (personaCharId && cid === personaCharId) ||
+      (activePovId && cid === activePovId) ||
+      rec?.character_scope === "campaign_persona"
+    ) {
+      continue;
+    }
+    if (!hasParticipantFilter || cid === primaryId || allowed.has(cid)) {
       filtered[cid] = st;
     }
   }
@@ -376,6 +413,7 @@ export function computeBundleMapPresence(
   effectiveStates?: Record<string, CharacterStateSnapshot>,
   extraRecords?: Record<string, CharacterRecord>
 ): VisibleMapPresenceModel {
+  const discovered = resolveBundleDiscoveredState(bundle);
   return computeVisibleMapPresence({
     locations: bundle.visible_locations ?? [],
     edges: bundle.visible_edges ?? [],
@@ -384,8 +422,10 @@ export function computeBundleMapPresence(
     characterRecords: { ...(extraRecords ?? {}), ...(bundle.character_records ?? {}) },
     activeLocationId: bundle.active_location.id,
     unlockLore: Boolean(bundle.campaign.world_settings?.unlock_lore),
-    revealedEdgeIds: bundle.current_world_snapshot.revealed_edge_ids ?? [],
-    visitedLocationIds: bundle.current_world_snapshot.visited_location_ids ?? [],
+    revealedEdgeIds: discovered.revealed_edge_ids,
+    visitedLocationIds: discovered.visited_location_ids,
+    activePovActorId: resolveActivePovActorId(bundle.campaign),
+    personaCharacterId: resolveCampaignPersonaActorId(bundle.campaign),
   });
 }
 

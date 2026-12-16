@@ -16,7 +16,7 @@ from app.engine.phase1_pre.disclosures_and_dice import (
 )
 from app.engine.phase1_pre.threshold import detect_threshold_target_heuristic
 from app.engine.spatial_geometry import CandidateKnownLocation, normalize_location_name_key
-from app.schemas.character import CharacterRecord
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, ItemInstance
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaItemInstance, PersonaRecord
 from app.schemas.turn import (
@@ -321,7 +321,7 @@ def _build_heuristic_llm_output(
     present_characters: list[CharacterRecord] | None = None,
     previous_speaker_id: str | None = None,
     persona_snapshot: PersonaRecord | None = None,
-    current_player_items: list[PersonaItemInstance] | None = None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None = None,
     already_unlocked_keys: set[str] | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
     party_action: PartyActionSpec | None = None,
@@ -329,6 +329,8 @@ def _build_heuristic_llm_output(
     remote_characters: Sequence[CharacterRecord] = (),
     edge_block_overrides: Mapping[str, bool] | None = None,
     waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> PreTurnLLMOutput:
     """Deterministic extractor producing structured PreTurnLLMOutput without invoking RNG."""
     _ = active_location
@@ -398,12 +400,14 @@ def _build_heuristic_llm_output(
     )
 
     revealed_keys: list[str] = []
-    if persona_snapshot is not None and len(room_chars) > 0:
+    if (persona_snapshot is not None or subject_character is not None) and len(room_chars) > 0:
         revealed_keys = detect_persona_disclosures_token_matching(
             user_message=user_message,
             persona_snapshot=persona_snapshot,
             current_player_items=current_player_items,
             already_unlocked_keys=already_unlocked_keys,
+            subject_character=subject_character,
+            subject_state=subject_state,
         )
 
     threshold_target_loc_id = detect_threshold_target_heuristic(
@@ -433,23 +437,43 @@ def _build_heuristic_llm_output(
 
 def _build_persona_manifest_hint(
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None,
+    *,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> str:
     manifest_lines: list[str] = []
-    if not persona_snapshot:
+    if subject_character is not None:
+        age_val = subject_character.age or (persona_snapshot.age if persona_snapshot else None)
+        age_secret = bool(subject_character.age_is_secret)
+        items_cand: Sequence[PersonaItemInstance | ItemInstance] = (
+            current_player_items
+            if current_player_items is not None
+            else (
+                [*subject_state.equipped, *subject_state.inventory]
+                if subject_state is not None
+                else [*subject_character.equipped, *subject_character.inventory]
+            )
+        )
+        lore_pool = subject_character.lore_entries
+    elif persona_snapshot is not None:
+        age_val = persona_snapshot.age
+        age_secret = bool(persona_snapshot.age_is_secret)
+        items_cand = (
+            current_player_items
+            if current_player_items is not None
+            else [*persona_snapshot.equipped, *persona_snapshot.inventory]
+        )
+        lore_pool = persona_snapshot.lore_entries
+    else:
         return ""
-    if persona_snapshot.age and persona_snapshot.age_is_secret:
-        manifest_lines.append(f"- key='age': Player Age ({persona_snapshot.age})")
-    items_cand = (
-        current_player_items
-        if current_player_items is not None
-        else (persona_snapshot.equipped + persona_snapshot.inventory)
-    )
+    if age_val and age_secret:
+        manifest_lines.append(f"- key='age': Player Age ({age_val})")
     for it in items_cand:
         if it.is_secret:
             kw_str = f" [Keywords: {', '.join(it.trigger_keywords)}]" if it.trigger_keywords else ""
             manifest_lines.append(f"- key='{it.id}': Item '{it.name}'{kw_str}")
-    for l in persona_snapshot.lore_entries:
+    for l in lore_pool:
         if l.is_secret:
             kw_str = f" [Keywords: {', '.join(l.trigger_keywords)}]" if l.trigger_keywords else ""
             manifest_lines.append(f"- key='{l.id}': Lore '{l.title}'{kw_str}")

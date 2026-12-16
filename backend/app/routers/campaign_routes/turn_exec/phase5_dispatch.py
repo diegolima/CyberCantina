@@ -141,6 +141,8 @@ async def run_phase5_and_shield_worker(
                 newly_discovered_edge_ids=ctx.newly_discovered_edge_ids,
                 on_progress=_phase5_progress_cb,
                 dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+                pov_actor_id=ctx.pov_actor_id,
+                persona_character_id=ctx.persona_character_id,
             )
             phase5_runner = resolve_turn_attr(
                 "run_phase5_post_turn_clerk", run_phase5_post_turn_clerk
@@ -151,8 +153,14 @@ async def run_phase5_and_shield_worker(
                 if not any(
                     p.kind == inspect.Parameter.VAR_KEYWORD
                     for p in sig_p5.parameters.values()
-                ) and "dormant_bundled_character_ids" not in sig_p5.parameters:
-                    p5_kwargs.pop("dormant_bundled_character_ids", None)
+                ):
+                    for opt_p5 in (
+                        "dormant_bundled_character_ids",
+                        "pov_actor_id",
+                        "persona_character_id",
+                    ):
+                        if opt_p5 not in sig_p5.parameters:
+                            p5_kwargs.pop(opt_p5, None)
             except (TypeError, ValueError):
                 pass
             try:
@@ -224,6 +232,52 @@ async def run_phase5_and_shield_worker(
             await asyncio.shield(worker_task)
 
 
+def _load_retry_participants_and_pov(
+    repo: Any,
+    campaign: Any,
+    saved_turn: TurnNodeRecord,
+    parent_turn: TurnNodeRecord | None,
+    primary_character: CharacterRecord | None,
+    valid_turn_ids: set[str],
+) -> tuple[str | None, str | None, list[CharacterRecord]]:
+    from app.schemas.actor_identity import is_controlled_actor, resolve_turn_pov_actor_id
+
+    persona_char_id = getattr(campaign, "persona_character_id", None) or (
+        campaign.persona_snapshot.id if campaign.persona_snapshot is not None else None
+    )
+    pov_actor_id = resolve_turn_pov_actor_id(
+        getattr(saved_turn, "pov_actor_id", None),
+        persona_character_id=persona_char_id,
+        fallback_active_pov_actor_id=getattr(campaign, "active_pov_actor_id", None),
+    )
+    retry_state_ids = list(dict.fromkeys([
+        *(saved_turn.character_states.keys() if saved_turn.character_states else ()),
+        *(parent_turn.character_states.keys() if parent_turn and parent_turn.character_states else ()),
+    ]))
+    participant_ids = retry_state_ids or ([campaign.character_id] if campaign.character_id else [])
+    participants: list[CharacterRecord] = []
+    for cid in participant_ids:
+        try:
+            char_rec = repo.get_character(cid, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids)
+        except KeyError:
+            continue
+        if char_rec.character_scope == "campaign_persona" or is_controlled_actor(
+            char_rec.id, persona_character_id=persona_char_id, active_pov_actor_id=pov_actor_id
+        ):
+            continue
+        participants.append(char_rec)
+    if (
+        not participants
+        and primary_character is not None
+        and primary_character.character_scope != "campaign_persona"
+        and not is_controlled_actor(
+            primary_character.id, persona_character_id=persona_char_id, active_pov_actor_id=pov_actor_id
+        )
+    ):
+        participants = [primary_character]
+    return persona_char_id, pov_actor_id, participants
+
+
 def _resolve_retry_participants_and_room(
     repo: Any,
     campaign: Any,
@@ -231,47 +285,17 @@ def _resolve_retry_participants_and_room(
     parent_turn: TurnNodeRecord | None,
     valid_turn_ids: set[str],
 ) -> dict[str, Any]:
-    world = repo.get_world(
-        campaign.world_id,
-        valid_turn_ids=valid_turn_ids,
-        campaign_id=campaign.id,
-    )
+    world = repo.get_world(campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign.id)
     primary_character = (
-        repo.get_character(
-            campaign.character_id,
-            campaign_id=campaign.id,
-            valid_turn_ids=valid_turn_ids,
-        )
+        repo.get_character(campaign.character_id, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids)
         if campaign.character_id
         else None
     )
-    retry_state_ids = list(
-        dict.fromkeys(
-            [
-                *(saved_turn.character_states.keys() if saved_turn.character_states else ()),
-                *(
-                    parent_turn.character_states.keys()
-                    if parent_turn is not None and parent_turn.character_states
-                    else ()
-                ),
-            ]
-        )
+    from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
+
+    persona_char_id, pov_actor_id, participants = _load_retry_participants_and_pov(
+        repo, campaign, saved_turn, parent_turn, primary_character, valid_turn_ids
     )
-    participant_ids = retry_state_ids or ([campaign.character_id] if campaign.character_id else [])
-    participants: list[CharacterRecord] = []
-    for cid in participant_ids:
-        try:
-            participants.append(
-                repo.get_character(
-                    cid,
-                    campaign_id=campaign.id,
-                    valid_turn_ids=valid_turn_ids,
-                )
-            )
-        except KeyError:
-            continue
-    if not participants:
-        participants = [primary_character] if primary_character is not None else []
     participants_by_id = {c.id: c for c in participants}
 
     active_location = repo.get_location(
@@ -284,9 +308,14 @@ def _resolve_retry_participants_and_room(
         valid_turn_ids=valid_turn_ids,
         campaign_id=campaign.id,
     )
+    if not campaign.world_settings.unlock_lore:
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, saved_turn)
+        eff_revealed_list = list(pov_disc.revealed_edge_ids)
+    else:
+        eff_revealed_list = list(saved_turn.world_snapshot.revealed_edge_ids or [])
     revealed_edge_id_set, revealed_edge_pairs = repo._resolve_revealed_edge_state(
         world.id,
-        list(saved_turn.world_snapshot.revealed_edge_ids or []),
+        eff_revealed_list,
     )
     neighbors = [
         nb
@@ -302,10 +331,12 @@ def _resolve_retry_participants_and_room(
     ]
     newly_discovered_edge_ids: set[str] = set()
     if parent_turn is not None:
-        prior_edges = set(parent_turn.world_snapshot.revealed_edge_ids or [])
-        newly_discovered_edge_ids = set(
-            saved_turn.world_snapshot.revealed_edge_ids or []
-        ) - prior_edges
+        if not campaign.world_settings.unlock_lore:
+            _, parent_pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, parent_turn)
+            prior_edges = set(parent_pov_disc.revealed_edge_ids)
+        else:
+            prior_edges = set(parent_turn.world_snapshot.revealed_edge_ids or [])
+        newly_discovered_edge_ids = set(eff_revealed_list) - prior_edges
 
     if saved_turn.actor_id == "__solo__":
         present_characters: list[CharacterRecord] = []
@@ -358,6 +389,8 @@ def _resolve_retry_participants_and_room(
         persona_snapshot=persona_snapshot,
         current_player_state=current_player_state,
         newly_discovered_edge_ids=newly_discovered_edge_ids,
+        pov_actor_id=pov_actor_id,
+        persona_character_id=persona_char_id,
     )
 
 
@@ -486,6 +519,8 @@ async def execute_retry_turn_phase5(
                 persona_snapshot=resolved_room["persona_snapshot"],
                 current_player_state=resolved_room["current_player_state"],
                 newly_discovered_edge_ids=resolved_room["newly_discovered_edge_ids"],
+                pov_actor_id=resolved_room["pov_actor_id"],
+                persona_character_id=resolved_room["persona_character_id"],
                 dormant_bundled_character_ids={
                     c.id
                     for c in resolved_room["present_characters"]
@@ -507,8 +542,14 @@ async def execute_retry_turn_phase5(
                 if not any(
                     p.kind == inspect.Parameter.VAR_KEYWORD
                     for p in sig_p5_retry.parameters.values()
-                ) and "dormant_bundled_character_ids" not in sig_p5_retry.parameters:
-                    p5_retry_kwargs.pop("dormant_bundled_character_ids", None)
+                ):
+                    for opt_p5r in (
+                        "dormant_bundled_character_ids",
+                        "pov_actor_id",
+                        "persona_character_id",
+                    ):
+                        if opt_p5r not in sig_p5_retry.parameters:
+                            p5_retry_kwargs.pop(opt_p5r, None)
             except (TypeError, ValueError):
                 pass
             try:

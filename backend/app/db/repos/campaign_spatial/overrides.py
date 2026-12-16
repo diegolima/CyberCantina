@@ -23,11 +23,11 @@ from app.engine.parties import (
     resolve_character_location_override,
     resolve_location_override_movement,
 )
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterObjective, CognitionBlock
 from app.schemas.party import (
     LocationOverrideMoveMode,
     MovementPlan,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
     pause_plan_in_party,
 )
@@ -165,6 +165,16 @@ class CampaignOverridesMixin:
                         "UPDATE persona_turn_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ?",
                         (next_ps, next_pc, arrival_turn_id),
                     )
+                    pov_id = campaign.active_pov_actor_id or campaign.persona_character_id
+                    if pov_id:
+                        conn.execute(
+                            """
+                            UPDATE character_states
+                            SET current_location_id = ?, physical_stance = ?, physical_context = ?
+                            WHERE turn_id = ? AND character_id = ?
+                            """,
+                            (world_target_id, next_ps, next_pc, arrival_turn_id, pov_id),
+                        )
                     conn.commit()
             finally:
                 conn.close()
@@ -197,13 +207,19 @@ class CampaignOverridesMixin:
             )
 
         leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        old_loc_id = leaf_turn.world_snapshot.active_location_id
         all_prev_states = dict(leaf_turn.character_states or {})
         if (
             leaf_turn.character_state is not None
             and leaf_turn.character_state.character_id not in all_prev_states
         ):
             all_prev_states[leaf_turn.character_state.character_id] = leaf_turn.character_state
+        pov_id = campaign.active_pov_actor_id or campaign.persona_character_id
+        pov_prev = all_prev_states.get(pov_id) if pov_id else None
+        old_loc_id = (
+            pov_prev.current_location_id
+            if pov_prev is not None and pov_prev.current_location_id
+            else leaf_turn.world_snapshot.active_location_id
+        )
         all_char_locations = {cid: st.current_location_id for cid, st in all_prev_states.items()}
         name_map = self._load_character_names(list(all_char_locations.keys()))
 
@@ -218,8 +234,16 @@ class CampaignOverridesMixin:
                 target_location=world_target,
                 containers=world.containers,
                 locations=world.locations,
-                prev_visited_locations=leaf_turn.world_snapshot.visited_location_ids or [],
-                prev_visited_containers=leaf_turn.world_snapshot.visited_container_ids or [],
+                prev_visited_locations=(
+                    pov_prev.discovered_state.visited_location_ids
+                    if pov_prev is not None
+                    else (leaf_turn.world_snapshot.visited_location_ids or [])
+                ),
+                prev_visited_containers=(
+                    pov_prev.discovered_state.visited_container_ids
+                    if pov_prev is not None
+                    else (leaf_turn.world_snapshot.visited_container_ids or [])
+                ),
                 describe_on_first_visit=campaign.world_settings.describe_on_first_visit,
                 emit_media=campaign.world_settings.describe_on_first_visit,
             )
@@ -243,7 +267,11 @@ class CampaignOverridesMixin:
             prior_char_movement_plans={cid: st.movement_plan for cid, st in all_prev_states.items()},
             updated_char_plans_out=updated_char_plans,
             world_timestamp=leaf_turn.world_snapshot.world_timestamp,
+            player_actor_id=campaign.active_pov_actor_id,
+            persona_character_id=campaign.persona_character_id,
         )
+        if pov_id and pov_id in all_prev_states:
+            updated_char_locs[pov_id] = world_target.id
 
         if arrival_cards or arrival_media:
             self._persist_location_override_arrival_turn(
@@ -340,19 +368,27 @@ class CampaignOverridesMixin:
             valid_location_ids=valid_location_ids,
             split_plan_transfers_out=split_transfers,
             world_timestamp=leaf_turn.world_snapshot.world_timestamp,
+            player_actor_id=campaign.active_pov_actor_id,
+            persona_character_id=campaign.persona_character_id,
         )
 
         reconciled_member_ids = {
             mid
             for party in reconciled_parties
             for mid in party.member_ids
-            if mid != USER_PARTY_MEMBER_ID
+            if not is_controlled_actor(
+                mid, campaign.persona_character_id, campaign.active_pov_actor_id
+            )
         }
         newly_solo_partner_ids = {
             mid
             for party in leaf_turn.world_snapshot.parties
             for mid in party.member_ids
-            if mid != USER_PARTY_MEMBER_ID and mid != character_id and mid not in reconciled_member_ids
+            if not is_controlled_actor(
+                mid, campaign.persona_character_id, campaign.active_pov_actor_id
+            )
+            and mid != character_id
+            and mid not in reconciled_member_ids
         }
         for rem_cid in set(split_transfers.keys()) | newly_solo_partner_ids:
             rem_st = leaf_turn.character_states.get(rem_cid)
@@ -379,7 +415,11 @@ class CampaignOverridesMixin:
             if reconciled_party_for_char is not None:
                 party_pause_status = (
                     "paused_in_player_party"
-                    if USER_PARTY_MEMBER_ID in reconciled_party_for_char.member_ids
+                    if party_contains_controlled_actor(
+                        reconciled_party_for_char.member_ids,
+                        persona_character_id=campaign.persona_character_id,
+                        active_pov_actor_id=campaign.active_pov_actor_id,
+                    )
                     else "paused_in_npc_party"
                 )
                 updated_char_plan = pause_plan_in_party(prev_st.movement_plan, party_pause_status)
@@ -442,7 +482,11 @@ class CampaignOverridesMixin:
         party = next((p for p in parties if p.id == party_id), None)
         if party is None:
             raise KeyError(f"Party '{party_id}' not found on active turn")
-        if USER_PARTY_MEMBER_ID in party.member_ids:
+        if party_contains_controlled_actor(
+            party.member_ids,
+            persona_character_id=campaign.persona_character_id,
+            active_pov_actor_id=campaign.active_pov_actor_id,
+        ):
             raise ValueError("Use /location-override to move the player party.")
 
         branch_turns = self.get_branch_turn_chain(leaf_turn.id)
@@ -455,7 +499,9 @@ class CampaignOverridesMixin:
                 f"Location '{location_id}' is not active on this campaign branch."
             )
         if not campaign.world_settings.unlock_lore:
-            reachable = self._resolve_player_reachable_ids(world=world, leaf_turn=leaf_turn)
+            reachable = self._resolve_player_reachable_ids(
+                world=world, leaf_turn=leaf_turn, campaign=campaign
+            )
             if target_loc.id not in reachable:
                 raise ForbiddenMovementPlanError("Target location is hidden in Player Mode.")
 
@@ -485,6 +531,8 @@ class CampaignOverridesMixin:
             member_ids=party.member_ids,
             target_location_id=target_loc.id,
             updated_parties=updated_parties,
+            persona_character_id=campaign.persona_character_id,
+            active_pov_actor_id=campaign.active_pov_actor_id,
         )
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
@@ -495,6 +543,8 @@ class CampaignOverridesMixin:
         member_ids: list[str],
         target_location_id: str,
         updated_parties: list[Any],
+        persona_character_id: str | None = None,
+        active_pov_actor_id: str | None = None,
     ) -> None:
         conn = self._connect()
         try:
@@ -504,6 +554,8 @@ class CampaignOverridesMixin:
                 member_ids=member_ids,
                 target_location_id=target_location_id,
                 updated_parties=updated_parties,
+                persona_character_id=persona_character_id,
+                active_pov_actor_id=active_pov_actor_id,
             )
             conn.commit()
         finally:
@@ -657,6 +709,12 @@ class CampaignOverridesMixin:
                 """,
                 (turn_id, eq_json, inv_json, norm_stance, clean_ctx),
             )
+            pov_id = campaign.active_pov_actor_id or campaign.persona_character_id
+            if pov_id:
+                conn.execute(
+                    "UPDATE character_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ? AND character_id = ?",
+                    (norm_stance, clean_ctx, turn_id, pov_id),
+                )
             conn.commit()
         finally:
             conn.close()

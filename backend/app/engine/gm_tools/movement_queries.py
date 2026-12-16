@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
 from app.db.repository import CantinaRepository
 from app.engine.gm_talk import _BranchVisibility, is_party_visible_to_gm, visible_party_member_ids
 from app.engine.movement import (
@@ -13,8 +14,9 @@ from app.engine.movement import (
     mask_movement_plan_for_player,
 )
 from app.engine.parties import default_party_name, find_member_party
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.gm import GmMovementProposal, GmSourceRef
-from app.schemas.party import MovementPlan, SECRET_ROUTINE_LOCATION_SENTINEL, USER_PARTY_MEMBER_ID
+from app.schemas.party import MovementPlan, SECRET_ROUTINE_LOCATION_SENTINEL
 from app.schemas.turn import CampaignStateBundle
 from app.schemas.world import LocationEdge, LocationNode, resolve_revealed_edge_pairs
 
@@ -57,7 +59,23 @@ def _load_unmasked_world_and_leaf(
     if vis.unlock_lore:
         reachable_ids = {loc.id for loc in full_locations}
     else:
-        rev_ids = set(raw_snap.revealed_edge_ids or ())
+        if raw_leaf is not None:
+            _, pov_disc, _ = resolve_pov_discovered_state_for_turn(bundle.campaign, raw_leaf)
+            rev_ids = set(pov_disc.revealed_edge_ids or ())
+            visited_loc_ids = list(pov_disc.visited_location_ids or ())
+            raw_snap = raw_snap.model_copy(
+                update={
+                    "revealed_edge_ids": list(pov_disc.revealed_edge_ids),
+                    "visited_location_ids": visited_loc_ids,
+                    "visited_container_ids": list(pov_disc.visited_container_ids),
+                    "revealed_lore_ids": list(pov_disc.revealed_lore_ids),
+                    "revealed_prop_ids": list(pov_disc.revealed_prop_ids),
+                    "met_character_ids": list(pov_disc.met_character_ids),
+                }
+            )
+        else:
+            rev_ids = set(raw_snap.revealed_edge_ids or ())
+            visited_loc_ids = list(raw_snap.visited_location_ids or ())
         rev_pairs = resolve_revealed_edge_pairs(world_edges, rev_ids)
         start_id = next(
             (loc.id for loc in full_locations if loc.is_starting_location),
@@ -69,7 +87,7 @@ def _load_unmasked_world_and_leaf(
             start_location_id=start_id,
             revealed_edge_ids=rev_ids,
             revealed_edge_pairs=rev_pairs,
-            visited_location_ids=raw_snap.visited_location_ids or (),
+            visited_location_ids=visited_loc_ids,
             current_location_id=anchor_loc_id,
         )
     return full_locations, world_edges, anchor_loc_id, raw_snap, dict(raw_states), reachable_ids
@@ -341,7 +359,12 @@ def _tool_get_movement_plans(
     npc_parties = [
         p
         for p in raw_parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids and is_party_visible_to_gm(p, vis)
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            persona_character_id=vis.persona_character_id,
+            active_pov_actor_id=vis.pov_actor_id,
+        )
+        and is_party_visible_to_gm(p, vis)
     ]
     char_records = {
         cid: c
@@ -376,7 +399,14 @@ def _tool_get_movement_plans(
         c_party = find_member_party(raw_parties, cid)
         st = raw_states.get(cid)
         raw_mp = st.movement_plan if st is not None else None
-        in_npc_party = bool(c_party is not None and USER_PARTY_MEMBER_ID not in c_party.member_ids)
+        in_npc_party = bool(
+            c_party is not None
+            and not party_contains_controlled_actor(
+                c_party.member_ids,
+                persona_character_id=vis.persona_character_id,
+                active_pov_actor_id=vis.pov_actor_id,
+            )
+        )
         if in_npc_party and raw_mp is None:
             continue
         if unit_query and unit_query not in cid.lower() and unit_query not in char.name.lower():
@@ -398,7 +428,14 @@ def _tool_get_movement_plans(
             {
                 "character_id": cid,
                 "name": char.name,
-                "in_player_party": bool(c_party is not None and USER_PARTY_MEMBER_ID in c_party.member_ids),
+                "in_player_party": bool(
+                    c_party is not None
+                    and party_contains_controlled_actor(
+                        c_party.member_ids,
+                        persona_character_id=vis.persona_character_id,
+                        active_pov_actor_id=vis.pov_actor_id,
+                    )
+                ),
                 "in_npc_party": in_npc_party,
                 "paused_in_party": c_party is not None,
                 "party_id": c_party.id if c_party is not None else None,

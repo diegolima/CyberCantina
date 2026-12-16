@@ -392,15 +392,24 @@ async def persist_and_index_turn_post_clerk(
         await _process_character_memories_and_compaction(ctx)
     )
     speaker_delta = ctx.char_deltas.get(ctx.character.id) if ctx.character is not None else None
+    eff_pov = ctx.effective_pov_actor_id()
     speaker_user_rel_note = None
     if speaker_delta is not None:
-        speaker_user_rel_note = speaker_delta.stance_updates.get("user") or next(
-            (
-                ev.note
-                for ev in speaker_delta.relational_events
-                if ev.target.strip().lower() in ("user", "player") and ev.note.strip()
-            ),
-            None,
+        speaker_user_rel_note = (
+            (speaker_delta.stance_updates.get(eff_pov) if eff_pov else None)
+            or speaker_delta.stance_updates.get("user")
+            or next(
+                (
+                    ev.note
+                    for ev in speaker_delta.relational_events
+                    if (
+                        ev.target.strip().lower() in ("user", "player")
+                        or (eff_pov and ev.target.strip() == eff_pov)
+                    )
+                    and ev.note.strip()
+                ),
+                None,
+            )
         )
 
     persisted_major_event = await _persist_major_event(ctx)
@@ -477,26 +486,22 @@ async def persist_and_index_turn_post_clerk(
         if primary_char_state is None or cid != primary_char_state.character_id
     ]
     in_transit_post = get_in_transit_character_ids(
-        ctx.updated_world_snapshot.parties,
-        ctx.updated_states_by_char,
+        ctx.updated_world_snapshot.parties, ctx.updated_states_by_char,
+        player_actor_id=eff_pov, persona_character_id=ctx.persona_character_id,
     )
+    from app.schemas.actor_identity import is_controlled_actor
+
     colocated_post = [
-        cid
-        for cid, st in ctx.updated_states_by_char.items()
+        cid for cid, st in ctx.updated_states_by_char.items()
         if cid not in in_transit_post and st.current_location_id == ctx.new_location_id
+        and not is_controlled_actor(cid, ctx.persona_character_id, eff_pov)
     ]
-    merged_met = list(
-        dict.fromkeys(
-            [
-                *(ctx.completed_turn.world_snapshot.met_character_ids or ()),
-                *(ctx.updated_world_snapshot.met_character_ids or ()),
-                *colocated_post,
-            ]
-        )
-    )
-    ctx.updated_world_snapshot = ctx.updated_world_snapshot.model_copy(
-        update={"met_character_ids": merged_met}
-    )
+    merged_met = list(dict.fromkeys([
+        *(ctx.completed_turn.world_snapshot.met_character_ids or ()),
+        *(ctx.updated_world_snapshot.met_character_ids or ()),
+        *colocated_post,
+    ]))
+    ctx.updated_world_snapshot = ctx.updated_world_snapshot.model_copy(update={"met_character_ids": merged_met})
 
     updated_turn = ctx.repo.update_turn_post_clerk(
         turn_id=ctx.completed_turn.id,

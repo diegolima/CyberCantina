@@ -159,6 +159,18 @@ class LeafCharacterRemovalForbiddenError(DomainConflictError):
 
     default_detail = "Only characters added on the active leaf turn can be removed."
 
+
+class ActivePovRemovalForbiddenError(DomainConflictError):
+    """Raised when attempting to remove or retire the currently active POV actor."""
+
+    default_detail = "Cannot remove or retire the active POV character. Switch viewpoints first."
+
+
+class PersonaRemovalForbiddenError(DomainConflictError):
+    """Raised when attempting to remove or retire the campaign's bound player persona."""
+
+    default_detail = "Cannot remove or retire the campaign persona character."
+
 def _dump_provenance_json(prov: dict[str, Any] | None) -> str:
     """Serialize persona knowledge provenance dict for SQLite persistence."""
     if not prov:
@@ -494,148 +506,11 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _chunked(items: list[str], size: int = 500) -> list[list[str]]:
-    """Split a list of IDs into SQLite parameter-safe batches."""
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
-def _prune_vector_superseded_turn_ids(
-    conn: sqlite3.Connection,
-    turn_ids: list[str],
-    *,
-    campaign_id: str | None = None,
-) -> None:
-    """Clear or prune deleted turn_ids from vector_entries supersession columns."""
-    if not turn_ids:
-        return
-    deleted_set = set(turn_ids)
-    for batch in _chunked(turn_ids):
-        placeholders = ",".join("?" for _ in batch)
-        if campaign_id is not None:
-            conn.execute(
-                f"UPDATE vector_entries SET superseded_at_turn_id = NULL WHERE campaign_id = ? AND superseded_at_turn_id IN ({placeholders})",
-                [campaign_id, *batch],
-            )
-        else:
-            conn.execute(
-                f"UPDATE vector_entries SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
-                batch,
-            )
-
-    if campaign_id is not None:
-        rows = conn.execute(
-            "SELECT id, superseded_at_turn_ids_json FROM vector_entries WHERE campaign_id = ? AND superseded_at_turn_ids_json IS NOT NULL",
-            (campaign_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT id, superseded_at_turn_ids_json FROM vector_entries WHERE superseded_at_turn_ids_json IS NOT NULL"
-        ).fetchall()
-
-    for row in rows:
-        try:
-            raw_list = json.loads(row["superseded_at_turn_ids_json"] or "[]")
-        except Exception:
-            raw_list = []
-        if not isinstance(raw_list, list):
-            continue
-        filtered = [tid for tid in raw_list if isinstance(tid, str) and tid not in deleted_set]
-        if len(filtered) != len(raw_list):
-            next_json = json.dumps(filtered) if filtered else None
-            conn.execute(
-                "UPDATE vector_entries SET superseded_at_turn_ids_json = ? WHERE id = ?",
-                (next_json, row["id"]),
-            )
-
-
-def _delete_campaign_rows(conn: sqlite3.Connection, campaign_id: str) -> list[str]:
-    """Delete a campaign, its turn tree, campaign-origin cast rows, vectors, and spatial deltas."""
-    from app.db.repos.campaign_bundled_helpers import (
-        collect_campaign_origin_character_ids_conn,
-        delete_campaign_origin_characters_conn,
-    )
-
-    origin_char_ids = collect_campaign_origin_character_ids_conn(conn, campaign_id)
-    turn_ids = [
-        r["id"]
-        for r in conn.execute(
-            "SELECT id FROM turn_nodes WHERE campaign_id = ?", (campaign_id,)
-        ).fetchall()
-    ]
-
-    # 1. Remove campaign-scoped vector entries and vectors bound to improvised locations/containers/turns/origin NPCs
-    conn.execute("DELETE FROM vector_entries WHERE campaign_id = ?", (campaign_id,))
-    if origin_char_ids:
-        for batch in _chunked(origin_char_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"DELETE FROM vector_entries WHERE character_id IN ({placeholders})",
-                batch,
-            )
-    if turn_ids:
-        for batch in _chunked(turn_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"DELETE FROM vector_entries WHERE anchor_turn_id IN ({placeholders})",
-                batch,
-            )
-            conn.execute(
-                f"""
-                DELETE FROM vector_entries
-                WHERE location_id IN (
-                    SELECT id FROM location_nodes WHERE created_at_turn_id IN ({placeholders})
-                )
-                """,
-                batch,
-            )
-            conn.execute(
-                f"""
-                DELETE FROM vector_entries
-                WHERE container_id IN (
-                    SELECT id FROM location_containers WHERE created_at_turn_id IN ({placeholders})
-                )
-                """,
-                batch,
-            )
-
-    # 2. Delete the campaign first so ON DELETE CASCADE removes turn_nodes, world_state_snapshots,
-    #    and character_states before we remove improvised location_nodes referenced by those snapshots.
-    conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
-
-    # 3. Restore any base-world rows superseded during this campaign, then delete improvised spatial rows
-    if turn_ids:
-        for batch in _chunked(turn_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"UPDATE location_edges SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
-                batch,
-            )
-            conn.execute(
-                f"UPDATE location_nodes SET superseded_at_turn_id = NULL WHERE superseded_at_turn_id IN ({placeholders})",
-                batch,
-            )
-        _prune_vector_superseded_turn_ids(conn, turn_ids)
-        for batch in _chunked(turn_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"DELETE FROM location_edges WHERE created_at_turn_id IN ({placeholders})",
-                batch,
-            )
-        for batch in _chunked(turn_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"DELETE FROM location_nodes WHERE created_at_turn_id IN ({placeholders})",
-                batch,
-            )
-        for batch in _chunked(turn_ids):
-            placeholders = ",".join("?" for _ in batch)
-            conn.execute(
-                f"DELETE FROM location_containers WHERE created_at_turn_id IN ({placeholders})",
-                batch,
-            )
-
-    # 4. Idempotently delete campaign-created bundled cast rows (in case legacy DB lacks cascade) & return IDs for media cleanup
-    return delete_campaign_origin_characters_conn(conn, campaign_id, char_ids=origin_char_ids)
+from app.db.repos.campaign_bundled_helpers import (  # noqa: E402, F401
+    _chunked,
+    _delete_campaign_rows,
+    _prune_vector_superseded_turn_ids,
+)
 
 STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS = 3600  # 1 hour for uncommitted character drafts
 

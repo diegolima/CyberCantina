@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from app.schemas.character import CharacterStateSnapshot, ItemInstance
-from app.schemas.party import PartyRecord, USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
+from app.schemas.party import PartyRecord
 from app.schemas.persona import PersonaItemInstance, PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.spatial_links import (
     DoorDecision,
@@ -244,6 +245,8 @@ def collect_player_party_escort_access(
     character_states: Mapping[str, CharacterStateSnapshot] | None,
     *,
     active_location_id: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[ItemInstance], list[MovementLinkOverride]]:
     """Collect held items and standing clearances strictly from co-located active player-party companions."""
     if not parties or not character_states or not active_location_id:
@@ -251,12 +254,23 @@ def collect_player_party_escort_access(
     companion_ids: list[str] = []
     seen_cids: set[str] = set()
     for p in parties:
-        if USER_PARTY_MEMBER_ID not in p.member_ids:
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             continue
         if p.movement_plan is not None and p.movement_plan.in_transit:
             continue
         for mid in p.member_ids:
-            if mid != USER_PARTY_MEMBER_ID and mid not in seen_cids:
+            if (
+                not is_controlled_actor(
+                    mid,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                and mid not in seen_cids
+            ):
                 seen_cids.add(mid)
                 companion_ids.append(mid)
 
@@ -284,6 +298,8 @@ def resolve_player_access_inputs(
     character_states: Mapping[str, CharacterStateSnapshot] | None,
     *,
     active_location_id: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[
     list[ItemInstance | PersonaItemInstance],
     list[MovementLinkOverride],
@@ -291,8 +307,16 @@ def resolve_player_access_inputs(
     list[MovementLinkOverride],
 ]:
     """Resolve player items, standing clearances, and active-party escort access for prompt/clerk formatting."""
-    if current_player_state is not None:
+    eff_actor_id = (player_actor_id or "").strip() or (persona_character_id or "").strip()
+    pov_state = character_states.get(eff_actor_id) if (character_states and eff_actor_id) else None
+    if pov_state is not None and (pov_state.equipped or pov_state.inventory or pov_state.bypass_blocked_links):
         player_items: list[ItemInstance | PersonaItemInstance] = [
+            *pov_state.equipped,
+            *pov_state.inventory,
+        ]
+        player_bypass = list(pov_state.bypass_blocked_links)
+    elif current_player_state is not None:
+        player_items = [
             *current_player_state.equipped,
             *current_player_state.inventory,
         ]
@@ -307,6 +331,8 @@ def resolve_player_access_inputs(
         parties,
         character_states,
         active_location_id=active_location_id,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
     return player_items, player_bypass, escort_items, escort_bypass
 

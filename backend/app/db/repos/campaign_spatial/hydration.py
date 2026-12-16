@@ -64,32 +64,16 @@ class CampaignSpatialHydrationMixin:
                 active_conn.close()
 
     @staticmethod
-    def _remap_revealed_edge_ids_in_snapshot(
+    def _compute_remapped_edge_id_list(
         conn: sqlite3.Connection,
         *,
-        turn_id: str,
         world_id: str,
+        existing_ids: list[str],
         remapped_edges: list[tuple[str, str]],
-    ) -> None:
-        """Preserve reveal state when CoW edge supersession replaces an already-revealed edge ID."""
-        if not remapped_edges:
-            return
-        ws_row = conn.execute(
-            "SELECT revealed_edge_ids_json FROM world_state_snapshots WHERE turn_id = ?",
-            (turn_id,),
-        ).fetchone()
-        if not ws_row or not ws_row["revealed_edge_ids_json"]:
-            return
-        try:
-            existing_ids = [
-                str(eid)
-                for eid in json.loads(ws_row["revealed_edge_ids_json"] or "[]")
-                if eid
-            ]
-        except Exception:
-            existing_ids = []
+        new_edge_pairs: dict[str, tuple[str, str]],
+    ) -> list[str] | None:
         if not existing_ids:
-            return
+            return None
         id_set = set(existing_ids)
         placeholders = ",".join("?" for _ in id_set)
         revealed_rows = conn.execute(
@@ -104,31 +88,97 @@ class CampaignSpatialHydrationMixin:
             canonical_edge_pair_key(r["from_location_id"], r["to_location_id"])
             for r in revealed_rows
         }
-
         new_ids_to_add: list[str] = []
         for old_eid, new_eid in remapped_edges:
             if old_eid in id_set:
                 new_ids_to_add.append(new_eid)
                 continue
+            pair = new_edge_pairs.get(new_eid)
+            if pair is not None and pair in revealed_pairs:
+                new_ids_to_add.append(new_eid)
+        if not new_ids_to_add:
+            return None
+        return list(dict.fromkeys([*existing_ids, *new_ids_to_add]))
+
+    @classmethod
+    def _remap_revealed_edge_ids_in_snapshot(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        turn_id: str,
+        world_id: str,
+        remapped_edges: list[tuple[str, str]],
+    ) -> None:
+        """Preserve reveal state when CoW edge supersession replaces an already-revealed edge ID."""
+        if not remapped_edges:
+            return
+        new_edge_pairs: dict[str, tuple[str, str]] = {}
+        for _, new_eid in remapped_edges:
+            if new_eid in new_edge_pairs:
+                continue
             edge_row = conn.execute(
                 "SELECT from_location_id, to_location_id FROM location_edges WHERE id = ?",
                 (new_eid,),
             ).fetchone()
-            if edge_row and (
-                canonical_edge_pair_key(
+            if edge_row:
+                new_edge_pairs[new_eid] = canonical_edge_pair_key(
                     edge_row["from_location_id"], edge_row["to_location_id"]
                 )
-                in revealed_pairs
-            ):
-                new_ids_to_add.append(new_eid)
 
-        if not new_ids_to_add:
-            return
-        merged = list(dict.fromkeys([*existing_ids, *new_ids_to_add]))
-        conn.execute(
-            "UPDATE world_state_snapshots SET revealed_edge_ids_json = ? WHERE turn_id = ?",
-            (json.dumps(merged), turn_id),
-        )
+        ws_row = conn.execute(
+            "SELECT revealed_edge_ids_json FROM world_state_snapshots WHERE turn_id = ?",
+            (turn_id,),
+        ).fetchone()
+        if ws_row and ws_row["revealed_edge_ids_json"]:
+            try:
+                existing_ids = [
+                    str(eid)
+                    for eid in json.loads(ws_row["revealed_edge_ids_json"] or "[]")
+                    if eid
+                ]
+            except Exception:
+                existing_ids = []
+            merged = cls._compute_remapped_edge_id_list(
+                conn,
+                world_id=world_id,
+                existing_ids=existing_ids,
+                remapped_edges=remapped_edges,
+                new_edge_pairs=new_edge_pairs,
+            )
+            if merged is not None:
+                conn.execute(
+                    "UPDATE world_state_snapshots SET revealed_edge_ids_json = ? WHERE turn_id = ?",
+                    (json.dumps(merged), turn_id),
+                )
+
+        cs_rows = conn.execute(
+            "SELECT character_id, discovered_state_json FROM character_states WHERE turn_id = ?",
+            (turn_id,),
+        ).fetchall()
+        for cs_row in cs_rows:
+            raw_disc = cs_row["discovered_state_json"] if "discovered_state_json" in cs_row.keys() else None
+            if not raw_disc or raw_disc == "{}":
+                continue
+            try:
+                disc_obj = json.loads(raw_disc)
+            except Exception:
+                continue
+            if not isinstance(disc_obj, dict):
+                continue
+            char_rev = [str(eid) for eid in (disc_obj.get("revealed_edge_ids") or ()) if eid]
+            merged_char = cls._compute_remapped_edge_id_list(
+                conn,
+                world_id=world_id,
+                existing_ids=char_rev,
+                remapped_edges=remapped_edges,
+                new_edge_pairs=new_edge_pairs,
+            )
+            if merged_char is not None:
+                disc_obj["revealed_edge_ids"] = merged_char
+                conn.execute(
+                    "UPDATE character_states SET discovered_state_json = ? WHERE turn_id = ? AND character_id = ?",
+                    (json.dumps(disc_obj), turn_id, cs_row["character_id"]),
+                )
 
     @staticmethod
     def _apply_campaign_spatial_overrides(

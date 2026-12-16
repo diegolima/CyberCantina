@@ -337,7 +337,9 @@ def _format_threshold_participant_entry(
     world_snapshot: Any,
     pre_turn: PreTurnAnalysis,
     player_label: str,
+    primary_target_id: str | None = None,
 ) -> tuple[str, bool]:
+    eff_primary = (primary_target_id or "").strip() or "user"
     tc_loc_id = tc_state.current_location_id if tc_state is not None else (eff_target_id or active_location_id)
     loc_label = format_remote_location_label(tc.id, tc_state, active_parties, world)
     can_open = can_npc_open_threshold_edge(
@@ -351,6 +353,7 @@ def _format_threshold_participant_entry(
     if tc_state is not None:
         tc_care = ensure_snapshot_care_state(
             tc_state, tc.baseline_psyche, elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
+            primary_target_id=eff_primary,
         )
         if tc_cog is not None and not tc_cog.skipped:
             tc_roll = pre_turn.character_rolls.get(tc.id)
@@ -359,7 +362,7 @@ def _format_threshold_participant_entry(
                 roll_outcome=tc_roll.outcome_tier if tc_roll else None,
                 composure_resilience=tc.baseline_psyche.temperament.composure_resilience,
             )
-        p_edge = tc_care.relations.get("user")
+        p_edge = tc_care.relations.get(eff_primary) or tc_care.relations.get("user")
         stance_str = (
             f" | Stance toward {player_label}: {describe_edge_stance(p_edge)} "
             f"(Trust: {describe_trust_tier(p_edge.trust)})"
@@ -458,6 +461,8 @@ def build_zone4_threshold_block(
     wait_interruption_notes: Sequence[str] = (),
     visitors_cue_override: str | None = None,
     is_narrator: bool = False,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Render combined Zone 4 <threshold_visitors> and active <threshold_contact> blocks."""
     visitors_block = (
@@ -524,6 +529,7 @@ def build_zone4_threshold_block(
             world_snapshot=world_snapshot,
             pre_turn=pre_turn,
             player_label=player_label,
+            primary_target_id=primary_target_id,
         )
         capability_by_id[tc.id] = can_open
         entries.append(entry)

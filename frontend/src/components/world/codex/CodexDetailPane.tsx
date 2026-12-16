@@ -2,6 +2,8 @@ import React from "react";
 import { ArrowLeft, BookOpen, ChevronDown, Compass, Info, Plus } from "lucide-react";
 import type {
   CharacterObjectiveOverridePayload,
+  CharacterRecord,
+  CharacterStateSnapshot,
   CodexReturnTarget,
   ItemEquipActionPayload,
   LocationContainer,
@@ -138,6 +140,10 @@ export interface CodexDetailPaneProps {
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   scheduleContext?: CodexCharacterScheduleContext;
   campaignCharacters?: readonly CodexCampaignCharacterEntry[];
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
+  characterStates?: Readonly<Record<string, CharacterStateSnapshot>>;
   hasUnsavedCodexEditor?: boolean;
   scheduleDiscardEpoch?: number;
 }
@@ -213,6 +219,10 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
     onRemoveLeafAddedCharacter,
     scheduleContext,
     campaignCharacters = [],
+    activePovActorId = null,
+    personaCharacterId = null,
+    characterRecords,
+    characterStates,
     hasUnsavedCodexEditor = false,
     scheduleDiscardEpoch = 0,
   } = props;
@@ -399,6 +409,10 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
             )}
             onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
             isCampaignMode={isCampaignMode}
+            activePovActorId={activePovActorId}
+            personaCharacterId={personaCharacterId}
+            characterRecords={characterRecords}
+            characterStates={characterStates}
             onOpenOnMap={handleFocusCharacterMap}
             scheduleContext={scheduleContext}
           />
@@ -591,6 +605,10 @@ export const CodexDetailPane: React.FC<CodexDetailPaneProps> = (props) => {
           }
           onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
           isCampaignMode={isCampaignMode}
+          activePovActorId={activePovActorId}
+          personaCharacterId={personaCharacterId}
+          characterRecords={characterRecords}
+          characterStates={characterStates}
           onOpenOnMap={handleFocusCharacterMap}
           scheduleContext={scheduleContext}
         />

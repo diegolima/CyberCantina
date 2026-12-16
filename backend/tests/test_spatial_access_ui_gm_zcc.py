@@ -1031,7 +1031,7 @@ def test_audit_regressions_unreachable_secret_player_item_bind_unset_and_zcc_str
     )
     assert prop_res["status"] == "proposal_ready"
     assert prop_obj is not None
-    assert prop_obj.draft.changes[0].actor_id == "user"
+    assert prop_obj.draft.changes[0].actor_id == bundle_gm.campaign.persona_character_id
     _u, asst = repo.append_gm_message_pair(
         cid,
         bundle_gm.active_branch_turns[-1].id,
@@ -1076,4 +1076,4 @@ def test_audit_regressions_unreachable_secret_player_item_bind_unset_and_zcc_str
     imp_msgs = repo.list_gm_messages_for_branch(imp_camp.id, {t.id for t in imp_bundle.active_branch_turns})
     imp_asst = next(m for m in imp_msgs if m.role == "assistant")
     assert len(imp_asst.spatial_access_proposals[0].draft.changes) == 2
-    assert imp_asst.spatial_access_proposals[0].draft.changes[0].actor_id == "user"
+    assert imp_asst.spatial_access_proposals[0].draft.changes[0].actor_id == imp_camp.persona_character_id

@@ -10,19 +10,20 @@ import {
   Eye,
   Film,
   Image as ImageIcon,
-  Lock,
   MessageSquare,
   Package,
   ScrollText,
   Sparkles,
 } from "lucide-react";
 import {
-  CharacterObjectiveOverridePayload, CodexReturnTarget, GalleryImage,
-  ItemEquipActionPayload, LocationNode, LoreNode, MapExternalFocusIntent,
-  MechanicsTopicId, MemoryShard, PersonaItemActionPayload, PersonaRecord,
-  PersonaTurnStateSnapshot, PhysicalStateOverridePayload, TurnNodeRecord,
+  CharacterObjectiveOverridePayload, CodexReturnTarget, CharacterRecord,
+  CharacterStateSnapshot, GalleryImage, ItemEquipActionPayload, LocationNode,
+  LoreNode, MapExternalFocusIntent, MechanicsTopicId, MemoryShard,
+  PersonaItemActionPayload, PersonaRecord, PersonaTurnStateSnapshot,
+  PhysicalStateOverridePayload, TurnNodeRecord,
   getTemperamentPresetMeta, splitLegacyWornItems,
 } from "../../types";
+import { isSecretItemVisibleToViewer } from "../../utils/actorIdentity";
 import { ImageLightboxModal } from "../shared/ImageLightboxModal";
 import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../shared/PhysicalStateControl";
@@ -37,6 +38,7 @@ import {
   type CodexCharacterScheduleContext,
 } from "./codexCharacter/CampaignCharacterScheduleTab";
 import { CampaignCharacterStateTab } from "./codexCharacter/CampaignCharacterStateTab";
+import { CodexCharacterLoreSection } from "./codexCharacter/CodexCharacterLoreSection";
 import { CodexDossierHeader } from "./codexCharacter/CodexDossierHeader";
 import type { CodexCampaignCharacterEntry } from "./codexHelpers";
 
@@ -101,6 +103,10 @@ interface CodexCharacterDetailProps {
   canUndoRemove?: boolean;
   onRemoveLeafAddedCharacter?: (characterId: string) => Promise<void> | void;
   isCampaignMode?: boolean;
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
+  characterStates?: Readonly<Record<string, CharacterStateSnapshot>>;
   onOpenOnMap?: (req: MapExternalFocusIntent) => void;
   scheduleContext?: CodexCharacterScheduleContext;
 }
@@ -123,7 +129,8 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
   onOverrideCharacterPhysicalState, onOverrideCharacterObjective, unlockLore = false,
   onOverridePlayerPhysicalState, onOpenMechanicsHelp,
   canUndoRemove = false, onRemoveLeafAddedCharacter,
-  isCampaignMode = true, onOpenOnMap, scheduleContext,
+  isCampaignMode = true, activePovActorId = null, personaCharacterId = null,
+  characterRecords, characterStates, onOpenOnMap, scheduleContext,
 }) => {
   const hasState = Boolean(characterEntry?.state);
   const [activeCharTab, setActiveCharTab] = useState<CodexCharacterSubtab>(() =>
@@ -389,38 +396,15 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
             />
 
             {activePersonaTab === "lore" && (
-              <div className="codex-section-card">
-                <div className="codex-section-label">
-                  Personal Lore &amp; Secrets ({loreEntries.length})
-                </div>
-                {loreEntries.length === 0 ? (
-                  <div className="codex-muted-note">No personal lore or secrets recorded.</div>
-                ) : (
-                  <div className="codex-local-lore-list">
-                    {loreEntries.map((entry) => (
-                      <div key={entry.id || entry.title} className="codex-local-lore-item">
-                        <div className="codex-local-lore-head">
-                          <strong>{entry.title}</strong>
-                          <span
-                            className={`badge ${
-                              entry.is_secret ? "codex-badge--amber" : "codex-badge--emerald"
-                            }`}
-                          >
-                            {entry.is_secret ? (
-                              <>
-                                <Lock size={10} /> Secret
-                              </>
-                            ) : (
-                              "Public"
-                            )}
-                          </span>
-                        </div>
-                        <p className="codex-prose-text">{entry.content}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <CodexCharacterLoreSection
+                subjectId={persona.id}
+                loreEntries={loreEntries}
+                heading="Personal Lore & Secrets"
+                emptyMessage="No personal lore or secrets recorded."
+                activePovActorId={persona.id}
+                isCampaignMode={false}
+                unlockLore={true}
+              />
             )}
 
             {activePersonaTab === "media" && (
@@ -530,10 +514,24 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
       routineScheduleSummary = null,
     } = characterEntry;
 
-    const { equippedList, inventoryList } = splitLegacyWornItems(
+    const effPovId = activePovActorId ?? personaCharacterId ?? null;
+    const activePovDisclosures =
+      (effPovId ? characterStates?.[effPovId]?.actor_disclosures : null) ?? null;
+    const { equippedList: rawEquipped, inventoryList: rawInventory } = splitLegacyWornItems(
       state?.equipped ?? record.equipped,
       state?.inventory ?? record.inventory
     );
+    const filterVisibleItem = (item: (typeof rawEquipped)[number]) =>
+      !isCampaignMode ||
+      isSecretItemVisibleToViewer({
+        item,
+        subjectId: record.id,
+        activePovActorId: effPovId,
+        unlockLore,
+        activePovDisclosures,
+      });
+    const equippedList = rawEquipped.filter(filterVisibleItem);
+    const inventoryList = rawInventory.filter(filterVisibleItem);
     const totalInvCount = equippedList.length + inventoryList.length;
     const totalMediaCount =
       Object.keys(record.portraits ?? {}).length + (record.gallery ?? []).length;
@@ -556,21 +554,13 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
     return (
       <div className="codex-detail-stack">
         <CodexDossierHeader
-          kind="character"
-          character={record}
-          activeEmotion={state?.care_state?.active_emotion ?? "default"}
-          isPrimary={isPrimary}
-          isPresent={isPresent}
-          isInTransit={isInTransit}
-          elsewhereLocationName={elsewhereLocationName}
-          mapFocusTarget={mapFocusTarget}
-          isCampaignMode={isCampaignMode}
-          onOpenOnMap={onOpenOnMap}
-          partyRole={partyRole}
-          partyName={partyName}
-          canUndoRemove={canUndoRemove}
-          isMutatingLocked={isMutatingLocked}
-          onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
+          kind="character" character={record} activeEmotion={state?.care_state?.active_emotion ?? "default"}
+          isPrimary={isPrimary} isPresent={isPresent} isInTransit={isInTransit}
+          elsewhereLocationName={elsewhereLocationName} mapFocusTarget={mapFocusTarget}
+          isCampaignMode={isCampaignMode} unlockLore={unlockLore} activePovActorId={effPovId}
+          activePovDisclosures={activePovDisclosures} onOpenOnMap={onOpenOnMap}
+          partyRole={partyRole} partyName={partyName} canUndoRemove={canUndoRemove}
+          isMutatingLocked={isMutatingLocked} onRemoveLeafAddedCharacter={onRemoveLeafAddedCharacter}
         />
 
         {/* Unified Two-Row Character Subtab Bar */}
@@ -686,6 +676,12 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
                   <div className="codex-muted-note">No biography recorded.</div>
                 )}
               </div>
+
+              <CodexCharacterLoreSection
+                subjectId={record.id} loreEntries={record.lore_entries}
+                activePovActorId={effPovId} isCampaignMode={isCampaignMode}
+                unlockLore={unlockLore} activePovDisclosures={activePovDisclosures}
+              />
 
               {(hasCreatorNotes || hasOpeningScene) && (
                 <>
@@ -1008,6 +1004,8 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
               }
               characterNameMap={characterNameMap} campaignId={campaignId} isSlimBundle={isSlimBundle}
               personaSnapshot={persona} personaTurnState={personaTurnState}
+              activePovActorId={effPovId} personaCharacterId={personaCharacterId}
+              characterRecords={characterRecords} characterStates={characterStates}
               activeBranchTurns={activeBranchTurns}
               onOpenMechanicsHelp={
                 onOpenMechanicsHelp

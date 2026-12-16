@@ -6,6 +6,10 @@ import json
 import sqlite3
 import uuid
 
+from app.db.repos.fog_of_war import (
+    resolve_pov_discovered_state_for_turn,
+    sync_actor_discovered_field_conn,
+)
 from app.schemas.turn import CampaignStateBundle, ImprovisedLocationSpec
 from app.schemas.world import (
     DEFAULT_EDGE_SPEED_MODIFIER,
@@ -391,8 +395,9 @@ class CampaignEdgesMixin:
             raise KeyError(f"Edge '{edge_id}' is not visible on the active timeline")
 
         gm_unlocked = bool(campaign.world_settings.unlock_lore)
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
-            campaign.world_id, leaf_turn.world_snapshot.revealed_edge_ids
+            campaign.world_id, pov_disc.revealed_edge_ids
         )
         if (
             target_edge.is_secret
@@ -477,6 +482,7 @@ class CampaignEdgesMixin:
         leaf_turn_id = campaign.active_leaf_turn_id
 
         branch_turns = self.get_branch_turn_chain(leaf_turn_id)
+        leaf_turn = branch_turns[-1]
         valid_turn_ids = {t.id for t in branch_turns}
         world = self.get_world(campaign.world_id, valid_turn_ids=valid_turn_ids)
 
@@ -495,18 +501,20 @@ class CampaignEdgesMixin:
             ):
                 pair_ids.append(e.id)
 
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         conn = self._connect()
         try:
             ws_row = conn.execute(
                 "SELECT revealed_edge_ids_json FROM world_state_snapshots WHERE turn_id = ?",
                 (leaf_turn_id,),
             ).fetchone()
-            existing_revealed: list[str] = []
+            ws_existing: list[str] = []
             if ws_row and ws_row["revealed_edge_ids_json"]:
                 try:
-                    existing_revealed = json.loads(ws_row["revealed_edge_ids_json"] or "[]")
+                    ws_existing = json.loads(ws_row["revealed_edge_ids_json"] or "[]")
                 except Exception:
-                    existing_revealed = []
+                    ws_existing = []
+            existing_revealed = list(dict.fromkeys([*ws_existing, *pov_disc.revealed_edge_ids]))
 
             if revealed:
                 next_revealed = list(dict.fromkeys([*existing_revealed, *pair_ids]))
@@ -534,6 +542,13 @@ class CampaignEdgesMixin:
             conn.execute(
                 "UPDATE world_state_snapshots SET revealed_edge_ids_json = ? WHERE turn_id = ?",
                 (json.dumps(next_revealed), leaf_turn_id),
+            )
+            sync_actor_discovered_field_conn(
+                conn,
+                turn_id=leaf_turn_id,
+                campaign_id=campaign_id,
+                field_name="revealed_edge_ids",
+                values=next_revealed,
             )
             conn.commit()
         finally:

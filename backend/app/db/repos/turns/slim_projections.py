@@ -68,6 +68,7 @@ def build_turn_tree_summary(
         parent_turn_id=turn.parent_turn_id,
         depth_index=turn.depth_index,
         actor_id=turn.actor_id,
+        pov_actor_id=turn.pov_actor_id,
         created_at=turn.created_at,
         is_bookmarked=bool(turn.is_bookmarked),
         user_note=turn.user_note,

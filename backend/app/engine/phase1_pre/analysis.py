@@ -70,9 +70,11 @@ def _build_phase1_present_desc(
     character_states: dict[str, CharacterStateSnapshot] | None,
     *,
     empty_label: str = "None (protagonist is alone in this location)",
+    primary_target_id: str | None = None,
 ) -> str:
     if not room_chars:
         return empty_label
+    eff_primary = (primary_target_id or "").strip() or "user"
     lines: list[str] = []
     for c in room_chars:
         c_st = (character_states or {}).get(c.id)
@@ -82,11 +84,11 @@ def _build_phase1_present_desc(
         if inv_names:
             gear_str += f" | Carried: {', '.join(inv_names)}"
         c_care = (
-            ensure_snapshot_care_state(c_st, c.baseline_psyche)
+            ensure_snapshot_care_state(c_st, c.baseline_psyche, primary_target_id=eff_primary)
             if c_st is not None
-            else seed_initial_care_state(c.baseline_psyche)
+            else seed_initial_care_state(c.baseline_psyche, primary_target_id=eff_primary)
         )
-        user_edge = c_care.relations.get("user")
+        user_edge = c_care.relations.get(eff_primary) or c_care.relations.get("user")
         disp_str = ""
         if user_edge is not None:
             disp_parts = [f"Trust={describe_trust_tier(user_edge.trust)}"]
@@ -114,7 +116,7 @@ def _build_phase1_hints_and_user_prompt(
     previous_speaker_id: str | None,
     character_states: dict[str, CharacterStateSnapshot] | None,
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None,
     decomp: DecomposedUserMessage | None,
     party_action: PartyActionSpec | None,
     other_known_locations: list[CandidateKnownLocation] | None,
@@ -128,10 +130,16 @@ def _build_phase1_hints_and_user_prompt(
     escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
     escort_bypass_links: Sequence[MovementLinkOverride] = (),
     waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
+    primary_target_id: str | None = None,
 ) -> str:
     p1_items: Sequence[ItemInstance | PersonaItemInstance] = (
         current_player_items if current_player_items is not None
-        else ([*persona_snapshot.equipped, *persona_snapshot.inventory] if persona_snapshot else ())
+        else (
+            [*subject_state.equipped, *subject_state.inventory] if subject_state is not None
+            else ([*persona_snapshot.equipped, *persona_snapshot.inventory] if persona_snapshot else ())
+        )
     )
     neighbor_desc = format_phase1_neighbor_summary(
         neighbors, active_location_id=active_location.id,
@@ -142,13 +150,9 @@ def _build_phase1_hints_and_user_prompt(
     library_room_chars = [c for c in room_chars if c.character_scope != "world_bundled"]
     bundled_room_chars = [c for c in room_chars if c.character_scope == "world_bundled"]
     present_desc = _build_phase1_present_desc(
-        library_room_chars,
-        character_states,
-        empty_label=(
-            "None (only background locals are present)"
-            if bundled_room_chars
-            else "None (protagonist is alone in this location)"
-        ),
+        library_room_chars, character_states,
+        empty_label=("None (only background locals are present)" if bundled_room_chars else "None (protagonist is alone in this location)"),
+        primary_target_id=primary_target_id,
     )
     bundled_block = ""
     if bundled_room_chars:
@@ -180,7 +184,10 @@ def _build_phase1_hints_and_user_prompt(
         escort_bypass_links=escort_bypass_links,
         waiting_visitors=waiting_visitors,
     )
-    persona_prompt_hint = _build_persona_manifest_hint(persona_snapshot, current_player_items)
+    persona_prompt_hint = _build_persona_manifest_hint(
+        persona_snapshot, current_player_items,
+        subject_character=subject_character, subject_state=subject_state,
+    )
 
     party_action_hint = ""
     if party_action is not None:
@@ -495,7 +502,7 @@ async def _invoke_phase1_llm_or_heuristic(
     room_chars: list[CharacterRecord],
     previous_speaker_id: str | None,
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None,
     already_unlocked_keys: set[str] | None,
     decomp: DecomposedUserMessage | None,
     party_action: PartyActionSpec | None,
@@ -503,6 +510,8 @@ async def _invoke_phase1_llm_or_heuristic(
     remote_characters: Sequence[CharacterRecord] = (),
     edge_block_overrides: Mapping[str, bool] | None = None,
     waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> tuple[PreTurnLLMOutput, PreTurnAnalysis]:
     facade = sys.modules.get("app.engine.phase1_pre")
     active_llm = getattr(facade, "llm_client", llm_client) if facade is not None else llm_client
@@ -548,6 +557,8 @@ async def _invoke_phase1_llm_or_heuristic(
             remote_characters=remote_characters,
             edge_block_overrides=edge_block_overrides,
             waiting_visitors=waiting_visitors,
+            subject_character=subject_character,
+            subject_state=subject_state,
         )
         return raw_output, PreTurnAnalysis(**raw_output.model_dump())
 
@@ -572,7 +583,7 @@ def _finalize_phase1_pre_analysis(
     is_search_action: bool,
     search_focus: str | None,
     persona_snapshot: PersonaRecord | None,
-    current_player_items: list[PersonaItemInstance] | None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None,
     disclosure_detection_mode: DisclosureDetectionMode,
     already_unlocked_keys: set[str] | None,
     present_characters_count: int,
@@ -580,6 +591,8 @@ def _finalize_phase1_pre_analysis(
     character_choices: Mapping[str, CharacterChoiceSet] | None,
     party_action: PartyActionSpec | None,
     message_is_synthetic: bool,
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
 ) -> PreTurnAnalysis:
     analysis.party_action = party_action
     if party_action is not None:
@@ -594,6 +607,8 @@ def _finalize_phase1_pre_analysis(
         present_characters_count=present_characters_count,
         mode=disclosure_detection_mode,
         llm_revealed_keys=raw_output.revealed_persona_keys,
+        subject_character=subject_character,
+        subject_state=subject_state,
     )
     bundled_ids = {c.id for c in room_chars if c.character_scope == "world_bundled"}
     raw_selected_bundled: list[str] = []
@@ -668,7 +683,7 @@ async def run_phase1_pre_analysis(
     character_choices: Mapping[str, CharacterChoiceSet] | None = None,
     message_is_synthetic: bool = False,
     persona_snapshot: PersonaRecord | None = None,
-    current_player_items: list[PersonaItemInstance] | None = None,
+    current_player_items: Sequence[PersonaItemInstance | ItemInstance] | None = None,
     disclosure_detection_mode: DisclosureDetectionMode = "llm_intent",
     already_unlocked_keys: set[str] | None = None,
     decomposed_message: DecomposedUserMessage | None = None,
@@ -686,6 +701,9 @@ async def run_phase1_pre_analysis(
     escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
     escort_bypass_links: Sequence[MovementLinkOverride] = (),
     waiting_visitors: Sequence[tuple[str, str, list[str]]] = (),
+    subject_character: CharacterRecord | None = None,
+    subject_state: CharacterStateSnapshot | None = None,
+    primary_target_id: str | None = None,
 ) -> PreTurnAnalysis:
     """Execute Phase 1 Pre-Turn Analysis via the Auxiliary Clerk (with offline fallback) and resolve RNG."""
     original_dice_mode = dice_mode
@@ -742,55 +760,35 @@ async def run_phase1_pre_analysis(
         escort_items=escort_items,
         escort_bypass_links=escort_bypass_links,
         waiting_visitors=waiting_visitors,
+        subject_character=subject_character,
+        subject_state=subject_state,
+        primary_target_id=primary_target_id,
     )
 
     raw_output, analysis = await _invoke_phase1_llm_or_heuristic(
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
+        system_prompt=system_prompt, user_prompt=user_prompt,
         schema_cls=PreTurnWithRoutingLLMOutput if scorable_routing_rules else PreTurnLLMOutput,
-        clerk_prof=profile or settings.clerk_profile,
-        user_message=user_message,
-        active_location=active_location,
-        neighbors=neighbors,
-        known_entities=known_entities,
-        room_chars=room_chars,
-        previous_speaker_id=previous_speaker_id,
-        persona_snapshot=persona_snapshot,
-        current_player_items=current_player_items,
-        already_unlocked_keys=already_unlocked_keys,
-        decomp=decomp,
-        party_action=party_action,
-        other_known_locations=other_known_locations,
-        remote_characters=remote_chars,
-        edge_block_overrides=edge_block_overrides,
-        waiting_visitors=waiting_visitors,
+        clerk_prof=profile or settings.clerk_profile, user_message=user_message,
+        active_location=active_location, neighbors=neighbors, known_entities=known_entities,
+        room_chars=room_chars, previous_speaker_id=previous_speaker_id,
+        persona_snapshot=persona_snapshot, current_player_items=current_player_items,
+        already_unlocked_keys=already_unlocked_keys, decomp=decomp, party_action=party_action,
+        other_known_locations=other_known_locations, remote_characters=remote_chars,
+        edge_block_overrides=edge_block_overrides, waiting_visitors=waiting_visitors,
+        subject_character=subject_character, subject_state=subject_state,
     )
 
+    _ = subject_character, subject_state
     return _finalize_phase1_pre_analysis(
-        analysis,
-        raw_output=raw_output,
-        user_message=user_message,
-        character=character,
-        active_location=active_location,
-        room_chars=room_chars,
-        room_char_ids=room_char_ids,
-        remote_chars=remote_chars,
-        remote_overflow_names=remote_overflow_names,
-        fallback_order=fallback_order,
-        is_solo=is_solo,
-        dice_mode=dice_mode,
-        original_dice_mode=original_dice_mode,
-        dice_mode_promoted=dice_mode_promoted,
-        manual_dice_override=manual_dice_override,
-        is_search_action=is_search_action,
-        search_focus=search_focus,
-        persona_snapshot=persona_snapshot,
-        current_player_items=current_player_items,
-        disclosure_detection_mode=disclosure_detection_mode,
-        already_unlocked_keys=already_unlocked_keys,
-        present_characters_count=len(present_characters) if present_characters is not None else len(room_chars),
-        rng=rng,
-        character_choices=character_choices,
-        party_action=party_action,
-        message_is_synthetic=message_is_synthetic,
+        analysis, raw_output=raw_output, user_message=user_message, character=character,
+        active_location=active_location, room_chars=room_chars, room_char_ids=room_char_ids,
+        remote_chars=remote_chars, remote_overflow_names=remote_overflow_names,
+        fallback_order=fallback_order, is_solo=is_solo, dice_mode=dice_mode,
+        original_dice_mode=original_dice_mode, dice_mode_promoted=dice_mode_promoted,
+        manual_dice_override=manual_dice_override, is_search_action=is_search_action,
+        search_focus=search_focus, persona_snapshot=persona_snapshot,
+        current_player_items=current_player_items, disclosure_detection_mode=disclosure_detection_mode,
+        already_unlocked_keys=already_unlocked_keys, present_characters_count=len(present_characters) if present_characters is not None else len(room_chars),
+        rng=rng, character_choices=character_choices, party_action=party_action,
+        message_is_synthetic=message_is_synthetic, subject_character=subject_character, subject_state=subject_state,
     )

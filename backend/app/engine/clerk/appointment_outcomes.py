@@ -12,6 +12,7 @@ from app.engine.appointment_outcome_effects import (
 )
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.movement.appointment_lifecycle import AppointmentOutcome
+from app.schemas.actor_identity import is_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import PartyRecord
 
@@ -34,7 +35,11 @@ def _stage4a_already_emitted_rel_event(
     if delta is None or not delta.relational_events:
         return False
     aliases = {target_id.casefold(), target_name.casefold()}
-    if target_id == "user":
+    if is_controlled_actor(
+        target_id,
+        active_pov_actor_id=ctx.effective_pov_actor_id(),
+        persona_character_id=ctx.persona_character_id,
+    ):
         aliases.update({"user", "player", (ctx.eff_persona_name or "").casefold()})
     aliases.discard("")
     for ev in delta.relational_events:
@@ -92,6 +97,7 @@ def process_appointment_outcomes(
         **ctx.prev_states_by_char,
         **ctx.updated_states_by_char,
     }
+    eff_pov = ctx.effective_pov_actor_id()
     effects = compute_appointment_outcome_effects(
         outcomes,
         turn_id=ctx.completed_turn.id,
@@ -115,6 +121,8 @@ def process_appointment_outcomes(
         skip_care_fn=lambda obs_id, tid, tname: _stage4a_already_emitted_rel_event(
             ctx, observer_id=obs_id, target_id=tid, target_name=tname
         ),
+        player_actor_id=eff_pov,
+        persona_character_id=ctx.persona_character_id,
     )
     ctx.appointment_history_rows.extend(effects.history_rows)
     ctx.updated_states_by_char.update(effects.updated_states_by_char)

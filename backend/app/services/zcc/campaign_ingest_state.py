@@ -29,9 +29,12 @@ from app.services.zcc.campaign_ingest_structure import (
     _prepare_campaign_ids,
 )
 from app.services.zcc.campaign_remap_core import (
+    _remap_actor_disclosure_provenance_json,
+    _remap_actor_disclosures_json,
     _remap_appointment_json_str,
     _remap_attendance_keys_json,
     _remap_dict_keys_json,
+    _remap_discovered_state_json,
     _remap_edge_block_overrides_json,
     _remap_id,
     _remap_id_list_json,
@@ -157,9 +160,11 @@ def _insert_character_and_persona_states(
                 relationship_notes_json, equipped_json, inventory_json,
                 unlocked_persona_keys_json, persona_knowledge_provenance_json,
                 affective_state_json, physical_stance, physical_context,
-                arc_objective_json, movement_plan_json, join_meta_json
+                arc_objective_json, movement_plan_json, join_meta_json,
+                bypass_blocked_links_json, discovered_state_json,
+                actor_disclosures_json, actor_disclosure_provenance_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mapped_tid,
@@ -181,6 +186,12 @@ def _insert_character_and_persona_states(
                 cs.get("arc_objective_json"),
                 _remap_movement_plan_json(cs.get("movement_plan_json"), id_remap),
                 _remap_join_meta_json(cs.get("join_meta_json"), id_remap),
+                _remap_link_overrides_json(cs.get("bypass_blocked_links_json"), id_remap),
+                _remap_discovered_state_json(cs.get("discovered_state_json"), id_remap),
+                _remap_actor_disclosures_json(cs.get("actor_disclosures_json"), id_remap),
+                _remap_actor_disclosure_provenance_json(
+                    cs.get("actor_disclosure_provenance_json"), id_remap
+                ),
             ),
         )
 

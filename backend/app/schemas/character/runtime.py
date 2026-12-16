@@ -35,7 +35,11 @@ from app.schemas.party import (
     PartyInviteDecision,
     TravelIntent,
 )
-from app.schemas.spatial_links import DoorDecision
+from app.schemas.spatial_links import (
+    DoorDecision,
+    MovementLinkOverride,
+    _dedupe_schema_link_overrides,
+)
 from app.schemas.physical import (
     PhysicalStance as PhysicalStance,
     normalize_physical_stance,
@@ -428,6 +432,44 @@ class CharacterJoinMetadata(BaseModel):
         return self.model_copy(update={"arrival_cue_pending": False})
 
 
+def _dedupe_str_list(raw: Any) -> list[str]:
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for val in raw:
+        clean = str(val or "").strip()
+        if not clean or clean in seen:
+            continue
+        seen.add(clean)
+        out.append(clean)
+    return out
+
+
+class CharacterDiscoveredState(BaseModel):
+    """Per-actor branch-scoped fog-of-war / epistemic discovery ledger."""
+
+    visited_location_ids: list[str] = Field(default_factory=list)
+    visited_container_ids: list[str] = Field(default_factory=list)
+    revealed_lore_ids: list[str] = Field(default_factory=list)
+    revealed_edge_ids: list[str] = Field(default_factory=list)
+    revealed_prop_ids: list[str] = Field(default_factory=list)
+    met_character_ids: list[str] = Field(default_factory=list)
+
+    @field_validator(
+        "visited_location_ids",
+        "visited_container_ids",
+        "revealed_lore_ids",
+        "revealed_edge_ids",
+        "revealed_prop_ids",
+        "met_character_ids",
+        mode="before",
+    )
+    @classmethod
+    def _clean_id_lists(cls, val: Any) -> list[str]:
+        return _dedupe_str_list(val)
+
+
 class CharacterStateSnapshot(BaseModel):
     """Turn-indexed affective, spatial, inventory, and motivational state of a character."""
 
@@ -456,6 +498,23 @@ class CharacterStateSnapshot(BaseModel):
     inventory: list[ItemInstance] = Field(default_factory=list)
     unlocked_persona_keys: list[str] = Field(default_factory=list)
     persona_knowledge_provenance: dict[str, Any] = Field(default_factory=dict)
+    bypass_blocked_links: list[MovementLinkOverride] = Field(
+        default_factory=list,
+        max_length=64,
+        description="Standing non-item clearances across blocked links for this actor on this branch.",
+    )
+    discovered_state: CharacterDiscoveredState = Field(
+        default_factory=CharacterDiscoveredState,
+        description="Per-actor fog-of-war discovery ledger at this turn.",
+    )
+    actor_disclosures: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Secrets belonging to other actors disclosed to this character, keyed by subject actor ID.",
+    )
+    actor_disclosure_provenance: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Pairwise provenance for disclosed secrets keyed by '<subject_actor_id>:<secret_key>' (or legacy '<secret_key>').",
+    )
     care_state: AffectiveCareState | None = Field(
         default=None,
         description="Self-contained 4-layer CARE affective and relational snapshot.",
@@ -469,10 +528,58 @@ class CharacterStateSnapshot(BaseModel):
         description="Concise micro-spatial/body context (orientation, cover, hands/contact).",
     )
 
-    @field_validator("equipped", "inventory", mode="before")
+    @field_validator("equipped", mode="before")
     @classmethod
-    def _coerce_state_items(cls, val: Any) -> list[ItemInstance]:
-        return coerce_item_list(val)
+    def _coerce_equipped_items(cls, val: Any) -> list[ItemInstance]:
+        return coerce_item_list(val, default_is_secret=False)
+
+    @field_validator("inventory", mode="before")
+    @classmethod
+    def _coerce_inventory_items(cls, val: Any) -> list[ItemInstance]:
+        return coerce_item_list(val, default_is_secret=True)
+
+    @field_validator("discovered_state", mode="before")
+    @classmethod
+    def _coerce_discovered_state(cls, val: Any) -> CharacterDiscoveredState:
+        if isinstance(val, CharacterDiscoveredState):
+            return val
+        if isinstance(val, Mapping):
+            return CharacterDiscoveredState.model_validate(dict(val))
+        return CharacterDiscoveredState()
+
+    @field_validator("actor_disclosures", mode="before")
+    @classmethod
+    def _coerce_actor_disclosures(cls, val: Any) -> dict[str, list[str]]:
+        if not isinstance(val, Mapping):
+            return {}
+        out: dict[str, list[str]] = {}
+        for raw_subject, raw_keys in val.items():
+            subject = str(raw_subject or "").strip()
+            if not subject:
+                continue
+            cleaned_keys = _dedupe_str_list(raw_keys)
+            if cleaned_keys:
+                out[subject] = cleaned_keys
+        return out
+
+    @field_validator("actor_disclosure_provenance", mode="before")
+    @classmethod
+    def _coerce_actor_disclosure_provenance(cls, val: Any) -> dict[str, dict[str, Any]]:
+        if not isinstance(val, Mapping):
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for raw_key, raw_meta in val.items():
+            clean_key = str(raw_key or "").strip()
+            if clean_key and isinstance(raw_meta, Mapping):
+                out[clean_key] = dict(raw_meta)
+        return out
+
+    @model_validator(mode="after")
+    def _normalize_bypass_links(self) -> CharacterStateSnapshot:
+        self.bypass_blocked_links = _dedupe_schema_link_overrides(
+            self.bypass_blocked_links
+        )[:64]
+        return self
 
     @field_validator("physical_stance", mode="before")
     @classmethod

@@ -15,6 +15,7 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
     run_remote_character_post_turn_agent,
 )
+from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.objectives import (
@@ -25,6 +26,7 @@ from app.engine.phase2_context import (
     format_remote_location_label,
     resolve_character_previous_state,
 )
+from app.schemas.actor_identity import is_legacy_player_sentinel, resolve_legacy_actor_key_map
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.turn import CharacterAgentDelta, Phase4ProgressEvent, TurnNodeRecord
 
@@ -100,6 +102,7 @@ async def run_remote_char_agent_entry(
             ctx.completed_turn.world_snapshot.parties,
             ctx.world_for_secrets,
         )
+        eff_primary = ctx.effective_pov_actor_id() or "user"
         c_delta = await run_remote_character_post_turn_agent(
             character=ch,
             prev_state=prev_st,
@@ -117,6 +120,8 @@ async def run_remote_char_agent_entry(
             world_time_label=ctx.current_time_str,
             is_mixed_room=bool(ctx.scene_characters) or len(ctx.remote_comms_characters) > 1,
             remote_comms_medium=ctx.remote_comms_medium,
+            primary_target_id=eff_primary,
+            persona_character_id=ctx.persona_character_id,
         )
         await ctx.emit_progress(
             Phase4ProgressEvent(
@@ -195,32 +200,39 @@ def _apply_uncovered_remote_whisper_fallback(
                 "target_location_id": None,
             }
         )
-        rem_allowed = {"user", *(p.id for p in ctx.known_participants if p.id != rem_char.id)}
+        eff_primary = ctx.effective_pov_actor_id() or "user"
+        rem_allowed = {eff_primary, *(p.id for p in ctx.known_participants if p.id != rem_char.id)}
         rem_prior_care = ensure_snapshot_care_state(
             rem_prev,
             rem_char.baseline_psyche,
             elapsed_minutes=ctx.prior_elapsed,
             allowed_target_ids=rem_allowed,
+            primary_target_id=eff_primary,
         )
         rem_post_care, _ = resolve_post_turn_care_state(
             rem_prior_care,
             psyche=rem_char.baseline_psyche,
             delta=rem_delta,
             cognition_impulse=None,
-            signals=MechanicalTurnSignals(visibility_ceiling_by_target={"user": "remote_comm"}),
+            signals=MechanicalTurnSignals(visibility_ceiling_by_target={eff_primary: "remote_comm"}),
             turn_elapsed_minutes=ctx.turn_elapsed,
             target_elapsed_minutes=ctx.new_campaign_elapsed,
             self_id=rem_char.id,
             self_name=rem_char.name,
             persona_name=ctx.eff_persona_name,
-            allowed_target_ids={"user"},
+            allowed_target_ids={eff_primary},
             character_name_map=ctx.char_name_map,
+            primary_target_id=eff_primary,
         )
         rem_snap = rem_prev.model_copy(
             update={
                 "turn_id": ctx.completed_turn.id,
                 "relationship_notes": {
-                    k: v for k, v in rem_prev.relationship_notes.items() if k in rem_allowed
+                    k: v
+                    for k, v in resolve_legacy_actor_key_map(
+                        rem_prev.relationship_notes, eff_primary
+                    ).items()
+                    if k in rem_allowed
                 },
             }
         )
@@ -281,13 +293,16 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
         if cleaned_obj_delta.remote_comms_recap:
             ctx.remote_comms_recaps[ch.id] = cleaned_obj_delta.remote_comms_recap
 
-        allowed_targets = {"user", *(p.id for p in ctx.known_participants if p.id != ch.id)}
-        user_updates = {
-            k: v for k, v in cleaned_obj_delta.stance_updates.items() if k == "user"
-        }
+        eff_primary = ctx.effective_pov_actor_id() or "user"
+        allowed_targets = {eff_primary, *(p.id for p in ctx.known_participants if p.id != ch.id)}
+        user_updates: dict[str, str] = {}
+        for k, v in cleaned_obj_delta.stance_updates.items():
+            if k == eff_primary or is_legacy_player_sentinel(k):
+                user_updates[eff_primary] = v
+        prev_rel = resolve_legacy_actor_key_map(prev_st.relationship_notes, eff_primary)
         merged_rel = {
             k: v
-            for k, v in {**prev_st.relationship_notes, **user_updates}.items()
+            for k, v in {**prev_rel, **user_updates}.items()
             if k in allowed_targets
         }
         new_want = cleaned_obj_delta.updated_want or (
@@ -305,12 +320,13 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
             ch.baseline_psyche,
             elapsed_minutes=ctx.prior_elapsed,
             allowed_target_ids=allowed_targets,
+            primary_target_id=eff_primary,
         )
         signals = MechanicalTurnSignals(
             roll_outcome=char_roll.outcome_tier if char_roll else None,
             roll_check_role=char_roll.check_role if char_roll else None,
             extracted_memories=tuple(cleaned_obj_delta.new_memories),
-            visibility_ceiling_by_target={"user": "remote_comm"},
+            visibility_ceiling_by_target={eff_primary: "remote_comm"},
         )
         cog_imp = (
             char_cog.to_feeling_impulse()
@@ -328,8 +344,9 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
             self_id=ch.id,
             self_name=ch.name,
             persona_name=ctx.eff_persona_name,
-            allowed_target_ids={"user"},
+            allowed_target_ids={eff_primary},
             character_name_map=ctx.char_name_map,
+            primary_target_id=eff_primary,
         )
         base_snap = CharacterStateSnapshot(
             turn_id=ctx.completed_turn.id,
@@ -345,8 +362,7 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
             relationship_notes=merged_rel,
             equipped=list(prev_st.equipped),
             inventory=list(prev_st.inventory),
-            unlocked_persona_keys=list(prev_st.unlocked_persona_keys),
-            persona_knowledge_provenance=dict(prev_st.persona_knowledge_provenance),
+            **snapshot_preservation_fields(prev_st),
             physical_stance=prev_st.physical_stance,
             physical_context=prev_st.physical_context,
             join_meta=(

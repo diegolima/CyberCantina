@@ -1067,7 +1067,12 @@ async def test_audit_hardening_dedup_prompt_sanitization_and_repo_guards(
     )
     assert dup_res.status_code == 200
     assert captured_participants == [c1.id, c2.id]
-    assert sorted(dup_res.json()["character_records"].keys()) == sorted([c1.id, c2.id])
+    dup_npcs = {
+        cid: rec
+        for cid, rec in dup_res.json()["character_records"].items()
+        if rec.get("character_scope") != "campaign_persona"
+    }
+    assert sorted(dup_npcs.keys()) == sorted([c1.id, c2.id])
 
     # 2. Schema bounds reject >120 char party name and >300 char shared_goal with 422
     too_long_name = client.post(

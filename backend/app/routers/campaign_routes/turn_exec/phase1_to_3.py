@@ -309,11 +309,16 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
         active_scene_entities=ctx.active_scene_entities,
         world_pool_entities=ctx.world_pool_entities,
     )
+    visited_locs_for_known = (
+        list(ctx.pov_discovered_state.visited_location_ids)
+        if (ctx.pov_discovered_state is not None and not ctx.campaign.world_settings.unlock_lore)
+        else (ctx.parent_turn.world_snapshot.visited_location_ids or [])
+    )
     ctx.candidate_known_locations = select_candidate_known_locations(
         ctx.world,
         ctx.active_location.id,
         ctx.neighbors,
-        visited_location_ids=ctx.parent_turn.world_snapshot.visited_location_ids or [],
+        visited_location_ids=visited_locs_for_known,
         revealed_edge_ids=ctx.revealed_edge_id_set,
         gm_unlocked=bool(ctx.campaign.world_settings.unlock_lore),
         user_message=ctx.effective_user_message,
@@ -327,12 +332,10 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
         call_kwargs = dict(p1_kwargs)
         try:
             sig = inspect.signature(p1_runner)
-            accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            if not accepts_var_kw:
-                if "remote_characters" not in sig.parameters:
-                    call_kwargs.pop("remote_characters", None)
-                if "remote_overflow_names" not in sig.parameters:
-                    call_kwargs.pop("remote_overflow_names", None)
+            if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+                for opt_p1 in ("remote_characters", "remote_overflow_names", "subject_character", "subject_state", "primary_target_id"):
+                    if opt_p1 not in sig.parameters:
+                        call_kwargs.pop(opt_p1, None)
         except (TypeError, ValueError):
             pass
         try:
@@ -446,6 +449,69 @@ async def _execute_phase1_pre_turn(ctx: TurnExecutionContext) -> None:
     apply_post_phase1_threshold_resolution(ctx)
 
 
+async def _resolve_prop_discovery_for_turn(ctx: TurnExecutionContext) -> None:
+    prior_revealed_props = (
+        list(ctx.pov_discovered_state.revealed_prop_ids)
+        if (ctx.pov_discovered_state is not None and not ctx.campaign.world_settings.unlock_lore)
+        else list(ctx.parent_turn.world_snapshot.revealed_prop_ids or [])
+    )
+    props_world_snapshot = (
+        ctx.parent_turn.world_snapshot.model_copy(update={"revealed_prop_ids": prior_revealed_props})
+        if (ctx.pov_discovered_state is not None and not ctx.campaign.world_settings.unlock_lore)
+        else ctx.parent_turn.world_snapshot
+    )
+    effective_unclaimed_props = resolve_effective_location_props(
+        ctx.active_location, props_world_snapshot, include_hidden=True
+    )
+    unrevealed_hidden_props = [p for p in effective_unclaimed_props if p.is_hidden]
+    newly_revealed_props = select_newly_discovered_hidden_props(
+        unrevealed_hidden_props, user_message=ctx.effective_user_message, pre_turn=ctx.pre_turn
+    )
+    newly_revealed_prop_ids = {p.id for p in newly_revealed_props}
+    ctx.newly_revealed_prop_ids = newly_revealed_prop_ids
+    ctx.initial_revealed_prop_ids = list(dict.fromkeys([*prior_revealed_props, *newly_revealed_prop_ids]))
+    initial_spawned_props = list(ctx.parent_turn.world_snapshot.spawned_props or [])
+    initial_auto_spawned_locs = list(ctx.parent_turn.world_snapshot.auto_spawned_prop_location_ids or [])
+    newly_spawned_prop_ids: set[str] = set()
+    spawned_crit_prop: SpawnedLocationProp | None = None
+    if is_crit_auto_spawn_eligible(
+        world_settings=ctx.campaign.world_settings,
+        pre_turn=ctx.pre_turn,
+        effective_unclaimed_props=effective_unclaimed_props,
+        world_snapshot=ctx.parent_turn.world_snapshot,
+        active_location_id=ctx.active_location.id,
+    ):
+        spawned_crit_prop = await generate_crit_auto_spawn_prop(
+            active_location=ctx.active_location,
+            world=ctx.world,
+            recent_turns=ctx.branch_turns,
+            search_focus=ctx.search_focus,
+            profile=ctx.eff_clerk,
+            prompt_template=ctx.effective_prompts.get("prop_spawn_system"),
+        )
+        initial_spawned_props.append(spawned_crit_prop)
+        initial_auto_spawned_locs = list(dict.fromkeys([*initial_auto_spawned_locs, ctx.active_location.id]))
+        newly_spawned_prop_ids.add(spawned_crit_prop.id)
+
+    ctx.initial_spawned_props = initial_spawned_props
+    ctx.initial_auto_spawned_locs = initial_auto_spawned_locs
+    ctx.newly_spawned_prop_ids = newly_spawned_prop_ids
+    visible_location_props: list[LocationProp] = [
+        p.model_copy(update={"is_hidden": False})
+        for p in effective_unclaimed_props
+        if not p.is_hidden or p.id in newly_revealed_prop_ids
+    ]
+    if spawned_crit_prop is not None:
+        visible_location_props.append(
+            LocationProp(
+                id=spawned_crit_prop.id, name=spawned_crit_prop.name, note=spawned_crit_prop.note,
+                flags=list(spawned_crit_prop.flags), lore_id=spawned_crit_prop.lore_id,
+                is_hidden=False, auto_spawned=True,
+            )
+        )
+    ctx.visible_location_props = visible_location_props
+
+
 async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> None:
     newly_discovered_edges = select_newly_discovered_secret_edges(
         ctx.undiscovered_secret_neighbors,
@@ -473,73 +539,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
     else:
         ctx.initial_revealed_edge_ids = ctx.prior_revealed_edge_ids
 
-    effective_unclaimed_props = resolve_effective_location_props(
-        ctx.active_location,
-        ctx.parent_turn.world_snapshot,
-        include_hidden=True,
-    )
-    unrevealed_hidden_props = [p for p in effective_unclaimed_props if p.is_hidden]
-    newly_revealed_props = select_newly_discovered_hidden_props(
-        unrevealed_hidden_props,
-        user_message=ctx.effective_user_message,
-        pre_turn=ctx.pre_turn,
-    )
-    newly_revealed_prop_ids = {p.id for p in newly_revealed_props}
-    ctx.newly_revealed_prop_ids = newly_revealed_prop_ids
-    ctx.initial_revealed_prop_ids = list(
-        dict.fromkeys(
-            [*(ctx.parent_turn.world_snapshot.revealed_prop_ids or []), *newly_revealed_prop_ids]
-        )
-    )
-    initial_spawned_props = list(ctx.parent_turn.world_snapshot.spawned_props or [])
-    initial_auto_spawned_locs = list(
-        ctx.parent_turn.world_snapshot.auto_spawned_prop_location_ids or []
-    )
-    newly_spawned_prop_ids: set[str] = set()
-    spawned_crit_prop: SpawnedLocationProp | None = None
-    if is_crit_auto_spawn_eligible(
-        world_settings=ctx.campaign.world_settings,
-        pre_turn=ctx.pre_turn,
-        effective_unclaimed_props=effective_unclaimed_props,
-        world_snapshot=ctx.parent_turn.world_snapshot,
-        active_location_id=ctx.active_location.id,
-    ):
-        spawned_crit_prop = await generate_crit_auto_spawn_prop(
-            active_location=ctx.active_location,
-            world=ctx.world,
-            recent_turns=ctx.branch_turns,
-            search_focus=ctx.search_focus,
-            profile=ctx.eff_clerk,
-            prompt_template=ctx.effective_prompts.get("prop_spawn_system"),
-        )
-        initial_spawned_props.append(spawned_crit_prop)
-        initial_auto_spawned_locs = list(
-            dict.fromkeys([*initial_auto_spawned_locs, ctx.active_location.id])
-        )
-        newly_spawned_prop_ids.add(spawned_crit_prop.id)
-
-    ctx.initial_spawned_props = initial_spawned_props
-    ctx.initial_auto_spawned_locs = initial_auto_spawned_locs
-    ctx.newly_spawned_prop_ids = newly_spawned_prop_ids
-
-    visible_location_props: list[LocationProp] = [
-        p.model_copy(update={"is_hidden": False})
-        for p in effective_unclaimed_props
-        if not p.is_hidden or p.id in newly_revealed_prop_ids
-    ]
-    if spawned_crit_prop is not None:
-        visible_location_props.append(
-            LocationProp(
-                id=spawned_crit_prop.id,
-                name=spawned_crit_prop.name,
-                note=spawned_crit_prop.note,
-                flags=list(spawned_crit_prop.flags),
-                lore_id=spawned_crit_prop.lore_id,
-                is_hidden=False,
-                auto_spawned=True,
-            )
-        )
-    ctx.visible_location_props = visible_location_props
+    await _resolve_prop_discovery_for_turn(ctx)
 
     initial_search_depths = dict(ctx.prior_search_depths)
     if ctx.is_search_action:
@@ -557,7 +557,7 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         has_user_override=ctx.eff_models.has_recall_prose_override,
         actor_context_ceiling=ctx.actor_ctx_ceiling,
     )
-    ctx.context_bundle = await resolve_phase2_turn_context(
+    p2_kwargs: dict[str, Any] = dict(
         repo=ctx.repo,
         campaign_id=ctx.campaign.id,
         world=ctx.world,
@@ -590,7 +590,20 @@ async def _resolve_discovery_and_phase2_context(ctx: TurnExecutionContext) -> No
         threshold_contact_mode=ctx.threshold_contact_mode,
         threshold_empty_room=ctx.threshold_empty_room,
         wait_interruption_notes=ctx.wait_interruption_notes,
+        active_pov_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
+        pov_actor_record=ctx.pov_actor_record,
     )
+    p2_fn = resolve_phase2_turn_context
+    try:
+        p2_sig = inspect.signature(p2_fn)
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in p2_sig.parameters.values()):
+            for opt_p2 in ("active_pov_actor_id", "persona_character_id", "pov_actor_record"):
+                if opt_p2 not in p2_sig.parameters:
+                    p2_kwargs.pop(opt_p2, None)
+    except (TypeError, ValueError):
+        pass
+    ctx.context_bundle = await p2_fn(**p2_kwargs)
 
 
 async def run_phase1_and_discovery(ctx: TurnExecutionContext) -> AsyncIterator[dict[str, Any]]:

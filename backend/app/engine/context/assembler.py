@@ -196,6 +196,9 @@ async def resolve_phase2_turn_context(
     threshold_contact_mode: str = "none",
     threshold_empty_room: bool = False,
     wait_interruption_notes: Sequence[str] = (),
+    active_pov_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    pov_actor_record: CharacterRecord | None = None,
 ) -> TurnContextBundle:
     """Phase 2: Scoped RAG & Context Resolution.
     Computes query embeddings once and partitions memory items between shared scene items
@@ -282,23 +285,23 @@ async def resolve_phase2_turn_context(
         is_narrator=is_narrator,
     )
 
+    eff_pov_id = (active_pov_actor_id or "").strip() or (persona_character_id or "").strip() or (leaf_turn.pov_actor_id or "").strip() or None
+    pov_state_for_ctx = (
+        _project_snapshot_to_elapsed(resolve_character_previous_state(branch_turns, pov_actor_record, active_location.id), pov_actor_record, target_elapsed)
+        if pov_actor_record is not None
+        else (leaf_turn.character_states.get(eff_pov_id) if eff_pov_id else None)
+    )
     shared_items, per_char_items, per_char_known = (
         resolve_phase2_item_lore_and_known_personas(
-            world=world,
-            branch_turns=branch_turns,
-            episodic_chunks=episodic_chunks,
-            present_characters=present_characters,
-            all_character_states=all_character_states,
-            pre_turn=pre_turn,
-            user_message=user_message,
-            narrator_directive=narrator_directive,
+            world=world, branch_turns=branch_turns, episodic_chunks=episodic_chunks,
+            present_characters=present_characters, all_character_states=all_character_states,
+            pre_turn=pre_turn, user_message=user_message, narrator_directive=narrator_directive,
             shared_scene_items=recall_bundle.shared_scene_items,
-            per_character_recalled_items=recall_bundle.by_character,
-            is_narrator=is_narrator,
-            working_memory_turns=working_memory_turns,
-            persona_snapshot=persona_snapshot,
-            current_player_state=current_player_state,
-            decomposed_message=decomp,
+            per_character_recalled_items=recall_bundle.by_character, is_narrator=is_narrator,
+            working_memory_turns=working_memory_turns, persona_snapshot=persona_snapshot,
+            current_player_state=current_player_state, decomposed_message=decomp,
+            subject_actor_id=eff_pov_id, persona_character_id=persona_character_id,
+            subject_character=pov_actor_record, subject_state=pov_state_for_ctx,
         )
     )
 
@@ -448,6 +451,8 @@ def assemble_four_zone_messages(
     threshold_empty_room: bool = False,
     wait_interruption_notes: Sequence[str] = (),
     threshold_visitors_cue: str | None = None,
+    active_pov_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[dict[str, str]]:
     """Construct the complete 4-Zone OpenAI messages array for the Main Actor Model."""
     zone_pov_char = pov_character or character
@@ -600,6 +605,8 @@ def assemble_four_zone_messages(
         threshold_empty_room=threshold_empty_room,
         wait_interruption_notes=wait_interruption_notes,
         threshold_visitors_cue=eff_visitors_cue,
+        primary_target_id=active_pov_actor_id or (leaf_turn.pov_actor_id or None) or persona_character_id,
+        persona_character_id=persona_character_id,
     )
     zone4_msg = {"role": "user", "content": zone4_content}
 

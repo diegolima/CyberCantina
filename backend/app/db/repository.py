@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.db.repos import (
+    ActivePovRemovalForbiddenError,
     AppointmentHistoryMixin,
     AuthUsersMixin,
     CampaignAccessOverridesMixin,
@@ -24,6 +25,7 @@ from app.db.repos import (
     ForbiddenMovementPlanError,
     LeafCharacterRemovalForbiddenError,
     MediaAssetsMixin,
+    PersonaRemovalForbiddenError,
     PersonasMixin,
     RepositoryBase,
     STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS,
@@ -137,12 +139,14 @@ class CantinaRepository(
 
 
 __all__ = [
+    "ActivePovRemovalForbiddenError",
     "CantinaRepository",
     "ChapterBoundaryConflictError",
     "CharacterAlreadyInBranchError",
     "DuplicatePersonaItemError",
     "ForbiddenMovementPlanError",
     "LeafCharacterRemovalForbiddenError",
+    "PersonaRemovalForbiddenError",
     "STAGED_CHARACTER_OWNERSHIP_TTL_SECONDS",
     "SaveWorldValidationError",
     "UNSET",

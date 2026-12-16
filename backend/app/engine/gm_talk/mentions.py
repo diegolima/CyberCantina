@@ -375,7 +375,11 @@ def search_gm_mentions(
     turn_digits = _parse_turn_number_query(ql) if ql else None
     chapter_digits = _parse_chapter_number_query(ql) if ql else None
 
-    player_party = get_player_party(bundle.current_world_snapshot.parties or [])
+    player_party = get_player_party(
+        bundle.current_world_snapshot.parties or [],
+        player_actor_id=vis.pov_actor_id,
+        persona_character_id=vis.persona_character_id,
+    )
     party_ids = set(player_party.member_ids) if player_party else set()
     present_ids = set(bundle.present_character_ids or [])
 

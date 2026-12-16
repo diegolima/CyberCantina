@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.character import (
     GalleryImage,
     ItemFlag,
+    PersonaLoreEntry,
     VALID_ITEM_FLAGS,
     strip_item_location_affixes,
 )
@@ -136,50 +137,6 @@ class PersonaItemInstance(BaseModel):
             dedup = [f for f in dedup if f != "artifact"]
         self.flags = dedup
         return self
-
-
-class PersonaLoreEntry(BaseModel):
-    """A secret backstory, affiliation, or trait possessed by the player character."""
-
-    id: str = Field(
-        default="",
-        description="Unique identifier, e.g. 'lore_ex_corpo_agent'.",
-    )
-    title: str = Field(..., min_length=1, max_length=120)
-    content: str = Field(..., min_length=1, max_length=1500)
-    is_secret: bool = Field(
-        default=True,
-        description="If True, only characters who have unlocked this entry will recall it.",
-    )
-    trigger_keywords: list[str] = Field(
-        default_factory=list,
-        description="Keywords in dialogue/prose that trigger the revelation of this lore.",
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_input(cls, data: Any) -> Any:
-        if isinstance(data, cls):
-            return data
-        if isinstance(data, dict):
-            raw_title = str(data.get("title") or "").strip()[:120]
-            lore_id = str(data.get("id") or "").strip()
-            if not lore_id:
-                digest = hashlib.sha1(
-                    (raw_title or "lore").lower().encode("utf-8"),
-                    usedforsecurity=False,
-                ).hexdigest()[:10]
-                lore_id = f"lore_{digest}"
-            kws = data.get("trigger_keywords")
-            if not isinstance(kws, list):
-                kws = [raw_title.lower()] if raw_title else []
-            return {
-                **data,
-                "id": lore_id,
-                "title": raw_title,
-                "trigger_keywords": [str(k).strip().lower() for k in kws if str(k).strip()],
-            }
-        return data
 
 
 class PersonaKnowledgeProvenance(BaseModel):

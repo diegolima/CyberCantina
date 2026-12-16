@@ -43,6 +43,33 @@ from app.db.repos.base import (
 from app.db.repos.character_versions import CharacterVersionsMixin
 
 
+def _validate_character_create_scope(
+    world_id: str | None,
+    origin_campaign_id: str | None,
+    character_scope: CharacterScope,
+) -> tuple[str | None, str | None]:
+    clean_world = str(world_id).strip() or None if isinstance(world_id, str) else world_id
+    clean_origin = (
+        str(origin_campaign_id).strip() or None
+        if isinstance(origin_campaign_id, str)
+        else origin_campaign_id
+    )
+    if character_scope == "world_bundled" and not clean_world:
+        raise DomainBadRequestError("World-bundled characters require a non-null world_id.")
+    if character_scope == "campaign_persona":
+        if not clean_origin:
+            raise DomainBadRequestError(
+                "Campaign persona characters require a non-null origin_campaign_id."
+            )
+        if clean_world is not None:
+            raise DomainBadRequestError("Campaign persona characters must have a null world_id.")
+    if clean_origin is not None and character_scope not in ("world_bundled", "campaign_persona"):
+        raise DomainBadRequestError(
+            "Campaign-created characters require character_scope in ('world_bundled', 'campaign_persona')."
+        )
+    return clean_world, clean_origin
+
+
 class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
     """Character creation, access checks, media staging, portraits/gallery, and soft-deletion."""
 
@@ -58,14 +85,9 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         origin_campaign_id: str | None = None,
     ) -> CharacterRecord:
         """Persist a CharacterWizardDraft and embed its backstory shards into the VectorStore."""
-        clean_world_id = str(world_id).strip() or None if isinstance(world_id, str) else world_id
-        clean_origin_campaign_id = (
-            str(origin_campaign_id).strip() or None if isinstance(origin_campaign_id, str) else origin_campaign_id
+        clean_world_id, clean_origin_campaign_id = _validate_character_create_scope(
+            world_id, origin_campaign_id, character_scope
         )
-        if character_scope == "world_bundled" and not clean_world_id:
-            raise DomainBadRequestError("World-bundled characters require a non-null world_id.")
-        if clean_origin_campaign_id is not None and character_scope != "world_bundled":
-            raise DomainBadRequestError("Campaign-created characters require character_scope='world_bundled'.")
         c_id = (
             validate_safe_character_id(character_id)
             if character_id is not None
@@ -143,6 +165,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
             version_snapshot = _build_character_version_snapshot(
                 character_id=c_id,
                 character_scope=character_scope,
+                origin_campaign_id=clean_origin_campaign_id,
                 world_id=clean_world_id,
                 default_starting_location_id=default_loc_id,
                 default_routine=default_routine,
@@ -246,6 +269,8 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
         if character_scope is not None:
             clauses.append("character_scope = ?")
             params.append(character_scope)
+        else:
+            clauses.append("character_scope != 'campaign_persona'")
         if world_id is not None:
             clauses.append("world_id = ?")
             params.append(world_id)
@@ -326,7 +351,9 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                 """
                 SELECT 1 FROM characters WHERE id = ? AND owner_id = ?
                 UNION
-                SELECT 1 FROM campaigns WHERE character_id = ? AND owner_id = ?
+                SELECT 1 FROM campaigns
+                WHERE (character_id = ? OR persona_character_id = ? OR active_pov_actor_id = ?)
+                  AND owner_id = ?
                 UNION
                 SELECT 1 FROM campaign_characters cc
                 JOIN campaigns c ON cc.campaign_id = c.id
@@ -338,7 +365,7 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                 """,
                 (
                     character_id, user_id,
-                    character_id, user_id,
+                    character_id, character_id, character_id, user_id,
                     character_id, user_id,
                     character_id, user_id, staged_cutoff,
                 ),
@@ -554,7 +581,13 @@ class CharactersMixin(CharacterVersionsMixin, WorldCastMixin):
                       SELECT 1 FROM campaign_characters cc WHERE cc.character_id = c.id
                   )
                   AND NOT EXISTS (
-                      SELECT 1 FROM campaigns camp WHERE camp.character_id = c.id
+                      SELECT 1 FROM campaigns camp
+                      WHERE camp.character_id = c.id
+                         OR camp.persona_character_id = c.id
+                         OR camp.active_pov_actor_id = c.id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM turn_nodes tn WHERE tn.pov_actor_id = c.id
                   )
                   AND NOT EXISTS (
                       SELECT 1 FROM character_states cs WHERE cs.character_id = c.id

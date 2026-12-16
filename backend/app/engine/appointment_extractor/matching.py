@@ -11,6 +11,7 @@ from app.engine.movement import (
     has_spelled_clock_time,
     reroute_movement_plan_after_relocation,
 )
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
 from app.schemas.party import (
     AppointmentAttendee,
@@ -256,6 +257,8 @@ def resolve_meeting_with_tokens(
     co_present_npc_parties: Sequence[PartyRecord],
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[AppointmentAttendee]:
     """Resolve extracted participant tokens into validated AppointmentAttendee records."""
     chars_by_id: dict[str, CharacterRecord] = {}
@@ -264,11 +267,20 @@ def resolve_meeting_with_tokens(
     parties_by_id: dict[str, PartyRecord] = {}
     for p in (*co_present_npc_parties, *all_parties):
         parties_by_id.setdefault(p.id, p)
+    eff_player_id = (player_actor_id or "").strip() or (persona_character_id or "").strip()
     owner_excl = (
         {owner_id}
         if owner_kind == "character"
         else (
-            {m for m in parties_by_id[owner_id].member_ids if m != USER_PARTY_MEMBER_ID}
+            {
+                m
+                for m in parties_by_id[owner_id].member_ids
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+            }
             if owner_id in parties_by_id
             else set()
         )
@@ -282,7 +294,10 @@ def resolve_meeting_with_tokens(
         low = tok.casefold()
         att: AppointmentAttendee | None = None
         if low in ("player", "user", USER_PARTY_MEMBER_ID.casefold()):
-            att = AppointmentAttendee(kind="player", id=USER_PARTY_MEMBER_ID)
+            if eff_player_id and not (owner_kind == "character" and eff_player_id == owner_id):
+                att = AppointmentAttendee(kind="character", id=eff_player_id)
+            else:
+                att = AppointmentAttendee(kind="player", id=USER_PARTY_MEMBER_ID)
         else:
             cid = tok[10:].strip() if low.startswith("character:") else (tok[5:].strip() if low.startswith("char:") else "")
             pid = tok[6:].strip() if low.startswith("party:") else ""
@@ -293,14 +308,32 @@ def resolve_meeting_with_tokens(
             elif pid and pid in parties_by_id:
                 p = parties_by_id[pid]
                 if not (owner_kind == "party" and p.id == owner_id):
-                    fb = [m for m in p.member_ids if m not in owner_excl and m != USER_PARTY_MEMBER_ID]
+                    fb = [
+                        m
+                        for m in p.member_ids
+                        if m not in owner_excl
+                        and not is_controlled_actor(
+                            m,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        )
+                    ]
                     att = AppointmentAttendee(kind="party", id=p.id, fallback_member_ids=fb)
             elif tok in chars_by_id:
                 if not (owner_kind == "character" and tok == owner_id):
                     att = AppointmentAttendee(kind="character", id=tok)
             elif tok in parties_by_id:
                 if not (owner_kind == "party" and tok == owner_id):
-                    fb = [m for m in parties_by_id[tok].member_ids if m not in owner_excl and m != USER_PARTY_MEMBER_ID]
+                    fb = [
+                        m
+                        for m in parties_by_id[tok].member_ids
+                        if m not in owner_excl
+                        and not is_controlled_actor(
+                            m,
+                            active_pov_actor_id=player_actor_id,
+                            persona_character_id=persona_character_id,
+                        )
+                    ]
                     att = AppointmentAttendee(kind="party", id=tok, fallback_member_ids=fb)
             else:
                 char_matches = [c for c in chars_by_id.values() if c.name.strip().casefold() == low]
@@ -310,7 +343,16 @@ def resolve_meeting_with_tokens(
                     party_matches = [p for p in parties_by_id.values() if (p.name or "").strip().casefold() == low]
                     if len(party_matches) == 1 and not (owner_kind == "party" and party_matches[0].id == owner_id):
                         p = party_matches[0]
-                        fb = [m for m in p.member_ids if m not in owner_excl and m != USER_PARTY_MEMBER_ID]
+                        fb = [
+                            m
+                            for m in p.member_ids
+                            if m not in owner_excl
+                            and not is_controlled_actor(
+                                m,
+                                active_pov_actor_id=player_actor_id,
+                                persona_character_id=persona_character_id,
+                            )
+                        ]
                         att = AppointmentAttendee(kind="party", id=p.id, fallback_member_ids=fb)
         if att is not None and att.key not in seen_keys:
             seen_keys.add(att.key)
@@ -417,7 +459,11 @@ def mirror_copresent_added_entry(
 ) -> AppointmentEntry:
     """Best-effort reciprocal mirroring strictly onto co-present NPC characters and NPC parties."""
     char_by_id = {c.id: c for c in co_present_characters}
-    party_by_id = {p.id: p for p in co_present_npc_parties if USER_PARTY_MEMBER_ID not in p.member_ids}
+    party_by_id = {
+        p.id: p
+        for p in co_present_npc_parties
+        if not party_contains_controlled_actor(p.member_ids)
+    }
     targets: list[tuple[Literal["character", "party"], str]] = []
     for att in created.meeting_with:
         if att.kind == "character" and att.id in char_by_id and not (source_kind == "character" and att.id == source_id):

@@ -31,6 +31,7 @@ from app.engine.movement.appointment_trace import (
     segment_at,
 )
 from app.engine.world_clock import format_world_timestamp, parse_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.party import (
     APPOINTMENT_SEPARATION_GRACE_MINUTES,
     AppointmentEntry,
@@ -38,7 +39,6 @@ from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
 )
 
@@ -647,6 +647,8 @@ def reconcile_appointment_lifecycles(
     prev_dt: datetime,
     new_dt: datetime,
     pre_waiting_targets: Mapping[tuple[Literal["party", "solo"], str], str | None] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> Pass2ReconcileResult:
     """Reconcile all pending/ongoing* appointments deterministically from turn traces."""
     parties_out = list(parties)
@@ -670,28 +672,25 @@ def reconcile_appointment_lifecycles(
     char_to_npc_party: dict[str, str] = {}
     player_party_members: set[str] = set()
     for p in parties_out:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
-            player_party_members.update(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
+        if party_contains_controlled_actor(
+            p.member_ids, persona_character_id=persona_character_id, active_pov_actor_id=player_actor_id
+        ):
+            player_party_members.update(
+                m for m in p.member_ids if not is_controlled_actor(m, persona_character_id, player_actor_id)
+            )
         else:
             for mid in p.member_ids:
                 char_to_npc_party[mid] = p.id
 
-    eff_active = set(active_character_ids) if active_character_ids is not None else (
-        set(char_locations.keys()) | set(plans_out.keys())
+    eff_active = (
+        set(active_character_ids) if active_character_ids is not None else (set(char_locations.keys()) | set(plans_out.keys()))
     )
     ctx = LifecycleContext(
-        parties_by_id=parties_by_id,
-        char_to_npc_party=char_to_npc_party,
-        player_party_member_ids=player_party_members,
-        player_follower_char_ids=set(player_follower_char_ids),
-        active_character_ids=eff_active,
-        char_locations=char_locations,
-        unit_traces=unit_traces,
-        player_trace=player_trace,
-        valid_location_ids=valid_location_ids,
-        location_names=location_names,
-        prev_dt=prev_dt,
-        new_dt=new_dt,
+        parties_by_id=parties_by_id, char_to_npc_party=char_to_npc_party,
+        player_party_member_ids=player_party_members, player_follower_char_ids=set(player_follower_char_ids),
+        active_character_ids=eff_active, char_locations=char_locations, unit_traces=unit_traces,
+        player_trace=player_trace, valid_location_ids=valid_location_ids, location_names=location_names,
+        prev_dt=prev_dt, new_dt=new_dt, player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
 
     events: list[MovementEvent] = []
@@ -699,19 +698,19 @@ def reconcile_appointment_lifecycles(
     releases: list[ReleaseRequest] = []
 
     for idx, p in enumerate(parties_out):
-        if p.movement_plan is None or USER_PARTY_MEMBER_ID in p.member_ids or not p.movement_plan.appointments:
+        if (
+            p.movement_plan is None or not p.movement_plan.appointments
+            or party_contains_controlled_actor(
+                p.member_ids, persona_character_id=persona_character_id, active_pov_actor_id=player_actor_id
+            )
+        ):
             continue
         meta = AppointmentUnitMeta("party", p.id, p.name or "NPC Group", p.id, None)
-        owners = tuple(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
+        owners = tuple(m for m in p.member_ids if not is_controlled_actor(m, persona_character_id, player_actor_id))
         next_plan = _reconcile_unit_plan(
-            plan=p.movement_plan,
-            ctx=ctx,
-            meta=meta,
-            owner_char_ids=owners,
+            plan=p.movement_plan, ctx=ctx, meta=meta, owner_char_ids=owners,
             pre_end_req_ids=pre_end_req_by_unit.get(("party", p.id), set()),
-            events=events,
-            outcomes=outcomes,
-            releases=releases,
+            events=events, outcomes=outcomes, releases=releases,
             was_waiting_target=(pre_waiting_targets or {}).get(("party", p.id)),
         )
         if next_plan != p.movement_plan:
@@ -722,18 +721,12 @@ def reconcile_appointment_lifecycles(
         if pl is None or not pl.appointments:
             continue
         meta = AppointmentUnitMeta("solo", cid, character_names.get(cid, cid), None, cid)
-        next_plan = _reconcile_unit_plan(
-            plan=pl,
-            ctx=ctx,
-            meta=meta,
-            owner_char_ids=(cid,),
+        plans_out[cid] = _reconcile_unit_plan(
+            plan=pl, ctx=ctx, meta=meta, owner_char_ids=(cid,),
             pre_end_req_ids=pre_end_req_by_unit.get(("solo", cid), set()),
-            events=events,
-            outcomes=outcomes,
-            releases=releases,
+            events=events, outcomes=outcomes, releases=releases,
             was_waiting_target=(pre_waiting_targets or {}).get(("solo", cid)),
         )
-        plans_out[cid] = next_plan
 
     return Pass2ReconcileResult(
         parties=parties_out,
@@ -756,6 +749,8 @@ def finalize_requested_appointment_ends(
     valid_location_ids: set[str],
     location_names: Mapping[str, str],
     world_timestamp: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> Pass2ReconcileResult:
     """Propagate end_requested_at across group_id and archive ended appointments on the current turn."""
     parsed_dt = parse_world_timestamp(world_timestamp)
@@ -790,4 +785,6 @@ def finalize_requested_appointment_ends(
         location_names=location_names,
         prev_dt=parsed_dt,
         new_dt=parsed_dt,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )

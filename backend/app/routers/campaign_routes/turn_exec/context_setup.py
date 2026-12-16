@@ -54,7 +54,9 @@ from app.engine.world_clock import (
 from app.routers.campaign_routes.turn_exec.context_helpers import (
     apply_knock_or_threshold_targeting,
     collect_scene_and_world_entities,
+    compute_turn_setup_fow_state,
     partition_adjacent_threshold_mentions,
+    resolve_pov_and_filter_participants,
 )
 from app.routers.campaign_routes.turn_exec.types import (
     TurnExecutionContext,
@@ -62,7 +64,6 @@ from app.routers.campaign_routes.turn_exec.types import (
     parse_search_slash_command,
     resolve_turn_attr,
 )
-from app.schemas.character import CharacterRecord
 from app.schemas.prose_diagnostics import AppliedProseHintRecord
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaTurnStateSnapshot
@@ -126,18 +127,12 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
         if parent_turn.character_states
         else ([campaign.character_id] if campaign.character_id else [])
     )
-    participants: list[CharacterRecord] = []
-    for cid in participant_ids:
-        try:
-            participants.append(
-                repo.get_character(
-                    cid, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids
-                )
-            )
-        except KeyError:
-            continue
-    if not participants:
-        participants = [primary_character] if primary_character is not None else []
+    persona_char_id, pov_actor_id, pov_actor_record, participants = (
+        resolve_pov_and_filter_participants(ctx, participant_ids)
+    )
+    ctx.persona_character_id = persona_char_id
+    ctx.pov_actor_id = pov_actor_id
+    ctx.pov_actor_record = pov_actor_record
     ctx.participants = participants
     ctx.participants_by_id = {c.id: c for c in participants}
 
@@ -169,6 +164,8 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
                 },
                 updated_char_plans_out=updated_override_plans,
                 world_timestamp=parent_turn.world_snapshot.world_timestamp,
+                player_actor_id=ctx.pov_actor_id,
+                persona_character_id=ctx.persona_character_id,
             )
             parent_turn.world_snapshot.active_location_id = active_location.id
             parent_turn.world_snapshot.parties = active_parties
@@ -177,6 +174,12 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
                     st.current_location_id = updated_char_locs[cid]
                 if cid in updated_override_plans:
                     st.movement_plan = updated_override_plans[cid]
+            if (
+                ctx.pov_actor_id
+                and ctx.pov_actor_id in parent_turn.character_states
+                and ctx.pov_actor_id not in updated_char_locs
+            ):
+                parent_turn.character_states[ctx.pov_actor_id].current_location_id = active_location.id
             p_state = parent_turn.character_state
             if p_state is not None:
                 if p_state.character_id in updated_char_locs:
@@ -209,41 +212,29 @@ def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
         valid_turn_ids=ctx.valid_turn_ids,
         campaign_id=ctx.campaign.id,
     )
-    prior_revealed_edge_ids = list(parent_turn.world_snapshot.revealed_edge_ids or [])
+    prior_revealed_edge_ids, setup_visited_loc_ids, _ = compute_turn_setup_fow_state(ctx)
     revealed_edge_id_set, revealed_edge_pairs = repo._resolve_revealed_edge_state(
         world.id, prior_revealed_edge_ids
     )
     ctx.prior_revealed_edge_ids = prior_revealed_edge_ids
     ctx.revealed_edge_id_set = revealed_edge_id_set
     ctx.neighbors = [
-        nb
-        for nb in all_neighbors
+        nb for nb in all_neighbors
         if not nb.is_secret
-        or is_edge_revealed(
-            nb.edge_id,
-            active_location.id,
-            nb.destination.id,
-            revealed_edge_id_set,
-            revealed_edge_pairs,
-        )
+        or is_edge_revealed(nb.edge_id, active_location.id, nb.destination.id, revealed_edge_id_set, revealed_edge_pairs)
     ]
     ctx.undiscovered_secret_neighbors = [
-        nb
-        for nb in all_neighbors
+        nb for nb in all_neighbors
         if nb.is_secret
-        and not is_edge_revealed(
-            nb.edge_id,
-            active_location.id,
-            nb.destination.id,
-            revealed_edge_id_set,
-            revealed_edge_pairs,
-        )
+        and not is_edge_revealed(nb.edge_id, active_location.id, nb.destination.id, revealed_edge_id_set, revealed_edge_pairs)
     ]
     ctx.episodic_chunks = repo.get_branch_episodic_chunks(ctx.campaign.id, ctx.valid_turn_ids)
 
     in_transit_ids = get_in_transit_character_ids(
         ctx.active_parties,
         parent_turn.character_states,
+        player_actor_id=ctx.pov_actor_id,
+        persona_character_id=ctx.persona_character_id,
     )
     present_characters = [
         c
@@ -267,7 +258,7 @@ def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
         start_location_id=start_loc_id,
         revealed_edge_ids=revealed_edge_id_set,
         revealed_edge_pairs=revealed_edge_pairs,
-        visited_location_ids=parent_turn.world_snapshot.visited_location_ids or (),
+        visited_location_ids=setup_visited_loc_ids,
         current_location_id=active_location.id,
     )
     ctx.reachable_loc_ids = reachable_loc_ids
@@ -427,6 +418,8 @@ def _validate_and_finalize_user_message(
                 all_characters=ctx.participants,
                 present_character_ids=ctx.present_char_ids,
                 active_parties=ctx.active_parties,
+                player_actor_id=ctx.pov_actor_id,
+                persona_character_id=ctx.persona_character_id,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -455,6 +448,8 @@ def _validate_and_finalize_user_message(
             active_parties=ctx.active_parties,
             location_name_by_id=loc_names,
             char_locations=char_locs_map,
+            player_actor_id=ctx.pov_actor_id,
+            persona_character_id=ctx.persona_character_id,
         )
         if parse_err is not None or parsed_pa is None:
             raise HTTPException(
@@ -467,6 +462,8 @@ def _validate_and_finalize_user_message(
                 all_characters=ctx.participants,
                 present_character_ids=ctx.present_char_ids,
                 active_parties=ctx.active_parties,
+                player_actor_id=ctx.pov_actor_id,
+                persona_character_id=ctx.persona_character_id,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -755,10 +752,15 @@ async def prepare_turn_context(ctx: TurnExecutionContext) -> AsyncIterator[dict[
     remote_enabled = bool(getattr(ctx.campaign.world_settings, "remote_comms_enabled", True))
     adj_threshold_map = partition_adjacent_threshold_mentions(ctx, ctx.participants)
     adj_allow_ids = set(adj_threshold_map.keys())
+    eff_met_ids = (
+        list(ctx.pov_discovered_state.met_character_ids)
+        if (ctx.pov_discovered_state is not None and not ctx.campaign.world_settings.unlock_lore)
+        else ctx.parent_turn.world_snapshot.met_character_ids
+    )
     eligible_mention_chars = filter_eligible_mention_characters(
         ctx.participants,
         present_character_ids=ctx.present_char_ids,
-        met_character_ids=ctx.parent_turn.world_snapshot.met_character_ids,
+        met_character_ids=eff_met_ids,
         parties=ctx.active_parties,
         character_states=ctx.parent_turn.character_states,
         unlock_lore=bool(ctx.campaign.world_settings.unlock_lore),

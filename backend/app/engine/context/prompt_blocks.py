@@ -225,7 +225,7 @@ def select_best_chunk_turn_match(
 
 
 def _is_physically_present_fallback(turn: TurnNodeRecord, character_id: str) -> bool:
-    if turn.actor_id == character_id:
+    if turn.actor_id == character_id or (turn.pov_actor_id and turn.pov_actor_id == character_id):
         return True
     in_transit_ids = get_in_transit_character_ids(
         turn.world_snapshot.parties,
@@ -562,8 +562,10 @@ def format_zone4_co_present_section(
     persona_snapshot: PersonaRecord | None,
     campaign_elapsed_minutes: int,
     narrative_voice: str | None,
+    primary_target_id: str | None = None,
 ) -> str:
     """Format the Zone 4 <other_characters_in_room> section."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     if is_solo:
         return (
             "\n  <other_characters_in_room>\n"
@@ -586,6 +588,7 @@ def format_zone4_co_present_section(
                 oc_state,
                 oc.baseline_psyche,
                 elapsed_minutes=campaign_elapsed_minutes,
+                primary_target_id=eff_primary,
             )
             oc_cog = (established_cognitions or {}).get(oc.id)
             if oc_cog is not None and not oc_cog.skipped:
@@ -597,7 +600,7 @@ def format_zone4_co_present_section(
                     composure_resilience=oc.baseline_psyche.temperament.composure_resilience,
                 )
             demeanor_info = f" [Demeanor: {oc_care.outward_demeanor}]"
-            player_edge = oc_care.relations.get("user")
+            player_edge = oc_care.relations.get(eff_primary) or oc_care.relations.get("user")
             if player_edge:
                 p_name = (
                     persona_snapshot.name.strip()
@@ -605,7 +608,7 @@ def format_zone4_co_present_section(
                     else "Player"
                 )
                 player_stance = f" [Stance toward {p_name}: {describe_edge_stance(player_edge)} (Trust: {describe_trust_tier(player_edge.trust)})]"
-            if character.id != "user":
+            if character.id != eff_primary and character.id != "user":
                 speaker_edge = oc_care.relations.get(character.id)
                 if speaker_edge:
                     speaker_desc = describe_edge_stance(speaker_edge)

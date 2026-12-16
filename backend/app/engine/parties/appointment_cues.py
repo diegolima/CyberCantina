@@ -12,6 +12,7 @@ from app.engine.movement import (
     has_live_ongoing_appointment,
     parse_routine_world_timestamp,
 )
+from app.schemas.actor_identity import is_controlled_actor
 from app.schemas.party import (
     AppointmentAttendee,
     AppointmentEntry,
@@ -29,6 +30,8 @@ def _format_cue_attendees(
     character_name_map: Mapping[str, str] | None,
     party_name_map: Mapping[str, str] | None,
     player_label: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     if is_secret:
         return "someone"
@@ -36,8 +39,11 @@ def _format_cue_attendees(
     pmap = party_name_map or {}
     parts: list[str] = []
     for att in attendees:
-        if att.kind == "player":
-            raw = player_label or "the player"
+        if att.kind == "player" or (
+            att.kind == "character"
+            and is_controlled_actor(att.id, persona_character_id, player_actor_id)
+        ):
+            raw = player_label or cmap.get(att.id) or "the player"
         elif att.kind == "party":
             raw = pmap.get(att.id) or "their squad"
         else:
@@ -59,6 +65,8 @@ def format_active_appointment_cue_line(
     party_name_map: Mapping[str, str] | None = None,
     player_label: str = "the player",
     subject_prefix: str = "",
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str | None:
     """Format waiting, ongoing, or ongoing_partial appointment cue lines with Trap 19 & secret guards."""
     if plan is None or not plan.appointments or not world_timestamp:
@@ -100,6 +108,8 @@ def format_active_appointment_cue_line(
                 character_name_map=character_name_map,
                 party_name_map=party_name_map,
                 player_label=player_label,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
             )
             with_part = f" with {who_str}" if appt.meeting_with else ""
             return f"{prefix_str}In ongoing meeting{lbl_clause}{with_part} {where_clause} (until {end_hhmm}; routines paused)."
@@ -107,10 +117,10 @@ def format_active_appointment_cue_line(
         present_atts = [a for a in appt.meeting_with if a.key in att_set]
         missing_atts = [a for a in appt.meeting_with if a.key not in att_set]
         present_str = _format_cue_attendees(
-            present_atts, is_secret=is_sec, character_name_map=character_name_map, party_name_map=party_name_map, player_label=player_label
+            present_atts, is_secret=is_sec, character_name_map=character_name_map, party_name_map=party_name_map, player_label=player_label, player_actor_id=player_actor_id, persona_character_id=persona_character_id
         )
         missing_str = "others" if is_sec else _format_cue_attendees(
-            missing_atts, is_secret=False, character_name_map=character_name_map, party_name_map=party_name_map, player_label=player_label
+            missing_atts, is_secret=False, character_name_map=character_name_map, party_name_map=party_name_map, player_label=player_label, player_actor_id=player_actor_id, persona_character_id=persona_character_id
         )
         return (
             f"{prefix_str}In partial meeting{lbl_clause} with {present_str} {where_clause} "
@@ -136,6 +146,8 @@ def format_active_appointment_cue_line(
             character_name_map=character_name_map,
             party_name_map=party_name_map,
             player_label=player_label,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         miss_hhmm = f"{miss_dt.hour:02d}:{miss_dt.minute:02d}"
         return f"{prefix_str}At {venue}{lbl_clause}, waiting for {wait_str} (missed after {miss_hhmm})."

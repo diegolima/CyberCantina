@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 import re
 import sys
 from dataclasses import dataclass, field
@@ -20,8 +21,19 @@ from app.engine.mentions import DecomposedUserMessage
 from app.engine.parties import find_member_party
 from app.engine.routine_extractor import extract_party_routine_from_turn
 from app.engine.spatial_geometry import CandidateKnownLocation
+from app.engine.spatial_access import format_exit_access_tag, resolve_actor_edge_access
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, ItemInstance, MemoryShard
-from app.schemas.party import MovementPlan, PartyEventDelta, USER_PARTY_MEMBER_ID
+from app.schemas.party import MovementPlan, PartyEventDelta
+from app.schemas.spatial_links import MovementLinkOverride
+from app.schemas.world import (
+    LocationNode,
+    LocationProp,
+    LoreNode,
+    NeighborLocationView,
+    format_distance_meters,
+    format_exit_travel_phrase,
+)
 from app.schemas.persona import PersonaItemInstance, PersonaRecord, PersonaTurnStateSnapshot
 from app.schemas.physical import PhysicalStateResetReason
 from app.schemas.turn import (
@@ -42,7 +54,45 @@ from app.schemas.turn import (
     WorldPostTurnDelta,
     WorldStateSnapshot,
 )
-from app.schemas.world import LocationNode, LocationProp, LoreNode, NeighborLocationView
+
+
+def format_clerk_neighbor_line(
+    n: NeighborLocationView,
+    *,
+    active_location_id: str | None = None,
+    edge_block_overrides: Mapping[str, bool] | None = None,
+    player_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    player_bypass_links: Sequence[MovementLinkOverride] = (),
+    escort_items: Sequence[ItemInstance | PersonaItemInstance] = (),
+    escort_bypass_links: Sequence[MovementLinkOverride] = (),
+) -> str:
+    """Format one neighbor exit line for the Phase 5 World Clerk prompt."""
+    meta = [
+        format_distance_meters(n.distance_meters),
+        format_exit_travel_phrase(n.distance_meters, n.speed_modifier, n.travel_mode),
+    ]
+    if n.obstacles:
+        meta.append(f"obstacles: {', '.join(n.obstacles)}")
+    if active_location_id:
+        res = resolve_actor_edge_access(
+            active_location_id,
+            n.destination.id,
+            base_is_blocked=n.is_blocked,
+            edge_block_overrides=edge_block_overrides,
+            actor_items=player_items,
+            actor_bypass_links=player_bypass_links,
+            escort_items=escort_items,
+            escort_bypass_links=escort_bypass_links,
+        )
+        tag = format_exit_access_tag(res)
+        if tag:
+            meta.append(tag)
+    elif n.is_blocked:
+        meta.append("BLOCKED")
+    return (
+        f"- [{n.compass_direction or 'N'}] id='{n.destination.id}': {n.destination.name} "
+        f"(via {n.direction_label}; {'; '.join(meta)})"
+    )
 
 
 def resolve_character_agent_fn():
@@ -119,6 +169,8 @@ def should_fast_path_passive_bystander(
     has_mechanics_roll: bool,
     player_moved_location: bool,
     dormant_bundled_character_ids: set[str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> bool:
     """Return True when a co-present bystander was completely unengaged and needs only deterministic CARE math."""
     if dormant_bundled_character_ids and character.id in dormant_bundled_character_ids:
@@ -134,7 +186,11 @@ def should_fast_path_passive_bystander(
         char_party = find_member_party(
             completed_turn.world_snapshot.parties or [], character.id
         )
-        if char_party is not None and USER_PARTY_MEMBER_ID in char_party.member_ids:
+        if char_party is not None and party_contains_controlled_actor(
+            char_party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             return False
     if character.id in decomposed_message.whispers_by_character_id:
         return False
@@ -188,6 +244,18 @@ class ClerkTurnContext:
     newly_discovered_edge_ids: set[str] | None = None
     on_progress: Phase5ProgressCallback | Phase4ProgressCallback | None = None
     dormant_bundled_character_ids: set[str] = field(default_factory=set)
+    pov_actor_id: str | None = None
+    active_pov_actor_id: str | None = None
+    persona_character_id: str | None = None
+
+    def effective_pov_actor_id(self) -> str | None:
+        return (
+            (self.pov_actor_id or "").strip()
+            or (getattr(self.completed_turn, "pov_actor_id", None) or "").strip()
+            or (self.active_pov_actor_id or "").strip()
+            or (self.persona_character_id or "").strip()
+            or None
+        )
 
     # Stage 0 derived setup & dispatch outputs
     clerk_prof: ModelProfile = None  # type: ignore[assignment]

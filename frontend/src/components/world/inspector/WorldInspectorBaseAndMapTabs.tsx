@@ -214,6 +214,7 @@ export interface WorldInspectorMapTabProps {
   onSaveWorldToLibrary?: () => void;
   edgeBlockOverrides?: Readonly<Record<string, boolean>>;
   activePersonaTurnState?: PersonaTurnStateSnapshot | null;
+  activePovActorId?: string | null;
   onUpdateEdgeBranchLock?: (
     edgeId: string,
     payload: EdgeBranchLockUpdatePayload
@@ -269,6 +270,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
   onSaveWorldToLibrary,
   edgeBlockOverrides,
   activePersonaTurnState,
+  activePovActorId = null,
   onUpdateEdgeBranchLock,
 }) => {
   const [mapDirty, setMapDirty] = useState(false);
@@ -385,6 +387,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
                   personaTurnState: activePersonaTurnState,
                   personaSnapshot: activePersona,
                   activeLocationId: activeLocationId ?? null,
+                  activePovActorId,
                   onUpdateEdgeBranchLock,
                 })
               : null

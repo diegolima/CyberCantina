@@ -1,5 +1,4 @@
 import {
-  USER_PARTY_MEMBER_ID,
   isPlanPausedInParty,
   type AppointmentEntry,
   type CharacterRecord,
@@ -10,6 +9,11 @@ import {
   type ScheduleCopySource,
   type ScheduleCopySourcePlan,
 } from "../types";
+import {
+  isControlledActorId,
+  isControlledParty,
+  type PovActorContext,
+} from "./actorIdentity";
 import {
   sanitizeImportedAppointment,
 } from "./appointmentAttendeeHelpers";
@@ -136,6 +140,7 @@ export function buildCampaignScheduleCopySources(params: {
   fallbackCharacters?: readonly CharacterRecord[];
   fallbackCurrentState?: CharacterStateSnapshot | null;
   parties?: readonly PartyRecord[];
+  povContext?: PovActorContext;
 }): ScheduleCopySource[] {
   const {
     characterRecords,
@@ -144,6 +149,7 @@ export function buildCampaignScheduleCopySources(params: {
     fallbackCharacters,
     fallbackCurrentState,
     parties,
+    povContext,
   } = params;
 
   const charNameById = new Map<string, string>();
@@ -187,6 +193,12 @@ export function buildCampaignScheduleCopySources(params: {
 
   const soloSources: ScheduleCopySource[] = [];
   for (const [charId, st] of statesById.entries()) {
+    if (
+      isControlledActorId(charId, povContext) ||
+      characterRecords?.[charId]?.character_scope === "campaign_persona"
+    ) {
+      continue;
+    }
     soloSources.push({
       unitKind: "solo",
       unitId: charId,
@@ -199,7 +211,7 @@ export function buildCampaignScheduleCopySources(params: {
 
   const partySources: ScheduleCopySource[] = [];
   for (const party of parties ?? []) {
-    if (!party?.id || party.member_ids.includes(USER_PARTY_MEMBER_ID)) continue;
+    if (!party?.id || isControlledParty(party, povContext)) continue;
     partySources.push({
       unitKind: "party",
       unitId: party.id,

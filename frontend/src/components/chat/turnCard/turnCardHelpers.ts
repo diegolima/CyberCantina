@@ -11,6 +11,7 @@ import {
   computeNonSecretReachableLocationIds,
   isSecretRoutineLocationId,
 } from "../../../utils/movementHelpers";
+import { resolveTurnDiscoveredState } from "../../../utils/actorIdentity";
 
 export type TurnAgentPillStatus = Phase4TurnProgress["agents"][string]["status"];
 
@@ -215,6 +216,7 @@ export function formatMaskedExcusedDepartures(
   );
   if (departureEvents.length === 0) return [];
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
+  const discovered = unlockLore ? null : resolveTurnDiscoveredState(turn, bundle);
   const reachableIds = unlockLore
     ? null
     : computeNonSecretReachableLocationIds(
@@ -225,14 +227,8 @@ export function formatMaskedExcusedDepartures(
             (bundle.visible_locations ?? []).find((l) => l.is_starting_location)?.id ??
             bundle.visible_locations?.[0]?.id ??
             bundle.active_location?.id,
-          revealedEdgeIds:
-            turn.world_snapshot?.revealed_edge_ids ??
-            bundle.current_world_snapshot?.revealed_edge_ids ??
-            [],
-          visitedLocationIds:
-            turn.world_snapshot?.visited_location_ids ??
-            bundle.current_world_snapshot?.visited_location_ids ??
-            [],
+          revealedEdgeIds: discovered?.revealed_edge_ids ?? [],
+          visitedLocationIds: discovered?.visited_location_ids ?? [],
           currentLocationId:
             turn.world_snapshot?.active_location_id ?? bundle.active_location?.id,
         }

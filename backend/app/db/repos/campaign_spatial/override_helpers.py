@@ -8,8 +8,11 @@ import sqlite3
 from typing import Any
 
 from app.db.repos.base import _dump_join_meta_json, _dump_movement_plan_json
+from app.db.repos.fog_of_war import merge_discovered_states
 from app.engine.movement import get_in_transit_character_ids
-from app.schemas.party import MovementPlan, USER_PARTY_MEMBER_ID
+from app.schemas.actor_identity import is_controlled_actor
+from app.schemas.character import CharacterDiscoveredState
+from app.schemas.party import MovementPlan
 from app.schemas.physical import resolve_post_turn_physical_state
 
 
@@ -127,6 +130,48 @@ def apply_location_override_in_place_conn(
                 "UPDATE persona_turn_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ?",
                 (next_ps, next_pc, turn_id),
             )
+    camp_pov_row = conn.execute(
+        """
+        SELECT COALESCE(c.active_pov_actor_id, c.persona_character_id) AS pov_id
+        FROM turn_nodes tn
+        JOIN campaigns c ON c.id = tn.campaign_id
+        WHERE tn.id = ?
+        """,
+        (turn_id,),
+    ).fetchone()
+    pov_id = str(camp_pov_row["pov_id"]).strip() if camp_pov_row and camp_pov_row["pov_id"] else None
+    if pov_id and pov_id not in moving_npcs:
+        pov_prev = all_prev_states.get(pov_id)
+        if pov_prev is not None:
+            next_ps, next_pc, _ = resolve_post_turn_physical_state(
+                pov_prev.physical_stance,
+                pov_prev.physical_context,
+                pov_prev.physical_stance,
+                pov_prev.physical_context,
+                location_changed=(world_target_id != pov_prev.current_location_id),
+                time_elapsed_minutes=0,
+            )
+            merged_disc = merge_discovered_states(
+                pov_prev.discovered_state,
+                CharacterDiscoveredState(
+                    visited_location_ids=merged_visited,
+                    visited_container_ids=merged_visited_containers,
+                    met_character_ids=merged_met,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE character_states
+                SET current_location_id = ?, physical_stance = ?, physical_context = ?, discovered_state_json = ?
+                WHERE turn_id = ? AND character_id = ?
+                """,
+                (world_target_id, next_ps, next_pc, merged_disc.model_dump_json(), turn_id, pov_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE character_states SET current_location_id = ? WHERE turn_id = ? AND character_id = ?",
+                (world_target_id, turn_id, pov_id),
+            )
 
 
 def apply_character_relocation_conn(
@@ -209,11 +254,18 @@ def persist_party_relocation_conn(
     member_ids: list[str],
     target_location_id: str,
     updated_parties: list[Any],
+    persona_character_id: str | None = None,
+    active_pov_actor_id: str | None = None,
 ) -> None:
     """Persist party relocation member states, parties_json, and met_character_ids."""
+    npc_member_ids = [
+        m
+        for m in member_ids
+        if not is_controlled_actor(m, persona_character_id, active_pov_actor_id)
+    ]
     if target_location_id == leaf_turn.world_snapshot.active_location_id and not any(
         target_location_id == p.location_id
-        and any(m in p.member_ids for m in member_ids if m != USER_PARTY_MEMBER_ID)
+        and any(m in p.member_ids for m in npc_member_ids)
         and p.movement_plan is not None
         and p.movement_plan.in_transit
         for p in updated_parties
@@ -222,7 +274,7 @@ def persist_party_relocation_conn(
             dict.fromkeys(
                 [
                     *(leaf_turn.world_snapshot.met_character_ids or ()),
-                    *(m for m in member_ids if m != USER_PARTY_MEMBER_ID),
+                    *npc_member_ids,
                 ]
             )
         )
@@ -240,7 +292,7 @@ def persist_party_relocation_conn(
             (json.dumps([p.model_dump() for p in updated_parties]), leaf_turn.id),
         )
     for mid in member_ids:
-        if mid == USER_PARTY_MEMBER_ID:
+        if is_controlled_actor(mid, persona_character_id, active_pov_actor_id):
             continue
         prev_st = leaf_turn.character_states.get(mid)
         if prev_st is None:

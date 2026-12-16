@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
 from app.db.repos.turns.props_and_hydration import resolve_effective_location_props
 from app.engine.movement import (
     compute_non_secret_reachable_location_ids,
@@ -35,15 +36,16 @@ class TurnsBundlesMixin:
         """Load filtered world, active location, neighbor locations, and visible edges."""
         campaign_id = campaign.id
         world_filtered = self.get_world(campaign.world_id, valid_turn_ids=valid_turn_ids, campaign_id=campaign_id)
-        visited_set = set(leaf_turn.world_snapshot.visited_location_ids or []) | {
-            leaf_turn.world_snapshot.active_location_id
-        }
+        _, pov_disc, pov_active_loc_id = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
+        visited_set = set(pov_disc.visited_location_ids) | (
+            {pov_active_loc_id} if pov_active_loc_id else set()
+        )
         loc_by_id = {loc.id: loc for loc in world_filtered.locations}
         for loc in world_filtered.locations:
             loc.is_visited = loc.id in visited_set
 
         active_loc = self.get_location(
-            leaf_turn.world_snapshot.active_location_id,
+            pov_active_loc_id,
             campaign_id=campaign_id,
             valid_turn_ids=valid_turn_ids,
         )
@@ -55,7 +57,7 @@ class TurnsBundlesMixin:
             active_loc.is_visited = True
 
         revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
-            campaign.world_id, leaf_turn.world_snapshot.revealed_edge_ids
+            campaign.world_id, pov_disc.revealed_edge_ids
         )
         gm_lore_unlocked = bool(campaign.world_settings.unlock_lore)
         neighbors = [
@@ -63,7 +65,8 @@ class TurnsBundlesMixin:
             for nb in self.get_neighbor_locations(
                 campaign.world_id, active_loc.id, valid_turn_ids=valid_turn_ids, campaign_id=campaign_id
             )
-            if not nb.is_secret
+            if gm_lore_unlocked
+            or not nb.is_secret
             or is_edge_revealed(nb.edge_id, active_loc.id, nb.destination.id, revealed_ids, revealed_pairs)
         ]
         for nb in neighbors:
@@ -92,13 +95,36 @@ class TurnsBundlesMixin:
     ) -> tuple[list[str], dict[str, CharacterRecord], PersonaTurnStateSnapshot]:
         """Resolve present character IDs, character records, and persona turn state."""
         campaign_id = campaign.id
+        active_pov_id = (
+            campaign.active_pov_actor_id or campaign.persona_character_id
+        )
+        conn_ret = self._connect()
+        try:
+            retired_rows = conn_ret.execute(
+                """
+                SELECT character_id, retired_at_turn_id
+                FROM campaign_characters
+                WHERE campaign_id = ? AND COALESCE(is_retired, 0) = 1
+                """,
+                (campaign_id,),
+            ).fetchall()
+        finally:
+            conn_ret.close()
+        retired_ids = {
+            str(r["character_id"])
+            for r in retired_rows
+            if r["retired_at_turn_id"] is None or str(r["retired_at_turn_id"]) in valid_turn_ids
+        }
         in_transit_ids = get_in_transit_character_ids(
             leaf_turn.world_snapshot.parties, leaf_turn.character_states
         )
         present_ids = [
             cid
             for cid, st in leaf_turn.character_states.items()
-            if st.current_location_id == active_location_id and cid not in in_transit_ids
+            if st.current_location_id == active_location_id
+            and cid not in in_transit_ids
+            and cid != active_pov_id
+            and cid not in retired_ids
         ]
         char_ids: list[str] = []
         if leaf_turn.character_states:
@@ -109,6 +135,9 @@ class TurnsBundlesMixin:
                     char_ids.append(cid)
         elif campaign.character_id:
             char_ids.append(campaign.character_id)
+        for extra_cid in (campaign.persona_character_id, campaign.active_pov_actor_id):
+            if extra_cid and extra_cid not in char_ids:
+                char_ids.append(extra_cid)
 
         char_records: dict[str, CharacterRecord] = {}
         for cid in char_ids:
@@ -121,14 +150,37 @@ class TurnsBundlesMixin:
 
         persona_turn_state = self.get_campaign_persona_turn_state(leaf_turn.id, campaign_id=campaign_id)
         if persona_turn_state is None:
-            persona_snap = campaign.persona_snapshot
-            persona_turn_state = PersonaTurnStateSnapshot(
-                turn_id=leaf_turn.id,
-                equipped=list(persona_snap.equipped) if persona_snap is not None else [],
-                inventory=list(persona_snap.inventory) if persona_snap is not None else [],
-                physical_stance="unspecified",
-                physical_context="",
+            persona_state = (
+                leaf_turn.character_states.get(campaign.persona_character_id)
+                if campaign.persona_character_id
+                else None
             )
+            if persona_state is not None:
+                from app.schemas.persona import PersonaItemInstance
+
+                persona_turn_state = PersonaTurnStateSnapshot(
+                    turn_id=leaf_turn.id,
+                    equipped=[
+                        PersonaItemInstance.model_validate(it.model_dump())
+                        for it in persona_state.equipped
+                    ],
+                    inventory=[
+                        PersonaItemInstance.model_validate(it.model_dump())
+                        for it in persona_state.inventory
+                    ],
+                    physical_stance=persona_state.physical_stance,
+                    physical_context=persona_state.physical_context,
+                    player_bypass_blocked_links=list(persona_state.bypass_blocked_links),
+                )
+            else:
+                persona_snap = campaign.persona_snapshot
+                persona_turn_state = PersonaTurnStateSnapshot(
+                    turn_id=leaf_turn.id,
+                    equipped=list(persona_snap.equipped) if persona_snap is not None else [],
+                    inventory=list(persona_snap.inventory) if persona_snap is not None else [],
+                    physical_stance="unspecified",
+                    physical_context="",
+                )
         return present_ids, char_records, persona_turn_state
 
     def _build_active_branch_state_fields(
@@ -152,11 +204,17 @@ class TurnsBundlesMixin:
         )
 
         leaf_snap = leaf_turn.world_snapshot
+        _, pov_disc, pov_active_loc_id = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
+        pov_revealed_props = pov_disc.revealed_prop_ids
         world_filtered.locations = [
             loc.model_copy(
                 update={
                     "props": resolve_effective_location_props(
-                        loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                        loc,
+                        leaf_snap,
+                        include_hidden=gm_lore_unlocked,
+                        preserve_hidden_flag=True,
+                        revealed_prop_ids_override=pov_revealed_props,
                     )
                 }
             )
@@ -165,7 +223,11 @@ class TurnsBundlesMixin:
         active_loc = active_loc.model_copy(
             update={
                 "props": resolve_effective_location_props(
-                    active_loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                    active_loc,
+                    leaf_snap,
+                    include_hidden=gm_lore_unlocked,
+                    preserve_hidden_flag=True,
+                    revealed_prop_ids_override=pov_revealed_props,
                 )
             }
         )
@@ -173,14 +235,29 @@ class TurnsBundlesMixin:
             nb.destination = nb.destination.model_copy(
                 update={
                     "props": resolve_effective_location_props(
-                        nb.destination, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                        nb.destination,
+                        leaf_snap,
+                        include_hidden=gm_lore_unlocked,
+                        preserve_hidden_flag=True,
+                        revealed_prop_ids_override=pov_revealed_props,
                     )
                 }
             )
+        projected_world_snapshot = leaf_snap.model_copy(
+            update={
+                "active_location_id": pov_active_loc_id,
+                "visited_location_ids": list(pov_disc.visited_location_ids),
+                "visited_container_ids": list(pov_disc.visited_container_ids),
+                "revealed_lore_ids": list(pov_disc.revealed_lore_ids),
+                "revealed_edge_ids": list(pov_disc.revealed_edge_ids),
+                "revealed_prop_ids": list(pov_disc.revealed_prop_ids),
+                "met_character_ids": list(pov_disc.met_character_ids),
+            }
+        )
 
         return {
             "campaign": campaign,
-            "current_world_snapshot": leaf_turn.world_snapshot,
+            "current_world_snapshot": projected_world_snapshot,
             "current_character_state": leaf_turn.character_state,
             "current_persona_turn_state": persona_turn_state,
             "character_states": leaf_turn.character_states,
@@ -203,16 +280,25 @@ class TurnsBundlesMixin:
         leaf_snap: WorldStateSnapshot,
         *,
         gm_lore_unlocked: bool,
+        pov_revealed_prop_ids: list[str] | None = None,
     ) -> None:
         if gm_lore_unlocked:
             return
-        rev_props_set = set(leaf_snap.revealed_prop_ids or [])
+        rev_props_set = set(
+            pov_revealed_prop_ids
+            if pov_revealed_prop_ids is not None
+            else (leaf_snap.revealed_prop_ids or [])
+        )
         seen_turns: set[int] = set()
         for t in turns:
             if id(t) in seen_turns:
                 continue
             seen_turns.add(id(t))
-            t_rev = set(t.world_snapshot.revealed_prop_ids or []) | rev_props_set
+            t_rev = (
+                rev_props_set
+                if pov_revealed_prop_ids is not None
+                else (set(t.world_snapshot.revealed_prop_ids or []) | rev_props_set)
+            )
             t.world_snapshot = t.world_snapshot.model_copy(
                 update={
                     "spawned_props": [
@@ -344,6 +430,7 @@ class TurnsBundlesMixin:
         if campaign.world_settings.unlock_lore or not branch_turns:
             return
         leaf_turn = branch_turns[-1]
+        _, pov_disc, pov_active_loc_id = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         eff_valid_turn_ids = valid_turn_ids if valid_turn_ids is not None else {t.id for t in branch_turns}
         world = self.get_world(
             campaign.world_id,
@@ -352,11 +439,11 @@ class TurnsBundlesMixin:
         )
         revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
             campaign.world_id,
-            leaf_turn.world_snapshot.revealed_edge_ids,
+            pov_disc.revealed_edge_ids,
         )
         start_loc_id = next(
             (loc.id for loc in world.locations if loc.is_starting_location),
-            world.locations[0].id if world.locations else leaf_turn.world_snapshot.active_location_id,
+            world.locations[0].id if world.locations else pov_active_loc_id,
         )
         non_secret_reachable_ids = compute_non_secret_reachable_location_ids(
             world.locations,
@@ -364,8 +451,8 @@ class TurnsBundlesMixin:
             start_location_id=start_loc_id,
             revealed_edge_ids=revealed_ids,
             revealed_edge_pairs=revealed_pairs,
-            visited_location_ids=leaf_turn.world_snapshot.visited_location_ids or (),
-            current_location_id=leaf_turn.world_snapshot.active_location_id,
+            visited_location_ids=pov_disc.visited_location_ids,
+            current_location_id=pov_active_loc_id,
         )
         secret_loc_names = sorted(
             {
@@ -402,11 +489,13 @@ class TurnsBundlesMixin:
             else [turn]
         )
         leaf_snap = eff_branch[-1].world_snapshot if eff_branch else turn.world_snapshot
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, eff_branch[-1] if eff_branch else turn)
         masked_copy = turn.model_copy(deep=True)
         self._filter_turns_hidden_spawned_props(
             [masked_copy],
             leaf_snap,
             gm_lore_unlocked=False,
+            pov_revealed_prop_ids=pov_disc.revealed_prop_ids,
         )
         self._mask_secret_movement_for_branch(
             campaign,
@@ -429,10 +518,12 @@ class TurnsBundlesMixin:
         all_turns = self.list_campaign_turn_nodes(campaign_id)
         self._filter_deleted_turn_media([*branch_turns, *all_turns])
         leaf_turn = branch_turns[-1]
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         self._filter_turns_hidden_spawned_props(
             [*branch_turns, *all_turns],
             leaf_turn.world_snapshot,
             gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+            pov_revealed_prop_ids=pov_disc.revealed_prop_ids,
         )
         self._mask_secret_movement_for_branch(
             campaign,
@@ -458,11 +549,13 @@ class TurnsBundlesMixin:
 
         branch_turns = self.get_branch_turn_chain(campaign.active_leaf_turn_id)
         leaf_turn = branch_turns[-1]
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         self._filter_deleted_turn_media([leaf_turn])
         self._filter_turns_hidden_spawned_props(
             [leaf_turn],
             leaf_turn.world_snapshot,
             gm_lore_unlocked=bool(campaign.world_settings.unlock_lore),
+            pov_revealed_prop_ids=pov_disc.revealed_prop_ids,
         )
         self._mask_secret_movement_for_branch(
             campaign,

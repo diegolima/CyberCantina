@@ -5,6 +5,7 @@ import {
   ChevronUp,
   CircleMinus,
   CirclePlus,
+  EyeOff,
   FileText,
   Lock,
   Pencil,
@@ -258,6 +259,15 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
               >
                 {item.name}
               </span>
+              {item.is_secret && (
+                <span
+                  className="item-flag-pill"
+                  style={{ color: "var(--accent-amber)", borderColor: "rgba(245, 158, 11, 0.35)" }}
+                  title="Concealed from other characters until disclosed"
+                >
+                  <EyeOff size={10} /> Secret
+                </span>
+              )}
               {isPerm && (
                 <span
                   className="item-flag-pill item-flag-permanent"

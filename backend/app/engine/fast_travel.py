@@ -19,7 +19,11 @@ from app.engine.bundled_activation import (
     evaluate_bundled_character_activations,
     is_bundled_character_promoted,
 )
-from app.engine.fast_travel_routing import FastTravelValidationError
+from app.engine.fast_travel_routing import (
+    FastTravelValidationError,
+    find_player_party_and_companions as _find_player_party_and_companions,
+    has_ongoing_appointment_at_location as _has_ongoing_appointment_at_location,
+)
 from app.engine.mentions import DecomposedUserMessage
 from app.engine.movement import (
     AppointmentOutcome,
@@ -36,13 +40,13 @@ from app.engine.spatial_access import (
     resolve_actor_edge_access,
 )
 from app.engine.world_clock import advance_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyEventDelta,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     pause_plan_in_party,
 )
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
@@ -132,8 +136,16 @@ class _SimContext:
     next_p_stance: PhysicalStance
     next_p_ctx: str
     gm_unlocked_spatial: bool
+    player_actor_id: str | None = None
+    persona_character_id: str | None = None
     movement_events: list[MovementEvent] = field(default_factory=list)
     outcomes: list[AppointmentOutcome] = field(default_factory=list)
+
+    def has_player(self, member_ids: Sequence[str]) -> bool:
+        return party_contains_controlled_actor(member_ids, active_pov_actor_id=self.player_actor_id, persona_character_id=self.persona_character_id)
+
+    def is_player(self, actor_id: str) -> bool:
+        return is_controlled_actor(actor_id, active_pov_actor_id=self.player_actor_id, persona_character_id=self.persona_character_id)
 
 
 def _collect_request_purity_violations(
@@ -204,30 +216,32 @@ def check_origin_fast_travel_readiness(
     parent_turn: TurnNodeRecord,
     participants: Sequence[CharacterRecord],
     world_snapshot: WorldStateSnapshot,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> Literal["ongoing_appointment", "origin_occupied"] | None:
     """Return block reason when origin room blocks fast travel, or None when clear."""
     base_states = dict(parent_turn.character_states or {})
     participants_by_id = {c.id: c for c in participants}
     parties = [p.model_copy() for p in (world_snapshot.parties or ())]
+    eff_player_id = (player_actor_id or "").strip() or (
+        getattr(parent_turn, "pov_actor_id", None) or ""
+    ).strip() or None
+    eff_persona_id = (persona_character_id or "").strip() or eff_player_id
     player_party, companion_ids = _find_player_party_and_companions(
-        parties, base_states, location_id=location_id
+        parties, base_states, location_id=location_id,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     )
     companion_set = set(companion_ids)
     if _has_ongoing_appointment_at_location(
-        location_id=location_id,
-        parties=parties,
-        char_states=base_states,
-        player_party_id=player_party.id if player_party else None,
-        companion_ids=companion_set,
+        location_id=location_id, parties=parties, char_states=base_states,
+        player_party_id=player_party.id if player_party else None, companion_ids=companion_set,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return "ongoing_appointment"
     if _room_has_awake_non_party_cast(
-        location_id=location_id,
-        participants_by_id=participants_by_id,
-        parties=parties,
-        char_states=base_states,
-        companion_ids=companion_set,
-        parent_turn=parent_turn,
+        location_id=location_id, participants_by_id=participants_by_id, parties=parties,
+        char_states=base_states, companion_ids=companion_set, parent_turn=parent_turn,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return "origin_occupied"
     return None
@@ -260,27 +274,6 @@ def is_fast_travel_request_eligible(
     )
 
 
-def _find_player_party_and_companions(
-    parties: Sequence[PartyRecord],
-    char_states: Mapping[str, CharacterStateSnapshot],
-    *,
-    location_id: str,
-) -> tuple[PartyRecord | None, list[str]]:
-    player_party = next((p for p in parties if USER_PARTY_MEMBER_ID in p.member_ids), None)
-    if player_party is None or player_party.location_id != location_id:
-        return player_party, []
-    in_transit = get_in_transit_character_ids(parties, char_states)
-    companions = [
-        mid
-        for mid in player_party.member_ids
-        if mid != USER_PARTY_MEMBER_ID
-        and mid not in in_transit
-        and (st := char_states.get(mid)) is not None
-        and st.current_location_id == location_id
-    ]
-    return player_party, companions
-
-
 def resolve_fast_travel_edge_and_access(
     *,
     edge_id: str,
@@ -289,6 +282,9 @@ def resolve_fast_travel_edge_and_access(
     world_snapshot: WorldStateSnapshot,
     player_state: PersonaTurnStateSnapshot,
     char_states: Mapping[str, CharacterStateSnapshot],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+    gm_unlocked_spatial: bool = False,
 ) -> tuple[LocationEdge, LocationNode, EdgeAccessResolution] | tuple[None, None, str]:
     """Validate directed edge, secret reveal, visited destination, and spatial access."""
     edge = next(
@@ -298,14 +294,18 @@ def resolve_fast_travel_edge_and_access(
     if edge is None:
         return None, None, "edge_not_found"
 
-    revealed_ids = set(world_snapshot.revealed_edge_ids or ())
+    eff_actor_id = (player_actor_id or "").strip() or (persona_character_id or "").strip()
+    pov_snap = char_states.get(eff_actor_id) if eff_actor_id else None
+    pov_disc = pov_snap.discovered_state if (pov_snap is not None and not gm_unlocked_spatial) else None
+    revealed_ids = set(pov_disc.revealed_edge_ids if pov_disc is not None else (world_snapshot.revealed_edge_ids or ()))
+    visited_ids = set(pov_disc.visited_location_ids if pov_disc is not None else (world_snapshot.visited_location_ids or ()))
     revealed_pairs = resolve_revealed_edge_pairs(world.edges, revealed_ids)
     if edge.is_secret and not is_edge_revealed(
         edge.id, edge.from_location_id, edge.to_location_id, revealed_ids, revealed_pairs
     ):
         return None, None, "secret_unrevealed"
 
-    if edge.to_location_id not in set(world_snapshot.visited_location_ids or ()):
+    if edge.to_location_id not in visited_ids:
         return None, None, "destination_unvisited"
 
     dest = next((loc for loc in world.locations if loc.id == edge.to_location_id), None)
@@ -313,98 +313,32 @@ def resolve_fast_travel_edge_and_access(
         return None, None, "destination_missing"
 
     escort_items, escort_bypass = collect_player_party_escort_access(
-        world_snapshot.parties, char_states, active_location_id=active_location.id
+        world_snapshot.parties, char_states, active_location_id=active_location.id,
+        player_actor_id=player_actor_id, persona_character_id=persona_character_id,
+    )
+    actor_items = (
+        [*(pov_snap.equipped or ()), *(pov_snap.inventory or ())]
+        if pov_snap is not None and (pov_snap.equipped or pov_snap.inventory)
+        else [*(player_state.equipped or ()), *(player_state.inventory or ())]
+    )
+    actor_bypass = (
+        list(pov_snap.bypass_blocked_links)
+        if pov_snap is not None and pov_snap.bypass_blocked_links
+        else list(player_state.player_bypass_blocked_links)
     )
     resolution = resolve_actor_edge_access(
         active_location.id,
         dest.id,
         base_is_blocked=edge.is_blocked,
         edge_block_overrides=world_snapshot.edge_block_overrides,
-        actor_items=[*(player_state.equipped or ()), *(player_state.inventory or ())],
-        actor_bypass_links=player_state.player_bypass_blocked_links,
+        actor_items=actor_items,
+        actor_bypass_links=actor_bypass,
         escort_items=escort_items,
         escort_bypass_links=escort_bypass,
     )
     if not resolution.traversable or resolution.status == "blocked":
         return None, None, "edge_blocked"
     return edge, dest, resolution
-
-
-def _has_ongoing_appointment_at_location(
-    *,
-    location_id: str,
-    parties: Sequence[PartyRecord],
-    char_states: Mapping[str, CharacterStateSnapshot],
-    player_party_id: str | None,
-    companion_ids: set[str],
-) -> bool:
-    for p in parties:
-        if p.movement_plan is None:
-            continue
-        is_player_unit = p.id == player_party_id
-        for appt in p.movement_plan.appointments:
-            if appt.status not in ("ongoing", "ongoing_partial"):
-                continue
-            if appt.location_id == location_id or is_player_unit:
-                return True
-            if p.location_id == location_id and any(
-                a.kind == "player"
-                or (a.kind == "character" and a.id in companion_ids)
-                or (a.kind == "party" and a.id == player_party_id)
-                for a in appt.meeting_with
-            ):
-                return True
-    for cid, st in char_states.items():
-        if st.movement_plan is None:
-            continue
-        for appt in st.movement_plan.appointments:
-            if appt.status not in ("ongoing", "ongoing_partial"):
-                continue
-            if (appt.location_id == location_id and st.current_location_id == location_id) or cid in companion_ids:
-                return True
-            if st.current_location_id == location_id and any(
-                a.kind == "player" or (a.kind == "character" and a.id in companion_ids)
-                for a in appt.meeting_with
-            ):
-                return True
-    return False
-
-
-def _room_has_awake_non_party_cast(
-    *,
-    location_id: str,
-    participants_by_id: Mapping[str, CharacterRecord],
-    parties: Sequence[PartyRecord],
-    char_states: Mapping[str, CharacterStateSnapshot],
-    companion_ids: set[str],
-    parent_turn: TurnNodeRecord | None,
-) -> bool:
-    in_transit = get_in_transit_character_ids(parties, char_states)
-    for p in parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids:
-            continue
-        if p.location_id == location_id and not (p.movement_plan and p.movement_plan.in_transit):
-            return True
-
-    room_chars = [
-        participants_by_id[cid]
-        for cid, st in char_states.items()
-        if cid not in in_transit and st.current_location_id == location_id and cid in participants_by_id
-    ]
-    non_companions = [c for c in room_chars if c.id not in companion_ids]
-    if not non_companions:
-        return False
-
-    act = evaluate_bundled_character_activations(
-        present_characters=room_chars,
-        decomposed_message=DecomposedUserMessage(raw_message="", public_text=""),
-        parent_turn=parent_turn,
-    )
-    awake_ids = {c.id for c in act.awake_characters}
-    return any(
-        ch.id in awake_ids or is_bundled_character_promoted(ch.id, parties, char_states)
-        for ch in non_companions
-    )
 
 
 def _project_and_relocate_companions(
@@ -504,7 +438,7 @@ def _finalize_fast_travel_ends(sc: _SimContext) -> set[str]:
         p.movement_plan is not None
         and any(a.end_requested_at is not None for a in p.movement_plan.appointments)
         for p in sc.sim_parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids
+        if not sc.has_player(p.member_ids)
     ) or any(
         st.movement_plan is not None
         and any(a.end_requested_at is not None for a in st.movement_plan.appointments)
@@ -523,6 +457,8 @@ def _finalize_fast_travel_ends(sc: _SimContext) -> set[str]:
         valid_location_ids={loc.id for loc in sc.world.locations},
         location_names={loc.id: loc.name for loc in sc.world.locations},
         world_timestamp=sc.new_ts,
+        player_actor_id=sc.player_actor_id,
+        persona_character_id=sc.persona_character_id,
     )
     sc.sim_parties = list(end_res.parties)
     for cid, next_plan in end_res.char_plans.items():
@@ -571,8 +507,8 @@ def _build_fast_travel_plan(
         player_label=sc.persona_snapshot.name if sc.persona_snapshot else "the player",
         player_party_ids={sc.player_party.id} if sc.player_party is not None else set(),
         player_companion_ids=sc.companion_set,
-        load_raw_shards_fn=load_raw_shards_fn,
-        load_char_fn=load_char_fn,
+        load_raw_shards_fn=load_raw_shards_fn, load_char_fn=load_char_fn,
+        player_actor_id=sc.player_actor_id, persona_character_id=sc.persona_character_id,
     )
     for cid, upd_snap in effects.updated_states_by_char.items():
         sc.sim_states[cid] = upd_snap
@@ -598,7 +534,7 @@ def _build_fast_travel_plan(
         plan = cur_snap.movement_plan
         if c_party is not None and plan is not None:
             p_status: Literal["paused_in_player_party", "paused_in_npc_party"] = (
-                "paused_in_player_party" if USER_PARTY_MEMBER_ID in c_party.member_ids else "paused_in_npc_party"
+                "paused_in_player_party" if sc.has_player(c_party.member_ids) else "paused_in_npc_party"
             )
             plan = pause_plan_in_party(plan, p_status)
         sc.sim_states[cid] = cur_snap.model_copy(update={"turn_id": sc.turn_id, "movement_plan": plan})
@@ -681,6 +617,8 @@ def simulate_fast_travel_turn(
     has_party_action: bool | None = None,
     load_raw_shards_fn: Callable[[str], Sequence[MemoryShard]] | None = None,
     load_char_fn: Callable[[str], CharacterRecord | None] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> FastTravelAttemptResult:
     """Evaluate fast-track eligibility and simulate full deterministic state purely in memory."""
     if not is_fast_travel_request_eligible(
@@ -697,31 +635,36 @@ def simulate_fast_travel_turn(
     base_states = dict(parent_turn.character_states or {})
     participants_by_id = {c.id: c for c in participants}
     parties = [p.model_copy() for p in (world_snapshot.parties or ())]
+    eff_player_id = (player_actor_id or "").strip() or (
+        getattr(parent_turn, "pov_actor_id", None) or ""
+    ).strip() or None
+    eff_persona_id = (persona_character_id or "").strip() or eff_player_id
 
     resolved = resolve_fast_travel_edge_and_access(
-        edge_id=(req.fast_travel_edge_id or "").strip(),
-        active_location=active_location,
-        world=world,
-        world_snapshot=world_snapshot,
-        player_state=player_state,
-        char_states=base_states,
+        edge_id=(req.fast_travel_edge_id or "").strip(), active_location=active_location,
+        world=world, world_snapshot=world_snapshot, player_state=player_state, char_states=base_states,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
+        gm_unlocked_spatial=gm_unlocked_spatial,
     )
     if resolved[0] is None or resolved[1] is None or not isinstance(resolved[2], EdgeAccessResolution):
         return FastTravelAttemptResult(eligible=False, fallback_reason=str(resolved[2]))
     edge, dest, resolution = resolved
 
     player_party, companion_ids = _find_player_party_and_companions(
-        parties, base_states, location_id=active_location.id
+        parties, base_states, location_id=active_location.id,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     )
     companion_set = set(companion_ids)
     if _has_ongoing_appointment_at_location(
         location_id=active_location.id, parties=parties, char_states=base_states,
         player_party_id=player_party.id if player_party else None, companion_ids=companion_set,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="ongoing_appointment")
     if _room_has_awake_non_party_cast(
         location_id=active_location.id, participants_by_id=participants_by_id,
         parties=parties, char_states=base_states, companion_ids=companion_set, parent_turn=parent_turn,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="origin_occupied")
 
@@ -757,6 +700,7 @@ def simulate_fast_travel_turn(
             update={"turn_id": turn_id, "physical_stance": next_p_stance, "physical_context": next_p_ctx}
         ),
         next_p_stance=next_p_stance, next_p_ctx=next_p_ctx, gm_unlocked_spatial=gm_unlocked_spatial,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     )
     adv_res = advance_all_offscreen_movements_with_appointments(
         parties=sc.sim_parties, character_states=sc.sim_states, character_names=sc.char_name_map,
@@ -767,6 +711,7 @@ def simulate_fast_travel_turn(
         start_char_locations={cid: st.current_location_id for cid, st in base_states.items()},
         player_follower_char_ids=companion_set, active_character_ids=set(sc.sim_states.keys()),
         edge_block_overrides=world_snapshot.edge_block_overrides,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     )
     sc.sim_parties = list(adv_res.parties)
     sc.movement_events.extend(adv_res.events)
@@ -777,17 +722,57 @@ def simulate_fast_travel_turn(
     if any(ev.kind == "arrived_at_player_location" and ev.to_location_id == dest.id for ev in sc.movement_events):
         return FastTravelAttemptResult(eligible=False, fallback_reason="destination_arrival")
     if _has_ongoing_appointment_at_location(
-        location_id=dest.id,
-        parties=sc.sim_parties,
-        char_states=sc.sim_states,
-        player_party_id=player_party.id if player_party else None,
-        companion_ids=companion_set,
+        location_id=dest.id, parties=sc.sim_parties, char_states=sc.sim_states,
+        player_party_id=player_party.id if player_party else None, companion_ids=companion_set,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="destination_appointment")
     if _room_has_awake_non_party_cast(
         location_id=dest.id, participants_by_id=participants_by_id, parties=sc.sim_parties,
         char_states=sc.sim_states, companion_ids=companion_set, parent_turn=None,
+        player_actor_id=eff_player_id, persona_character_id=eff_persona_id,
     ):
         return FastTravelAttemptResult(eligible=False, fallback_reason="destination_occupied")
 
     return _build_fast_travel_plan(sc, load_raw_shards_fn=load_raw_shards_fn, load_char_fn=load_char_fn)
+
+
+def _room_has_awake_non_party_cast(
+    *,
+    location_id: str,
+    participants_by_id: Mapping[str, CharacterRecord],
+    parties: Sequence[PartyRecord],
+    char_states: Mapping[str, CharacterStateSnapshot],
+    companion_ids: set[str],
+    parent_turn: TurnNodeRecord | None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> bool:
+    in_transit = get_in_transit_character_ids(
+        parties, char_states, player_actor_id=player_actor_id, persona_character_id=persona_character_id
+    )
+    for p in parties:
+        if party_contains_controlled_actor(
+            p.member_ids, persona_character_id=persona_character_id, active_pov_actor_id=player_actor_id
+        ):
+            continue
+        if p.location_id == location_id and not (p.movement_plan and p.movement_plan.in_transit):
+            return True
+    room_chars = [
+        participants_by_id[cid] for cid, st in char_states.items()
+        if cid not in in_transit and not is_controlled_actor(cid, persona_character_id, player_actor_id)
+        and st.current_location_id == location_id and cid in participants_by_id
+    ]
+    non_companions = [c for c in room_chars if c.id not in companion_ids]
+    if not non_companions:
+        return False
+    act = evaluate_bundled_character_activations(
+        present_characters=room_chars,
+        decomposed_message=DecomposedUserMessage(raw_message="", public_text=""),
+        parent_turn=parent_turn,
+    )
+    awake_ids = {c.id for c in act.awake_characters}
+    return any(
+        ch.id in awake_ids or is_bundled_character_promoted(ch.id, parties, char_states)
+        for ch in non_companions
+    )

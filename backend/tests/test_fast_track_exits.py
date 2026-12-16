@@ -219,12 +219,22 @@ def _seed_ft_campaign(
     )
     pts = bundle.current_persona_turn_state
     assert pts is not None
+    pov_id = camp.active_pov_actor_id or camp.persona_character_id
+    root_cs = dict(root.character_states)
+    if pov_id and pov_id in root_cs:
+        root_cs[pov_id] = root_cs[pov_id].model_copy(
+            update={
+                "discovered_state": root_cs[pov_id].discovered_state.model_copy(
+                    update={"visited_location_ids": visited, "met_character_ids": [comp.id]}
+                )
+            }
+        )
     repo.update_turn_post_clerk(
         turn_id=root.id,
         post_turn=PostTurnStateDelta(),
         updated_world_snapshot=snap,
         updated_character_state=None,
-        extra_character_states=list(root.character_states.values()),
+        extra_character_states=list(root_cs.values()),
         updated_persona_turn_state=pts.model_copy(
             update={
                 "physical_stance": "sitting",
@@ -263,6 +273,21 @@ def _set_root_posture_and_snapshot(
         if mutate_char_states is not None
         else dict(root.character_states)
     )
+    pov_id = bundle.campaign.active_pov_actor_id or bundle.campaign.persona_character_id
+    if pov_id and pov_id in updated_cs and mutate_snap is not None:
+        pov_st = updated_cs[pov_id]
+        updated_cs[pov_id] = pov_st.model_copy(
+            update={
+                "current_location_id": snap.active_location_id,
+                "discovered_state": pov_st.discovered_state.model_copy(
+                    update={
+                        "visited_location_ids": list(snap.visited_location_ids or ()),
+                        "revealed_edge_ids": list(snap.revealed_edge_ids or ()),
+                        "met_character_ids": list(snap.met_character_ids or ()),
+                    }
+                ),
+            }
+        )
     repo.update_turn_post_clerk(
         turn_id=root.id,
         post_turn=PostTurnStateDelta(),
@@ -573,10 +598,19 @@ def test_fast_track_seamless_sse_fallbacks_for_all_ineligible_cases(
     root_fb = repo.get_campaign_state_bundle(camp.id, owner_id=uid)
     assert root_fb is not None
     with repo._connect() as conn:
+        leaf_tid = root_fb.active_branch_turns[-1].id
         conn.execute(
             "UPDATE world_state_snapshots SET active_location_id = ?, visited_location_ids_json = ? WHERE turn_id = ?",
-            (lobby.id, json.dumps([lobby.id]), root_fb.active_branch_turns[-1].id),
+            (lobby.id, json.dumps([lobby.id]), leaf_tid),
         )
+        pov_cid = root_fb.campaign.active_pov_actor_id or root_fb.campaign.persona_character_id
+        if pov_cid and pov_cid in root_fb.character_states:
+            rst = root_fb.character_states[pov_cid]
+            next_disc = rst.discovered_state.model_copy(update={"visited_location_ids": [lobby.id]})
+            conn.execute(
+                "UPDATE character_states SET current_location_id = ?, discovered_state_json = ? WHERE turn_id = ? AND character_id = ?",
+                (lobby.id, next_disc.model_dump_json(), leaf_tid, pov_cid),
+            )
         conn.commit()
     ev_unvis = _parse_sse_events(
         client.post(
@@ -1000,7 +1034,9 @@ def test_fast_track_missed_appointment_secret_masking_and_zcc_roundtrip(
     assert len(shards) >= 1
     bystander_care = bundle.character_states[bystander.id].care_state
     assert bystander_care is not None
-    user_rel = bystander_care.relations.get("user")
+    persona_cid = bundle.campaign.persona_character_id
+    assert persona_cid is not None
+    user_rel = bystander_care.relations.get(persona_cid)
     assert user_rel is not None and (user_rel.grievance > 0 or user_rel.trust < 0)
 
     # Verify .zcc campaign export/import remaps post_turn.fast_travel IDs incl. companion_ids

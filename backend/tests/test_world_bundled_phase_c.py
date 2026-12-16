@@ -126,7 +126,12 @@ def test_zero_main_campaign_creation_and_opt_out(tmp_path: Path, monkeypatch: An
         assert bundle["campaign"]["character_id"] is None
         assert bundle["campaign"]["world_settings"]["narrative_voice"] == "storyteller"
         assert bundle["current_character_state"] is None
-        assert set(bundle["character_records"].keys()) == {mara.id, ghost.id}
+        npc_records = {
+            cid: rec
+            for cid, rec in bundle["character_records"].items()
+            if rec.get("character_scope") != "campaign_persona"
+        }
+        assert set(npc_records.keys()) == {mara.id, ghost.id}
         assert placed_npcs == [mara.id]
         root_turn = bundle["active_branch_turns"][-1]
         assert root_turn["actor_id"] == "__narrator__"
@@ -252,7 +257,12 @@ def test_single_lead_preserves_first_person_and_character_greeting(
         )
         assert no_cast_res.status_code == 200
         no_cast_bundle = no_cast_res.json()
-        assert set(no_cast_bundle["character_records"].keys()) == {lead.id}
+        no_cast_npcs = {
+            cid: rec
+            for cid, rec in no_cast_bundle["character_records"].items()
+            if rec.get("character_scope") != "campaign_persona"
+        }
+        assert set(no_cast_npcs.keys()) == {lead.id}
         assert no_cast_bundle["active_branch_turns"][-1]["world_snapshot"]["met_character_ids"] == [lead.id]
     finally:
         app.dependency_overrides.clear()

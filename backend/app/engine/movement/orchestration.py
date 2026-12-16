@@ -35,12 +35,12 @@ from app.engine.movement.routing import (
 )
 from app.engine.spatial_access import resolve_unit_traversable_edges
 from app.engine.world_clock import parse_world_timestamp
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterStateSnapshot
 from app.schemas.party import (
     MovementEvent,
     MovementPlan,
     PartyRecord,
-    USER_PARTY_MEMBER_ID,
     is_plan_paused_in_party,
     pause_plan_in_party,
 )
@@ -233,13 +233,20 @@ def _unpause_plan_after_player_exit(
 def get_in_transit_character_ids(
     parties: Sequence[PartyRecord],
     character_states: Mapping[str, CharacterStateSnapshot] | None = None,
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> set[str]:
     """Return IDs of all characters currently mid-edge (`in_transit=True`)."""
     in_transit_ids: set[str] = set()
     for p in parties:
         if p.movement_plan is not None and p.movement_plan.in_transit:
             for mid in p.member_ids:
-                if mid != USER_PARTY_MEMBER_ID:
+                if not is_controlled_actor(
+                    mid,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                ):
                     in_transit_ids.add(mid)
     for cid, st in (character_states or {}).items():
         if (
@@ -294,10 +301,19 @@ def _advance_party_units(
     trace_sinks: Mapping[tuple[Literal["party", "solo"], str], TraceSink] | None = None,
     defer_lifecycle_to_pass2: bool = False,
     edge_block_overrides: Mapping[str, bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[PartyRecord]:
     updated_parties: list[PartyRecord] = []
     for p in parties:
-        if USER_PARTY_MEMBER_ID in p.member_ids or p.movement_plan is None:
+        if (
+            party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            or p.movement_plan is None
+        ):
             updated_parties.append(p)
             continue
         unit_edges = resolve_unit_traversable_edges(
@@ -306,7 +322,12 @@ def _advance_party_units(
             member_states=[
                 character_states[m]
                 for m in p.member_ids
-                if m != USER_PARTY_MEMBER_ID and m in character_states
+                if not is_controlled_actor(
+                    m,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                and m in character_states
             ],
         )
         skip_now, is_delay_hold = _resolve_unit_skip_or_hold(
@@ -487,6 +508,36 @@ def _advance_solo_units(
         all_events.extend(evs)
 
 
+def _collect_unit_member_groups_and_waiting(
+    parties: Sequence[PartyRecord],
+    character_states: Mapping[str, CharacterStateSnapshot],
+    *,
+    player_actor_id: str | None,
+    persona_character_id: str | None,
+) -> tuple[set[str], set[str], set[tuple[Literal["party", "solo"], str]], dict[tuple[Literal["party", "solo"], str], str | None]]:
+    npc_party_member_ids: set[str] = set()
+    player_party_member_ids: set[str] = set()
+    for p in parties:
+        has_ctrl = party_contains_controlled_actor(
+            p.member_ids, active_pov_actor_id=player_actor_id, persona_character_id=persona_character_id
+        )
+        target = player_party_member_ids if has_ctrl else npc_party_member_ids
+        target.update(
+            m for m in p.member_ids if not is_controlled_actor(m, persona_character_id, player_actor_id)
+        )
+    relevant_keys = collect_appointment_relevant_unit_keys(
+        parties, character_states, player_actor_id=player_actor_id, persona_character_id=persona_character_id
+    )
+    pre_waiting_targets: dict[tuple[Literal["party", "solo"], str], str | None] = {}
+    for p in parties:
+        if p.movement_plan and p.movement_plan.status == "waiting_at_threshold":
+            pre_waiting_targets[("party", p.id)] = p.movement_plan.blocked_target_location_id
+    for cid, snap in character_states.items():
+        if snap.movement_plan and snap.movement_plan.status == "waiting_at_threshold":
+            pre_waiting_targets[("solo", cid)] = snap.movement_plan.blocked_target_location_id
+    return npc_party_member_ids, player_party_member_ids, relevant_keys, pre_waiting_targets
+
+
 def advance_all_offscreen_movements_with_appointments(
     *,
     parties: Sequence[PartyRecord],
@@ -507,24 +558,17 @@ def advance_all_offscreen_movements_with_appointments(
     player_follower_char_ids: Iterable[str] = (),
     active_character_ids: Iterable[str] | None = None,
     edge_block_overrides: Mapping[str, bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> OffscreenAdvanceResult:
     """Two-pass off-screen movement & appointment lifecycle reconciliation."""
     valid_location_ids = {loc.id for loc in locations}
     location_names = {loc.id: loc.name for loc in locations}
-    npc_party_member_ids: set[str] = set()
-    player_party_member_ids: set[str] = set()
-    for p in parties:
-        target = player_party_member_ids if USER_PARTY_MEMBER_ID in p.member_ids else npc_party_member_ids
-        target.update(m for m in p.member_ids if m != USER_PARTY_MEMBER_ID)
-
-    relevant_keys = collect_appointment_relevant_unit_keys(parties, character_states)
-    pre_waiting_targets: dict[tuple[Literal["party", "solo"], str], str | None] = {}
-    for p in parties:
-        if p.movement_plan and p.movement_plan.status == "waiting_at_threshold":
-            pre_waiting_targets[("party", p.id)] = p.movement_plan.blocked_target_location_id
-    for cid, snap in character_states.items():
-        if snap.movement_plan and snap.movement_plan.status == "waiting_at_threshold":
-            pre_waiting_targets[("solo", cid)] = snap.movement_plan.blocked_target_location_id
+    npc_party_member_ids, player_party_member_ids, relevant_keys, pre_waiting_targets = (
+        _collect_unit_member_groups_and_waiting(
+            parties, character_states, player_actor_id=player_actor_id, persona_character_id=persona_character_id
+        )
+    )
     trace_sinks: dict[tuple[Literal["party", "solo"], str], TraceSink] = {
         (uk, uid): TraceSink(travel_group=f"{uk}:{uid}") for uk, uid in relevant_keys
     }
@@ -538,6 +582,7 @@ def advance_all_offscreen_movements_with_appointments(
         start_player_location_id=start_player_location_id, new_player_location_id=new_player_location_id,
         elapsed_minutes=elapsed_minutes, skip_p_set=set(skip_party_ids),
         delay_p_set=set(delay_check_party_ids), prev_world_timestamp=prev_world_timestamp,
+        player_actor_id=player_actor_id, persona_character_id=persona_character_id,
         new_world_timestamp=new_world_timestamp, moved_char_locations=moved_char_locations,
         all_events=all_events, trace_sinks=trace_sinks, defer_lifecycle_to_pass2=True,
         edge_block_overrides=edge_block_overrides,
@@ -600,6 +645,8 @@ def advance_all_offscreen_movements_with_appointments(
             prev_dt=prev_dt,
             new_dt=new_dt,
             pre_waiting_targets=pre_waiting_targets,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         updated_parties, all_char_plans = p2.parties, p2.char_plans
         all_events.extend(p2.events)
@@ -611,6 +658,7 @@ def advance_all_offscreen_movements_with_appointments(
             new_player_location_id=new_player_location_id, new_dt=new_dt,
             new_world_timestamp=new_world_timestamp, moved_char_locations=moved_char_locations, all_events=all_events,
             edge_block_overrides=edge_block_overrides,
+            player_actor_id=player_actor_id, persona_character_id=persona_character_id,
         )
 
     apply_post_pass2_unpause(
@@ -619,6 +667,7 @@ def advance_all_offscreen_movements_with_appointments(
         new_player_location_id=new_player_location_id, new_world_timestamp=new_world_timestamp,
         unpause_fn=_unpause_plan_after_player_exit,
         edge_block_overrides=edge_block_overrides,
+        player_actor_id=player_actor_id, persona_character_id=persona_character_id,
     )
     final_updated_plans = {
         cid: final_pl

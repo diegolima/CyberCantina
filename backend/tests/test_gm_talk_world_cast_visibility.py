@@ -164,10 +164,20 @@ def _seed_cast_campaign(repo: CantinaRepository) -> dict[str, Any]:
     # Mark local_met as met, keep local_unmet unmet & off-site, give local_unmet & mixed party plans
     conn = repo._connect()
     try:
+        leaf_tid = bundle.active_branch_turns[-1].id
         conn.execute(
             "UPDATE world_state_snapshots SET met_character_ids_json = ? WHERE turn_id = ?",
-            (f'["{local_met.id}"]', bundle.active_branch_turns[-1].id),
+            (f'["{local_met.id}"]', leaf_tid),
         )
+        pov_cid = bundle.campaign.active_pov_actor_id or bundle.campaign.persona_character_id
+        if pov_cid and pov_cid in bundle.character_states:
+            next_disc = bundle.character_states[pov_cid].discovered_state.model_copy(
+                update={"met_character_ids": [local_met.id]}
+            )
+            conn.execute(
+                "UPDATE character_states SET discovered_state_json = ? WHERE turn_id = ? AND character_id = ?",
+                (next_disc.model_dump_json(), leaf_tid, pov_cid),
+            )
         conn.commit()
     finally:
         conn.close()

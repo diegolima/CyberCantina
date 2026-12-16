@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  USER_PARTY_MEMBER_ID,
   type CharacterRecord,
   type CharacterStateSnapshot,
   type CreateNpcPartyPayload,
@@ -13,6 +12,12 @@ import {
   type PartyActionSpec,
   type PartyRecord,
 } from "../../types";
+import { buildCampaignScheduleCopySources } from "../../utils/scheduleImportHelpers";
+import {
+  filterOutControlledMemberIds,
+  isControlledActorId,
+  type PovActorContext,
+} from "../../utils/actorIdentity";
 import { useModalDialog } from "../../hooks/useModalDialog";
 import { useOverlayBackHandler } from "../../hooks/useOverlayBackHandler";
 import {
@@ -71,6 +76,8 @@ export interface UsePartyManagementStateParams {
   characterStates: Record<string, CharacterStateSnapshot>;
   worldTimestamp: string | null;
   personaName?: string | null;
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
   isMutatingLocked: boolean;
   initialFocusPartyId?: string | null;
   focusNonce?: number;
@@ -109,6 +116,8 @@ export function usePartyManagementState({
   characterStates,
   worldTimestamp,
   personaName,
+  activePovActorId = null,
+  personaCharacterId = null,
   isMutatingLocked,
   initialFocusPartyId = null,
   focusNonce = 0,
@@ -146,9 +155,22 @@ export function usePartyManagementState({
   );
   const [showSoloSection, setShowSoloSection] = useState(false);
 
+  const povContext: PovActorContext = useMemo(
+    () => ({
+      active_pov_actor_id: activePovActorId,
+      persona_character_id: personaCharacterId,
+    }),
+    [activePovActorId, personaCharacterId]
+  );
   const playerLabel = (personaName || "").trim() || "You";
-  const playerParty = useMemo(() => getPlayerParty(parties), [parties]);
-  const npcParties = useMemo(() => getNpcOnlyParties(parties), [parties]);
+  const playerParty = useMemo(
+    () => getPlayerParty(parties, povContext),
+    [parties, povContext]
+  );
+  const npcParties = useMemo(
+    () => getNpcOnlyParties(parties, povContext),
+    [parties, povContext]
+  );
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -163,9 +185,9 @@ export function usePartyManagementState({
   const playerPartyNpcIds = useMemo(
     () =>
       playerParty
-        ? playerParty.member_ids.filter((id) => id !== USER_PARTY_MEMBER_ID)
+        ? filterOutControlledMemberIds(playerParty.member_ids, povContext)
         : [],
-    [playerParty]
+    [playerParty, povContext]
   );
 
   const playerReachableIds = useMemo(() => {
@@ -184,23 +206,31 @@ export function usePartyManagementState({
     const memberSet = new Set(playerPartyNpcIds);
     return Object.values(characterRecords).filter(
       (c) =>
+        c.character_scope !== "campaign_persona" &&
+        !isControlledActorId(c.id, povContext) &&
         presentSet.has(c.id) &&
         !memberSet.has(c.id) &&
-        !isCharacterInTransit(c.id, parties, characterStates)
+        !isCharacterInTransit(c.id, parties, characterStates, povContext)
     );
-  }, [characterRecords, presentSet, playerPartyNpcIds, parties, characterStates]);
+  }, [characterRecords, presentSet, playerPartyNpcIds, parties, characterStates, povContext]);
 
   const freeNpcsByLocation = useMemo(() => {
     const grouped: Record<string, CharacterRecord[]> = {};
     for (const ch of Object.values(characterRecords)) {
+      if (
+        ch.character_scope === "campaign_persona" ||
+        isControlledActorId(ch.id, povContext)
+      ) {
+        continue;
+      }
       if (getCharacterParty(parties, ch.id)) continue;
-      if (isCharacterInTransit(ch.id, parties, characterStates)) continue;
+      if (isCharacterInTransit(ch.id, parties, characterStates, povContext)) continue;
       const locId = characterStates[ch.id]?.current_location_id || activeLocationId;
       if (!grouped[locId]) grouped[locId] = [];
       grouped[locId].push(ch);
     }
     return grouped;
-  }, [characterRecords, characterStates, parties, activeLocationId]);
+  }, [characterRecords, characterStates, parties, activeLocationId, povContext]);
 
   const eligibleNpcLocations = useMemo(
     () => Object.entries(freeNpcsByLocation).filter(([, chars]) => chars.length >= 2),
@@ -208,8 +238,14 @@ export function usePartyManagementState({
   );
 
   const soloCharacters = useMemo(
-    () => Object.values(characterRecords).filter((ch) => !getCharacterParty(parties, ch.id)),
-    [characterRecords, parties]
+    () =>
+      Object.values(characterRecords).filter(
+        (ch) =>
+          ch.character_scope !== "campaign_persona" &&
+          !isControlledActorId(ch.id, povContext) &&
+          !getCharacterParty(parties, ch.id)
+      ),
+    [characterRecords, parties, povContext]
   );
 
   useEffect(() => {
@@ -399,7 +435,7 @@ export function usePartyManagementState({
   };
 
   const getCharName = (id: string) =>
-    id === USER_PARTY_MEMBER_ID ? playerLabel : characterRecords[id]?.name || id;
+    isControlledActorId(id, povContext) ? playerLabel : characterRecords[id]?.name || id;
 
   const getCharCurrentLoc = (id: string) =>
     characterStates[id]?.current_location_id || activeLocationId;
@@ -612,6 +648,27 @@ export function usePartyManagementState({
     ? freeNpcsByLocation[npcBuilderLocId] ?? []
     : [];
 
+  const scheduleParticipants = useMemo(
+    () =>
+      Object.values(characterRecords).filter(
+        (c) =>
+          c.character_scope !== "campaign_persona" &&
+          !isControlledActorId(c.id, povContext)
+      ),
+    [characterRecords, povContext]
+  );
+
+  const scheduleCopySources = useMemo(
+    () =>
+      buildCampaignScheduleCopySources({
+        characterRecords,
+        characterStates,
+        parties,
+        povContext,
+      }),
+    [characterRecords, characterStates, parties, povContext]
+  );
+
   return {
     dialogRef,
     requestClose,
@@ -677,5 +734,7 @@ export function usePartyManagementState({
     submitInCharacterAction,
     handleDisbandNpcGroup,
     handleCreateNpcGroupSubmit,
+    scheduleParticipants,
+    scheduleCopySources,
   };
 }

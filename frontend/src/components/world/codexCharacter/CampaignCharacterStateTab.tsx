@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Activity, Brain, ChevronDown, ChevronUp, Clock, Compass, Edit3,
-  HeartPulse, MapPin, Trash2, UserCheck, Users,
+  HeartPulse, MapPin, Trash2, Users,
 } from "lucide-react";
 import {
   CharacterMapFocusTarget, CharacterObjectiveOverridePayload, CharacterRecord,
@@ -11,9 +11,9 @@ import {
 } from "../../../types";
 import { MechanicsHelpButton } from "../../shared/MechanicsHelpButton";
 import { PhysicalStateControl } from "../../shared/PhysicalStateControl";
+import { ActorDisclosuresCard } from "./ActorDisclosuresCard";
 import { CampaignCharacterRelocateRow } from "./CampaignCharacterRelocateRow";
 import { CharacterLocationPill } from "./CharacterLocationPill";
-import { resolvePersonaKnowledgeLabel } from "./personaKnowledgeHelpers";
 import { RelationalBondChart } from "./RelationalBondChart";
 import { useLazyBondHistory } from "./useLazyBondHistory";
 
@@ -54,6 +54,10 @@ export interface CampaignCharacterStateTabProps {
   isSlimBundle?: boolean;
   personaSnapshot?: PersonaRecord | null;
   personaTurnState?: PersonaTurnStateSnapshot | null;
+  activePovActorId?: string | null;
+  personaCharacterId?: string | null;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
+  characterStates?: Readonly<Record<string, CharacterStateSnapshot>>;
   activeBranchTurns?: readonly TurnNodeRecord[];
   initialExpandedBondTargets?: readonly string[];
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
@@ -70,6 +74,7 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   isMutatingLocked = false, onRelocateCharacter, onOverridePhysicalState,
   onOverrideObjective, characterNameMap, campaignId, isSlimBundle = false,
   personaSnapshot = null, personaTurnState = null,
+  activePovActorId = null, personaCharacterId = null, characterRecords, characterStates,
   activeBranchTurns = [], initialExpandedBondTargets, onOpenMechanicsHelp, isActive,
 }) => {
   const [isEditingObjective, setIsEditingObjective] = useState(false);
@@ -118,7 +123,6 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
   const dominancePct = care ? Math.round(((care.dominance + 1) / 2) * 100) : 50;
   const composurePct = care ? Math.round(care.composure * 100) : 82;
   const relationships = Object.entries(state.relationship_notes || {});
-  const unlockedPersonaKeys = state.unlocked_persona_keys ?? [];
 
   return (
     <div
@@ -934,8 +938,10 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {relationships.map(([target, note]) => {
               const displayTarget =
-                target === "user"
+                target === "user" || target === "player"
                   ? "Player"
+                  : personaCharacterId && target === personaCharacterId
+                  ? personaSnapshot?.name || characterNameMap[target] || "Player"
                   : characterNameMap[target] || target;
               return (
                 <div
@@ -959,70 +965,19 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
         )}
       </div>
 
-      {/* Knowledge of Player Persona & Provenance */}
-      <div className="codex-knowledge-card">
-        <div
-          className="sidebar-label"
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 8,
-            gap: 8,
-          }}
-        >
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <UserCheck size={13} color="var(--accent-emerald)" />
-            Knowledge of You ({unlockedPersonaKeys.length})
-          </span>
-          <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: "0.7rem", color: "var(--accent-emerald)", textTransform: "none", letterSpacing: 0 }}>
-              {personaSnapshot ? personaSnapshot.name : "Protagonist"}
-            </span>
-            <MechanicsHelpButton
-              topicId="directing-knowledge-gossip"
-              label="Knowledge of You & Gossip"
-              onOpenHelp={onOpenMechanicsHelp}
-            />
-          </span>
-        </div>
-        {unlockedPersonaKeys.length > 0 ? (
-          <div className="codex-chip-list">
-            {unlockedPersonaKeys.map((k) => {
-              const prov = state.persona_knowledge_provenance?.[k];
-              const label = resolvePersonaKnowledgeLabel({
-                key: k,
-                personaSnapshot,
-                personaTurnState,
-                provenance: prov,
-              });
-              const provText = prov
-                ? prov.learned_from === "player"
-                  ? "Learned directly from you"
-                  : `Gossiped by ${characterNameMap?.[prov.learned_from] || prov.learned_from}`
-                : "Learned";
-
-              return (
-                <span
-                  key={k}
-                  className="badge codex-knowledge-badge"
-                  title={`${label} (${provText})`}
-                >
-                  <UserCheck size={10} />
-                  <span>{label}</span>
-                  <span style={{ fontSize: "0.66rem", opacity: 0.78 }}>
-                    • {prov?.learned_from === "player" ? "Direct" : "Gossip"}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="codex-muted-note">
-            No secrets revealed to this character yet
-          </div>
-        )}
-      </div>
+      {/* Pairwise Disclosures & Provenance */}
+      <ActorDisclosuresCard
+        state={state}
+        characterNameMap={characterNameMap}
+        personaSnapshot={personaSnapshot}
+        personaTurnState={personaTurnState}
+        activePovActorId={activePovActorId}
+        personaCharacterId={personaCharacterId}
+        characterRecords={characterRecords}
+        characterStates={characterStates}
+        unlockLore={unlockLore}
+        onOpenMechanicsHelp={onOpenMechanicsHelp}
+      />
     </div>
   );
 };

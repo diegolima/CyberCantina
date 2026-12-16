@@ -559,6 +559,7 @@ def render_zone4_affective_block(
     active_speaker_id: str | None,
     co_present_ids: set[str],
     max_npc_edges: int = 2,
+    primary_target_id: str | None = None,
 ) -> str:
     """Deterministic Lexical Projection with radial neutral core & O(1) salience-capped dyadic bullets.
 
@@ -584,15 +585,18 @@ def render_zone4_affective_block(
     if worldview_line:
         lines.append(f"  - {worldview_line}")
 
-    # 1. Always render Player ('user') stance first under Relationship Notes
+    # 1. Always render active POV / Player stance first under Relationship Notes
     lines.append("  - Relationship Notes:")
+    eff_primary = (primary_target_id or "").strip() or "user"
     player_label = (
         f"{persona_name.strip()} (Player)"
         if (persona_name and persona_name.strip())
         else "the Player"
     )
-    user_edge = care_state.relations.get("user") or build_stranger_edge(
-        "user", care_state.active_worldview
+    user_edge = (
+        care_state.relations.get(eff_primary)
+        or care_state.relations.get("user")
+        or build_stranger_edge(eff_primary, care_state.active_worldview)
     )
     lines.append(f"    * Stance toward {player_label}:")
     for bullet in _render_edge_bullets(user_edge, is_player=True):
@@ -602,7 +606,7 @@ def render_zone4_affective_block(
     selected_npc_ids: list[str] = []
     if (
         active_speaker_id
-        and active_speaker_id != "user"
+        and active_speaker_id not in ("user", eff_primary)
         and active_speaker_id in co_present_ids
         and active_speaker_id in care_state.relations
     ):
@@ -611,7 +615,7 @@ def render_zone4_affective_block(
     remaining_candidates = [
         (cid, care_state.relations[cid])
         for cid in co_present_ids
-        if cid != "user"
+        if cid not in ("user", eff_primary)
         and cid not in selected_npc_ids
         and cid in care_state.relations
     ]

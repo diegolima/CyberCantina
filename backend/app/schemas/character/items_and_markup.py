@@ -97,12 +97,22 @@ class ItemInstance(BaseModel):
         max_length=32,
         description="Directed or bidirectional blocked links unlocked while holding this item.",
     )
+    is_secret: bool = Field(
+        default=False,
+        description="If True, this item is hidden from other actors until explicitly disclosed.",
+    )
+    trigger_keywords: list[str] = Field(
+        default_factory=list,
+        description="Dialogue/prose keywords that can reveal this secret item.",
+    )
 
     @model_validator(mode="before")
     @classmethod
     def _coerce_raw_input(cls, data: Any) -> Any:
         if isinstance(data, cls):
             return data
+        if isinstance(data, BaseModel):
+            data = data.model_dump()
         if isinstance(data, str):
             clean = re.sub(r"\s+", " ", data.strip())[:160]
             if not clean:
@@ -113,6 +123,7 @@ class ItemInstance(BaseModel):
                 "note": "",
                 "flags": [],
                 "lore_id": None,
+                "trigger_keywords": [],
             }
         if isinstance(data, dict):
             raw_name = str(data.get("name") or "").strip()
@@ -131,7 +142,16 @@ class ItemInstance(BaseModel):
                     if fc in VALID_ITEM_FLAGS and fc not in dedup_flags:
                         dedup_flags.append(fc)
             raw_links = data.get("unlocks_links")
-            return {
+            raw_kws_val = data.get("trigger_keywords")
+            clean_kws: list[str] = []
+            if isinstance(raw_kws_val, list):
+                seen_kws: set[str] = set()
+                for kw in raw_kws_val:
+                    kw_clean = str(kw or "").strip().lower()
+                    if kw_clean and kw_clean not in seen_kws:
+                        seen_kws.add(kw_clean)
+                        clean_kws.append(kw_clean)
+            out_dict: dict[str, Any] = {
                 **data,
                 "id": raw_id,
                 "name": clean_name,
@@ -139,7 +159,13 @@ class ItemInstance(BaseModel):
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
                 "unlocks_links": raw_links if isinstance(raw_links, list) else [],
+                "trigger_keywords": clean_kws,
             }
+            if "is_secret" in data and data.get("is_secret") is not None:
+                out_dict["is_secret"] = bool(data.get("is_secret"))
+            else:
+                out_dict.pop("is_secret", None)
+            return out_dict
         return data
 
     @model_validator(mode="after")
@@ -148,6 +174,14 @@ class ItemInstance(BaseModel):
             self.id = deterministic_item_id(self.name)
         self.lore_id = (self.lore_id or "").strip() or None
         self.unlocks_links = _dedupe_schema_link_overrides(self.unlocks_links)[:32]
+        dedup_kws: list[str] = []
+        seen_kws: set[str] = set()
+        for kw in self.trigger_keywords:
+            clean_kw = str(kw or "").strip().lower()
+            if clean_kw and clean_kw not in seen_kws:
+                seen_kws.add(clean_kw)
+                dedup_kws.append(clean_kw)
+        self.trigger_keywords = dedup_kws
         dedup: list[ItemFlag] = []
         for f in self.flags:
             if f in VALID_ITEM_FLAGS and f not in dedup:
@@ -165,17 +199,30 @@ class ItemInstance(BaseModel):
         raw: Any,
         *,
         strict_artifact_link: bool = False,
+        default_is_secret: bool | None = None,
     ) -> ItemInstance | None:
         """Coerce str | dict | ItemInstance safely, returning None on blank strings."""
         if raw is None:
             return None
         if isinstance(raw, cls):
+            if (
+                default_is_secret is not None
+                and "is_secret" not in raw.model_fields_set
+                and raw.is_secret != default_is_secret
+            ):
+                return raw.model_copy(update={"is_secret": default_is_secret})
             return raw
+        if isinstance(raw, BaseModel):
+            raw = raw.model_dump()
         if isinstance(raw, str):
             clean = re.sub(r"\s+", " ", raw.strip())[:160]
             if not clean:
                 return None
-            return cls(id=deterministic_item_id(clean), name=clean)
+            return cls(
+                id=deterministic_item_id(clean),
+                name=clean,
+                is_secret=bool(default_is_secret) if default_is_secret is not None else False,
+            )
         if isinstance(raw, dict):
             raw_name = str(raw.get("name") or "").strip()
             if not raw_name:
@@ -192,7 +239,13 @@ class ItemInstance(BaseModel):
                     raise ValueError(
                         "Flag 'artifact' requires linking a valid world artifact lore_id."
                     )
-            return cls.model_validate(raw)
+            payload = dict(raw)
+            if (
+                default_is_secret is not None
+                and ("is_secret" not in payload or payload.get("is_secret") is None)
+            ):
+                payload["is_secret"] = default_is_secret
+            return cls.model_validate(payload)
         raise ValueError(f"Unsupported item format: {type(raw)}")
 
     def __str__(self) -> str:
@@ -222,6 +275,7 @@ def coerce_item_list(
     val: Any,
     *,
     strict_artifact_link: bool = False,
+    default_is_secret: bool | None = None,
 ) -> list[ItemInstance]:
     """Coerce heterogeneous list[str | dict | ItemInstance] with intra-list ID disambiguation."""
     if not isinstance(val, list):
@@ -229,7 +283,11 @@ def coerce_item_list(
     result: list[ItemInstance] = []
     seen_ids: set[str] = set()
     for idx, entry in enumerate(val):
-        parsed = ItemInstance.from_raw(entry, strict_artifact_link=strict_artifact_link)
+        parsed = ItemInstance.from_raw(
+            entry,
+            strict_artifact_link=strict_artifact_link,
+            default_is_secret=default_is_secret,
+        )
         if parsed is None:
             continue
         if parsed.id in seen_ids:
@@ -237,6 +295,59 @@ def coerce_item_list(
         seen_ids.add(parsed.id)
         result.append(parsed)
     return result
+
+
+class PersonaLoreEntry(BaseModel):
+    """A secret backstory, affiliation, or trait possessed by a character or player persona."""
+
+    id: str = Field(
+        default="",
+        description="Unique identifier, e.g. 'lore_ex_corpo_agent'.",
+    )
+    title: str = Field(..., min_length=1, max_length=120)
+    content: str = Field(..., min_length=1, max_length=1500)
+    is_secret: bool = Field(
+        default=True,
+        description="If True, only characters who have unlocked this entry will recall it.",
+    )
+    trigger_keywords: list[str] = Field(
+        default_factory=list,
+        description="Keywords in dialogue/prose that trigger the revelation of this lore.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_input(cls, data: Any) -> Any:
+        if isinstance(data, cls):
+            return data
+        if isinstance(data, BaseModel):
+            data = data.model_dump()
+        if isinstance(data, dict):
+            raw_title = str(data.get("title") or "").strip()[:120]
+            lore_id = str(data.get("id") or "").strip()
+            if not lore_id:
+                digest = hashlib.sha1(
+                    (raw_title or "lore").lower().encode("utf-8"),
+                    usedforsecurity=False,
+                ).hexdigest()[:10]
+                lore_id = f"lore_{digest}"
+            kws = data.get("trigger_keywords")
+            if not isinstance(kws, list):
+                kws = [raw_title.lower()] if raw_title else []
+            seen_kws: set[str] = set()
+            clean_kws: list[str] = []
+            for k in kws:
+                kw_clean = str(k or "").strip().lower()
+                if kw_clean and kw_clean not in seen_kws:
+                    seen_kws.add(kw_clean)
+                    clean_kws.append(kw_clean)
+            return {
+                **data,
+                "id": lore_id,
+                "title": raw_title,
+                "trigger_keywords": clean_kws,
+            }
+        return data
 
 
 def format_item_names(items: Sequence[ItemInstance | str]) -> list[str]:

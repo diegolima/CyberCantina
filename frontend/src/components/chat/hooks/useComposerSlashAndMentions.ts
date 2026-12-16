@@ -32,6 +32,7 @@ import {
   getCoLocatedPlayerPartyNpcs,
   getPlayerParty,
 } from "../../../utils/partyHelpers";
+import { resolveBundleDiscoveredState } from "../../../utils/actorIdentity";
 import {
   detectSlashAutocompleteContext,
   findFirstEnabledIndex,
@@ -114,14 +115,10 @@ export function useComposerSlashAndMentions({
   );
 
   const activeParties = getActiveParties(bundle);
-  const playerParty = useMemo(
-    () => getPlayerParty(activeParties),
-    [activeParties]
-  );
+  const playerParty = useMemo(() => getPlayerParty(activeParties, bundle.campaign), [activeParties, bundle.campaign]);
   const coLocatedPartyNpcs = useMemo(
-    () =>
-      getCoLocatedPlayerPartyNpcs(activeParties, bundle.active_location.id),
-    [activeParties, bundle.active_location.id]
+    () => getCoLocatedPlayerPartyNpcs(activeParties, bundle.active_location.id, bundle.campaign),
+    [activeParties, bundle.active_location.id, bundle.campaign]
   );
   const eligiblePartyInviteCount = useMemo(() => {
     const partyMemberIds = new Set(playerParty?.member_ids ?? []);
@@ -301,6 +298,7 @@ export function useComposerSlashAndMentions({
       activeParties,
       locationNameById,
       charLocations: charLocationMap,
+      povContext: bundle.campaign,
     });
   }, [
     cleanEffectiveRawInput,
@@ -309,6 +307,7 @@ export function useComposerSlashAndMentions({
     activeParties,
     locationNameById,
     charLocationMap,
+    bundle.campaign,
   ]);
 
   const choiceSlashWarning = useMemo(
@@ -318,10 +317,8 @@ export function useComposerSlashAndMentions({
 
   const remoteCommsEnabled =
     bundle.campaign.world_settings?.remote_comms_enabled ?? true;
-  const metCharacterIdSet = useMemo(
-    () => new Set(bundle.current_world_snapshot.met_character_ids ?? []),
-    [bundle.current_world_snapshot.met_character_ids]
-  );
+  const activeDiscovery = useMemo(() => resolveBundleDiscoveredState(bundle), [bundle]);
+  const metCharacterIdSet = useMemo(() => new Set(activeDiscovery.met_character_ids), [activeDiscovery.met_character_ids]);
   const whisperEligibleCharacters = useMemo(() => {
     const presentSet = new Set(presentCharacterIds);
     return allCampaignCharacters.filter((c) =>
@@ -332,6 +329,7 @@ export function useComposerSlashAndMentions({
         metCharacterIds: metCharacterIdSet,
         activeParties,
         movementPlan: bundle.character_states?.[c.id]?.movement_plan ?? null,
+        povContext: bundle.campaign,
       })
     );
   }, [
@@ -342,6 +340,7 @@ export function useComposerSlashAndMentions({
     metCharacterIdSet,
     activeParties,
     bundle.character_states,
+    bundle.campaign,
   ]);
   const whisperPickerCharacters = useMemo(
     () =>
@@ -445,6 +444,7 @@ export function useComposerSlashAndMentions({
           allCharacters: allCampaignCharacters,
           presentCharacterIds,
           activeParties,
+          povContext: bundle.campaign,
         }
       );
       if (partyCtx) {

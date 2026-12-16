@@ -25,6 +25,7 @@ from app.engine.movement import (
 )
 from app.engine.telemetry import telemetry_phase_scope
 from app.prompts import DEFAULT_APPOINTMENT_EXTRACTOR_SYSTEM
+from app.schemas.actor_identity import party_contains_controlled_actor
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot, sanitize_character_markup
 from app.schemas.party import (
     AppointmentEntry,
@@ -157,6 +158,8 @@ def _apply_op_to_appointments(
     co_present_npc_parties: Sequence[PartyRecord],
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[AppointmentEntry] | None, str | None, str | None, AppointmentEntry | None]:
     """Validate and apply one op. Returns `(next_appts, target_loc_id, summary_verb, affected)`."""
     if not op.explicitly_agreed:
@@ -210,6 +213,8 @@ def _apply_op_to_appointments(
         co_present_npc_parties=co_present_npc_parties,
         known_characters=known_characters,
         all_parties=all_parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )
 
     if op.op == "reschedule":
@@ -341,11 +346,21 @@ def _apply_ops_to_units(
     known_characters: Sequence[CharacterRecord] = (),
     all_parties: Sequence[PartyRecord] = (),
     remote_char_ids: set[str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> AppointmentExtractionApplyResult:
     remote_ids = remote_char_ids or set()
     physical_co_present = [ch for ch in co_present_characters if ch.id not in remote_ids]
     char_by_id = {ch.id: ch for ch in co_present_characters}
-    party_by_id = {p.id: p for p in co_present_npc_parties if USER_PARTY_MEMBER_ID not in p.member_ids}
+    party_by_id = {
+        p.id: p
+        for p in co_present_npc_parties
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+    }
     loc_name_map = {loc.id: loc.name for loc in allowed_locations}
     valid_loc_ids = set(loc_name_map.keys())
     result = AppointmentExtractionApplyResult(source=source)
@@ -377,6 +392,8 @@ def _apply_ops_to_units(
             co_present_npc_parties=co_present_npc_parties,
             known_characters=known_characters,
             all_parties=all_parties,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         if next_appts is None or loc_id is None or verb is None:
             continue
@@ -460,6 +477,8 @@ async def extract_and_apply_dialogue_appointments(
     all_parties: Sequence[PartyRecord] = (),
     remote_comms_characters: Sequence[CharacterRecord] = (),
     touches_schedule: bool = False,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> AppointmentExtractionApplyResult:
     """Opt-in Clerk dialogue extraction adding, rescheduling, cancelling, or ending appointments."""
     now_dt = parse_routine_world_timestamp(world_timestamp)
@@ -480,7 +499,11 @@ async def extract_and_apply_dialogue_appointments(
     party_plans: dict[str, MovementPlan | None] = {
         p.id: p.movement_plan
         for p in co_present_npc_parties
-        if USER_PARTY_MEMBER_ID not in p.member_ids
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
     }
     all_plans = [*char_plans.values(), *party_plans.values()]
     local_plans = [
@@ -561,4 +584,6 @@ async def extract_and_apply_dialogue_appointments(
         known_characters=known_characters,
         all_parties=all_parties,
         remote_char_ids=remote_char_ids,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
     )

@@ -20,6 +20,7 @@ class TurnTreeNodeSummary(BaseModel):
     parent_turn_id: str | None = None
     depth_index: int
     actor_id: str
+    pov_actor_id: str | None = None
     created_at: str
     is_bookmarked: bool = False
     user_note: str | None = None

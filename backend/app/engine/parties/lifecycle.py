@@ -15,6 +15,7 @@ from app.engine.parties.intent_signals import (
     is_unit_eligible_for_excused_departure as is_unit_eligible_for_excused_departure,
     resolve_character_travel_intent_enum as resolve_character_travel_intent_enum,
 )
+from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CognitionBlock
 from app.schemas.party import (
     MovementPlan,
@@ -39,38 +40,96 @@ def find_member_party(
     return None
 
 
-def get_player_party(parties: Sequence[PartyRecord]) -> PartyRecord | None:
-    """Return the party containing the player sentinel ('user'), if any."""
-    return find_member_party(parties, USER_PARTY_MEMBER_ID)
+def _primary_controlled_id(
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> str:
+    return (player_actor_id or "").strip() or (persona_character_id or "").strip() or USER_PARTY_MEMBER_ID
 
 
-def get_npc_only_parties(parties: Sequence[PartyRecord]) -> list[PartyRecord]:
-    """Return all active parties that do not contain 'user'."""
-    return [p for p in parties if USER_PARTY_MEMBER_ID not in p.member_ids]
+def get_player_party(
+    parties: Sequence[PartyRecord],
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> PartyRecord | None:
+    """Return the party containing the controlled player/POV actor (or legacy 'user'), if any."""
+    for party in parties:
+        if party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
+            return party
+    return None
+
+
+def get_npc_only_parties(
+    parties: Sequence[PartyRecord],
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
+) -> list[PartyRecord]:
+    """Return all active parties that do not contain a controlled player/POV actor."""
+    return [
+        p
+        for p in parties
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+    ]
 
 
 def get_co_located_player_party_npcs(
     parties: Sequence[PartyRecord],
     active_location_id: str,
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[str]:
     """Return NPC member IDs in the player's party co-located at active_location_id."""
-    party = get_player_party(parties)
+    party = get_player_party(
+        parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     if party is None or party.location_id != active_location_id:
         return []
-    return [mid for mid in party.member_ids if mid != USER_PARTY_MEMBER_ID]
+    return [
+        mid
+        for mid in party.member_ids
+        if not is_controlled_actor(
+            mid,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+    ]
 
 
 def default_party_name(
     member_ids: Sequence[str],
     name_map: Mapping[str, str] | None = None,
+    *,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
     """Generate a concise fallback display name for a party."""
-    if USER_PARTY_MEMBER_ID in member_ids:
+    if party_contains_controlled_actor(
+        member_ids,
+        active_pov_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    ):
         return "Your Party"
     labels = [
         (name_map or {}).get(mid, mid)
         for mid in member_ids
-        if mid != USER_PARTY_MEMBER_ID
+        if not is_controlled_actor(
+            mid,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
     ]
     if not labels:
         return "Companion Group"
@@ -84,13 +143,23 @@ def elect_party_leader(
     *,
     current_leader_id: str | None = None,
     rng: random.Random | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> str:
-    """Elect a leader ID: 'user' if present, preserve valid leader, or random NPC."""
+    """Elect a leader ID: controlled actor if present, preserve valid leader, or random NPC."""
     unique_ids = list(dict.fromkeys(member_ids))
     if not unique_ids:
         raise ValueError("Cannot elect a leader for an empty member list.")
-    if USER_PARTY_MEMBER_ID in unique_ids:
-        return USER_PARTY_MEMBER_ID
+    eff_primary = _primary_controlled_id(player_actor_id, persona_character_id)
+    if eff_primary in unique_ids:
+        return eff_primary
+    for mid in unique_ids:
+        if is_controlled_actor(
+            mid,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
+            return mid
     if current_leader_id and current_leader_id in unique_ids:
         return current_leader_id
     chooser = rng or random
@@ -118,6 +187,8 @@ def reconcile_parties_strict_colocation(
     name_map: Mapping[str, str] | None = None,
     rng: random.Random | None = None,
     split_plan_transfers_out: dict[str, MovementPlan] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[PartyRecord]:
     """Enforce Model 1 strict co-location and single-party disjointness."""
     claimed_members: set[str] = set()
@@ -130,13 +201,22 @@ def reconcile_parties_strict_colocation(
             if mid not in claimed_members and mid in member_locations:
                 eligible_members.append(mid)
                 claimed_members.add(mid)
+        party_has_ctrl = party_contains_controlled_actor(
+            party.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
         if len(eligible_members) < 2:
             if (
                 split_plan_transfers_out is not None
-                and USER_PARTY_MEMBER_ID not in party.member_ids
+                and not party_has_ctrl
                 and party.movement_plan is not None
                 and len(eligible_members) == 1
-                and eligible_members[0] != USER_PARTY_MEMBER_ID
+                and not is_controlled_actor(
+                    eligible_members[0],
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
             ):
                 split_plan_transfers_out[eligible_members[0]] = party.movement_plan
             continue
@@ -149,7 +229,13 @@ def reconcile_parties_strict_colocation(
         ordered_clusters = sorted(
             clusters_by_loc.items(),
             key=lambda kv: (
-                0 if USER_PARTY_MEMBER_ID in kv[1] else 1,
+                0
+                if party_contains_controlled_actor(
+                    kv[1],
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+                else 1,
                 0 if kv[0] == party.location_id else 1,
                 0 if party.leader_id in kv[1] else 1,
             ),
@@ -159,26 +245,49 @@ def reconcile_parties_strict_colocation(
         for loc_id, cluster_members in ordered_clusters:
             if len(cluster_members) < 2:
                 for solo_cid in cluster_members:
-                    if solo_cid != USER_PARTY_MEMBER_ID:
+                    if not is_controlled_actor(
+                        solo_cid,
+                        active_pov_actor_id=player_actor_id,
+                        persona_character_id=persona_character_id,
+                    ):
                         solo_candidates.append((loc_id, solo_cid))
                 continue
-            has_user = USER_PARTY_MEMBER_ID in cluster_members
-            prev_had_user = USER_PARTY_MEMBER_ID in party.member_ids
+            ctrl_in_cluster = next(
+                (
+                    m
+                    for m in cluster_members
+                    if is_controlled_actor(
+                        m,
+                        active_pov_actor_id=player_actor_id,
+                        persona_character_id=persona_character_id,
+                    )
+                ),
+                None,
+            )
+            has_user = ctrl_in_cluster is not None
+            prev_had_user = party_has_ctrl
             pid = party.id if party.id not in used_party_ids else f"party_{uuid.uuid4().hex[:8]}"
             used_party_ids.add(pid)
 
             leader = elect_party_leader(
                 cluster_members,
                 current_leader_id=(
-                    USER_PARTY_MEMBER_ID
+                    ctrl_in_cluster
                     if has_user
                     else (party.leader_id if party.leader_id in cluster_members else None)
                 ),
                 rng=rng,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
             )
             eff_name = party.name
             if not eff_name or (not has_user and prev_had_user and eff_name == "Your Party"):
-                eff_name = default_party_name(cluster_members, name_map)
+                eff_name = default_party_name(
+                    cluster_members,
+                    name_map,
+                    player_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
 
             inherited_plan = (
                 party.movement_plan if (not has_user and not kept_plan_in_cluster) else None
@@ -201,7 +310,7 @@ def reconcile_parties_strict_colocation(
         if (
             split_plan_transfers_out is not None
             and not kept_plan_in_cluster
-            and USER_PARTY_MEMBER_ID not in party.member_ids
+            and not party_has_ctrl
             and party.movement_plan is not None
             and solo_candidates
         ):
@@ -223,21 +332,46 @@ def apply_party_leave(
     turn_id: str | None = None,
     name_map: Mapping[str, str] | None = None,
     rng: random.Random | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[PartyRecord], PartyEventDelta]:
-    """Remove 'user' from their active party; preserve >=2 co-located NPCs as an NPC party."""
+    """Remove the controlled player/POV actor from their active party; preserve >=2 co-located NPCs."""
     delta = PartyEventDelta(action_kind="leave")
     updated: list[PartyRecord] = []
 
     for p in parties:
-        if USER_PARTY_MEMBER_ID not in p.member_ids:
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             updated.append(p)
             continue
-        remaining = [m for m in p.member_ids if m != USER_PARTY_MEMBER_ID]
-        delta.departed_member_ids.append(USER_PARTY_MEMBER_ID)
+        departed_ctrl = [
+            m
+            for m in p.member_ids
+            if is_controlled_actor(
+                m,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        ]
+        remaining = [m for m in p.member_ids if m not in departed_ctrl]
+        delta.departed_member_ids.extend(departed_ctrl or [_primary_controlled_id(player_actor_id, persona_character_id)])
         if len(remaining) >= 2:
-            new_leader = elect_party_leader(remaining, rng=rng)
+            new_leader = elect_party_leader(
+                remaining,
+                rng=rng,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
             new_name = (
-                default_party_name(remaining, name_map)
+                default_party_name(
+                    remaining,
+                    name_map,
+                    player_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
                 if not p.name or p.name == "Your Party"
                 else p.name
             )
@@ -270,6 +404,8 @@ def apply_party_kick(
     target_ids: Sequence[str],
     *,
     name_map: Mapping[str, str] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[PartyRecord], PartyEventDelta]:
     """Remove target NPC IDs from the player's party cleanly."""
     target_set = set(target_ids)
@@ -277,19 +413,37 @@ def apply_party_kick(
     updated: list[PartyRecord] = []
 
     for p in parties:
-        if USER_PARTY_MEMBER_ID not in p.member_ids:
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        ):
             updated.append(p)
             continue
-        kicked_here = [m for m in p.member_ids if m != USER_PARTY_MEMBER_ID and m in target_set]
+        kicked_here = [
+            m
+            for m in p.member_ids
+            if not is_controlled_actor(
+                m,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+            and m in target_set
+        ]
         remaining = [m for m in p.member_ids if m not in target_set]
         delta.departed_member_ids.extend(kicked_here)
         kicked_names = ", ".join((name_map or {}).get(cid, cid) for cid in kicked_here)
         if len(remaining) >= 2:
+            leader = elect_party_leader(
+                remaining,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
             updated.append(
                 p.model_copy(
                     update={
                         "member_ids": remaining,
-                        "leader_id": USER_PARTY_MEMBER_ID,
+                        "leader_id": leader,
                     }
                 )
             )
@@ -330,13 +484,30 @@ def apply_party_invite_acceptances(
     name_map: Mapping[str, str] | None = None,
     rng: random.Random | None = None,
     split_plan_transfers_out: dict[str, MovementPlan] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[PartyRecord], PartyEventDelta]:
-    """Commit accepted invitees into 'user' party, cleanly splitting from any prior NPC party."""
-    accepted_ordered = list(dict.fromkeys(cid for cid in accepted_ids if cid != USER_PARTY_MEMBER_ID))
+    """Commit accepted invitees into the controlled actor's party, splitting from prior NPC parties."""
+    eff_player_id = _primary_controlled_id(player_actor_id, persona_character_id)
+    accepted_ordered = list(
+        dict.fromkeys(
+            cid
+            for cid in accepted_ids
+            if not is_controlled_actor(
+                cid,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
+        )
+    )
     accepted_set = set(accepted_ordered)
     delta = PartyEventDelta(action_kind="invite")
 
-    player_party = get_player_party(parties)
+    player_party = get_player_party(
+        parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     working: list[PartyRecord] = []
 
     for p in parties:
@@ -375,11 +546,24 @@ def apply_party_invite_acceptances(
     joined_party_id: str | None = player_party.id if player_party else None
     if accepted_ordered:
         if player_party is not None:
-            new_members = list(dict.fromkeys([*player_party.member_ids, *accepted_ordered]))
+            base_members = [
+                eff_player_id if m == USER_PARTY_MEMBER_ID else m
+                for m in player_party.member_ids
+            ]
+            new_members = list(dict.fromkeys([*base_members, *accepted_ordered]))
+            party_leader = (
+                eff_player_id
+                if eff_player_id in new_members
+                else elect_party_leader(
+                    new_members,
+                    player_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+            )
             updated_player_party = player_party.model_copy(
                 update={
                     "member_ids": new_members,
-                    "leader_id": USER_PARTY_MEMBER_ID,
+                    "leader_id": party_leader,
                     "location_id": active_location_id,
                 }
             )
@@ -392,8 +576,8 @@ def apply_party_invite_acceptances(
             new_party = PartyRecord(
                 id=pid,
                 name="Your Party",
-                member_ids=[USER_PARTY_MEMBER_ID, *accepted_ordered],
-                leader_id=USER_PARTY_MEMBER_ID,
+                member_ids=[eff_player_id, *accepted_ordered],
+                leader_id=eff_player_id,
                 location_id=active_location_id,
                 formed_at_turn_id=turn_id,
             )
@@ -428,11 +612,17 @@ def create_npc_only_party(
     rng: random.Random | None = None,
     movement_plan: MovementPlan | None = None,
     preferred_leader_ids: Sequence[str] | set[str] = (),
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[PartyRecord], PartyRecord]:
     """Create a co-located NPC-only party with leader election, enforcing disjointness."""
     clean_ids = list(dict.fromkeys(str(m).strip() for m in member_ids if str(m).strip()))
-    if USER_PARTY_MEMBER_ID in clean_ids:
-        raise ValueError("Cannot create an NPC-only party containing 'user'.")
+    if party_contains_controlled_actor(
+        clean_ids,
+        active_pov_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    ):
+        raise ValueError("Cannot create an NPC-only party containing 'user' or the controlled actor.")
     if len(clean_ids) < 2:
         raise ValueError("An NPC party requires at least 2 distinct characters.")
 
@@ -481,12 +671,18 @@ def apply_phase5_party_action(
     turn_id: str,
     rng: random.Random | None,
     split_transfers: dict[str, MovementPlan],
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> tuple[list[PartyRecord], PartyEventDelta | None]:
     """Execute Phase 5 invite/leave/kick/disband party action on working parties."""
     if party_action is None:
         return working_parties, None
     if party_action.kind == "invite":
-        current_player_party = get_player_party(working_parties)
+        current_player_party = get_player_party(
+            working_parties,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
         already_in_party = set(current_player_party.member_ids) if current_player_party else set()
         target_ids = list(party_action.target_character_ids) or [
             cid
@@ -494,11 +690,24 @@ def apply_phase5_party_action(
             if loc_id == start_location_id
             and cid not in already_in_party
             and cid not in in_transit_ids
+            and not is_controlled_actor(
+                cid,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
         ]
         outcomes: list[PartyInviteOutcome] = []
         accepted_ids: list[str] = []
         for tid in target_ids:
-            if tid in already_in_party or tid in in_transit_ids:
+            if (
+                tid in already_in_party
+                or tid in in_transit_ids
+                or is_controlled_actor(
+                    tid,
+                    active_pov_actor_id=player_actor_id,
+                    persona_character_id=persona_character_id,
+                )
+            ):
                 continue
             cog = cognitions.get(tid)
             decision: PartyInviteDecision = (
@@ -526,6 +735,8 @@ def apply_phase5_party_action(
             name_map=names,
             rng=rng,
             split_plan_transfers_out=split_transfers,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
     if party_action.kind == "leave":
         return apply_party_leave(
@@ -534,12 +745,22 @@ def apply_phase5_party_action(
             turn_id=turn_id,
             name_map=names,
             rng=rng,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
     if party_action.kind == "kick":
         return apply_party_kick(
-            working_parties, party_action.target_character_ids, name_map=names
+            working_parties,
+            party_action.target_character_ids,
+            name_map=names,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
-    player_party = get_player_party(working_parties)
+    player_party = get_player_party(
+        working_parties,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
     if player_party is not None:
         return apply_party_disband(working_parties, player_party.id)
     return working_parties, PartyEventDelta(action_kind="disband")

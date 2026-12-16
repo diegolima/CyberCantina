@@ -297,12 +297,14 @@ def normalize_stance_updates(
     self_name: str = "",
     persona_name: str | None = None,
     known_characters: list[CharacterRecord] | None = None,
+    primary_target_id: str | None = None,
 ) -> dict[str, str]:
-    """Enforce strict allow-list of 'user' and known campaign character IDs (excluding self) on stance_updates."""
+    """Enforce strict allow-list of primary_target_id/'user' and known campaign character IDs (excluding self)."""
     if not raw_stances:
         return {}
     chars = known_characters or []
     normalized: dict[str, str] = {}
+    eff_primary = (primary_target_id or "").strip() or "user"
     p_low = persona_name.strip().lower() if (persona_name and persona_name.strip()) else ""
     p_first = p_low.split()[0] if p_low else ""
 
@@ -326,7 +328,7 @@ def normalize_stance_updates(
             or (p_low and t_low == p_low)
             or (len(p_first) >= 3 and t_low == p_first)
         ):
-            canonical_key = "user"
+            canonical_key = eff_primary if eff_primary != self_id else None
         else:
             for ch in chars:
                 if ch.id.lower() == t_low or ch.name.strip().lower() == t_low:
@@ -359,6 +361,8 @@ def normalize_stance_updates(
 def format_relationship_notes_for_prompt(
     relationship_notes: dict[str, str],
     character_name_map: dict[str, str] | None = None,
+    *,
+    primary_target_id: str | None = None,
 ) -> str:
     """Format canonical relationship_notes using human-readable character names for prompts."""
     if not relationship_notes:
@@ -367,7 +371,7 @@ def format_relationship_notes_for_prompt(
     parts: list[str] = []
     for key, note in relationship_notes.items():
         if key == "user":
-            label = "Player (user)"
+            label = lookup.get(primary_target_id, "Player (user)") if primary_target_id else "Player (user)"
         else:
             label = lookup.get(key, key)
         parts.append(f"{label}: {note}")

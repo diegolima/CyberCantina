@@ -74,6 +74,7 @@ def _canonicalize_target_token(
     persona_name: str | None,
     allowed_target_ids: set[str],
     character_name_map: Mapping[str, str] | None = None,
+    primary_target_id: str | None = None,
 ) -> str | None:
     cleaned = re.sub(r"\s+", " ", (raw_target or "").strip().lstrip("@"))
     if not cleaned:
@@ -85,14 +86,15 @@ def _canonicalize_target_token(
     if low == self_id.lower() or (self_name and low == self_name.strip().lower()):
         return None
 
-    # Canonicalize player & PersonaRecord name -> 'user'
+    eff_primary = (primary_target_id or "").strip() or "user"
+    resolved_user = eff_primary if eff_primary in allowed_target_ids else ("user" if "user" in allowed_target_ids else None)
     if low in _USER_ALIASES:
-        return "user" if "user" in allowed_target_ids else None
+        return resolved_user
     if persona_name and persona_name.strip():
         p_clean = persona_name.strip().lower()
         p_first = p_clean.split()[0] if p_clean.split() else ""
         if low == p_clean or (len(p_first) >= 3 and low == p_first):
-            return "user" if "user" in allowed_target_ids else None
+            return resolved_user
 
     # Exact or case-insensitive character_id match
     for aid in allowed_target_ids:
@@ -167,18 +169,17 @@ def normalize_relational_events(
     allowed_target_ids: set[str],
     visibility_ceiling: Mapping[str, VisibilityScope],
     character_name_map: Mapping[str, str] | None = None,
+    primary_target_id: str | None = None,
 ) -> list[tuple[RelationalEventSpec, VisibilityScope]]:
-    """Canonicalize Persona name -> 'user', strip self/__narrator__/absent targets, clamp visibility."""
+    """Canonicalize Persona name -> primary_target_id, strip self/__narrator__/absent targets, clamp visibility."""
     by_target: dict[str, RelationalEventSpec] = {}
 
     for ev in raw_events:
         canon = _canonicalize_target_token(
             ev.target,
-            self_id=self_id,
-            self_name=self_name,
-            persona_name=persona_name,
-            allowed_target_ids=allowed_target_ids,
-            character_name_map=character_name_map,
+            self_id=self_id, self_name=self_name, persona_name=persona_name,
+            allowed_target_ids=allowed_target_ids, character_name_map=character_name_map,
+            primary_target_id=primary_target_id,
         )
         if canon is None:
             continue
@@ -188,11 +189,9 @@ def normalize_relational_events(
     for raw_key, raw_note in (legacy_stance_updates or {}).items():
         canon = _canonicalize_target_token(
             raw_key,
-            self_id=self_id,
-            self_name=self_name,
-            persona_name=persona_name,
-            allowed_target_ids=allowed_target_ids,
-            character_name_map=character_name_map,
+            self_id=self_id, self_name=self_name, persona_name=persona_name,
+            allowed_target_ids=allowed_target_ids, character_name_map=character_name_map,
+            primary_target_id=primary_target_id,
         )
         if canon is None:
             continue
@@ -311,9 +310,10 @@ def _build_target_aliases(
     *,
     persona_name: str | None,
     character_name_map: Mapping[str, str] | None,
+    primary_target_id: str | None = None,
 ) -> set[str]:
     aliases: set[str] = {target_id.strip().lower()}
-    if target_id == "user":
+    if target_id in ("user", primary_target_id):
         aliases.update({"user", "player", "you"})
         if persona_name and persona_name.strip():
             p_low = persona_name.strip().lower()
@@ -345,13 +345,13 @@ def _memory_targets_match_id(
     character_name_map: Mapping[str, str] | None,
     candidate_target_ids: Sequence[str],
     single_target_id: str | None,
+    primary_target_id: str | None = None,
 ) -> bool:
     """Return True if an anchor memory applies specifically to `target_id` without cross-target bleed."""
     haystack = f"{mem.title} {mem.content} {' '.join(mem.keywords)}".lower()
     target_aliases = _build_target_aliases(
-        target_id,
-        persona_name=persona_name,
-        character_name_map=character_name_map,
+        target_id, persona_name=persona_name, character_name_map=character_name_map,
+        primary_target_id=primary_target_id,
     )
     if any(_alias_matches_text(alias, haystack) for alias in target_aliases):
         return True
@@ -609,6 +609,7 @@ def _corroborate_relational_event_severity(
     character_name_map: Mapping[str, str] | None = None,
     candidate_target_ids: Sequence[str] = (),
     single_target_id: str | None = None,
+    primary_target_id: str | None = None,
 ) -> RelationalEventSpec:
     """Soften uncorroborated severe negative or unearned reconciliation LLM over-classifications."""
     out = spec
@@ -673,6 +674,7 @@ def _corroborate_relational_event_severity(
                 character_name_map=character_name_map,
                 candidate_target_ids=eff_candidates,
                 single_target_id=eff_single,
+                primary_target_id=primary_target_id,
             )
             for m in all_memories
         )
@@ -715,6 +717,7 @@ def resolve_post_turn_care_state(
     persona_name: str | None,
     allowed_target_ids: set[str],
     character_name_map: Mapping[str, str] | None = None,
+    primary_target_id: str | None = None,
 ) -> tuple[AffectiveCareState, list[ResolvedWitnessEvent]]:
     """Full Phase 5 update: OU step + Composure + Kalman + Gottman + Worldview memory nudges."""
     # First catch up any prior off-screen idle gap up to the start of this turn
@@ -823,15 +826,12 @@ def resolve_post_turn_care_state(
                     )
                 )
 
+    eff_primary = (primary_target_id or "").strip() or "user"
     normalized = normalize_relational_events(
-        raw_events,
-        delta.stance_updates,
-        self_id=self_id,
-        self_name=self_name,
-        persona_name=persona_name,
-        allowed_target_ids=allowed_target_ids,
-        visibility_ceiling=vis_ceiling,
-        character_name_map=character_name_map,
+        raw_events, delta.stance_updates, self_id=self_id, self_name=self_name,
+        persona_name=persona_name, allowed_target_ids=allowed_target_ids,
+        visibility_ceiling=vis_ceiling, character_name_map=character_name_map,
+        primary_target_id=eff_primary,
     )
     candidate_targets = list(dict.fromkeys(spec.target for spec, _scope in normalized))
     single_target_id = candidate_targets[0] if len(candidate_targets) == 1 else None
@@ -843,18 +843,11 @@ def resolve_post_turn_care_state(
             tid, base_state.active_worldview
         )
         corroborated_spec = _corroborate_relational_event_severity(
-            spec,
-            delta=delta,
-            cognition_impulse=cognition_impulse,
-            is_shock=is_shock,
-            tau_obs=tau_obs,
-            alpha_surp=alpha_surp,
-            prior_edge=prior_edge,
-            signals=signals,
-            persona_name=persona_name,
-            character_name_map=character_name_map,
-            candidate_target_ids=candidate_targets,
-            single_target_id=single_target_id,
+            spec, delta=delta, cognition_impulse=cognition_impulse, is_shock=is_shock,
+            tau_obs=tau_obs, alpha_surp=alpha_surp, prior_edge=prior_edge, signals=signals,
+            persona_name=persona_name, character_name_map=character_name_map,
+            candidate_target_ids=candidate_targets, single_target_id=single_target_id,
+            primary_target_id=eff_primary,
         )
         corroborated_events.append((corroborated_spec, scope))
 
@@ -925,8 +918,8 @@ def resolve_post_turn_care_state(
 
     # 6. Layer 4 (Part B): Apply corroborated Gottman updates & anchor consolidation
     relations = {k: v.model_copy() for k, v in base_state.relations.items()}
-    if "user" not in relations and "user" in allowed_target_ids:
-        relations["user"] = build_stranger_edge("user", new_worldview)
+    if eff_primary not in relations and eff_primary in allowed_target_ids:
+        relations[eff_primary] = build_stranger_edge(eff_primary, new_worldview)
 
     witness_events: list[ResolvedWitnessEvent] = []
     anchor_memories = [
@@ -941,12 +934,9 @@ def resolve_post_turn_care_state(
         )
         target_anchor_hit = any(
             _memory_targets_match_id(
-                m,
-                target_id=tid,
-                persona_name=persona_name,
-                character_name_map=character_name_map,
-                candidate_target_ids=candidate_targets,
-                single_target_id=single_target_id,
+                m, target_id=tid, persona_name=persona_name, character_name_map=character_name_map,
+                candidate_target_ids=candidate_targets, single_target_id=single_target_id,
+                primary_target_id=eff_primary,
             )
             for m in anchor_memories
         )
@@ -1023,7 +1013,9 @@ def resolve_post_turn_care_state(
         relations=relations,
     )
     return (
-        _refresh_derived_care_fields(committed, preferred_mood_label=preferred_label),
+        _refresh_derived_care_fields(
+            committed, preferred_mood_label=preferred_label, primary_target_id=eff_primary
+        ),
         witness_events,
     )
 
@@ -1034,8 +1026,10 @@ def apply_co_present_witness_coupling(
     psyches_by_char: Mapping[str, BaselinePsyche],
     public_events: Sequence[ResolvedWitnessEvent],
     co_present_throughout_ids: set[str],
+    primary_target_id: str | None = None,
 ) -> dict[str, AffectiveCareState]:
     """Apply smooth tanh(2*W_ki) + moral worldview coupling strictly across co_present_throughout_ids."""
+    eff_primary = (primary_target_id or "").strip() or "user"
     out: dict[str, AffectiveCareState] = {
         cid: st.model_copy(deep=True) for cid, st in states_by_char.items()
     }
@@ -1044,8 +1038,8 @@ def apply_co_present_witness_coupling(
 
     for ev in public_events:
         # Both actor and target must be publicly observable in this room throughout the turn
-        actor_present = ev.actor_id == "user" or ev.actor_id in co_present_throughout_ids
-        target_present = ev.target_id == "user" or ev.target_id in co_present_throughout_ids
+        actor_present = ev.actor_id in ("user", eff_primary) or ev.actor_id in co_present_throughout_ids
+        target_present = ev.target_id in ("user", eff_primary) or ev.target_id in co_present_throughout_ids
         if not (actor_present and target_present):
             continue
 
@@ -1122,6 +1116,7 @@ def apply_co_present_witness_coupling(
             out[witness_id] = _refresh_derived_care_fields(
                 w_state.model_copy(update={"relations": new_rels}),
                 preferred_mood_label=w_state.short_mood_label,
+                primary_target_id=eff_primary,
             )
 
     return out

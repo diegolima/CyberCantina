@@ -16,6 +16,7 @@ from app.engine.character_agent import (
     collect_relinquished_item_instances,
     resolve_roll_for_character,
 )
+from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.item_transfers import (
     apply_npc_validated_transfers,
@@ -28,6 +29,7 @@ from app.engine.clerk.objectives import (
 from app.engine.clerk.remote_comms import reconcile_remote_comms_characters
 from app.engine.clerk.threshold import reconcile_threshold_characters
 from app.engine.mentions import MentionTargetScope
+from app.schemas.actor_identity import is_legacy_player_sentinel, resolve_legacy_actor_key_map
 from app.schemas.affective import AffectiveCareState, VisibilityScope
 from app.schemas.character import (
     CharacterRecord,
@@ -38,11 +40,24 @@ from app.schemas.character import (
 from app.schemas.physical import resolve_post_turn_physical_state
 
 
+def _eff_primary_id(ctx: ClerkTurnContext) -> str:
+    return ctx.effective_pov_actor_id() or "user"
+
+
 def _allowed_rel_targets(ctx: ClerkTurnContext, char_id: str) -> set[str]:
-    return {"user", *(p.id for p in ctx.known_participants if p.id != char_id)}
+    eff_primary = _eff_primary_id(ctx)
+    return {
+        eff_primary,
+        *(
+            p.id
+            for p in ctx.known_participants
+            if p.id != char_id and p.character_scope != "campaign_persona" and p.id != eff_primary
+        ),
+    }
 
 
 def _reconcile_narrator_characters(ctx: ClerkTurnContext) -> None:
+    eff_primary = _eff_primary_id(ctx)
     for ch in ctx.scene_characters:
         prev_st = ctx.prev_states_by_char[ch.id]
         allowed_targets = _allowed_rel_targets(ctx, ch.id)
@@ -51,6 +66,7 @@ def _reconcile_narrator_characters(ctx: ClerkTurnContext) -> None:
             ch.baseline_psyche,
             elapsed_minutes=ctx.prior_elapsed,
             allowed_target_ids=allowed_targets,
+            primary_target_id=eff_primary,
         )
         projected_care = project_care_to_minute(
             prior_care,
@@ -89,12 +105,15 @@ def _reconcile_narrator_characters(ctx: ClerkTurnContext) -> None:
             arc_objective=prev_st.arc_objective,
             movement_plan=prev_st.movement_plan,
             relationship_notes={
-                k: v for k, v in prev_st.relationship_notes.items() if k in allowed_targets
+                k: v
+                for k, v in resolve_legacy_actor_key_map(
+                    prev_st.relationship_notes, eff_primary
+                ).items()
+                if k in allowed_targets
             },
             equipped=list(prev_st.equipped),
             inventory=list(prev_st.inventory),
-            unlocked_persona_keys=list(prev_st.unlocked_persona_keys),
-            persona_knowledge_provenance=dict(prev_st.persona_knowledge_provenance),
+            **snapshot_preservation_fields(prev_st),
             care_state=projected_care,
             physical_stance=next_stance,
             physical_context=next_ctx,
@@ -150,10 +169,16 @@ def _prepare_single_char_snapshot(
         if (char_cog and char_cog.plan and not char_cog.skipped)
         else prev_st.active_plan
     )
+    eff_primary = _eff_primary_id(ctx)
     allowed_rel_targets = _allowed_rel_targets(ctx, ch.id)
+    prev_rel = resolve_legacy_actor_key_map(prev_st.relationship_notes, eff_primary)
+    upd_rel = {
+        (eff_primary if is_legacy_player_sentinel(k) else k): v
+        for k, v in c_delta.stance_updates.items()
+    }
     merged_rel = {
         k: v
-        for k, v in {**prev_st.relationship_notes, **c_delta.stance_updates}.items()
+        for k, v in {**prev_rel, **upd_rel}.items()
         if k in allowed_rel_targets
     }
     new_equipped, new_inventory = apply_character_inventory_delta(
@@ -180,6 +205,7 @@ def _prepare_single_char_snapshot(
         ch.baseline_psyche,
         elapsed_minutes=ctx.prior_elapsed,
         allowed_target_ids=allowed_rel_targets,
+        primary_target_id=eff_primary,
     )
     char_idle_elapsed = max(
         ctx.turn_elapsed,
@@ -232,8 +258,7 @@ def _prepare_single_char_snapshot(
         relationship_notes=merged_rel,
         equipped=new_equipped,
         inventory=new_inventory,
-        unlocked_persona_keys=list(prev_st.unlocked_persona_keys),
-        persona_knowledge_provenance=dict(prev_st.persona_knowledge_provenance),
+        **snapshot_preservation_fields(prev_st),
         physical_stance=next_stance,
         physical_context=next_ctx,
         join_meta=(
@@ -260,17 +285,18 @@ def _reconcile_single_scene_character(
         ctx.completed_turn.cognition if ch.id == ctx.completed_turn.actor_id else None
     )
 
+    eff_primary = _eff_primary_id(ctx)
     vis_ceiling: dict[str, VisibilityScope] = {
-        tid: "public_room" for tid in (scene_ids | {"user"}) if tid != ch.id
+        tid: "public_room" for tid in (scene_ids | {eff_primary}) if tid != ch.id
     }
     w_entry = ctx.decomposed_msg.whispers_by_character_id.get(ch.id)
     if w_entry is not None:
         if w_entry.target_scope == MentionTargetScope.REMOTE:
-            vis_ceiling["user"] = "remote_comm"
+            vis_ceiling[eff_primary] = "remote_comm"
         elif not ctx.decomposed_msg.public_text.strip() or (
             w_entry.sensory_parts and not w_entry.speech_parts
         ):
-            vis_ceiling["user"] = "local_whisper"
+            vis_ceiling[eff_primary] = "local_whisper"
 
     seized_from_me = tuple(
         r.winner_id
@@ -294,6 +320,7 @@ def _reconcile_single_scene_character(
         ch.baseline_psyche,
         elapsed_minutes=ctx.prior_elapsed,
         allowed_target_ids=_allowed_rel_targets(ctx, ch.id),
+        primary_target_id=eff_primary,
     )
     post_care, witness_evs = resolve_post_turn_care_state(
         prior_care,
@@ -306,8 +333,9 @@ def _reconcile_single_scene_character(
         self_id=ch.id,
         self_name=ch.name,
         persona_name=ctx.eff_persona_name,
-        allowed_target_ids={"user"} | (scene_ids - {ch.id}),
+        allowed_target_ids={eff_primary} | (scene_ids - {ch.id}),
         character_name_map=ctx.char_name_map,
+        primary_target_id=eff_primary,
     )
     return base_snap, post_care, char_loc_id, witness_evs
 
@@ -351,6 +379,7 @@ def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
         psyches_by_char={c.id: c.baseline_psyche for c in ctx.scene_characters},
         public_events=all_public_witness_events,
         co_present_throughout_ids=co_present_throughout_ids,
+        primary_target_id=ctx.effective_pov_actor_id() or "user",
     )
     for ch in ctx.scene_characters:
         ctx.updated_states_by_char[ch.id] = materialize_snapshot_with_care(
