@@ -169,7 +169,7 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
         if not party_contains_controlled_actor(
             p.member_ids,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=ctx.effective_controlled_persona_id(),
         )
         and p.location_id == ctx.active_location.id
         and not (p.movement_plan is not None and p.movement_plan.in_transit)
@@ -228,7 +228,8 @@ async def arbitrate_inventory_and_reconcile_parties(ctx: ClerkTurnContext) -> No
         world_accompanying_char_ids=world_accompanying_char_ids,
         prose_engaged_char_ids=prose_engaged_char_ids,
         player_actor_id=eff_pov,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=ctx.effective_controlled_persona_id(),
+        prev_autonomy_stances={cid: getattr(st, "autonomy_stance", "autonomous") for cid, st in {**(ctx.completed_turn.character_states or {}), **ctx.prev_states_by_char}.items()},
     )
     ctx.updated_world_snapshot.parties = resolved_parties
     ctx.resolved_end_locs = resolved_end_locs

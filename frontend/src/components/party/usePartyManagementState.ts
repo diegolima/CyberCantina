@@ -206,7 +206,6 @@ export function usePartyManagementState({
     const memberSet = new Set(playerPartyNpcIds);
     return Object.values(characterRecords).filter(
       (c) =>
-        c.character_scope !== "campaign_persona" &&
         !isControlledActorId(c.id, povContext) &&
         presentSet.has(c.id) &&
         !memberSet.has(c.id) &&
@@ -217,10 +216,7 @@ export function usePartyManagementState({
   const freeNpcsByLocation = useMemo(() => {
     const grouped: Record<string, CharacterRecord[]> = {};
     for (const ch of Object.values(characterRecords)) {
-      if (
-        ch.character_scope === "campaign_persona" ||
-        isControlledActorId(ch.id, povContext)
-      ) {
+      if (isControlledActorId(ch.id, povContext)) {
         continue;
       }
       if (getCharacterParty(parties, ch.id)) continue;
@@ -241,7 +237,6 @@ export function usePartyManagementState({
     () =>
       Object.values(characterRecords).filter(
         (ch) =>
-          ch.character_scope !== "campaign_persona" &&
           !isControlledActorId(ch.id, povContext) &&
           !getCharacterParty(parties, ch.id)
       ),
@@ -651,9 +646,7 @@ export function usePartyManagementState({
   const scheduleParticipants = useMemo(
     () =>
       Object.values(characterRecords).filter(
-        (c) =>
-          c.character_scope !== "campaign_persona" &&
-          !isControlledActorId(c.id, povContext)
+        (c) => !isControlledActorId(c.id, povContext)
       ),
     [characterRecords, povContext]
   );

@@ -26,6 +26,7 @@ import {
   PovSwitchDivider,
 } from "../chat/pov/PovCutFeedElements";
 import { PovHandoverCard } from "../chat/pov/PovHandoverCard";
+import povHandoverCardSource from "../chat/pov/PovHandoverCard.tsx?raw";
 import { ChatStageHeader } from "../chat/stage/ChatStageHeader";
 
 function makeChar(overrides: Partial<CharacterRecord> = {}): CharacterRecord {
@@ -195,6 +196,7 @@ describe("Live viewpoint switching, POV Cut & Branch Graph UI", () => {
       parent_turn_id: "t1",
       depth_index: 2,
       pov_actor_id: "char_persona",
+      user_message: "SECRET USER PROMPT SHOULD NOT LEAK",
       raw_prose: "CONFIDENTIAL PERSONA SECRET AT BAR",
       character_states: {
         char_persona: makeState("char_persona", "loc_bar"),
@@ -229,6 +231,15 @@ describe("Live viewpoint switching, POV Cut & Branch Graph UI", () => {
               kind: "arrived_destination",
               from_location_id: "loc_bar",
               to_location_id: "loc_docks",
+            },
+            {
+              unit_kind: "solo",
+              unit_id: "char_mara",
+              unit_name: "Mara Chen",
+              character_id: "char_mara",
+              kind: "arrived_destination",
+              from_location_id: "loc_bar",
+              to_location_id: "loc_vault_secret",
             },
           ],
         },
@@ -391,6 +402,19 @@ describe("Live viewpoint switching, POV Cut & Branch Graph UI", () => {
     expect(digest.elapsedMinutes).toBe(10);
     expect(digest.locationsVisited).toEqual(["Cargo Docks"]);
     expect(digest.movementHighlights).toEqual(["Arrived at Cargo Docks."]);
+    const digestJson = JSON.stringify(digest);
+    expect(digestJson).not.toContain("CONFIDENTIAL PERSONA SECRET");
+    expect(digestJson).not.toContain("ANOTHER CONFIDENTIAL SCENE");
+    expect(digestJson).not.toContain("SECRET USER PROMPT SHOULD NOT LEAK");
+    expect(digestJson).not.toContain("loc_vault_secret");
+    expect(digestJson).not.toContain("Mara Chen");
+    const digestCardHtml = ReactDOMServer.renderToStaticMarkup(
+      <PovOffscreenDigestCard digest={digest} activePovName="Viktor Vance" />
+    );
+    expect(digestCardHtml).not.toContain("CONFIDENTIAL PERSONA SECRET");
+    expect(digestCardHtml).not.toContain("SECRET USER PROMPT SHOULD NOT LEAK");
+    expect(digestCardHtml).not.toContain("loc_vault_secret");
+    expect(digestCardHtml).not.toContain("Mara Chen");
 
     const bundle: CampaignStateBundle = {
       campaign: {
@@ -559,6 +583,56 @@ describe("Live viewpoint switching, POV Cut & Branch Graph UI", () => {
     expect(drawerMissingProfileHtml).toContain("Dock Crew");
     expect(drawerMissingProfileHtml).toContain("Set Up Autonomous Profile for Valerie Wells");
     expect(drawerMissingProfileHtml).toContain("1-Click AI Draft");
+    expect(drawerMissingProfileHtml).not.toContain("Confirm Switch");
+    expect(drawerMissingProfileHtml).not.toContain("Handover: Valerie Wells");
+
+    const setupMissingDemeanorHtml = ReactDOMServer.renderToStaticMarkup(
+      <PovAutonomousQuickSetupCard
+        outgoingActorName="Valerie Wells"
+        profile={{
+          baseline_psyche: makeChar().baseline_psyche,
+          core_persona: "",
+          communication_style: ["clipped"],
+        }}
+        onChangeProfile={vi.fn()}
+        directorNote=""
+        onChangeDirectorNote={vi.fn()}
+        saveToMaster={false}
+        onChangeSaveToMaster={vi.fn()}
+        isDrafting={false}
+        isSaving={false}
+        error={null}
+        onDraftWithAi={vi.fn()}
+        onSaveProfile={vi.fn()}
+      />
+    );
+    expect(setupMissingDemeanorHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>.*Save Autonomous Profile &amp; Continue/s
+    );
+
+    const setupMissingStyleHtml = ReactDOMServer.renderToStaticMarkup(
+      <PovAutonomousQuickSetupCard
+        outgoingActorName="Valerie Wells"
+        profile={{
+          baseline_psyche: makeChar().baseline_psyche,
+          core_persona: "Watchful courier.",
+          communication_style: [],
+        }}
+        onChangeProfile={vi.fn()}
+        directorNote=""
+        onChangeDirectorNote={vi.fn()}
+        saveToMaster={false}
+        onChangeSaveToMaster={vi.fn()}
+        isDrafting={false}
+        isSaving={false}
+        error={null}
+        onDraftWithAi={vi.fn()}
+        onSaveProfile={vi.fn()}
+      />
+    );
+    expect(setupMissingStyleHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>.*Save Autonomous Profile &amp; Continue/s
+    );
 
     const setupWithProfileHtml = ReactDOMServer.renderToStaticMarkup(
       <PovAutonomousQuickSetupCard
@@ -617,6 +691,8 @@ describe("Live viewpoint switching, POV Cut & Branch Graph UI", () => {
     expect(handoverHtml).toContain("Skip / Keep Baseline");
     expect(handoverHtml).toContain("Confirm Switch to Viktor Vance");
     expect(handoverHtml).toContain("In-Transit Pause");
+    expect(handoverHtml).not.toContain("Increment #4");
+    expect(povHandoverCardSource).not.toContain("Increment #4");
   });
 
   it("renders ChatStageHeader switch trigger, POV Cut archive elements, and POV-badged Branch Graph", () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any, Literal
 
 from app.db.repository import CantinaRepository
@@ -14,6 +15,7 @@ from app.services.zcc.campaign_remap_core import (
     _compute_active_turn_chain,
     _topological_sort_turns,
 )
+from app.services.zcc.media_and_serialization import _serialize_character_for_zcc
 
 
 def _extract_turns(
@@ -497,9 +499,13 @@ def extract_campaign_export_bundle(
     timeline_scope: Literal["full", "active"] = "full",
     strip_bookmark_comments: bool = False,
     include_gm_chat: bool = False,
+    include_videos: bool = False,
+    selected_video_ids: list[str] | set[str] | None = None,
 ) -> ExtractedCampaignBundle:
     """Extract a running campaign and all branch-consistent runtime tables for .zcc v2 export."""
     campaign = repo.get_campaign(campaign_id, owner_id=owner_id)
+    video_filter = set(selected_video_ids) if selected_video_ids is not None else None
+    persona_media_sources: dict[str, Path] = {}
 
     conn = repo._connect()
     try:
@@ -544,8 +550,15 @@ def extract_campaign_export_bundle(
                 persona_char_rec = repo.get_character(
                     persona_char_id, campaign_id=campaign_id, owner_id=owner_id
                 )
-                persona_char_dump = persona_char_rec.model_dump()
-                persona_char_dump.pop("seed_update", None)
+                persona_char_dump = _serialize_character_for_zcc(
+                    repo,
+                    persona_char_rec,
+                    exported_world_ids={str(camp_row["world_id"])},
+                    media_sources=persona_media_sources,
+                    include_videos=include_videos,
+                    video_filter=video_filter,
+                    owner_id=owner_id,
+                )
             except KeyError:
                 persona_char_dump = None
         scoped = _extract_turn_scoped_states_and_spatial(
@@ -581,7 +594,7 @@ def extract_campaign_export_bundle(
         "pov_replay_mode": (
             str(camp_row["pov_replay_mode"])
             if "pov_replay_mode" in camp_row.keys() and camp_row["pov_replay_mode"]
-            else "cut"
+            else "replay"
         ),
         "pov_cut_anchor_turn_id": (
             str(camp_row["pov_cut_anchor_turn_id"])
@@ -621,4 +634,5 @@ def extract_campaign_export_bundle(
         world_id=str(camp_row["world_id"]),
         character_ids=included_char_ids,
         persona_id=persona_id,
+        media_sources=persona_media_sources,
     )

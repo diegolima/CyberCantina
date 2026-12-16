@@ -304,11 +304,17 @@ def _preexisting_waiting_unit_keys(
     parties: Sequence[PartyRecord],
     character_states: Mapping[str, CharacterStateSnapshot],
     active_location_id: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> set[tuple[str, str]]:
     waiting: set[tuple[str, str]] = set()
     for p in parties:
         if (
-            not party_contains_controlled_actor(p.member_ids)
+            not party_contains_controlled_actor(
+                p.member_ids,
+                active_pov_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
+            )
             and is_unit_waiting_at_threshold_for(p.movement_plan, active_location_id)
         ):
             waiting.add(("party", p.id))
@@ -370,6 +376,8 @@ def preview_wait_interruption(
     prev_world_timestamp: str | None,
     locked_wait_minutes: int,
     edge_block_overrides: Mapping[str, bool] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> WaitClampPreview | None:
     """Deep-copy dry run with O(log N) binary search for earliest arrival or threshold knock."""
     if locked_wait_minutes < 1 or not active_location_id:
@@ -379,12 +387,19 @@ def preview_wait_interruption(
 
     from app.engine.movement.orchestration import advance_all_offscreen_movements_with_appointments
 
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not player_actor_id or player_actor_id == persona_character_id)
+        else None
+    )
     base_parties = [p.model_copy(deep=True) for p in parties]
     base_states = {cid: st.model_copy(deep=True) for cid, st in character_states.items()}
     preexisting = _preexisting_waiting_unit_keys(
         parties=base_parties,
         character_states=base_states,
         active_location_id=active_location_id,
+        player_actor_id=player_actor_id,
+        persona_character_id=eff_ctrl_persona,
     )
     cur_dt = parse_world_timestamp(prev_world_timestamp)
 
@@ -409,6 +424,8 @@ def preview_wait_interruption(
             prev_world_timestamp=prev_world_timestamp,
             new_world_timestamp=sim_ts,
             edge_block_overrides=edge_block_overrides,
+            player_actor_id=player_actor_id,
+            persona_character_id=eff_ctrl_persona,
         )
         hits = _collect_interruption_events(
             res.events,

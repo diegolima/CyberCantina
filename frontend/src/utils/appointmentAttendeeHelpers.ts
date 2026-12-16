@@ -98,7 +98,6 @@ export function buildAttendeeOptions(params: {
   );
 
   for (const ch of participants) {
-    if (ch.character_scope === "campaign_persona") continue;
     if (isControlledActorId(ch.id, povContext)) continue;
     if (ownerExcl.has(ch.id)) continue;
     options.push({

@@ -19,8 +19,10 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _is_lore_visible,
     _visible_location_exits_for_gm,
     is_party_visible_to_gm,
+    is_turn_visible_to_gm,
     logger,
     strip_reasoning_blocks,
+    strip_unreceived_whispers_from_user_message,
     visible_party_member_ids,
 )
 from app.engine.gm_talk.mentions import search_gm_mentions
@@ -48,8 +50,10 @@ __all__ = [
     "build_offline_gm_reply",
     "is_offline_fallback_enabled",
     "is_party_visible_to_gm",
+    "is_turn_visible_to_gm",
     "logger",
     "search_gm_mentions",
     "strip_reasoning_blocks",
+    "strip_unreceived_whispers_from_user_message",
     "visible_party_member_ids",
 ]

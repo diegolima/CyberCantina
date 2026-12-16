@@ -137,17 +137,17 @@ def is_controlled_actor(
     persona_character_id: str | None = None,
     active_pov_actor_id: str | None = None,
 ) -> bool:
-    """Return True if actor_id matches a controlled actor ID or legacy player sentinel."""
+    """Return True if actor_id matches the active POV actor (or persona fallback) or legacy sentinel."""
     clean = str(actor_id or "").strip()
     if not clean:
         return False
     if clean.lower() in LEGACY_PLAYER_SENTINELS:
         return True
-    return clean in {
-        str(cid).strip()
-        for cid in (persona_character_id, active_pov_actor_id)
-        if cid and str(cid).strip()
-    }
+    clean_pov = (active_pov_actor_id or "").strip()
+    if clean_pov:
+        return clean == clean_pov
+    clean_persona = (persona_character_id or "").strip()
+    return bool(clean_persona and clean == clean_persona)
 
 
 def party_contains_controlled_actor(

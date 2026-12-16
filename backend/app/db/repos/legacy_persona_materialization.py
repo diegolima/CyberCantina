@@ -11,13 +11,21 @@ from app.db.repos.base import (
     utc_now_iso,
 )
 from app.db.repos.campaign_defaults import materialize_campaign_persona_character_conn
+from app.db.repos.character_clone_helpers import parse_character_row_record
 from app.db.repos.turns.save_turn import TurnsSaveMixin
 from app.engine.affective_engine import seed_initial_care_state
+from app.schemas.actor_identity import (
+    is_legacy_player_sentinel,
+    resolve_legacy_actor_id_list,
+    resolve_legacy_actor_key_map,
+    resolve_legacy_party_record,
+)
 from app.schemas.character import (
     CharacterDiscoveredState,
     CharacterRecord,
     CharacterStateSnapshot,
 )
+from app.schemas.party import PartyRecord
 from app.schemas.persona import PersonaRecord, get_default_persona
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
 from app.schemas.spatial_links import MovementLinkOverride
@@ -43,19 +51,19 @@ def _parse_json_items_as_character_items(raw_json: str | None) -> list[dict[str,
     return [x for x in parsed if isinstance(x, dict)] if isinstance(parsed, list) else []
 
 
-def _seed_leaf_persona_character_state_conn(
+def _seed_persona_character_state_for_turn_conn(
     conn: sqlite3.Connection,
     *,
     campaign_id: str,
-    leaf_turn_id: str,
+    turn_id: str,
     persona: PersonaRecord,
     persona_char: CharacterRecord,
     now: str,
 ) -> None:
-    """Seed the leaf turn's character_states row for a newly materialized legacy persona."""
+    """Seed one turn's character_states row for a newly materialized legacy persona."""
     existing_cs = conn.execute(
         "SELECT 1 FROM character_states WHERE turn_id = ? AND character_id = ?",
-        (leaf_turn_id, persona_char.id),
+        (turn_id, persona_char.id),
     ).fetchone()
     if existing_cs is not None:
         return
@@ -68,7 +76,7 @@ def _seed_leaf_persona_character_state_conn(
         FROM world_state_snapshots
         WHERE turn_id = ?
         """,
-        (leaf_turn_id,),
+        (turn_id,),
     ).fetchone()
     if ws_row is None:
         return
@@ -80,10 +88,20 @@ def _seed_leaf_persona_character_state_conn(
         FROM persona_turn_states
         WHERE turn_id = ?
         """,
-        (leaf_turn_id,),
+        (turn_id,),
     ).fetchone()
 
     ws_keys = ws_row.keys()
+    raw_met = (
+        _parse_str_list(ws_row["met_character_ids_json"])
+        if "met_character_ids_json" in ws_keys
+        else []
+    )
+    met_ids = [
+        cid
+        for cid in resolve_legacy_actor_id_list(raw_met, persona_char.id)
+        if cid != persona_char.id and not is_legacy_player_sentinel(cid)
+    ]
     discovered = CharacterDiscoveredState(
         visited_location_ids=_parse_str_list(ws_row["visited_location_ids_json"]),
         visited_container_ids=(
@@ -98,11 +116,7 @@ def _seed_leaf_persona_character_state_conn(
             if "revealed_prop_ids_json" in ws_keys
             else []
         ),
-        met_character_ids=(
-            _parse_str_list(ws_row["met_character_ids_json"])
-            if "met_character_ids_json" in ws_keys
-            else []
-        ),
+        met_character_ids=met_ids,
     )
 
     if pts_row is not None:
@@ -141,7 +155,7 @@ def _seed_leaf_persona_character_state_conn(
     care_state = seed_initial_care_state(psyche)
     st = CharacterStateSnapshot.model_validate(
         {
-            "turn_id": leaf_turn_id,
+            "turn_id": turn_id,
             "character_id": persona_char.id,
             "current_location_id": str(ws_row["active_location_id"]),
             "mood_label": psyche.mood_label,
@@ -164,11 +178,183 @@ def _seed_leaf_persona_character_state_conn(
     )
     TurnsSaveMixin._insert_character_state_row_conn(
         conn,
-        turn_id=leaf_turn_id,
+        turn_id=turn_id,
         campaign_id=campaign_id,
         persona_char_id=persona_char.id,
         st=st,
         now=now,
+    )
+
+
+def _seed_leaf_persona_character_state_conn(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str,
+    leaf_turn_id: str,
+    persona: PersonaRecord,
+    persona_char: CharacterRecord,
+    now: str,
+) -> None:
+    """Backward-compatible wrapper seeding a single turn's character_states row."""
+    _seed_persona_character_state_for_turn_conn(
+        conn,
+        campaign_id=campaign_id,
+        turn_id=leaf_turn_id,
+        persona=persona,
+        persona_char=persona_char,
+        now=now,
+    )
+
+
+def _remap_legacy_sentinels_for_campaign_conn(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str,
+    persona_char_id: str,
+) -> None:
+    """Remap legacy 'player'/'user' sentinels in parties_json, relationship_notes, and CARE relations."""
+    ws_rows = conn.execute(
+        """
+        SELECT ws.turn_id, ws.parties_json
+        FROM world_state_snapshots ws
+        JOIN turn_nodes tn ON tn.id = ws.turn_id
+        WHERE tn.campaign_id = ?
+        """,
+        (campaign_id,),
+    ).fetchall()
+    for ws in ws_rows:
+        raw_parties = ws["parties_json"]
+        if not raw_parties or not (
+            "\"player\"" in raw_parties or "\"user\"" in raw_parties
+        ):
+            continue
+        try:
+            parsed = json.loads(raw_parties)
+        except Exception:
+            continue
+        if not isinstance(parsed, list):
+            continue
+        remapped_parties: list[dict[str, Any]] = []
+        changed = False
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            try:
+                p_obj = PartyRecord.model_validate(item)
+                p_remapped = resolve_legacy_party_record(p_obj, persona_char_id)
+                if p_remapped != p_obj:
+                    changed = True
+                remapped_parties.append(p_remapped.model_dump())
+            except Exception:
+                remapped_parties.append(item)
+        if changed:
+            conn.execute(
+                "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
+                (json.dumps(remapped_parties), ws["turn_id"]),
+            )
+
+    cs_rows = conn.execute(
+        """
+        SELECT cs.turn_id, cs.character_id, cs.relationship_notes_json, cs.affective_state_json
+        FROM character_states cs
+        JOIN turn_nodes tn ON tn.id = cs.turn_id
+        WHERE tn.campaign_id = ?
+        """,
+        (campaign_id,),
+    ).fetchall()
+    for cs in cs_rows:
+        updates: list[str] = []
+        params: list[Any] = []
+        raw_notes = cs["relationship_notes_json"]
+        if raw_notes and ("\"player\"" in raw_notes or "\"user\"" in raw_notes):
+            try:
+                parsed_notes = json.loads(raw_notes)
+                if isinstance(parsed_notes, dict) and any(
+                    is_legacy_player_sentinel(k) for k in parsed_notes
+                ):
+                    updates.append("relationship_notes_json = ?")
+                    params.append(
+                        json.dumps(resolve_legacy_actor_key_map(parsed_notes, persona_char_id))
+                    )
+            except Exception:
+                pass
+        raw_care = cs["affective_state_json"]
+        if raw_care and ("\"player\"" in raw_care or "\"user\"" in raw_care):
+            try:
+                care_obj = json.loads(raw_care)
+                relations = care_obj.get("relations") if isinstance(care_obj, dict) else None
+                if isinstance(relations, dict) and any(
+                    is_legacy_player_sentinel(k) for k in relations
+                ):
+                    next_rels: dict[str, Any] = {}
+                    for raw_k, rel_val in relations.items():
+                        eff_k = persona_char_id if is_legacy_player_sentinel(raw_k) else raw_k
+                        if isinstance(rel_val, dict):
+                            rel_copy = dict(rel_val)
+                            rel_copy["target_id"] = eff_k
+                        else:
+                            rel_copy = rel_val
+                        if eff_k not in next_rels or not is_legacy_player_sentinel(raw_k):
+                            next_rels[eff_k] = rel_copy
+                    care_obj["relations"] = next_rels
+                    updates.append("affective_state_json = ?")
+                    params.append(json.dumps(care_obj))
+            except Exception:
+                pass
+        if updates:
+            params.extend([cs["turn_id"], cs["character_id"]])
+            conn.execute(
+                f"UPDATE character_states SET {', '.join(updates)} WHERE turn_id = ? AND character_id = ?",
+                tuple(params),
+            )
+
+
+def ensure_persona_character_state_for_turn_conn(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str,
+    turn_id: str,
+    persona_character_id: str,
+) -> None:
+    """Ensure a single turn has a character_states row for an already-materialized persona_character_id."""
+    existing = conn.execute(
+        "SELECT 1 FROM character_states WHERE turn_id = ? AND character_id = ?",
+        (turn_id, persona_character_id),
+    ).fetchone()
+    if existing is not None:
+        return
+    char_row = conn.execute(
+        "SELECT * FROM characters WHERE id = ?",
+        (persona_character_id,),
+    ).fetchone()
+    if char_row is None:
+        return
+    camp_row = conn.execute(
+        "SELECT owner_id, persona_snapshot_json FROM campaigns WHERE id = ?",
+        (campaign_id,),
+    ).fetchone()
+    eff_owner = (
+        str(camp_row["owner_id"])
+        if camp_row and camp_row["owner_id"]
+        else "default_user"
+    )
+    raw_snap = camp_row["persona_snapshot_json"] if camp_row else None
+    try:
+        persona = (
+            PersonaRecord.model_validate_json(str(raw_snap))
+            if raw_snap
+            else get_default_persona(owner_id=eff_owner)
+        )
+    except Exception:
+        persona = get_default_persona(owner_id=eff_owner)
+    persona_char = parse_character_row_record(char_row, [])
+    _seed_persona_character_state_for_turn_conn(
+        conn,
+        campaign_id=campaign_id,
+        turn_id=turn_id,
+        persona=persona,
+        persona_char=persona_char,
+        now=utc_now_iso(),
     )
 
 
@@ -233,17 +419,39 @@ def ensure_campaign_persona_materialized_conn(
         "UPDATE campaigns SET persona_character_id = ?, active_pov_actor_id = ? WHERE id = ?",
         (persona_char.id, eff_active_pov, campaign_id),
     )
-
-    leaf_turn_id = (
-        str(camp_row["active_leaf_turn_id"]).strip()
-        if "active_leaf_turn_id" in keys and camp_row["active_leaf_turn_id"]
-        else ""
+    conn.execute(
+        """
+        UPDATE turn_nodes
+        SET pov_actor_id = ?
+        WHERE campaign_id = ?
+          AND (pov_actor_id IS NULL OR LOWER(TRIM(pov_actor_id)) IN ('player', 'user'))
+        """,
+        (persona_char.id, campaign_id),
     )
-    if leaf_turn_id:
-        _seed_leaf_persona_character_state_conn(
+    _remap_legacy_sentinels_for_campaign_conn(
+        conn,
+        campaign_id=campaign_id,
+        persona_char_id=persona_char.id,
+    )
+
+    missing_turn_rows = conn.execute(
+        """
+        SELECT tn.id
+        FROM turn_nodes tn
+        WHERE tn.campaign_id = ?
+          AND NOT EXISTS (
+              SELECT 1 FROM character_states cs
+              WHERE cs.turn_id = tn.id AND cs.character_id = ?
+          )
+        ORDER BY tn.depth_index ASC, tn.created_at ASC, tn.rowid ASC
+        """,
+        (campaign_id, persona_char.id),
+    ).fetchall()
+    for t_row in missing_turn_rows:
+        _seed_persona_character_state_for_turn_conn(
             conn,
             campaign_id=campaign_id,
-            leaf_turn_id=leaf_turn_id,
+            turn_id=str(t_row["id"]),
             persona=persona,
             persona_char=persona_char,
             now=now,
@@ -300,6 +508,21 @@ def switch_campaign_pov_tx(
     if not campaign.active_leaf_turn_id:
         raise DomainBadRequestError("Campaign has no active leaf turn to switch viewpoints.")
     leaf_turn = repo.get_turn_node(campaign.active_leaf_turn_id)
+    if (
+        campaign.persona_character_id
+        and campaign.persona_character_id not in leaf_turn.character_states
+    ):
+        p_char_id = campaign.persona_character_id
+        leaf_id = leaf_turn.id
+        repo._run_write_tx(
+            lambda conn: ensure_persona_character_state_for_turn_conn(
+                conn,
+                campaign_id=campaign_id,
+                turn_id=leaf_id,
+                persona_character_id=p_char_id,
+            )
+        )
+        leaf_turn = repo.get_turn_node(leaf_id)
     repo._run_write_tx(
         lambda conn: apply_pov_switch_conn(
             conn,

@@ -131,6 +131,7 @@ export function turnRecordToTreeSummary(
     parent_turn_id: turn.parent_turn_id ?? null,
     depth_index: turn.depth_index,
     actor_id: turn.actor_id,
+    pov_actor_id: turn.pov_actor_id ?? null,
     created_at: turn.created_at,
     is_bookmarked: Boolean(turn.is_bookmarked),
     user_note: turn.user_note ?? null,

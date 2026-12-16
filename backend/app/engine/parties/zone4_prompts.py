@@ -259,6 +259,7 @@ def _collect_zone4_route_departures(
             pre_turn=pre_turn,
             choice_resolution=pre_turn.choice_resolutions.get(p.leader_id),
             is_narrator=is_narrator,
+            autonomy_stance=getattr(lst, "autonomy_stance", "autonomous"),
         ):
             continue
         eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(
@@ -285,6 +286,7 @@ def _collect_zone4_route_departures(
                 pre_turn=pre_turn,
                 choice_resolution=pre_turn.choice_resolutions.get(mid),
                 is_narrator=is_narrator,
+                autonomy_stance=getattr(mst, "autonomy_stance", "autonomous"),
             ):
                 stay_names.append(safe_m_name)
             else:
@@ -313,6 +315,7 @@ def _collect_zone4_route_departures(
                 pre_turn=pre_turn,
                 choice_resolution=pre_turn.choice_resolutions.get(ch.id),
                 is_narrator=is_narrator,
+                autonomy_stance=getattr(st, "autonomy_stance", "autonomous"),
             ):
                 continue
             eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(

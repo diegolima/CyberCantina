@@ -38,6 +38,9 @@ class PreparedImportMedia:
     pre_rendered_media: dict[tuple[int, str, str], bytes] = field(default_factory=dict)
     pre_rendered_world_media: dict[tuple[int, int], bytes] = field(default_factory=dict)
     pre_rendered_persona_media: dict[tuple[int, str, str], bytes] = field(default_factory=dict)
+    pre_rendered_campaign_persona_media: dict[tuple[int, str, str], bytes] = field(
+        default_factory=dict
+    )
     pre_rendered_theme_by_member: dict[str, bytes] = field(default_factory=dict)
     theme_slot_members: dict[tuple[int, str], str] = field(default_factory=dict)
     staged_videos: dict[tuple[str, int, int], tuple[Path, VideoProbeMetadata]] = field(
@@ -73,6 +76,7 @@ def _prerender_entity_media(
     zip_names: set[str],
     eff_videos: bool,
     max_video_bytes: int,
+    campaigns_data: list[dict[str, Any]] | None = None,
 ) -> None:
     for p_idx, p in enumerate(personas_data):
         old_p_id = str(p.get("id") or "")
@@ -157,6 +161,37 @@ def _prerender_entity_media(
                         prep.staged_videos[("character", c_idx, g_idx)] = (v_path, v_probe)
                         prep.total_media_bytes += v_probe.byte_size
 
+    for camp_idx, camp_item in enumerate(campaigns_data or ()):
+        if not isinstance(camp_item, dict):
+            continue
+        raw_pc = camp_item.get("campaign_persona_character")
+        if not isinstance(raw_pc, dict):
+            continue
+        for emotion, rel_path in (raw_pc.get("portraits") or {}).items():
+            clean_emotion = str(emotion).strip().lower()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member and clean_emotion in VALID_EMOTIONS:
+                webp_bytes = render_webp_bytes(zf.read(zip_member), square_crop=True, max_size=512)
+                prep.pre_rendered_campaign_persona_media[(-1 - camp_idx, "portrait", clean_emotion)] = webp_bytes
+                prep.total_media_bytes += len(webp_bytes)
+        for g_idx, g_item in enumerate(raw_pc.get("gallery") or []):
+            if not isinstance(g_item, dict):
+                continue
+            zip_member = _resolve_zip_member(g_item.get("url", ""), zip_names)
+            if zip_member:
+                webp_bytes = render_webp_bytes(zf.read(zip_member), square_crop=False, max_size=1920)
+                prep.pre_rendered_campaign_persona_media[(-1 - camp_idx, "gallery", str(g_idx))] = webp_bytes
+                prep.total_media_bytes += len(webp_bytes)
+                if eff_videos:
+                    v_member = _resolve_zip_member(g_item.get("video_url", ""), zip_names)
+                    if v_member:
+                        v_path, v_probe = _extract_zip_video_to_staging(
+                            zf, v_member, media_dir=repo.media_dir, max_bytes=max_video_bytes
+                        )
+                        prep.temp_staging_files.append(v_path)
+                        prep.staged_videos[("character", -1 - camp_idx, g_idx)] = (v_path, v_probe)
+                        prep.total_media_bytes += v_probe.byte_size
+
 
 async def _prerender_theme_media(
     repo: CantinaRepository,
@@ -235,6 +270,7 @@ async def prepare_import_media(
     campaign_world_ids: set[str],
     campaign_char_ids: set[str],
     commit_warnings: list[str],
+    campaigns_data: list[dict[str, Any]] | None = None,
 ) -> PreparedImportMedia:
     """Pre-render entity/theme images, stage videos, and enforce entity media quota preflight."""
     prep = PreparedImportMedia()
@@ -255,6 +291,7 @@ async def prepare_import_media(
                 zip_names=zip_names,
                 eff_videos=eff_videos,
                 max_video_bytes=max_video_bytes,
+                campaigns_data=campaigns_data,
             )
 
         if quota_bytes is not None and actor_user is not None and prep.total_media_bytes > 0:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.db.repos.campaign_bundled_helpers import is_character_retired_on_branch
 from app.db.repos.fog_of_war import (
     collect_ancestor_container_ids,
     merge_discovered_states,
@@ -32,11 +33,43 @@ from app.schemas.turn import MechanicsTrigger, PreTurnAnalysis
 from app.schemas.world import NeighborLocationView
 
 
+def get_branch_retired_character_ids(
+    repo: Any,
+    campaign_id: str,
+    valid_turn_ids: set[str],
+) -> set[str]:
+    """Return character IDs soft-retired on the active branch (`valid_turn_ids`)."""
+    connect_fn = getattr(repo, "_connect", None)
+    if not callable(connect_fn):
+        return set()
+    conn = connect_fn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT character_id, retired_at_turn_id
+            FROM campaign_characters
+            WHERE campaign_id = ? AND COALESCE(is_retired, 0) = 1
+            """,
+            (campaign_id,),
+        ).fetchall()
+    except Exception:
+        return set()
+    finally:
+        conn.close()
+    return {
+        str(row["character_id"])
+        for row in rows
+        if is_character_retired_on_branch(
+            1, row["retired_at_turn_id"], valid_turn_ids
+        )
+    }
+
+
 def resolve_pov_and_filter_participants(
     ctx: TurnExecutionContext,
     participant_ids: list[str],
 ) -> tuple[str | None, str | None, CharacterRecord | None, list[CharacterRecord]]:
-    """Resolve persona/POV IDs and filter controlled actors out of AI NPC participants."""
+    """Resolve persona/POV IDs and filter controlled/retired actors out of AI NPC participants."""
     persona_char_id = getattr(ctx.campaign, "persona_character_id", None) or None
     req_parent_id = getattr(getattr(ctx, "req", None), "parent_turn_id", None)
     active_leaf_id = getattr(ctx.campaign, "active_leaf_turn_id", None)
@@ -48,6 +81,12 @@ def resolve_pov_and_filter_participants(
         persona_character_id=persona_char_id,
         fallback_active_pov_actor_id=camp_active_pov if branching_historical else parent_pov,
     )
+    retired_ids = get_branch_retired_character_ids(
+        ctx.repo, ctx.campaign.id, ctx.valid_turn_ids
+    )
+    is_persona_pov = not pov_actor_id or pov_actor_id == persona_char_id
+    eff_persona_ctrl_id = persona_char_id if is_persona_pov else None
+
     pov_actor_record: CharacterRecord | None = (
         ctx.primary_character
         if (ctx.primary_character is not None and ctx.primary_character.id == pov_actor_id)
@@ -63,6 +102,8 @@ def resolve_pov_and_filter_participants(
 
     participants: list[CharacterRecord] = []
     for cid in participant_ids:
+        if cid in retired_ids:
+            continue
         try:
             char_rec = ctx.repo.get_character(
                 cid, campaign_id=ctx.campaign.id, valid_turn_ids=ctx.valid_turn_ids
@@ -71,10 +112,10 @@ def resolve_pov_and_filter_participants(
             continue
         if char_rec.id == pov_actor_id and pov_actor_record is None:
             pov_actor_record = char_rec
-        if char_rec.character_scope == "campaign_persona" or is_controlled_actor(
+        if (is_persona_pov and char_rec.character_scope == "campaign_persona") or is_controlled_actor(
             char_rec.id,
             active_pov_actor_id=pov_actor_id,
-            persona_character_id=persona_char_id,
+            persona_character_id=eff_persona_ctrl_id,
         ):
             continue
         participants.append(char_rec)
@@ -82,11 +123,12 @@ def resolve_pov_and_filter_participants(
     if (
         not participants
         and ctx.primary_character is not None
-        and ctx.primary_character.character_scope != "campaign_persona"
+        and ctx.primary_character.id not in retired_ids
+        and not (is_persona_pov and ctx.primary_character.character_scope == "campaign_persona")
         and not is_controlled_actor(
             ctx.primary_character.id,
             active_pov_actor_id=pov_actor_id,
-            persona_character_id=persona_char_id,
+            persona_character_id=eff_persona_ctrl_id,
         )
     ):
         participants = [ctx.primary_character]
@@ -348,12 +390,17 @@ def build_phase1_kwargs(
 
 def resolve_player_blocked_neighbors(ctx: TurnExecutionContext) -> list[NeighborLocationView]:
     """Return currently blocked visible adjacent exits considering player + escort access."""
+    eff_ctrl_persona = (
+        ctx.persona_character_id
+        if (not ctx.pov_actor_id or ctx.pov_actor_id == ctx.persona_character_id)
+        else None
+    )
     escort_items, escort_bypass = collect_player_party_escort_access(
         ctx.active_parties,
         ctx.parent_turn.character_states,
         active_location_id=ctx.active_location.id,
         player_actor_id=ctx.pov_actor_id,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=eff_ctrl_persona,
     )
     p_items, p_bypass = _resolve_pov_items_and_bypass(ctx)
     return get_blocked_visible_neighbors(
@@ -465,16 +512,20 @@ def build_player_state_fallback(
     pov_actor_record: CharacterRecord | None,
 ) -> PersonaTurnStateSnapshot:
     """Resolve current player turn state or hydrate fallback from POV character snapshot."""
-    existing = repo.get_campaign_persona_turn_state(turn_id)
-    if existing is not None:
-        return existing
+    is_non_persona_pov = bool(
+        pov_actor_id and (persona_character_id is None or pov_actor_id != persona_character_id)
+    )
+    if not is_non_persona_pov:
+        existing = repo.get_campaign_persona_turn_state(turn_id)
+        if existing is not None:
+            return existing
     pov_state = (
         parent_turn.character_states.get(pov_actor_id)
         if parent_turn is not None and pov_actor_id
         else None
     )
     use_pov_char = bool(
-        (persona_snapshot is None or (pov_actor_id and pov_actor_id != persona_character_id))
+        (persona_snapshot is None or is_non_persona_pov)
         and (pov_state is not None or pov_actor_record is not None)
     )
     if use_pov_char:

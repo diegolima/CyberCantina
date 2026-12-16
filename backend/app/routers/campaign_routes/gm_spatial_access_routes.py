@@ -187,6 +187,8 @@ def mask_gm_spatial_access_proposals_for_bundle(
         revealed_edge_pairs=rev_pairs,
         non_secret_reachable_ids=non_secret_ids,
         visible_char_ids=set(vis.visible_character_ids),
+        persona_character_id=vis.persona_character_id,
+        pov_actor_id=vis.pov_actor_id,
     )
 
 

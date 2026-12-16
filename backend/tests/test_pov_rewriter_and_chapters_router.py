@@ -20,12 +20,22 @@ from app.engine.chapter_novelizer import (
 )
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.pov_rewriter import (
+    build_offline_pov_turn_rewrite,
     rewrite_turn_for_pov,
     sanitize_turn_for_pov_rewriter,
 )
 from app.providers.resolver import ProviderUnavailableError
 from app.routers import campaigns as campaigns_facade
-from app.schemas.character import BaselinePsyche, CharacterStateSnapshot, CognitionBlock
+from app.schemas.character import (
+    BaselinePsyche,
+    CharacterStateSnapshot,
+    CharacterWizardDraft,
+    CognitionBlock,
+    ItemInstance,
+    MemoryShard,
+    PersonaLoreEntry,
+    VoiceAnchor,
+)
 from app.schemas.persona import PersonaAutonomousProfile, PersonaCreatePayload
 from app.schemas.turn import (
     CharacterWhisper,
@@ -110,7 +120,43 @@ def _seed_two_char_campaign(repo: CantinaRepository) -> dict[str, Any]:
         owner_id=u.id,
     )
     kira = seed_character(repo, owner_id=u.id, world_id=world.id, name="Kira")
-    renn = seed_character(repo, owner_id=u.id, world_id=world.id, name="Renn")
+    renn = repo.create_character_from_draft(
+        CharacterWizardDraft(
+            name="Renn",
+            tagline="Harbor smuggler",
+            core_persona="Cagey smuggler.",
+            age="44",
+            age_is_secret=True,
+            inventory=[ItemInstance(id="it_renn_sec", name="Renn Secret Dagger", is_secret=True)],
+            memory_shards=[
+                MemoryShard(
+                    id="ms_renn_sec",
+                    title="Renn Trauma",
+                    content="RENN_MEMORY_SHARD_SECRET",
+                    keywords=["trauma"],
+                )
+            ],
+            lore_entries=[
+                PersonaLoreEntry(
+                    id="lore_renn_sec",
+                    title="Renn Mole",
+                    content="RENN_LORE_SECRET",
+                    is_secret=True,
+                    trigger_keywords=["mole"],
+                )
+            ],
+            voice_anchors=[VoiceAnchor(context="Neutral", snippet='"Keep quiet."')],
+            baseline_psyche=BaselinePsyche(
+                mood_label="Alert",
+                core_drive="Survive",
+                core_fear="Capture",
+                default_want="Hide",
+                default_plan="Stay low",
+            ),
+        ),
+        world_id=world.id,
+        owner_id=u.id,
+    )
     camp = repo.create_campaign(
         name="Harbor Relay",
         world_id=world.id,
@@ -192,10 +238,49 @@ async def test_pov_rewriter_sanitizes_whispers_cognitions_rolls_and_zero_cost_mo
     kira, renn = seeded["kira"], seeded["renn"]
     t0 = seeded["t0"]
 
-    t1 = _append_turn(
+    # Ancestor turns: t0_wit_anc (witnessed by Kira, contains private whisper to Renn),
+    # t0_unwit_anc (unwitnessed by Kira, must be excluded from recent_witnessed_ancestors)
+    t0_wit_anc = _append_turn(
         empty_repo,
         campaign_id=camp.id,
         parent_turn=t0,
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        user_message='Check the crane.\n@Renn: "ANC_RENN_PRIVATE_WHISPER"\n@Kira: "ANC_KIRA_VISIBLE_WHISPER"',
+        raw_prose="WITNESSED_ANC_PROSE",
+        active_location_id=dock.id,
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id, renn.id]),
+        whispers=[
+            CharacterWhisper(character_id=renn.id, character_name="Renn", raw_lines=['@Renn: "ANC_RENN_PRIVATE_WHISPER"']),
+            CharacterWhisper(character_id=kira.id, character_name="Kira", raw_lines=['@Kira: "ANC_KIRA_VISIBLE_WHISPER"']),
+        ],
+        character_states={
+            persona_id: _snap("t_0_wit", persona_id, dock.id),
+            kira.id: _snap("t_0_wit", kira.id, dock.id),
+            renn.id: _snap("t_0_wit", renn.id, dock.id),
+        },
+    )
+    t0_unwit_anc = _append_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=t0_wit_anc,
+        actor_id=renn.id,
+        pov_actor_id=persona_id,
+        user_message="UNWITNESSED_ANC_USER",
+        raw_prose="UNWITNESSED_ANC_PROSE",
+        active_location_id=dock.id,
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, renn.id]),
+        character_states={
+            persona_id: _snap("t_0_unwit", persona_id, dock.id),
+            kira.id: _snap("t_0_unwit", kira.id, vault.id),
+            renn.id: _snap("t_0_unwit", renn.id, dock.id),
+        },
+    )
+
+    t1 = _append_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=t0_unwit_anc,
         actor_id=kira.id,
         pov_actor_id=persona_id,
         user_message=(
@@ -276,14 +361,100 @@ async def test_pov_rewriter_sanitizes_whispers_cognitions_rolls_and_zero_cost_mo
         },
     )
 
+    # Descendant/sibling turn (depth >= t1.depth_index) must also be filtered out of recent_witnessed_ancestors for t1
+    t2_sibling = empty_repo.save_turn_node(
+        turn_id="t_sib_future",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=t1.depth_index + 1,
+        user_message="SIBLING_DESCENDANT_SECRET",
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        raw_prose="SIBLING_DESCENDANT_PROSE",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id]),
+        world_snapshot=t1.world_snapshot.model_copy(update={"turn_id": "t_sib_future", "active_location_id": dock.id}),
+        character_state=_snap("t_sib_future", kira.id, dock.id),
+        extra_character_states=[_snap("t_sib_future", persona_id, dock.id)],
+        recalled_items=[],
+    )
+
     bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=seeded["user"].id)
 
-    packet = sanitize_turn_for_pov_rewriter(bundle, t1, viewer_actor_id=kira.id, ancestor_turns=[t0])
+    packet = sanitize_turn_for_pov_rewriter(
+        bundle,
+        t1,
+        viewer_actor_id=kira.id,
+        ancestor_turns=[t0, t0_wit_anc, t0_unwit_anc, t2_sibling],
+    )
     assert "Watch the eastern ramp." in packet.visible_user_message
     assert "Stay alert everyone." in packet.visible_user_message
     assert "stolen ledger" not in packet.visible_user_message
     assert packet.viewer_cognition is not None
     assert "Kira_PRIVATE_WANT" in packet.viewer_cognition.want
+    anc_blob = "\n".join(packet.recent_witnessed_ancestors)
+    assert "ANC_KIRA_VISIBLE_WHISPER" in anc_blob
+    assert "WITNESSED_ANC_PROSE" in anc_blob
+    assert "ANC_RENN_PRIVATE_WHISPER" not in anc_blob
+    assert "UNWITNESSED_ANC_USER" not in anc_blob
+    assert "UNWITNESSED_ANC_PROSE" not in anc_blob
+    assert "SIBLING_DESCENDANT_SECRET" not in anc_blob
+    assert "SIBLING_DESCENDANT_PROSE" not in anc_blob
+
+    # Viewer's own secret choice-gate roll must be suppressed
+    t1_choice_gate = t1.model_copy(
+        update={
+            "pre_turn": PreTurnAnalysis(
+                present_character_ids=[persona_id, kira.id],
+                character_rolls={
+                    kira.id: DiceRollResult(
+                        character_id=kira.id,
+                        is_choice_gate=True,
+                        action_description="Unlock secret panel",
+                        skill_or_approach="Sleight of Hand",
+                        d20_raw=18,
+                        modifier=2,
+                        total=20,
+                        difficulty_class=15,
+                        outcome_tier="Clean Success",
+                        narrative_directive="CHOICE_GATE_SECRET",
+                    )
+                },
+            )
+        }
+    )
+    packet_choice = sanitize_turn_for_pov_rewriter(bundle, t1_choice_gate, viewer_actor_id=kira.id)
+    assert packet_choice.viewer_roll_outcome is None
+
+    # Remote-only recap formats cleanly without leaking non-remote scene prose
+    t_remote = t1.model_copy(
+        update={
+            "id": "t_remote_only",
+            "actor_id": "__solo__",
+            "user_message": '@Kira: "Remote status check?"',
+            "raw_prose": "Kira crackles over the radio: Dock looks quiet.",
+            "pre_turn": PreTurnAnalysis(
+                present_character_ids=[persona_id],
+                remote_comms_character_ids=[kira.id],
+            ),
+            "whispers": [
+                CharacterWhisper(
+                    character_id=kira.id,
+                    character_name="Kira",
+                    target_scope="remote",
+                    raw_lines=['@Kira: "Remote status check?"'],
+                )
+            ],
+            "character_states": {
+                persona_id: _snap("t_remote_only", persona_id, dock.id),
+                kira.id: _snap("t_remote_only", kira.id, vault.id),
+            },
+        }
+    )
+    packet_remote = sanitize_turn_for_pov_rewriter(bundle, t_remote, viewer_actor_id=kira.id)
+    assert packet_remote.is_remote_only_recap is True
+    rem_prose, rem_summary = build_offline_pov_turn_rewrite(packet_remote)
+    assert rem_prose and "remote exchange" in rem_summary.lower()
 
     seen_prompts: list[str] = []
 
@@ -306,7 +477,11 @@ async def test_pov_rewriter_sanitizes_whispers_cognitions_rolls_and_zero_cost_mo
             )
 
     res_witnessed = await rewrite_turn_for_pov(
-        bundle, t1, viewer_actor_id=kira.id, ancestor_turns=[t0], llm=_RecordingLLM()  # type: ignore[arg-type]
+        bundle,
+        t1,
+        viewer_actor_id=kira.id,
+        ancestor_turns=[t0, t0_wit_anc, t0_unwit_anc, t2_sibling],
+        llm=_RecordingLLM(),  # type: ignore[arg-type]
     )
     assert res_witnessed.witness_mode == "witnessed"
     assert res_witnessed.pov_prose == "*The eastern ramp* looked clear as Kira scanned the dock."
@@ -315,6 +490,13 @@ async def test_pov_rewriter_sanitizes_whispers_cognitions_rolls_and_zero_cost_mo
     assert len(seen_prompts) == 1
     prompt_blob = seen_prompts[0]
     assert "RENN_SECRET_COG" not in prompt_blob
+    assert "RENN_MEMORY_SHARD_SECRET" not in prompt_blob
+    assert "Renn Secret Dagger" not in prompt_blob
+    assert "RENN_LORE_SECRET" not in prompt_blob
+    assert "ANC_RENN_PRIVATE_WHISPER" not in prompt_blob
+    assert "UNWITNESSED_ANC_" not in prompt_blob
+    assert "SIBLING_DESCENDANT_" not in prompt_blob
+    assert "44" not in prompt_blob
     assert "stolen ledger" not in prompt_blob
     assert "Palm secret detonator key" not in prompt_blob
     assert "d20" not in prompt_blob.lower()
@@ -351,7 +533,7 @@ async def test_pov_rewriter_sanitizes_whispers_cognitions_rolls_and_zero_cost_mo
     # Generic provider error falls back deterministically when allow_offline_fallback=True without leaking whispers/secrets
     class _FailingLLM:
         async def complete_structured(self, *args: Any, **kwargs: Any) -> Any:
-            raise ProviderUnavailableError("offline", code="offline")
+            raise ProviderUnavailableError("disabled", role="actor", provider_id="p1", detail="offline")
 
     fb_res = await rewrite_turn_for_pov(
         bundle, t1, viewer_actor_id=kira.id, ancestor_turns=[t0], llm=_FailingLLM()  # type: ignore[arg-type]
@@ -417,7 +599,12 @@ def test_pov_replay_mode_sse_stream_partial_resume_and_backfill(
             async def complete_structured(self, messages: Any, schema: type[Any], **kwargs: Any) -> Any:
                 call_count["n"] += 1
                 if call_count["n"] == 2:
-                    raise ProviderUnavailableError("INTERNAL_SECRET_TRACE_DO_NOT_LEAK", code="rate_limit")
+                    raise ProviderUnavailableError(
+                        "disabled",
+                        role="actor",
+                        provider_id="p1",
+                        detail="INTERNAL_SECRET_TRACE_DO_NOT_LEAK",
+                    )
                 return schema.model_validate(
                     {
                         "pov_prose": f"Kira's POV rewrite #{call_count['n']}.",
@@ -437,8 +624,44 @@ def test_pov_replay_mode_sse_stream_partial_resume_and_backfill(
         assert evs_fail[1][0] == "turn_committed"
         assert evs_fail[1][1]["turn_id"] == turns[3].id
         assert evs_fail[-1][0] == "error"
+        assert evs_fail[-1][1]["detail"] == (
+            "The configured Actor LLM provider is unavailable. Check your provider settings."
+        )
         assert "INTERNAL_SECRET_TRACE" not in evs_fail[-1][1]["detail"]
         assert evs_fail[-1][1]["completed"] == 1
+
+        # ContentFilterBlockedError & generic RuntimeError on /pov/replay/stream emit exact curated details without leaking trace
+        class _FilterLLM:
+            async def complete_structured(self, *args: Any, **kwargs: Any) -> Any:
+                raise ContentFilterBlockedError("INTERNAL_SAFETY_FILTER_DETAIL")
+
+        monkeypatch.setattr(campaigns_facade, "llm_client", _FilterLLM())
+        r_cf = client.post(
+            f"/api/campaigns/{camp.id}/pov/replay/stream",
+            json={"scope": "recent_window", "recent_limit": 2},
+        )
+        evs_cf = _parse_sse(r_cf.text)
+        assert evs_cf[-1][0] == "error"
+        assert evs_cf[-1][1]["detail"] == (
+            "The selected model's safety filter blocked rewriting a turn. Already rewritten turns remain saved."
+        )
+        assert "INTERNAL_SAFETY_FILTER_DETAIL" not in r_cf.text
+
+        class _UnexpectedErrLLM:
+            async def complete_structured(self, *args: Any, **kwargs: Any) -> Any:
+                raise RuntimeError("INTERNAL_REPLAY_STACK_TRACE")
+
+        monkeypatch.setattr(campaigns_facade, "llm_client", _UnexpectedErrLLM())
+        r_unexp = client.post(
+            f"/api/campaigns/{camp.id}/pov/replay/stream",
+            json={"scope": "recent_window", "recent_limit": 2},
+        )
+        evs_unexp = _parse_sse(r_unexp.text)
+        assert evs_unexp[-1][0] == "error"
+        assert evs_unexp[-1][1]["detail"] == (
+            "POV replay failed before completion. Already rewritten turns remain saved."
+        )
+        assert "INTERNAL_REPLAY_STACK_TRACE" not in r_unexp.text
 
         # Verify Turn 3 is already hydrated on bundle while Turn 4 is still uncached
         views_after_partial = empty_repo.get_turn_pov_views(camp.id, kira.id, owner_id=u.id)
@@ -571,3 +794,114 @@ async def test_chapter_novelizer_handles_multi_pov_shifts_and_switched_pov(
 
     assert "Deckard Zero, Kira" in seen_system_prompts[0]
     assert any(ev.get("event") == "complete" and "Kira barred the hatch." in str(ev.get("novel_prose")) for ev in events)
+
+
+def test_cross_branch_prefix_cache_reuse_and_dormant_branch_zero_llm_cost(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sibling branch sharing prefix t1 reuses t1's cached turn_pov_views row with 0 LLM calls and skips dormant branch turns."""
+    seeded = _seed_two_char_campaign(empty_repo)
+    u, camp, dock = seeded["user"], seeded["campaign"], seeded["dock"]
+    persona_id, kira = seeded["persona_char_id"], seeded["kira"]
+    t0 = seeded["t0"]
+
+    t1_shared = _append_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=t0,
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        user_message="Deckard shares the harbor manifest.",
+        raw_prose="Kira studies the harbor manifest.",
+        active_location_id=dock.id,
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id]),
+        character_states={
+            persona_id: _snap("t_shared", persona_id, dock.id),
+            kira.id: _snap("t_shared", kira.id, dock.id),
+        },
+    )
+    t2_main = empty_repo.save_turn_node(
+        turn_id="branch_a_t2",
+        campaign_id=camp.id,
+        parent_turn_id=t1_shared.id,
+        depth_index=2,
+        user_message="Branch A action.",
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        raw_prose="Branch A prose.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id]),
+        world_snapshot=t1_shared.world_snapshot.model_copy(update={"turn_id": "branch_a_t2", "active_location_id": dock.id}),
+        character_state=_snap("branch_a_t2", kira.id, dock.id),
+        extra_character_states=[_snap("branch_a_t2", persona_id, dock.id)],
+        recalled_items=[],
+    )
+    empty_repo.checkout_turn_branch(camp.id, t1_shared.id, owner_id=u.id)
+    t2_alt = empty_repo.save_turn_node(
+        turn_id="branch_b_t2",
+        campaign_id=camp.id,
+        parent_turn_id=t1_shared.id,
+        depth_index=2,
+        user_message="Branch B action.",
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        raw_prose="Branch B prose.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id]),
+        world_snapshot=t1_shared.world_snapshot.model_copy(update={"turn_id": "branch_b_t2", "active_location_id": dock.id}),
+        character_state=_snap("branch_b_t2", kira.id, dock.id),
+        extra_character_states=[_snap("branch_b_t2", persona_id, dock.id)],
+        recalled_items=[],
+    )
+
+    # Start on Branch A and switch POV to Kira
+    empty_repo.checkout_turn_branch(camp.id, t2_main.id, owner_id=u.id)
+    empty_repo.switch_campaign_pov(camp.id, kira.id, skip_handover=True, owner_id=u.id)
+
+    rewritten_turn_prompts: list[str] = []
+
+    class _CountingLLM:
+        async def complete_structured(self, messages: Any, schema: type[Any], **kwargs: Any) -> Any:
+            rewritten_turn_prompts.append(messages[1]["content"])
+            return schema.model_validate(
+                {
+                    "pov_prose": f"Rewrite #{len(rewritten_turn_prompts)}",
+                    "pov_action_summary": f"Summary #{len(rewritten_turn_prompts)}",
+                }
+            )
+
+    monkeypatch.setattr(campaigns_facade, "llm_client", _CountingLLM())
+    client = _authed_client(empty_repo, monkeypatch, u.id)
+    try:
+        # Branch A: rewrites t1_shared and t2_main (2 calls)
+        r_a = client.post(
+            f"/api/campaigns/{camp.id}/pov/replay/stream",
+            json={"scope": "all_from_cut"},
+        )
+        assert r_a.status_code == 200
+        evs_a = _parse_sse(r_a.text)
+        assert evs_a[0][1]["turn_ids"] == [t1_shared.id, t2_main.id]
+        assert len(rewritten_turn_prompts) == 2
+
+        # Checkout Branch B (keeping Kira active POV): t1_shared is already cached with matching prefix source_hash!
+        empty_repo.checkout_turn_branch(camp.id, t2_alt.id, owner_id=u.id)
+        empty_repo.switch_campaign_pov(camp.id, kira.id, skip_handover=True, owner_id=u.id)
+        uncached_b = empty_repo.list_uncached_pov_replay_turns(
+            camp.id, scope="all_from_cut", owner_id=u.id
+        )
+        assert [t.id for t in uncached_b] == [t2_alt.id]
+
+        rewritten_turn_prompts.clear()
+        r_b = client.post(
+            f"/api/campaigns/{camp.id}/pov/replay/stream",
+            json={"scope": "all_from_cut"},
+        )
+        assert r_b.status_code == 200
+        evs_b = _parse_sse(r_b.text)
+        assert evs_b[0][1]["turn_ids"] == [t2_alt.id]
+        assert len(rewritten_turn_prompts) == 1
+        assert "Branch A prose." not in rewritten_turn_prompts[0]
+        assert empty_repo.get_turn_pov_views(camp.id, kira.id)[t1_shared.id].pov_prose == "Rewrite #1"
+    finally:
+        main_module.app.dependency_overrides.clear()

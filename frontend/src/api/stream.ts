@@ -94,7 +94,11 @@ async function postSseJsonStream(
   url: string,
   payload: unknown,
   onEvent: (eventName: string, parsed: any) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: {
+    requireTerminalEvent?: boolean;
+    terminalEvents?: readonly string[];
+  }
 ): Promise<void> {
   const response = await fetch(url, {
     method: "POST",
@@ -114,7 +118,28 @@ async function postSseJsonStream(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8");
+  const terminalEvents = new Set(options?.terminalEvents ?? ["complete", "error"]);
+  let sawTerminalEvent = false;
   let buffer = "";
+
+  const dispatchBlock = (block: string) => {
+    if (!block.trim()) return;
+    let eventName = "message";
+    let dataJson = "";
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice("event:".length).trim();
+      } else if (line.startsWith("data:")) {
+        dataJson += line.slice("data:".length).trim();
+      }
+    }
+    if (!dataJson) return;
+    const parsed = JSON.parse(dataJson);
+    if (terminalEvents.has(eventName)) {
+      sawTerminalEvent = true;
+    }
+    onEvent(eventName, parsed);
+  };
 
   while (true) {
     const { value, done } = await reader.read();
@@ -125,19 +150,19 @@ async function postSseJsonStream(
     buffer = blocks.pop() ?? "";
 
     for (const block of blocks) {
-      if (!block.trim()) continue;
-      let eventName = "message";
-      let dataJson = "";
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith("event:")) {
-          eventName = line.slice("event:".length).trim();
-        } else if (line.startsWith("data:")) {
-          dataJson += line.slice("data:".length).trim();
-        }
-      }
-      if (!dataJson) continue;
-      onEvent(eventName, JSON.parse(dataJson));
+      dispatchBlock(block);
     }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const block of buffer.split(/\r?\n\r?\n/)) {
+      dispatchBlock(block);
+    }
+  }
+
+  if (options?.requireTerminalEvent && !sawTerminalEvent && !signal?.aborted) {
+    throw new Error("Stream ended unexpectedly before completion.");
   }
 }
 
@@ -166,7 +191,8 @@ export async function streamPovReplay(
           break;
       }
     },
-    signal
+    signal,
+    { requireTerminalEvent: true, terminalEvents: ["complete", "error"] }
   );
 }
 

@@ -356,6 +356,7 @@ def build_zone4_remote_comms_block(
     world: WorldRecord | None,
     campaign_elapsed_minutes: int,
     primary_target_id: str | None = None,
+    player_label: str | None = None,
 ) -> str:
     """Render compact Zone 4 <remote_comms_participants> cards preserving Zone 1 KV cache."""
     if not remote_characters:
@@ -363,10 +364,14 @@ def build_zone4_remote_comms_block(
     eff_primary = (primary_target_id or "").strip() or "user"
     medium_clean = " ".join((remote_comms_medium or "").split()).strip()
     medium_attr = f' medium="{medium_clean}"' if medium_clean else ""
-    player_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Player"
+    eff_player_label = (
+        player_label.strip()
+        if player_label and player_label.strip()
+        else (
+            persona_snapshot.name.strip()
+            if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+            else "Player"
+        )
     )
     entries: list[str] = []
     for rc in remote_characters:
@@ -404,7 +409,7 @@ def build_zone4_remote_comms_block(
                 )
             p_edge = rc_care.relations.get(eff_primary) or rc_care.relations.get("user")
             stance_str = (
-                f" | Stance toward {player_label}: {describe_edge_stance(p_edge)} "
+                f" | Stance toward {eff_player_label}: {describe_edge_stance(p_edge)} "
                 f"(Trust: {describe_trust_tier(p_edge.trust)})"
                 if p_edge is not None
                 else ""

@@ -396,6 +396,9 @@ async def resolve_phase2_turn_context(
         threshold_contact_mode=threshold_contact_mode,
         threshold_empty_room=threshold_empty_room,
         wait_interruption_notes=list(wait_interruption_notes),
+        active_pov_actor_id=active_pov_actor_id or getattr(leaf_turn, "pov_actor_id", None) or None,
+        persona_character_id=persona_character_id,
+        pov_actor_record=pov_actor_record,
     )
 
 

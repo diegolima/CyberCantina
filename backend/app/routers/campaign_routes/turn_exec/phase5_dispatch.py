@@ -241,6 +241,9 @@ def _load_retry_participants_and_pov(
     primary_character: CharacterRecord | None,
     valid_turn_ids: set[str],
 ) -> tuple[str | None, str | None, list[CharacterRecord]]:
+    from app.routers.campaign_routes.turn_exec.context_helpers import (
+        get_branch_retired_character_ids,
+    )
     from app.schemas.actor_identity import is_controlled_actor, resolve_turn_pov_actor_id
 
     persona_char_id = getattr(campaign, "persona_character_id", None) or None
@@ -249,28 +252,38 @@ def _load_retry_participants_and_pov(
         persona_character_id=persona_char_id,
         fallback_active_pov_actor_id=getattr(campaign, "active_pov_actor_id", None),
     )
+    retired_ids = get_branch_retired_character_ids(repo, campaign.id, valid_turn_ids)
+    is_persona_pov = not pov_actor_id or pov_actor_id == persona_char_id
+    eff_persona_ctrl_id = persona_char_id if is_persona_pov else None
     retry_state_ids = list(dict.fromkeys([
         *(saved_turn.character_states.keys() if saved_turn.character_states else ()),
         *(parent_turn.character_states.keys() if parent_turn and parent_turn.character_states else ()),
     ]))
-    participant_ids = retry_state_ids or ([campaign.character_id] if campaign.character_id else [])
+    participant_ids = [
+        cid
+        for cid in (retry_state_ids or ([campaign.character_id] if campaign.character_id else []))
+        if cid not in retired_ids
+    ]
     participants: list[CharacterRecord] = []
     for cid in participant_ids:
         try:
             char_rec = repo.get_character(cid, campaign_id=campaign.id, valid_turn_ids=valid_turn_ids)
         except KeyError:
             continue
-        if char_rec.character_scope == "campaign_persona" or is_controlled_actor(
-            char_rec.id, persona_character_id=persona_char_id, active_pov_actor_id=pov_actor_id
+        if (is_persona_pov and char_rec.character_scope == "campaign_persona") or is_controlled_actor(
+            char_rec.id, persona_character_id=eff_persona_ctrl_id, active_pov_actor_id=pov_actor_id
         ):
             continue
         participants.append(char_rec)
     if (
         not participants
         and primary_character is not None
-        and primary_character.character_scope != "campaign_persona"
+        and primary_character.id not in retired_ids
+        and not (is_persona_pov and primary_character.character_scope == "campaign_persona")
         and not is_controlled_actor(
-            primary_character.id, persona_character_id=persona_char_id, active_pov_actor_id=pov_actor_id
+            primary_character.id,
+            persona_character_id=eff_persona_ctrl_id,
+            active_pov_actor_id=pov_actor_id,
         )
     ):
         participants = [primary_character]

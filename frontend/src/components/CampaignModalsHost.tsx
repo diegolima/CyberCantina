@@ -12,6 +12,7 @@ import type { useNavigationHistory } from "../providers/NavigationHistoryContext
 import type {
   CampaignStateBundle,
   CharacterRecord,
+  PersonaTurnStateSnapshot,
   TurnNodeRecord,
   WorldRecord,
 } from "../types";
@@ -97,7 +98,8 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         ? buildCampaignCharacterEntries(
             bundle,
             campaignCharacter,
-            campaignParticipants
+            campaignParticipants,
+            { includeActivePovCharacter: true }
           )
         : [],
     [bundle, campaignCharacter, campaignParticipants]
@@ -110,6 +112,45 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
   const personaCharacterId = bundle
     ? resolveCampaignPersonaActorId(bundle.campaign)
     : null;
+  const modalPersonaTurnState = useMemo<PersonaTurnStateSnapshot | null>(() => {
+    if (!bundle) return null;
+    if (
+      activePovActorId &&
+      personaCharacterId &&
+      activePovActorId !== personaCharacterId
+    ) {
+      const personaLeafState = bundle.character_states?.[personaCharacterId];
+      if (personaLeafState) {
+        return {
+          turn_id: personaLeafState.turn_id,
+          equipped: (personaLeafState.equipped ?? []).map((it) => ({
+            id: it.id,
+            name: it.name,
+            note: it.note,
+            flags: it.flags,
+            lore_id: it.lore_id ?? null,
+            is_secret: Boolean(it.is_secret),
+            trigger_keywords: it.trigger_keywords ?? [],
+            unlocks_links: it.unlocks_links,
+          })),
+          inventory: (personaLeafState.inventory ?? []).map((it) => ({
+            id: it.id,
+            name: it.name,
+            note: it.note,
+            flags: it.flags,
+            lore_id: it.lore_id ?? null,
+            is_secret: Boolean(it.is_secret),
+            trigger_keywords: it.trigger_keywords ?? [],
+            unlocks_links: it.unlocks_links,
+          })),
+          physical_stance: personaLeafState.physical_stance,
+          physical_context: personaLeafState.physical_context,
+          player_bypass_blocked_links: personaLeafState.bypass_blocked_links,
+        };
+      }
+    }
+    return bundle.current_persona_turn_state ?? null;
+  }, [bundle, activePovActorId, personaCharacterId]);
 
   if (!auth.currentUser) {
     return null;
@@ -279,7 +320,8 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
             campaignId={bundle.campaign.id}
             isSlimBundle={bundle.bundle_mode === "slim"}
             activePersona={bundle.campaign.persona_snapshot ?? null}
-            activePersonaTurnState={bundle.current_persona_turn_state ?? null}
+            activePersonaTurnState={modalPersonaTurnState}
+            activePovTurnState={bundle.current_persona_turn_state ?? null}
             campaignCharacters={liftedCodexCharacters}
             activeBranchTurns={bundle.active_branch_turns}
             activeLocationId={bundle.active_location.id}

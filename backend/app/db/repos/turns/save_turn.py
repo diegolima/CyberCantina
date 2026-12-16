@@ -16,6 +16,10 @@ from app.db.repos.base import (
     _dump_provenance_json,
     utc_now_iso,
 )
+from app.db.repos.campaign_bundled_helpers import (
+    is_character_retired_on_branch,
+    load_active_branch_turn_ids_conn,
+)
 from app.db.repos.fog_of_war import merge_discovered_states
 from app.db.repos.turns.props_and_hydration import (
     _merge_spawned_props,
@@ -209,6 +213,7 @@ class TurnsSaveMixin:
         *,
         turn_id: str,
         parent_turn_id: str,
+        campaign_id: str | None = None,
         persona_char_id: str | None,
         active_pov_id: str | None,
         world_snapshot: WorldStateSnapshot | None,
@@ -259,12 +264,41 @@ class TurnsSaveMixin:
                 ),
             )
 
+        eff_campaign_id = campaign_id
+        if eff_campaign_id is None:
+            p_row = conn.execute(
+                "SELECT campaign_id FROM turn_nodes WHERE id = ?",
+                (parent_turn_id,),
+            ).fetchone()
+            eff_campaign_id = str(p_row["campaign_id"]) if p_row else None
+        retired_char_ids: set[str] = set()
+        if eff_campaign_id:
+            ret_rows = conn.execute(
+                """
+                SELECT character_id, is_retired, retired_at_turn_id
+                FROM campaign_characters
+                WHERE campaign_id = ? AND is_retired = 1
+                """,
+                (eff_campaign_id,),
+            ).fetchall()
+            if ret_rows:
+                valid_branch_turn_ids = load_active_branch_turn_ids_conn(
+                    conn, eff_campaign_id, parent_turn_id
+                )
+                retired_char_ids = {
+                    str(r["character_id"])
+                    for r in ret_rows
+                    if is_character_retired_on_branch(
+                        r["is_retired"], r["retired_at_turn_id"], valid_branch_turn_ids
+                    )
+                }
+
         parent_cs_rows = conn.execute(
             "SELECT * FROM character_states WHERE turn_id = ?", (parent_turn_id,)
         ).fetchall()
         for pcs in parent_cs_rows:
             cid = pcs["character_id"]
-            if cid in states_by_char:
+            if cid in states_by_char or (cid in retired_char_ids and cid != active_pov_id):
                 continue
             carried = _row_to_character_snapshot(
                 pcs,
@@ -425,6 +459,7 @@ class TurnsSaveMixin:
                 conn,
                 turn_id=turn_id,
                 parent_turn_id=parent_turn_id,
+                campaign_id=campaign_id,
                 persona_char_id=persona_char_id,
                 active_pov_id=active_pov_id,
                 world_snapshot=world_snapshot,

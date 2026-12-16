@@ -469,6 +469,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0015_persona_autonomous_profile.py` | Add personas.autonomous_profile_json column for autonomous Persona handover profiles. |
 | `backend/app/db/migrations/versions/m0016_live_viewpoint_switching.py` | Add live POV switching, autonomy stance, paused transit anchor, and handover cache. |
 | `backend/app/db/migrations/versions/m0017_turn_pov_views.py` | Add turn_pov_views prefix-invariant POV projection cache table. |
+| `backend/app/db/migrations/versions/m0018_pov_replay_mode_default.py` | Update default pov_replay_mode from 'cut' to 'replay' for campaigns without a cut anchor. |
 
 #### `app.db.repos`
 
@@ -1346,6 +1347,7 @@ erDiagram
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
 | `frontend/src/components/chat/stage/ChatFeedErrorBanner.tsx` |
+| `frontend/src/components/chat/stage/ChatFeedGmTalkDrawer.tsx` |
 | `frontend/src/components/chat/stage/ChatStageHeader.tsx` |
 | `frontend/src/components/chat/stage/ChatTurnFeed.tsx` |
 | `frontend/src/components/chat/stage/chatStageHelpers.ts` |
@@ -1814,6 +1816,7 @@ erDiagram
 | `frontend/src/utils/noteSearch.ts` |
 | `frontend/src/utils/partyCommand.ts` |
 | `frontend/src/utils/partyHelpers.ts` |
+| `frontend/src/utils/povDigestHelpers.ts` |
 | `frontend/src/utils/povFeedHelpers.ts` |
 | `frontend/src/utils/profilePreferences.ts` |
 | `frontend/src/utils/promptGovernance.ts` |

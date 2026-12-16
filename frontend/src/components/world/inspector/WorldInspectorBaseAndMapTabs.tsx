@@ -395,7 +395,7 @@ export const WorldInspectorMapTab: React.FC<WorldInspectorMapTabProps> = ({
           worldArtifactLore={loreNodes.filter((ln) => ln.category === "artifact")}
           propTransferTargets={[
             {
-              id: "player",
+              id: activePovActorId ?? "player",
               label: activePersona?.name ? `Player (${activePersona.name})` : "Player",
             },
             ...campaignCharacters.map((c) => ({

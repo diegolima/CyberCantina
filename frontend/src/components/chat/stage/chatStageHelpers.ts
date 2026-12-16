@@ -50,12 +50,7 @@ export function buildAllCampaignCharacters(
 ): CharacterRecord[] {
   const map = new Map<string, CharacterRecord>();
   const shouldInclude = (c: CharacterRecord | null | undefined): c is CharacterRecord =>
-    Boolean(
-      c &&
-        c.id &&
-        c.character_scope !== "campaign_persona" &&
-        !isControlledActorId(c.id, povContext)
-    );
+    Boolean(c && c.id && !isControlledActorId(c.id, povContext));
   if (characterRecords) {
     Object.values(characterRecords).forEach((c) => {
       if (shouldInclude(c)) map.set(c.id, c);

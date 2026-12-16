@@ -18,8 +18,10 @@ import type {
 } from "../../types";
 import type { TurnTreeNodeLike } from "../../utils/turnTree";
 import {
+  resolveActivePovActorId,
   resolveActivePovDisplayName,
   resolveActivePovPortraitUrl,
+  resolveCampaignPersonaActorId,
 } from "../../utils/actorIdentity";
 import { resolveEffectiveTurnPovDisplay } from "../../utils/povFeedHelpers";
 import { getCharacterEmotionPortrait } from "../../utils/entityImages";
@@ -211,17 +213,15 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
     return () => window.clearTimeout(timer);
   }, [confirmDelete]);
 
-  const personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
   const activePovName = resolveActivePovDisplayName(bundle);
+  const activePovId = resolveActivePovActorId(bundle.campaign);
+  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
   const bubbleMentionOptions = {
     allowRemote:
       (turn.pre_turn?.remote_comms_character_ids?.length ?? 0) > 0 ||
       (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
     thresholdCharacterIds: turn.pre_turn?.threshold_target_character_ids,
   };
-  const showPersonaPortrait = Boolean(
-    personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
-  );
   const isRoot = turn.depth_index === 0;
   const effectiveLastTurnId =
     lastTurnId ??
@@ -240,6 +240,46 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
     gmUnlockLore,
     allCharacters: allCampaignCharacters,
   });
+  const effectiveTurnPovId =
+    turn.pov_actor_id?.trim() || (turn.depth_index > 0 ? personaCharId : null) || null;
+  let personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
+  let promptActorName = activePovName;
+  if (
+    !povDisplay.isRewrittenView &&
+    effectiveTurnPovId &&
+    effectiveTurnPovId !== activePovId
+  ) {
+    if (personaCharId && effectiveTurnPovId === personaCharId) {
+      const pRec =
+        bundle.character_records?.[effectiveTurnPovId] ??
+        allCampaignCharacters.find((c) => c.id === effectiveTurnPovId) ??
+        null;
+      personaPortraitUrl =
+        bundle.campaign.persona_snapshot?.portrait_url ||
+        pRec?.portraits?.default ||
+        Object.values(pRec?.portraits ?? {}).find((u) => Boolean(u)) ||
+        null;
+      promptActorName =
+        bundle.campaign.persona_snapshot?.name?.trim() ||
+        pRec?.name?.trim() ||
+        povDisplay.originalPovLabel ||
+        activePovName;
+    } else {
+      const povRec =
+        bundle.character_records?.[effectiveTurnPovId] ??
+        allCampaignCharacters.find((c) => c.id === effectiveTurnPovId) ??
+        (character && character.id === effectiveTurnPovId ? character : null);
+      personaPortraitUrl =
+        povRec?.portraits?.default ||
+        Object.values(povRec?.portraits ?? {}).find((u) => Boolean(u)) ||
+        null;
+      promptActorName =
+        povRec?.name?.trim() || povDisplay.originalPovLabel || activePovName;
+    }
+  }
+  const showPersonaPortrait = Boolean(
+    personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
+  );
   const effectiveUserMessage = povDisplay.displayUserMessage;
 
   if (isArrivalTurn) {
@@ -492,8 +532,8 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
                   )}
                   <img
                     src={personaPortraitUrl!}
-                    alt={activePovName}
-                    title={activePovName}
+                    alt={promptActorName}
+                    title={promptActorName}
                     className="user-prompt-avatar"
                     loading="lazy"
                     decoding="async"
@@ -566,7 +606,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
         ) : (
           !gmUnlockLore &&
           povDisplay.witnessMode === "witnessed" &&
-          (bundle.campaign.pov_replay_mode ?? "cut") === "replay" && (
+          (bundle.campaign.pov_replay_mode ?? "replay") === "replay" && (
             <div className="pov-turn-provenance-row" data-pov-unrewritten="true">
               <span className="pov-pill pov-pill--cyan">
                 Viewed as {povDisplay.originalPovLabel || "Original POV"}

@@ -606,3 +606,29 @@ def _remap_cognitions_json(raw_json: Any, id_remap: dict[str, str]) -> str | Non
             }
         return json.dumps(out)
     return json.dumps({str(_remap_id(k, id_remap)): v for k, v in parsed.items()})
+
+
+def _remap_whispers_json(
+    raw_json: Any, id_remap: dict[str, str], persona_char_id: str | None = None
+) -> Any:
+    if raw_json is None:
+        return None
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+    except Exception:
+        return raw_json
+    if not isinstance(parsed, list):
+        return raw_json
+    out: list[Any] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            out.append(item)
+            continue
+        w_copy = dict(item)
+        raw_cid = str(w_copy.get("character_id") or "").strip()
+        if raw_cid.lower() in ("player", "user"):
+            w_copy["character_id"] = persona_char_id or raw_cid
+        elif raw_cid:
+            w_copy["character_id"] = str(_remap_id(raw_cid, id_remap))
+        out.append(w_copy)
+    return json.dumps(out)

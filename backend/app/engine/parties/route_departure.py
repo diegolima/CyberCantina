@@ -95,9 +95,10 @@ def is_route_departure_suppressed(
     choice_targets: set[str] | None = None,
     party_action: PartyActionSpec | None = None,
     is_narrator: bool = False,
+    autonomy_stance: str | None = None,
 ) -> bool:
     """Return True if a character's armed Route departure must be suppressed (and disarmed)."""
-    if physical_stance in ("restrained", "incapacitated"):
+    if physical_stance in ("restrained", "incapacitated") or autonomy_stance == "cautious":
         return True
     if is_narrator:
         return False

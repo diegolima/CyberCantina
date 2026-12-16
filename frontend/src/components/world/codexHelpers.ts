@@ -6,6 +6,7 @@ import {
   type PersonaRecord,
   type WorldLoreCategory,
 } from "../../types";
+import type { PovActorContext } from "../../utils/actorIdentity";
 import { containerHasVisitedDescendants } from "../map/mapValidation";
 import { CONTAINER_DEPTH_LABELS } from "../map/topologyProjection";
 import {
@@ -439,19 +440,13 @@ export function searchAllCodexEntries(opts: {
   unlockLore?: boolean;
   revealedLoreIds?: readonly string[] | ReadonlySet<string> | null;
   frozenOrderIds?: readonly string[] | null;
+  povContext?: PovActorContext;
 }): CodexSearchHit[] {
   const {
-    loreNodes,
-    containers,
-    locations,
-    activePersona,
-    campaignCharacters = [],
-    pendingDrafts = {},
-    query,
-    isCampaignMode,
-    unlockLore = false,
-    revealedLoreIds,
-    frozenOrderIds,
+    loreNodes, containers, locations, activePersona,
+    campaignCharacters = [], pendingDrafts = {}, query,
+    isCampaignMode, unlockLore = false, revealedLoreIds,
+    frozenOrderIds, povContext,
   } = opts;
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -572,7 +567,7 @@ export function searchAllCodexEntries(opts: {
     }
 
     for (const entry of campaignCharacters) {
-      if (!isCodexCharacterEntryVisible(entry, { unlockLore })) continue;
+      if (!isCodexCharacterEntryVisible(entry, { unlockLore, povContext })) continue;
       const rec = entry.record;
       // Campaign spoiler exclusion: only match public/canonical fields, never GM internals
       const tier = matchThreeTier(

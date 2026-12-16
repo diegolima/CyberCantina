@@ -415,7 +415,7 @@ def _inspect_zcc_archive(
             _parse_archive_json_members(zf)
         )
         images_count, images_bytes, videos_count, videos_bytes = _count_zcc_media(
-            zf, characters_raw, worlds_raw, personas_raw, themes_raw
+            zf, characters_raw, worlds_raw, personas_raw, themes_raw, campaigns_raw
         )
         if not manifest:
             manifest = ZccManifest(

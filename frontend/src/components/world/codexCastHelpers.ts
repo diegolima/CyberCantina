@@ -13,6 +13,7 @@ import {
   resolveActivePovActorId,
   resolveBundleDiscoveredState,
   resolveCampaignPersonaActorId,
+  type PovActorContext,
 } from "../../utils/actorIdentity";
 import { getActiveParties, getCharacterParty } from "../../utils/partyHelpers";
 import {
@@ -94,6 +95,7 @@ export function isCodexCharacterEntryVisible(
     unlockLore?: boolean;
     metCharacterIds?: ReadonlySet<string> | readonly string[];
     activeParties?: readonly PartyRecord[];
+    povContext?: PovActorContext;
   }
 ): boolean {
   if (!isBundledCharacter(entry.record)) return true;
@@ -105,6 +107,7 @@ export function isCodexCharacterEntryVisible(
       metCharacterIds: options.metCharacterIds,
       activeParties: options.activeParties,
       movementPlan: entry.movementPlan ?? entry.state?.movement_plan ?? null,
+      povContext: options.povContext,
     });
   }
   if (entry.isMetOrPromoted !== undefined) {
@@ -121,6 +124,7 @@ export function buildCodexMajorCharacterList(
     unlockLore?: boolean;
     metCharacterIds?: ReadonlySet<string> | readonly string[];
     activeParties?: readonly PartyRecord[];
+    povContext?: PovActorContext;
   }
 ): CodexMajorCharacterItem[] {
   const q = query.trim().toLowerCase();
@@ -193,7 +197,10 @@ export function buildCodexMajorCharacterList(
 export function buildCampaignCharacterEntries(
   bundle: CampaignStateBundle,
   primaryCharacter: CharacterRecord | null,
-  participants?: readonly CharacterRecord[]
+  participants?: readonly CharacterRecord[],
+  options?: {
+    includeActivePovCharacter?: boolean;
+  }
 ): CodexCampaignCharacterEntry[] {
   const byId = new Map<string, CharacterRecord>();
   for (const c of participants ?? []) byId.set(c.id, c);
@@ -232,11 +239,14 @@ export function buildCampaignCharacterEntries(
     : Array.from(new Set(ids))
   ).filter(
     (id) =>
-      byId.get(id)?.character_scope !== "campaign_persona" &&
-      (!personaCharId || id !== personaCharId) &&
-      (isDirectCharacterStart ||
-        (!isControlledActorId(id, bundle.campaign) &&
-          (!activePovId || id !== activePovId)))
+      isDirectCharacterStart ||
+      !isControlledActorId(id, bundle.campaign) ||
+      Boolean(
+        options?.includeActivePovCharacter &&
+          activePovId &&
+          id === activePovId &&
+          (!personaCharId || id !== personaCharId)
+      )
   );
   const hasExplicitPresentIds = bundle.present_character_ids !== undefined;
   const presentIds = new Set(bundle.present_character_ids ?? []);
@@ -259,7 +269,7 @@ export function buildCampaignCharacterEntries(
       (primaryCharacter && id === primaryCharacter.id
         ? bundle.current_character_state ?? undefined
         : undefined);
-    if (!record || !state || record.character_scope === "campaign_persona") return [];
+    if (!record || !state) return [];
     const vis = resolveCharacterMapVisibility({
       characterId: record.id,
       currentLocationId: state.current_location_id,
@@ -267,6 +277,7 @@ export function buildCampaignCharacterEntries(
       characterStates: effectiveStates,
       presence,
       locationNameById: locNames,
+      povContext: bundle.campaign,
     });
     const isPresent = hasExplicitPresentIds
       ? presentIds.has(id) && !vis.isInTransit

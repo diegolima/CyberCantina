@@ -135,6 +135,30 @@ def test_m0014_upgrade_on_legacy_pre_m0014_db_and_trigger_guards(tmp_path: Path)
             pending_deletion INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE personas (
+            id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            tagline TEXT NOT NULL DEFAULT '',
+            species TEXT NOT NULL DEFAULT 'Human',
+            age TEXT NULL,
+            age_is_secret INTEGER NOT NULL DEFAULT 1,
+            sex TEXT NOT NULL DEFAULT '',
+            pronouns TEXT NOT NULL DEFAULT '',
+            persona_bio TEXT NOT NULL DEFAULT '',
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            build_and_height TEXT NOT NULL DEFAULT '',
+            distinctive_features_json TEXT NOT NULL DEFAULT '[]',
+            physical_appearance TEXT NOT NULL DEFAULT '',
+            equipped_json TEXT NOT NULL DEFAULT '[]',
+            inventory_json TEXT NOT NULL DEFAULT '[]',
+            lore_entries_json TEXT NOT NULL DEFAULT '[]',
+            portrait_url TEXT NULL,
+            gallery_json TEXT NOT NULL DEFAULT '[]',
+            unsupported_fields_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE campaigns (
             id TEXT PRIMARY KEY,
             owner_id TEXT NULL,
@@ -168,6 +192,33 @@ def test_m0014_upgrade_on_legacy_pre_m0014_db_and_trigger_guards(tmp_path: Path)
             recalled_items_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL
         );
+        CREATE TABLE world_state_snapshots (
+            turn_id TEXT PRIMARY KEY,
+            world_timestamp TEXT NOT NULL,
+            active_location_id TEXT NOT NULL,
+            scene_flags_json TEXT NOT NULL DEFAULT '[]',
+            campaign_elapsed_minutes INTEGER NOT NULL DEFAULT 0,
+            visited_location_ids_json TEXT NOT NULL DEFAULT '[]',
+            visited_container_ids_json TEXT NOT NULL DEFAULT '[]',
+            revealed_lore_ids_json TEXT NOT NULL DEFAULT '[]',
+            revealed_edge_ids_json TEXT NOT NULL DEFAULT '[]',
+            edge_block_overrides_json TEXT NOT NULL DEFAULT '{}',
+            revealed_prop_ids_json TEXT NOT NULL DEFAULT '[]',
+            claimed_prop_ids_json TEXT NOT NULL DEFAULT '[]',
+            spawned_props_json TEXT NOT NULL DEFAULT '[]',
+            location_search_last_turn_depth_json TEXT NOT NULL DEFAULT '{}',
+            auto_spawned_prop_location_ids_json TEXT NOT NULL DEFAULT '[]',
+            parties_json TEXT NOT NULL DEFAULT '[]',
+            met_character_ids_json TEXT NOT NULL DEFAULT '[]'
+        );
+        CREATE TABLE persona_turn_states (
+            turn_id TEXT PRIMARY KEY,
+            equipped_json TEXT NOT NULL DEFAULT '[]',
+            inventory_json TEXT NOT NULL DEFAULT '[]',
+            physical_stance TEXT NOT NULL DEFAULT 'unspecified',
+            physical_context TEXT NOT NULL DEFAULT '',
+            player_bypass_blocked_links_json TEXT NOT NULL DEFAULT '[]'
+        );
         CREATE TABLE character_states (
             turn_id TEXT NOT NULL,
             character_id TEXT NOT NULL,
@@ -182,16 +233,52 @@ def test_m0014_upgrade_on_legacy_pre_m0014_db_and_trigger_guards(tmp_path: Path)
             inventory_json TEXT NOT NULL DEFAULT '[]',
             unlocked_persona_keys_json TEXT NOT NULL DEFAULT '[]',
             persona_knowledge_provenance_json TEXT NOT NULL DEFAULT '{}',
+            movement_plan_json TEXT NULL,
             PRIMARY KEY (turn_id, character_id)
+        );
+        CREATE TABLE campaign_appointment_history (
+            id TEXT PRIMARY KEY,
+            campaign_id TEXT NOT NULL,
+            created_at_turn_id TEXT NOT NULL,
+            unit_kind TEXT NOT NULL,
+            unit_id TEXT NOT NULL,
+            appointment_id TEXT NOT NULL,
+            group_id TEXT NULL,
+            outcome TEXT NOT NULL,
+            outcome_subtype TEXT NOT NULL,
+            location_id TEXT NOT NULL,
+            scheduled_arrival_at TEXT NOT NULL,
+            terminal_at TEXT NOT NULL,
+            started_at TEXT NULL,
+            appointment_json TEXT NOT NULL,
+            attended_keys_json TEXT NOT NULL DEFAULT '[]',
+            no_show_keys_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL
         );
         INSERT INTO users VALUES ('u1', 'u1', 'User 1', NULL, 'admin', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
         INSERT INTO worlds VALUES ('w1', 'u1', 'W1', '{"genre_and_tone":"noir","setting_overview":"city","tech_or_magic_rules":"none"}', 0, '2026-01-01T00:00:00Z');
         INSERT INTO location_nodes VALUES ('l1', 'w1', NULL, NULL, NULL, 0, 'Hub', 'S', 'D', '[]', 1, 0, '');
+        INSERT INTO personas (id, owner_id, name, tagline, persona_bio, created_at, updated_at)
+        VALUES ('pers_legacy', 'u1', 'Legacy Sam', 'Courier', 'Works the docks.', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
         INSERT INTO characters VALUES ('c1', 'u1', 'w1', 'library', NULL, 'Kira', 'Fixer', '29', 'Sharp', '{"mood_label":"Calm","valence":0.0,"arousal":0.4,"core_drive":"survive","core_fear":"loss","default_want":"w","default_plan":"p"}', 0, '2026-01-01T00:00:00Z');
-        INSERT INTO campaigns VALUES ('camp1', 'u1', 'Camp 1', 'w1', 'c1', NULL, NULL, 't0', '{}', '2026-01-01T00:00:00Z');
+        INSERT INTO campaigns VALUES ('camp1', 'u1', 'Camp 1', 'w1', 'c1', 'pers_legacy', '{"id":"pers_legacy","owner_id":"u1","name":"Legacy Sam","tagline":"Courier","persona_bio":"Works the docks.","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}', 't0', '{}', '2026-01-01T00:00:00Z');
         INSERT INTO campaign_characters VALUES ('camp1', 'c1', NULL, '2026-01-01T00:00:00Z');
         INSERT INTO turn_nodes VALUES ('t0', 'camp1', NULL, 0, '[Start]', 'c1', 'Intro', '{"recall":"","feeling":"Calm","valence":0.0,"arousal":0.4,"want":"w","plan":"p","skipped":false}', '{}', NULL, '[]', '2026-01-01T00:00:00Z');
-        INSERT INTO character_states VALUES ('t0', 'c1', 'l1', 'Calm', 0.0, 0.4, 'w', 'p', '{}', '[]', '[]', '["secret_age"]', '{"secret_age":{"unlocked_at_turn_id":"t0","learned_from":"player"}}');
+        INSERT INTO world_state_snapshots (turn_id, world_timestamp, active_location_id, visited_location_ids_json, parties_json, met_character_ids_json)
+        VALUES ('t0', '2026-01-01 10:00', 'l1', '["l1"]', '[{"id":"party_leg","name":"Legacy Party","member_ids":["player","c1"],"leader_id":"player","location_id":"l1"}]', '["c1"]');
+        INSERT INTO persona_turn_states VALUES ('t0', '[]', '[]', 'standing', 'at desk', '[]');
+        INSERT INTO character_states VALUES (
+            't0', 'c1', 'l1', 'Calm', 0.0, 0.4, 'w', 'p',
+            '{"user":"Reliable"}', '[]', '[]', '["secret_age"]',
+            '{"secret_age":{"unlocked_at_turn_id":"t0","learned_from":"player"}}',
+            '{"mode":"manual","appointments":[{"id":"appt_1","location_id":"l1","scheduled_arrival_at":"2026-01-01 12:00","attendees":[{"kind":"player"},{"kind":"character","character_id":"c1"}],"status":"scheduled"}]}'
+        );
+        INSERT INTO campaign_appointment_history VALUES (
+            'apph_1', 'camp1', 't0', 'solo', 'c1', 'appt_1', NULL, 'completed', 'attended', 'l1',
+            '2026-01-01 12:00', '2026-01-01 12:05', '2026-01-01 12:00',
+            '{"id":"appt_1","location_id":"l1","scheduled_arrival_at":"2026-01-01 12:00","attendees":[{"kind":"player"},{"kind":"character","character_id":"c1"}],"status":"completed"}',
+            '["player","char:c1"]', '[]', '2026-01-01T00:00:00Z'
+        );
         """
     )
     conn.commit()
@@ -208,7 +295,13 @@ def test_m0014_upgrade_on_legacy_pre_m0014_db_and_trigger_guards(tmp_path: Path)
             r[0]
             for r in conn_check.execute("SELECT version FROM schema_migrations").fetchall()
         }
-        assert "0014_unified_actors_and_fog_of_war" in versions
+        assert {
+            "0014_unified_actors_and_fog_of_war",
+            "0015_persona_autonomous_profile",
+            "0016_live_viewpoint_switching",
+            "0017_turn_pov_views",
+            "0018_pov_replay_mode_default",
+        }.issubset(versions)
 
         # Invalid campaign_persona invariants blocked by CHECK/trigger
         with pytest.raises(sqlite3.IntegrityError):
@@ -245,6 +338,15 @@ def test_m0014_upgrade_on_legacy_pre_m0014_db_and_trigger_guards(tmp_path: Path)
         conn_check.commit()
     finally:
         conn_check.close()
+
+    # Post-upgrade campaign hydrates with pov_replay_mode=='replay' and lazy materialization cleans up sentinels
+    upgraded_camp = repo.get_campaign("camp1", owner_id="u1")
+    assert upgraded_camp.pov_replay_mode == "replay"
+    mat_char_id = repo.ensure_campaign_persona_materialized("camp1", owner_id="u1")
+    assert mat_char_id is not None and mat_char_id.startswith("char_")
+    upgraded_bundle = repo.get_campaign_state_bundle("camp1", owner_id="u1")
+    assert upgraded_bundle.current_world_snapshot.parties[0].member_ids == [mat_char_id, "c1"]
+    assert upgraded_bundle.character_states["c1"].relationship_notes == {mat_char_id: "Reliable"}
 
 
 def test_item_secret_defaults_character_lore_and_actor_identity_resolvers() -> None:

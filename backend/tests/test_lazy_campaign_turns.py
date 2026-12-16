@@ -387,6 +387,7 @@ def test_slim_bundle_endpoints_windowing_masking_and_backward_compat(
     assert len(slim_data["turn_tree"]) == 26
     active_tree_count = sum(1 for n in slim_data["turn_tree"] if n["is_on_active_branch"])
     assert active_tree_count == 25
+    assert slim_data["turn_tree"][0]["pov_actor_id"] is not None
 
     # Unchaptered turns are turn_6..turn_24 (19 turns); limit=15 loads turn_10..turn_24
     branch_turns = slim_data["active_branch_turns"]
@@ -399,11 +400,32 @@ def test_slim_bundle_endpoints_windowing_masking_and_backward_compat(
     assert win["has_more_earlier"] is True
 
     # Older loaded turns are slim; newest 2 stay full
+    p_char_id = full_data["campaign"]["persona_character_id"]
+    assert p_char_id is not None
     older_turn = branch_turns[0]
     assert older_turn["id"] == "turn_10"
     assert older_turn["is_slim"] is True
     assert older_turn["character_state"] is None
-    assert older_turn["character_states"] == {}
+    assert set(older_turn["character_states"].keys()) == {char.id, p_char_id}
+    for cid in (char.id, p_char_id):
+        older_stub = older_turn["character_states"][cid]
+        assert older_stub["character_id"] == cid
+        assert older_stub["current_location_id"] == seeded["dock"].id  # type: ignore[attr-defined]
+        assert older_stub["join_meta"] is None
+        assert older_stub["movement_plan"] is None
+        assert older_stub["care_state"] is None
+        assert older_stub["relationship_notes"] == {}
+        assert older_stub["discovered_state"] == {
+            "visited_location_ids": [],
+            "visited_container_ids": [],
+            "revealed_lore_ids": [],
+            "revealed_edge_ids": [],
+            "revealed_prop_ids": [],
+            "met_character_ids": [],
+        }
+        assert older_stub["actor_disclosures"] == {}
+        assert older_stub["equipped"] == []
+        assert older_stub["inventory"] == []
     assert older_turn["recalled_items"] == []
     assert older_turn["recalled_items_count"] == 1
     assert older_turn["speaker_display"]["active_emotion"] == "happy"
@@ -773,3 +795,145 @@ def test_sse_turns_stream_slims_phase5_complete_bundle_delta(
     full_ch = full_complete["state_delta"]["chapters"][0]
     assert "Long novelization body here." in full_ch["novel_prose"]
     assert full_ch["prose_loaded"] is True
+
+
+def test_slim_bundle_pov_projection_turn_tree_and_earlier_backfill(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory: Callable[..., tuple[dict[str, str], str, str]],
+) -> None:
+    """Slim bundle turn_tree carries pov_actor_id, projects POV discovery & revealed_prop_ids, and earlier_backfill handles <=20 witnessed turns."""
+    from app.schemas.character import BaselinePsyche, CharacterDiscoveredState
+    from app.schemas.persona import PersonaAutonomousProfile
+    from app.schemas.world import LocationProp
+
+    client, repo, _ = api_env
+    headers, user_id, _ = api_user_factory("slim_pov_proj_user")
+    world = seed_world(
+        repo,
+        owner_id=user_id,
+        name="Prop Harbor",
+        locations=[
+            LocationNodeDraft(
+                key="dock",
+                name="Dock",
+                summary="Dock",
+                description="Dock.",
+                is_starting_location=True,
+                props=[
+                    LocationProp(
+                        id="prop_secret_ledger",
+                        name="Hidden Dock Ledger",
+                        is_hidden=True,
+                    )
+                ],
+            ),
+            LocationNodeDraft(
+                key="alley",
+                name="Alley",
+                summary="Alley",
+                description="Alley.",
+            ),
+        ],
+    )
+    dock = next(loc for loc in world.locations if loc.name == "Dock")
+    alley = next(loc for loc in world.locations if loc.name == "Alley")
+    npc = seed_character(repo, owner_id=user_id, world_id=world.id, name="Vesper")
+    persona = repo.create_persona(
+        PersonaCreatePayload(
+            name="Corvus",
+            persona_bio="Inspector",
+            autonomous_profile=PersonaAutonomousProfile(
+                baseline_psyche=BaselinePsyche(
+                    mood_label="Focused",
+                    core_drive="Audit harbor",
+                    core_fear="Exposure",
+                    default_want="Inspect crate",
+                    default_plan="Stay quiet",
+                ),
+                core_persona="Methodical dock inspector.",
+                communication_style=["Crisp"],
+            ),
+        ),
+        owner_id=user_id,
+    )
+    camp = repo.create_campaign(
+        name="Slim POV Prop Run",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Fog rolls in.*",
+        owner_id=user_id,
+    )
+    assert camp.persona_character_id is not None
+    p_id = camp.persona_character_id
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user_id)
+    t0 = b0.active_branch_turns[-1]
+
+    # Persona discovers prop_secret_ledger and visits alley, while Vesper only visited dock
+    t1 = repo.save_turn_node(
+        turn_id="slim_pov_t1",
+        campaign_id=camp.id,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Inspect behind the dock bollard.",
+        actor_id=npc.id,
+        pov_actor_id=p_id,
+        raw_prose="Vesper watches you pry open the grate.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(present_character_ids=[p_id, npc.id]),
+        world_snapshot=t0.world_snapshot.model_copy(
+            update={
+                "turn_id": "slim_pov_t1",
+                "active_location_id": dock.id,
+                "visited_location_ids": [dock.id, alley.id],
+                "revealed_prop_ids": ["prop_secret_ledger"],
+            }
+        ),
+        character_state=b0.character_states[npc.id].model_copy(
+            update={
+                "turn_id": "slim_pov_t1",
+                "current_location_id": dock.id,
+                "discovered_state": CharacterDiscoveredState(
+                    visited_location_ids=[dock.id],
+                    revealed_prop_ids=[],
+                ),
+            }
+        ),
+        extra_character_states=[
+            b0.character_states[p_id].model_copy(
+                update={
+                    "turn_id": "slim_pov_t1",
+                    "current_location_id": dock.id,
+                    "discovered_state": CharacterDiscoveredState(
+                        visited_location_ids=[dock.id, alley.id],
+                        revealed_prop_ids=["prop_secret_ledger"],
+                    ),
+                }
+            )
+        ],
+        recalled_items=[],
+    )
+
+    slim_headers = {**headers, "X-Cantina-Bundle-Mode": "slim"}
+    r_persona_slim = client.get(f"/api/campaigns/{camp.id}/state", headers=slim_headers)
+    assert r_persona_slim.status_code == 200
+    p_slim = r_persona_slim.json()
+    assert [n["pov_actor_id"] for n in p_slim["turn_tree"]] == [p_id, p_id]
+    assert set(p_slim["current_world_snapshot"]["visited_location_ids"]) == {dock.id, alley.id}
+    assert p_slim["current_world_snapshot"]["revealed_prop_ids"] == ["prop_secret_ledger"]
+    assert [p["id"] for p in p_slim["active_location"]["props"]] == ["prop_secret_ledger"]
+
+    # Switch POV to Vesper: slim current_world_snapshot & props project Vesper's discovered_state (prop hidden!)
+    repo.switch_campaign_pov(camp.id, npc.id, skip_handover=True, owner_id=user_id)
+    r_npc_slim = client.get(f"/api/campaigns/{camp.id}/state", headers=slim_headers)
+    assert r_npc_slim.status_code == 200
+    n_slim = r_npc_slim.json()
+    assert n_slim["current_world_snapshot"]["visited_location_ids"] == [dock.id]
+    assert n_slim["current_world_snapshot"]["revealed_prop_ids"] == []
+    assert n_slim["active_location"]["props"] == []
+
+    # earlier_backfill with <=20 witnessed turns (here 1 witnessed turn, recent_limit=20) still selects t1!
+    backfill = repo.list_uncached_pov_replay_turns(
+        camp.id, scope="earlier_backfill", recent_limit=20, owner_id=user_id
+    )
+    assert [t.id for t in backfill] == [t1.id]

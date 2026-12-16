@@ -6,6 +6,8 @@ import json
 import logging
 import sqlite3
 import uuid
+import zipfile
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -17,8 +19,15 @@ from app.db.vector_math import (
     current_embedding_fingerprint,
     embed_texts_with_fingerprint_sync,
 )
+from app.schemas.auth import UserProfile
 from app.schemas.physical import normalize_physical_stance, sanitize_physical_context
+from app.schemas.pov import (
+    POV_REWRITE_PROMPT_VERSION,
+    TurnWitnessMode,
+    compute_pov_view_source_hash,
+)
 from app.security.log_sanitize import sanitize_log_value
+from app.services.zcc.ingest_media_prep import PreparedImportMedia
 from app.services.zcc.campaign_ingest_structure import (
     _insert_campaign_header_and_cast,
     _insert_campaign_lore,
@@ -141,6 +150,8 @@ def _insert_world_state_snapshots(
 
 def _insert_character_and_persona_states(
     conn: sqlite3.Connection,
+    repo: CantinaRepository,
+    new_camp_id: str,
     camp: dict[str, Any],
     id_remap: dict[str, str],
 ) -> None:
@@ -228,20 +239,77 @@ def _insert_character_and_persona_states(
                 _remap_link_overrides_json(pts.get("player_bypass_blocked_links_json"), id_remap),
             ),
         )
+    _insert_turn_pov_views(conn, repo, new_camp_id, camp, id_remap)
 
-    for pv in camp.get("turn_pov_views") or []:
-        if not isinstance(pv, dict):
-            continue
+
+def _insert_turn_pov_views(
+    conn: sqlite3.Connection,
+    repo: CantinaRepository,
+    new_camp_id: str,
+    camp: dict[str, Any],
+    id_remap: dict[str, str],
+) -> None:
+    raw_pov_views = [pv for pv in (camp.get("turn_pov_views") or []) if isinstance(pv, dict)]
+    if not raw_pov_views:
+        return
+
+    turn_rows = conn.execute(
+        """
+        SELECT t.*,
+               ws.world_timestamp, ws.active_location_id, ws.scene_flags_json,
+               ws.campaign_elapsed_minutes, ws.visited_location_ids_json,
+               ws.visited_container_ids_json, ws.revealed_lore_ids_json,
+               ws.revealed_edge_ids_json, ws.edge_block_overrides_json,
+               ws.revealed_prop_ids_json, ws.claimed_prop_ids_json,
+               ws.spawned_props_json, ws.location_search_last_turn_depth_json,
+               ws.auto_spawned_prop_location_ids_json, ws.parties_json,
+               ws.met_character_ids_json
+        FROM turn_nodes t
+        JOIN world_state_snapshots ws ON ws.turn_id = t.id
+        WHERE t.campaign_id = ?
+        ORDER BY t.depth_index ASC, t.created_at ASC, t.rowid ASC
+        """,
+        (new_camp_id,),
+    ).fetchall()
+    hydrated_turns = [repo._row_to_turn_node(r) for r in turn_rows]
+    repo._populate_turn_character_states(conn, hydrated_turns)
+    turns_by_id = {t.id: t for t in hydrated_turns}
+
+    for pv in raw_pov_views:
         mapped_tid = id_remap.get(str(pv.get("turn_id") or ""))
         mapped_viewer = id_remap.get(str(pv.get("viewer_actor_id") or ""))
-        witness_mode = str(pv.get("witness_mode") or "").strip()
+        raw_mode = str(pv.get("witness_mode") or "").strip()
         if (
             not mapped_tid
             or not mapped_viewer
-            or witness_mode not in ("native", "witnessed", "unwitnessed")
+            or raw_mode not in ("native", "witnessed", "unwitnessed")
         ):
             continue
+        witness_mode: TurnWitnessMode = raw_mode  # type: ignore[assignment]
         eff_prose = None if witness_mode == "unwitnessed" else pv.get("pov_prose")
+        prompt_ver = int(pv.get("prompt_version") or POV_REWRITE_PROMPT_VERSION)
+        turn_obj = turns_by_id.get(mapped_tid)
+        if turn_obj is not None:
+            ancestors = []
+            seen_anc: set[str] = {turn_obj.id}
+            curr_pid = turn_obj.parent_turn_id
+            while curr_pid and curr_pid not in seen_anc:
+                seen_anc.add(curr_pid)
+                anc = turns_by_id.get(curr_pid)
+                if anc is None:
+                    break
+                ancestors.append(anc)
+                curr_pid = anc.parent_turn_id
+            ancestors.reverse()
+            recomputed_hash = compute_pov_view_source_hash(
+                turn_obj,
+                mapped_viewer,
+                witness_mode=witness_mode,
+                ancestor_turns=ancestors,
+                prompt_version=prompt_ver,
+            )
+        else:
+            recomputed_hash = str(pv.get("source_hash") or "")
         conn.execute(
             """
             INSERT OR IGNORE INTO turn_pov_views (
@@ -256,8 +324,8 @@ def _insert_character_and_persona_states(
                 witness_mode,
                 eff_prose,
                 pv.get("pov_action_summary"),
-                str(pv.get("source_hash") or ""),
-                int(pv.get("prompt_version") or 1),
+                recomputed_hash,
+                prompt_ver,
                 pv.get("model_name"),
                 str(pv.get("created_at") or utc_now_iso()),
             ),
@@ -585,6 +653,10 @@ def ingest_campaigns_atomic(
     campaign_private_world_ids: set[str],
     campaign_private_char_ids: set[str],
     pending_origin_campaign_remaps: dict[str, str] | None = None,
+    zf: zipfile.ZipFile | None = None,
+    prep: PreparedImportMedia | None = None,
+    eff_images: bool = False,
+    actor_user: UserProfile | None = None,
 ) -> tuple[list[str], list[str]]:
     """Atomically insert imported campaigns, turn trees, states, vectors, and pending_deletion flags."""
     imported_campaigns: list[str] = []
@@ -596,9 +668,12 @@ def ingest_campaigns_atomic(
     }
 
     imported_old_campaign_ids: set[str] = set()
+    zip_names = set(zf.namelist()) if zf is not None else set()
+    written_files: list[Path] = []
+    registered_asset_ids: list[str] = []
     conn = repo._connect()
     try:
-        for camp in campaigns_data:
+        for camp_idx, camp in enumerate(campaigns_data):
             if not isinstance(camp, dict):
                 continue
             old_camp_id = str(camp.get("id") or "").strip()
@@ -607,7 +682,7 @@ def ingest_campaigns_atomic(
             )
             new_camp_id = ctx["new_camp_id"]
             new_world_id = ctx["new_world_id"]
-            _insert_campaign_header_and_cast(
+            new_persona_char_id = _insert_campaign_header_and_cast(
                 conn,
                 camp,
                 ctx,
@@ -615,9 +690,24 @@ def ingest_campaigns_atomic(
                 id_remap,
                 now,
                 pending_origin_campaign_remaps=pending_origin_campaign_remaps,
+                repo=repo,
+                camp_idx=camp_idx,
+                zf=zf,
+                prep=prep,
+                eff_images=eff_images,
+                actor_user=actor_user,
+                zip_names=zip_names,
+                written_files=written_files,
+                registered_asset_ids=registered_asset_ids,
             )
             _insert_turn_nodes(
-                conn, ctx["raw_turns"], new_camp_id, ctx["new_char_id"], id_remap, now
+                conn,
+                ctx["raw_turns"],
+                new_camp_id,
+                ctx["new_char_id"],
+                id_remap,
+                now,
+                new_persona_char_id=new_persona_char_id,
             )
             _insert_improvised_containers_and_locations(
                 conn, new_world_id, ctx["imp_containers"], ctx["imp_locations"], id_remap, now
@@ -636,7 +726,7 @@ def ingest_campaigns_atomic(
                 now,
             )
             _insert_world_state_snapshots(conn, camp, id_remap)
-            _insert_character_and_persona_states(conn, camp, id_remap)
+            _insert_character_and_persona_states(conn, repo, new_camp_id, camp, id_remap)
             _insert_episodic_and_chapters(
                 conn, new_camp_id, camp, ctx["raw_chunks"], id_remap, now
             )
@@ -657,6 +747,10 @@ def ingest_campaigns_atomic(
         conn.commit()
     except Exception as exc:
         conn.rollback()
+        for aid in registered_asset_ids:
+            repo.delete_media_asset(aid)
+        for wf in written_files:
+            wf.unlink(missing_ok=True)
         logger.exception("Failed importing campaigns: %s", sanitize_log_value(exc))
         errors.append("Campaign import failed; all campaign changes were rolled back.")
         rollback_char_ids = set(campaign_private_char_ids) | set(

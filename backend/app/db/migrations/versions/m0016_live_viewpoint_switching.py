@@ -13,7 +13,7 @@ def _up(ctx: MigrationContext) -> None:
     }
     if "pov_replay_mode" not in camp_cols:
         conn.execute(
-            "ALTER TABLE campaigns ADD COLUMN pov_replay_mode TEXT NOT NULL DEFAULT 'cut'"
+            "ALTER TABLE campaigns ADD COLUMN pov_replay_mode TEXT NOT NULL DEFAULT 'replay'"
         )
     if "pov_cut_anchor_turn_id" not in camp_cols:
         conn.execute(

@@ -184,6 +184,8 @@ def heuristic_character_cognition(
     active_parties: Sequence[PartyRecord] | None = None,
     active_location_id: str | None = None,
     active_location_name: str | None = None,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> CognitionBlock:
     """Generate a deterministic, high-quality fallback CognitionBlock without LLM."""
     sentiment_lower = pre_turn.user_sentiment.lower()
@@ -333,11 +335,9 @@ def heuristic_character_cognition(
         and character.id in pre_turn.party_action.target_character_ids
     ):
         party_invite_decision = compute_heuristic_party_invite_decision(
-            character=character,
-            previous_state=previous_state,
-            pre_turn=pre_turn,
-            active_parties=active_parties,
-            active_location_id=eff_loc,
+            character=character, previous_state=previous_state, pre_turn=pre_turn,
+            active_parties=active_parties, active_location_id=eff_loc,
+            primary_target_id=primary_target_id, persona_character_id=persona_character_id,
         )
         if party_invite_decision == "accept":
             want_override = "Accept the invitation and coordinate closely with the group."
@@ -354,13 +354,10 @@ def heuristic_character_cognition(
 
     travel_intent: TravelIntent = "default"
     allowed_travel = resolve_character_travel_intent_enum(
-        character.id,
-        active_parties or [],
-        eff_loc,
-        player_moving=(pre_turn.spatial_intent != "stay"),
-        choice_resolution=choice_resolution,
-        character_state=previous_state,
-        pre_turn=pre_turn,
+        character.id, active_parties or [], eff_loc,
+        player_moving=(pre_turn.spatial_intent != "stay"), choice_resolution=choice_resolution,
+        character_state=previous_state, pre_turn=pre_turn,
+        player_actor_id=primary_target_id, persona_character_id=persona_character_id,
     )
     if allowed_travel:
         travel_intent = _compute_heuristic_travel_intent(

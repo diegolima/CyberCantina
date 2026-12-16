@@ -392,11 +392,15 @@ class TurnsEpisodesRollbackMixin:
                 [world_id, *batch],
             )
 
-        # Phase 4: Clear surviving cast join anchors pointing at deleted turns and prune orphans
+        # Phase 4: Clear surviving cast join/retirement anchors pointing at deleted turns and prune orphans
         for batch in batches:
             placeholders = ",".join("?" for _ in batch)
             conn.execute(
                 f"UPDATE campaign_characters SET joined_at_turn_id = NULL WHERE campaign_id = ? AND joined_at_turn_id IN ({placeholders})",
+                [campaign_id, *batch],
+            )
+            conn.execute(
+                f"UPDATE campaign_characters SET is_retired = 0, retired_at_turn_id = NULL WHERE campaign_id = ? AND retired_at_turn_id IN ({placeholders})",
                 [campaign_id, *batch],
             )
         conn.execute(
@@ -412,6 +416,30 @@ class TurnsEpisodesRollbackMixin:
             """,
             [campaign_id, campaign_character_id, campaign_character_id, campaign_id],
         )
+
+    @staticmethod
+    def _load_strict_ancestor_turn_ids_conn(
+        conn: sqlite3.Connection,
+        campaign_id: str,
+        turn_id: str,
+    ) -> list[str]:
+        rows = conn.execute(
+            """
+            WITH RECURSIVE branch_path AS (
+                SELECT id, parent_turn_id
+                FROM turn_nodes
+                WHERE id = ? AND campaign_id = ?
+                UNION ALL
+                SELECT t.id, t.parent_turn_id
+                FROM turn_nodes t
+                JOIN branch_path bp ON t.id = bp.parent_turn_id
+                WHERE t.campaign_id = ?
+            )
+            SELECT id FROM branch_path WHERE id != ?
+            """,
+            (turn_id, campaign_id, campaign_id, turn_id),
+        ).fetchall()
+        return [str(r["id"]) for r in rows]
 
     def delete_last_turn(
         self,
@@ -490,8 +518,23 @@ class TurnsEpisodesRollbackMixin:
                 )
 
             if leaf_turn.id in deleted_ids:
+                deleted_set = set(deleted_ids)
+                strict_ancestors = [
+                    tid
+                    for tid in self._load_strict_ancestor_turn_ids_conn(conn, campaign_id, parent_id)
+                    if tid not in deleted_set
+                ]
+                if strict_ancestors:
+                    anc_ph = ",".join("?" for _ in strict_ancestors)
+                    anchor_clause = (
+                        f"CASE WHEN pov_cut_anchor_turn_id IN ({anc_ph}) THEN pov_cut_anchor_turn_id ELSE NULL END"
+                    )
+                    anc_params: tuple[str, ...] = tuple(strict_ancestors)
+                else:
+                    anchor_clause = "NULL"
+                    anc_params = ()
                 conn.execute(
-                    """
+                    f"""
                     UPDATE campaigns
                     SET active_leaf_turn_id = ?,
                         active_pov_actor_id = COALESCE(
@@ -499,13 +542,19 @@ class TurnsEpisodesRollbackMixin:
                             persona_character_id,
                             active_pov_actor_id
                         ),
-                        pov_cut_anchor_turn_id = CASE
-                            WHEN pov_cut_anchor_turn_id = ? THEN NULL
-                            ELSE pov_cut_anchor_turn_id
-                        END
+                        pov_cut_anchor_turn_id = {anchor_clause}
                     WHERE id = ?
                     """,
-                    (parent_id, parent_id, leaf_turn.id, campaign_id),
+                    (parent_id, parent_id, *anc_params, campaign_id),
+                )
+            elif deleted_ids:
+                conn.execute(
+                    f"""
+                    UPDATE campaigns
+                    SET pov_cut_anchor_turn_id = NULL
+                    WHERE id = ? AND pov_cut_anchor_turn_id IN ({placeholders})
+                    """,
+                    [campaign_id, *deleted_ids],
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(
@@ -529,16 +578,28 @@ class TurnsEpisodesRollbackMixin:
         owner_id: str | None = None,
     ) -> CampaignStateBundle:
         """Switch the campaign's active_leaf_turn_id to any node in the tree, rolling back state."""
-        self.get_campaign(campaign_id, owner_id=owner_id)
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
         turn = self.get_turn_node(turn_id)
         if turn.campaign_id != campaign_id:
             raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
         branch_ids = [t.id for t in self.get_branch_turn_chain(turn_id, campaign_id=campaign_id)]
+        strict_ancestors = [bid for bid in branch_ids if bid != turn_id]
         conn = self._connect()
         try:
+            if campaign.persona_character_id:
+                from app.db.repos.legacy_persona_materialization import (
+                    ensure_persona_character_state_for_turn_conn,
+                )
+
+                ensure_persona_character_state_for_turn_conn(
+                    conn,
+                    campaign_id=campaign_id,
+                    turn_id=turn_id,
+                    persona_character_id=campaign.persona_character_id,
+                )
             anchor_clause = (
-                f"CASE WHEN pov_cut_anchor_turn_id IN ({','.join('?' for _ in branch_ids)}) THEN pov_cut_anchor_turn_id ELSE NULL END"
-                if branch_ids
+                f"CASE WHEN pov_cut_anchor_turn_id IN ({','.join('?' for _ in strict_ancestors)}) THEN pov_cut_anchor_turn_id ELSE NULL END"
+                if strict_ancestors
                 else "NULL"
             )
             conn.execute(
@@ -553,7 +614,7 @@ class TurnsEpisodesRollbackMixin:
                     pov_cut_anchor_turn_id = {anchor_clause}
                 WHERE id = ?
                 """,
-                (turn_id, turn_id, *branch_ids, campaign_id),
+                (turn_id, turn_id, *strict_ancestors, campaign_id),
             )
             conn.commit()
         finally:

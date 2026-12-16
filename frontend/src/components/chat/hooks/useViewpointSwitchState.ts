@@ -53,7 +53,7 @@ export function useViewpointSwitchState({
   const [isRefiningHandover, setIsRefiningHandover] = useState(false);
   const [refineError, setRefineError] = useState<string | null>(null);
 
-  const [replayMode, setReplayMode] = useState<PovReplayMode>("cut");
+  const [replayMode, setReplayMode] = useState<PovReplayMode>("replay");
 
   const [inlineProfile, setInlineProfile] =
     useState<PersonaAutonomousProfile | null>(null);
@@ -146,7 +146,7 @@ export function useViewpointSwitchState({
       const data = await api.getPovCandidates(cid);
       if (campaignIdRef.current !== cid) return;
       setCandidatesData(data);
-      setReplayMode(data.pov_replay_mode ?? "cut");
+      setReplayMode(data.pov_replay_mode ?? "replay");
       setInlineProfile(data.outgoing_persona_profile ?? null);
 
       const nonCurrent = data.candidates.filter((c) => !c.is_current_pov);

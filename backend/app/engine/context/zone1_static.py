@@ -272,9 +272,7 @@ def format_zone4_player_state_sections(
     gear_owner = player_label
     if use_subject_char and subject_character is not None:
         eq_items = list(
-            current_player_state.equipped
-            if current_player_state is not None
-            else (subject_state.equipped if subject_state is not None else subject_character.equipped)
+            subject_state.equipped if subject_state is not None else subject_character.equipped
         )
     elif persona_snapshot is not None:
         gear_owner = persona_snapshot.name
@@ -289,7 +287,15 @@ def format_zone4_player_state_sections(
             f"  </player_visible_equipment>"
         )
 
-    if current_player_state is not None:
+    if use_subject_char and subject_character is not None:
+        player_phys_str = (
+            format_physical_state_prompt_value(
+                subject_state.physical_stance, subject_state.physical_context
+            )
+            if subject_state is not None
+            else ""
+        )
+    elif current_player_state is not None:
         player_phys_str = format_physical_state_prompt_value(
             current_player_state.physical_stance, current_player_state.physical_context
         )

@@ -118,6 +118,7 @@ export interface WorldInspectorModalProps {
   }) => Promise<WorldRecord>;
   activePersona?: PersonaRecord | null;
   activePersonaTurnState?: PersonaTurnStateSnapshot | null;
+  activePovTurnState?: PersonaTurnStateSnapshot | null;
   campaignId?: string;
   isSlimBundle?: boolean;
   campaignCharacters?: CodexCampaignCharacterEntry[];

@@ -24,6 +24,8 @@ from app.engine.gm_talk import (
     _format_turn_prose_snippet,
     _is_lore_visible,
     _visible_location_exits_for_gm,
+    is_turn_visible_to_gm,
+    strip_unreceived_whispers_from_user_message,
 )
 from app.engine.gm_tools.definitions import (
     MAX_GM_PROPOSALS_PER_TURN,
@@ -161,10 +163,15 @@ def _tool_get_world_codex_entry(
     )
 
 
-def _build_turn_search_haystack(turn: Any, *, include_cognition: bool) -> str:
+def _build_turn_search_haystack(
+    turn: Any, *, include_cognition: bool, vis: _BranchVisibility | None = None
+) -> str:
     sections: list[str] = []
-    if (turn.user_message or "").strip():
-        sections.append(f"Player: {(turn.user_message or '').strip()}")
+    raw_user = (turn.user_message or "").strip()
+    if vis is not None and not vis.unlock_lore:
+        raw_user = strip_unreceived_whispers_from_user_message(raw_user, turn, vis).strip()
+    if raw_user:
+        sections.append(f"Player: {raw_user}")
     if (turn.raw_prose or "").strip():
         sections.append(f"Narrative: {(turn.raw_prose or '').strip()}")
     if (turn.user_note or "").strip():
@@ -240,7 +247,9 @@ def _format_turn_search_entry(
     snippet = (
         _format_kwic_windows(haystack, patterns, max_total_chars=650)
         if patterns
-        else _format_turn_prose_snippet(turn, include_cognition=vis.unlock_lore, max_chars=550)
+        else _format_turn_prose_snippet(
+            turn, include_cognition=vis.unlock_lore, vis=vis, max_chars=550
+        )
     )
     return {
         "turn_number": turn.depth_index,
@@ -280,7 +289,9 @@ def _tool_search_campaign_turns(
 
     matches: list[tuple[int, Any, str]] = []
     for turn in bundle.active_branch_turns:
-        haystack = _build_turn_search_haystack(turn, include_cognition=vis.unlock_lore)
+        if not is_turn_visible_to_gm(turn, vis):
+            continue
+        haystack = _build_turn_search_haystack(turn, include_cognition=vis.unlock_lore, vis=vis)
         if not query:
             matches.append((0, turn, haystack))
             continue
@@ -350,13 +361,15 @@ def _tool_get_campaign_turns(
     max_turn_chars = 8000 if (end_t - start_t) <= 1 else 2200
     turns_out = []
     for turn in bundle.active_branch_turns:
+        if not is_turn_visible_to_gm(turn, vis):
+            continue
         if start_t <= turn.depth_index <= end_t:
             turns_out.append(
                 {
                     "turn_number": turn.depth_index,
                     "turn_id": turn.id,
                     "detail": _format_turn_prose_snippet(
-                        turn, include_cognition=vis.unlock_lore, max_chars=max_turn_chars
+                        turn, include_cognition=vis.unlock_lore, vis=vis, max_chars=max_turn_chars
                     ),
                 }
             )
@@ -364,12 +377,45 @@ def _tool_get_campaign_turns(
     return {"turns": turns_out}, sources, None
 
 
-def _lookup_entity_persona(bundle: CampaignStateBundle, query: str) -> ToolResult:
+def _lookup_entity_persona(
+    bundle: CampaignStateBundle,
+    query: str,
+    *,
+    repo: CantinaRepository | None = None,
+    vis: _BranchVisibility | None = None,
+) -> ToolResult:
     sources: list[GmSourceRef] = []
     persona = bundle.campaign.persona_snapshot
     player_turn_state = bundle.current_persona_turn_state
     stance = player_turn_state.physical_stance if player_turn_state is not None else "unspecified"
     ctx = player_turn_state.physical_context if player_turn_state is not None else ""
+    is_switched = vis is not None and not vis.is_persona_pov
+    if is_switched and vis is not None:
+        if query not in ("player", "you") and repo is not None:
+            return _lookup_entity_character(repo, bundle, vis, query)
+        pov_id = vis.pov_actor_id
+        pov_rec = bundle.character_records.get(pov_id) if pov_id else None
+        if pov_rec is not None:
+            pov_st = bundle.character_states.get(pov_rec.id)
+            eq_list = pov_st.equipped if pov_st is not None else pov_rec.equipped
+            inv_list = pov_st.inventory if pov_st is not None else pov_rec.inventory
+            sources.append(GmSourceRef(kind="character", id=pov_rec.id, label=pov_rec.name))
+            return (
+                {
+                    "kind": "character",
+                    "id": pov_rec.id,
+                    "name": pov_rec.name,
+                    "tagline": pov_rec.tagline,
+                    "bio": pov_rec.character_bio or pov_rec.core_persona,
+                    "equipped": [it.name for it in eq_list],
+                    "inventory": [it.name for it in inv_list],
+                    "physical_stance": pov_st.physical_stance if pov_st is not None else stance,
+                    "physical_context": pov_st.physical_context if pov_st is not None else ctx,
+                },
+                sources,
+                None,
+            )
+        return {"error": "Persona not found."}, sources, None
     if persona and (query in persona.name.lower() or query == persona.id.lower() or query in ("player", "you")):
         sources.append(GmSourceRef(kind="persona", id=persona.id, label=persona.name))
         eq_list = player_turn_state.equipped if player_turn_state is not None else persona.equipped
@@ -509,7 +555,7 @@ def _tool_get_campaign_entity(
     if not query:
         return {"error": "Entity query is required."}, sources, None
     if kind == "persona":
-        return _lookup_entity_persona(bundle, query)
+        return _lookup_entity_persona(bundle, query, repo=repo, vis=vis)
     if kind == "character":
         return _lookup_entity_character(repo, bundle, vis, query)
     if kind == "location":

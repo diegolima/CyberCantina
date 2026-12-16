@@ -183,7 +183,10 @@ def sanitize_turn_for_pov_rewriter(
 ) -> SanitizedPovTurnInput:
     """Build a spoiler-free, prefix-invariant rewrite packet for `(turn, viewer_actor_id)`."""
     clean_viewer = (viewer_actor_id or "").strip()
-    witness_mode = classify_turn_witness_mode(turn, clean_viewer)
+    persona_char_id = getattr(bundle.campaign, "persona_character_id", None)
+    witness_mode = classify_turn_witness_mode(
+        turn, clean_viewer, persona_character_id=persona_char_id
+    )
     viewer_name, viewer_pronouns, viewer_core, viewer_style = _resolve_actor_label_and_voice(
         bundle, clean_viewer
     )
@@ -214,7 +217,10 @@ def sanitize_turn_for_pov_rewriter(
             for a in ancestor_turns
             if a.id != turn.id
             and a.depth_index < turn.depth_index
-            and classify_turn_witness_mode(a, clean_viewer) != "unwitnessed"
+            and classify_turn_witness_mode(
+                a, clean_viewer, persona_character_id=persona_char_id
+            )
+            != "unwitnessed"
         ),
         key=lambda a: (a.depth_index, a.id),
     )
@@ -382,7 +388,11 @@ async def rewrite_turn_for_pov(
 ) -> PovTurnRewriteResult:
     """Project `turn` for `viewer_actor_id` with zero LLM cost on native/unwitnessed turns."""
     clean_viewer = (viewer_actor_id or "").strip()
-    witness_mode = classify_turn_witness_mode(turn, clean_viewer)
+    witness_mode = classify_turn_witness_mode(
+        turn,
+        clean_viewer,
+        persona_character_id=getattr(bundle.campaign, "persona_character_id", None),
+    )
     if witness_mode in ("native", "unwitnessed"):
         return PovTurnRewriteResult(
             witness_mode=witness_mode,

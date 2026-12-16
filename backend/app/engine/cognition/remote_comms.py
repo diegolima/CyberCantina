@@ -13,6 +13,7 @@ from app.engine.cognition.prompt_sections import (
     compute_eligible_excuse_party_ids,
     post_process_cognition_block,
     reorder_excuse_dispatch_characters,
+    resolve_phase3_pov_context,
 )
 from app.engine.cognition.xml_parser import _sanitize_cognition_text, logger
 from app.engine.llm_client import ContentFilterBlockedError, llm_client
@@ -116,6 +117,8 @@ def build_remote_cognition_user_prompt(
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
     remote_comms_medium: str = "",
+    primary_target_id: str | None = None,
+    player_label: str | None = None,
 ) -> tuple[str, str]:
     """Construct an epistemically isolated Phase 3 user prompt for a remote_comms participant."""
     loc_label = format_remote_location_label(
@@ -135,15 +138,13 @@ def build_remote_cognition_user_prompt(
 
     roll_text = _render_remote_roll_section(character, pre_turn)
     voice_quotes = [v.snippet for v in character.voice_anchors[:2]]
-    prior_care = ensure_snapshot_care_state(previous_state, character.baseline_psyche)
+    eff_primary = (primary_target_id or "").strip() or "user"
+    eff_player_label = player_label.strip() if player_label and player_label.strip() else (known_persona.name if known_persona is not None else None)
+    prior_care = ensure_snapshot_care_state(previous_state, character.baseline_psyche, primary_target_id=eff_primary)
     affective_block = render_zone4_affective_block(
-        prior_care,
-        character_name=character.name,
-        persona_name=known_persona.name if known_persona is not None else None,
-        character_name_map={},
-        active_speaker_id=None,
-        co_present_ids=set(),
-        max_npc_edges=0,
+        prior_care, character_name=character.name, persona_name=eff_player_label,
+        character_name_map={}, active_speaker_id=None, co_present_ids=set(), max_npc_edges=0,
+        primary_target_id=eff_primary,
     )
     clean_prev_want = (
         _sanitize_cognition_text(previous_state.active_want, field_type="want")
@@ -333,6 +334,8 @@ async def run_remote_character_cognition_agent(
     world_timestamp: str | None = None,
     character_name_map: Mapping[str, str] | None = None,
     remote_comms_medium: str = "",
+    primary_target_id: str | None = None,
+    player_label: str | None = None,
     _fallback_out: list[bool] | None = None,
 ) -> CognitionBlock:
     """Execute Phase 3 cognition for an off-site remote_comms participant."""
@@ -372,6 +375,8 @@ async def run_remote_character_cognition_agent(
         world_timestamp=world_timestamp,
         character_name_map=character_name_map,
         remote_comms_medium=remote_comms_medium,
+        primary_target_id=primary_target_id,
+        player_label=player_label,
     )
     eff_profile = profile or settings.clerk_profile
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
@@ -459,13 +464,19 @@ async def execute_remote_cognition_entry(
                 role=entry.role,
             )
         )
+    from app.engine.cognition.prompt_sections import resolve_phase3_pov_context
+
+    eff_pov_id, _, eff_player_label = resolve_phase3_pov_context(context)
     known_p = (context.per_character_known_personas or {}).get(character.id)
     char_w = decomp.whispers_by_character_id.get(character.id)
     char_prev = context.all_character_states.get(character.id)
     if char_prev is None:
         from app.engine.phase2_context import resolve_character_previous_state
         char_prev = resolve_character_previous_state(
-            context.branch_turns, character, context.active_location.id
+            context.branch_turns,
+            character,
+            context.active_location.id,
+            primary_target_id=eff_pov_id or "user",
         )
     fb_flags: list[bool] = []
     cog = await run_remote_character_cognition_agent(
@@ -486,6 +497,8 @@ async def execute_remote_cognition_entry(
         world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
         character_name_map=context.character_name_map,
         remote_comms_medium=getattr(context, "remote_comms_medium", ""),
+        primary_target_id=eff_pov_id,
+        player_label=eff_player_label,
         _fallback_out=fb_flags,
     )
     if on_progress:
@@ -550,17 +563,16 @@ def prepare_phase3_roster_and_decomp(
             primary_id=primary_id,
             choice_target_ids=choice_target_ids,
         )
+        eff_pov_id, eff_ctrl_persona_id, _ = resolve_phase3_pov_context(context)
         eligible_excuse_party_ids = (
             compute_eligible_excuse_party_ids(
-                active_parties=context.active_parties,
-                active_location_id=context.active_location.id,
+                active_parties=context.active_parties, active_location_id=context.active_location.id,
                 char_lookup={c.id: c for c in context.present_characters},
-                all_character_states=context.all_character_states,
-                branch_turns=context.branch_turns,
-                pre_turn=context.pre_turn,
-                world=context.world,
+                all_character_states=context.all_character_states, branch_turns=context.branch_turns,
+                pre_turn=context.pre_turn, world=context.world,
                 world_timestamp=context.leaf_turn.world_snapshot.world_timestamp,
                 non_secret_reachable_location_ids=context.non_secret_reachable_location_ids,
+                player_actor_id=eff_pov_id, persona_character_id=eff_ctrl_persona_id,
             )
             if not context.is_narrator
             else set()

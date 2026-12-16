@@ -38,7 +38,7 @@ def _stage4a_already_emitted_rel_event(
     if is_controlled_actor(
         target_id,
         active_pov_actor_id=ctx.effective_pov_actor_id(),
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=ctx.effective_controlled_persona_id(),
     ):
         aliases.update({"user", "player", (ctx.eff_persona_name or "").casefold()})
     aliases.discard("")
@@ -122,7 +122,7 @@ def process_appointment_outcomes(
             ctx, observer_id=obs_id, target_id=tid, target_name=tname
         ),
         player_actor_id=eff_pov,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=ctx.effective_controlled_persona_id(),
     )
     ctx.appointment_history_rows.extend(effects.history_rows)
     ctx.updated_states_by_char.update(effects.updated_states_by_char)

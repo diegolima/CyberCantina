@@ -414,6 +414,8 @@ def _apply_ops_to_units(
                 valid_loc_ids=valid_loc_ids,
                 player_location_id=player_location_id,
                 world_timestamp=world_timestamp,
+                player_actor_id=player_actor_id,
+                persona_character_id=persona_character_id,
             )
             if mirrored_entry.group_id != affected.group_id:
                 next_appts = [mirrored_entry if x.id == affected.id else x for x in next_appts]

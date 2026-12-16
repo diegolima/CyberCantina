@@ -56,6 +56,7 @@ from app.routers.campaign_routes.turn_exec.context_helpers import (
     build_player_state_fallback,
     collect_scene_and_world_entities,
     compute_turn_setup_fow_state,
+    get_branch_retired_character_ids,
     partition_adjacent_threshold_mentions,
     resolve_pov_and_filter_participants,
 )
@@ -71,13 +72,30 @@ from app.schemas.turn import SEARCH_COOLDOWN_TURNS
 from app.schemas.world import is_edge_revealed
 
 
+def _load_and_materialize_campaign(ctx: TurnExecutionContext, repo: Any) -> Any:
+    campaign = repo.get_campaign(ctx.campaign_id, owner_id=ctx.owner_id)
+    if getattr(campaign, "persona_id", None) and not getattr(campaign, "persona_character_id", None):
+        materialize_fn = getattr(repo, "ensure_campaign_persona_materialized", None)
+        if callable(materialize_fn):
+            materialize_fn(campaign.id, owner_id=ctx.owner_id)
+            campaign = repo.get_campaign(ctx.campaign_id, owner_id=ctx.owner_id)
+    return campaign
+
+
+def _resolve_parent_pov_location_id(parent_turn: Any, pov_actor_id: str | None) -> str:
+    pov_state = parent_turn.character_states.get(pov_actor_id) if pov_actor_id else None
+    if pov_state is not None and pov_state.current_location_id:
+        return pov_state.current_location_id
+    return parent_turn.world_snapshot.active_location_id
+
+
 def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
     repo = resolve_turn_attr("get_repo", get_repo)()
     ctx.repo = repo
     ctx.provider_store = getattr(repo, "providers", None) or (
         ProviderStore(repo.db_path) if getattr(repo, "db_path", None) else None
     )
-    campaign = repo.get_campaign(ctx.campaign_id, owner_id=ctx.owner_id)
+    campaign = _load_and_materialize_campaign(ctx, repo)
     ctx.campaign = campaign
 
     parent_id = ctx.req.parent_turn_id or campaign.active_leaf_turn_id
@@ -112,30 +130,21 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
     )
     ctx.primary_character = primary_character
 
-    participant_ids = (
-        list(parent_turn.character_states.keys())
-        if parent_turn.character_states
-        else ([campaign.character_id] if campaign.character_id else [])
-    )
-    persona_char_id, pov_actor_id, pov_actor_record, participants = (
-        resolve_pov_and_filter_participants(ctx, participant_ids)
-    )
+    retired_ids = get_branch_retired_character_ids(repo, campaign.id, valid_turn_ids)
+    raw_pids = list(parent_turn.character_states.keys()) if parent_turn.character_states else ([campaign.character_id] if campaign.character_id else [])
+    participant_ids = [cid for cid in raw_pids if cid not in retired_ids]
+    persona_char_id, pov_actor_id, pov_actor_record, participants = resolve_pov_and_filter_participants(ctx, participant_ids)
     ctx.persona_character_id = persona_char_id
     ctx.pov_actor_id = pov_actor_id
     ctx.pov_actor_record = pov_actor_record
     ctx.current_player_state = build_player_state_fallback(
-        repo,
-        turn_id=parent_turn.id,
-        parent_turn=parent_turn,
-        persona_snapshot=persona_snapshot,
-        pov_actor_id=pov_actor_id,
-        persona_character_id=persona_char_id,
-        pov_actor_record=pov_actor_record,
+        repo, turn_id=parent_turn.id, parent_turn=parent_turn, persona_snapshot=persona_snapshot,
+        pov_actor_id=pov_actor_id, persona_character_id=persona_char_id, pov_actor_record=pov_actor_record,
     )
     ctx.participants = participants
     ctx.participants_by_id = {c.id: c for c in participants}
 
-    parent_active_loc_id = parent_turn.world_snapshot.active_location_id
+    parent_active_loc_id = _resolve_parent_pov_location_id(parent_turn, ctx.pov_actor_id)
     ctx.parent_active_loc_id = parent_active_loc_id
     active_parties = list(parent_turn.world_snapshot.parties or [])
     if ctx.req.override_location_id and ctx.req.override_location_id != parent_active_loc_id:
@@ -196,7 +205,7 @@ def _load_branch_participants_and_location(ctx: TurnExecutionContext) -> None:
     if ctx.req.override_location_id and ctx.req.override_location_id != parent_active_loc_id:
         ctx.origin_location_id = parent_active_loc_id
     elif len(branch_turns) >= 2:
-        ctx.origin_location_id = branch_turns[-2].world_snapshot.active_location_id
+        ctx.origin_location_id = _resolve_parent_pov_location_id(branch_turns[-2], ctx.pov_actor_id)
 
 
 def _populate_scene_visibility_and_entities(ctx: TurnExecutionContext) -> None:
@@ -622,6 +631,8 @@ def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
     ctx.wait_interruption_notes = []
     orig_wait_minutes = ctx.locked_wait_minutes
     if ctx.req.narrative_mode == "advance" and ctx.locked_wait_minutes is not None:
+        wait_pov = getattr(ctx, "pov_actor_id", None)
+        wait_persona = getattr(ctx, "persona_character_id", None)
         clamp_preview = preview_wait_interruption(
             parties=ctx.parent_turn.world_snapshot.parties,
             character_states=ctx.parent_turn.character_states,
@@ -632,6 +643,8 @@ def _resolve_deterministic_wait(ctx: TurnExecutionContext) -> None:
             prev_world_timestamp=parent_ts,
             locked_wait_minutes=ctx.locked_wait_minutes,
             edge_block_overrides=ctx.parent_turn.world_snapshot.edge_block_overrides,
+            player_actor_id=wait_pov,
+            persona_character_id=(wait_persona if (not wait_pov or wait_pov == wait_persona) else None),
         )
         if clamp_preview is not None:
             ctx.locked_wait_minutes = clamp_preview.clamped_minutes

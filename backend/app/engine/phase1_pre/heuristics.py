@@ -491,6 +491,7 @@ def _normalize_party_invite_rolls(
     *,
     party_action: PartyActionSpec | None,
     persona_snapshot: PersonaRecord | None = None,
+    player_name: str | None = None,
 ) -> None:
     """Force unambiguous player-sided weighted-persuasion polarity on party-invite rolls."""
     if party_action is None or party_action.kind != "invite" or not character_rolls:
@@ -501,9 +502,13 @@ def _normalize_party_invite_rolls(
         else set(character_rolls.keys())
     )
     player_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Player"
+        player_name.strip()
+        if player_name and player_name.strip()
+        else (
+            persona_snapshot.name.strip()
+            if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+            else "Player"
+        )
     )
     for cid, roll in character_rolls.items():
         if cid not in target_ids or getattr(roll, "is_choice_gate", False):

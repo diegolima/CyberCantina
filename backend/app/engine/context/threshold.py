@@ -463,6 +463,7 @@ def build_zone4_threshold_block(
     is_narrator: bool = False,
     primary_target_id: str | None = None,
     persona_character_id: str | None = None,
+    player_label: str | None = None,
 ) -> str:
     """Render combined Zone 4 <threshold_visitors> and active <threshold_contact> blocks."""
     visitors_block = (
@@ -505,10 +506,14 @@ def build_zone4_threshold_block(
     if not t_chars:
         return visitors_section
 
-    player_label = (
-        persona_snapshot.name.strip()
-        if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
-        else "Player"
+    eff_player_label = (
+        player_label.strip()
+        if player_label and player_label.strip()
+        else (
+            persona_snapshot.name.strip()
+            if persona_snapshot and persona_snapshot.name and persona_snapshot.name.strip()
+            else "Player"
+        )
     )
     edges = world.edges if world is not None else ()
     overrides = getattr(world_snapshot, "edge_block_overrides", None) or {}
@@ -528,7 +533,7 @@ def build_zone4_threshold_block(
             overrides=overrides,
             world_snapshot=world_snapshot,
             pre_turn=pre_turn,
-            player_label=player_label,
+            player_label=eff_player_label,
             primary_target_id=primary_target_id,
         )
         capability_by_id[tc.id] = can_open

@@ -135,6 +135,8 @@ def build_threshold_cognition_user_prompt(
     character_name_map: Mapping[str, str] | None = None,
     can_open: bool = True,
     barrier_obstacles: Sequence[str] = (),
+    primary_target_id: str | None = None,
+    player_label: str | None = None,
 ) -> tuple[str, str]:
     """Construct epistemically isolated user prompt for an adjacent locked-room threshold occupant."""
     loc_label = format_remote_location_label(character.id, previous_state, active_parties, world)
@@ -161,15 +163,13 @@ def build_threshold_cognition_user_prompt(
         else (world.global_rules.starting_timestamp or "").strip()
     )
     world_time_line = f"- World Time: {describe_world_timestamp(eff_world_time)}\n" if eff_world_time else ""
-    care_state = ensure_snapshot_care_state(previous_state, character.baseline_psyche)
+    eff_primary = (primary_target_id or "").strip() or "user"
+    eff_player_label = player_label.strip() if player_label and player_label.strip() else (known_persona.name if known_persona is not None else None)
+    care_state = ensure_snapshot_care_state(previous_state, character.baseline_psyche, primary_target_id=eff_primary)
     affective_block = render_zone4_affective_block(
-        care_state,
-        character_name=character.name,
-        persona_name=known_persona.name if known_persona is not None else None,
-        character_name_map={},
-        active_speaker_id=None,
-        co_present_ids=set(),
-        max_npc_edges=0,
+        care_state, character_name=character.name, persona_name=eff_player_label,
+        character_name_map={}, active_speaker_id=None, co_present_ids=set(), max_npc_edges=0,
+        primary_target_id=eff_primary,
     )
     arc_obj_line = format_arc_objective_prompt_line(
         previous_state.arc_objective,
@@ -355,8 +355,11 @@ async def execute_threshold_cognition_entry(
             )
         )
 
+    from app.engine.cognition.prompt_sections import resolve_phase3_pov_context
+
+    eff_pov_id, _, eff_player_label = resolve_phase3_pov_context(context)
     char_prev = context.all_character_states.get(character.id) or resolve_character_previous_state(
-        context.branch_turns, character, context.active_location.id
+        context.branch_turns, character, context.active_location.id, primary_target_id=eff_pov_id or "user",
     )
     can_open = can_npc_open_threshold_edge(
         npc_location_id=char_prev.current_location_id,
@@ -402,6 +405,8 @@ async def execute_threshold_cognition_entry(
         character_name_map=context.character_name_map,
         can_open=can_open,
         barrier_obstacles=barrier_obstacles,
+        primary_target_id=eff_pov_id,
+        player_label=eff_player_label,
     )
     eff_profile = profile or settings.clerk_profile
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]
@@ -415,27 +420,14 @@ async def execute_threshold_cognition_entry(
     try:
         with telemetry_phase_scope("phase3_cognition", f"Threshold Cognition: {character.name}"):
             cog = await active_client.complete_structured(
-                messages,
-                CognitionBlock,
-                profile=eff_profile,
-                max_tokens=1024,
-                temperature=0.7,
-                required_properties=eff_schema.get("required"),
-                json_schema=eff_schema,
+                messages, CognitionBlock, profile=eff_profile, max_tokens=1024,
+                temperature=0.7, required_properties=eff_schema.get("required"), json_schema=eff_schema,
             )
         processed = post_process_cognition_block(
-            cog,
-            character=character,
-            previous_state=char_prev,
-            active_location=context.active_location,
-            resolved_loc_name=loc_label,
-            clean_prev_want=clean_prev_want,
-            clean_prev_plan=clean_prev_plan,
-            choice_resolution=None,
-            char_roll=context.pre_turn.character_rolls.get(character.id),
-            travel_intent_enum=[],
-            include_party_invite=False,
-            eff_parties=list(context.active_parties or []),
+            cog, character=character, previous_state=char_prev, active_location=context.active_location,
+            resolved_loc_name=loc_label, clean_prev_want=clean_prev_want, clean_prev_plan=clean_prev_plan,
+            choice_resolution=None, char_roll=context.pre_turn.character_rolls.get(character.id),
+            travel_intent_enum=[], include_party_invite=False, eff_parties=list(context.active_parties or []),
             pre_turn=context.pre_turn,
         )
         processed.door_decision = clamp_door_decision_for_capability(processed.door_decision, can_open)
@@ -458,6 +450,7 @@ async def execute_threshold_cognition_entry(
             pre_turn=context.pre_turn,
             can_open=can_open,
             location_label=loc_label,
+            primary_target_id=eff_pov_id,
         )
         used_fallback = True
 

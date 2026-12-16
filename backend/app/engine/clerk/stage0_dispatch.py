@@ -84,11 +84,17 @@ def _resolve_scene_and_participants(ctx: ClerkTurnContext) -> None:
     ctx.is_narrator_turn = is_narr
     ctx.is_solo_turn = is_solo
     eff_pov = ctx.effective_pov_actor_id()
+    is_persona_pov = ctx.is_persona_pov()
+    eff_persona_ctrl_id = ctx.effective_controlled_persona_id()
 
     def _is_ai_npc(ch: CharacterRecord) -> bool:
-        if ch.id in ("__narrator__", "__solo__") or ch.character_scope == "campaign_persona":
+        if ch.id in ("__narrator__", "__solo__"):
             return False
-        return not is_controlled_actor(ch.id, active_pov_actor_id=eff_pov, persona_character_id=ctx.persona_character_id)
+        if is_persona_pov and ch.character_scope == "campaign_persona":
+            return False
+        return not is_controlled_actor(
+            ch.id, active_pov_actor_id=eff_pov, persona_character_id=eff_persona_ctrl_id
+        )
 
     if ctx.present_characters is not None:
         scene_chars = [c for c in ctx.present_characters if _is_ai_npc(c)]
@@ -229,15 +235,14 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         )
 
     ws_dispatch = ctx.completed_turn.world_snapshot
-    eff_pov_access = ctx.effective_pov_actor_id()
     p_items, p_bypass, e_items, e_bypass = resolve_player_access_inputs(
         ctx.current_player_state,
-        ctx.persona_snapshot,
+        ctx.persona_snapshot if ctx.is_persona_pov() else None,
         ws_dispatch.parties or (),
         ctx.prev_states_by_char,
         active_location_id=ctx.active_location.id,
-        player_actor_id=eff_pov_access,
-        persona_character_id=ctx.persona_character_id,
+        player_actor_id=ctx.effective_pov_actor_id(),
+        persona_character_id=ctx.effective_controlled_persona_id(),
     )
     neighbor_options = "\n".join(
         _format_clerk_neighbor_line(
@@ -263,8 +268,9 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         if ctx.active_location.environmental_tags
         else "None"
     )
+    player_roster_prefix = "Player Persona" if ctx.is_persona_pov() else "Player (POV)"
     involved_roster_parts = [
-        *([f"Player Persona: {ctx.eff_persona_name}"] if ctx.eff_persona_name else ["Player"]),
+        *([f"{player_roster_prefix}: {ctx.eff_persona_name}"] if ctx.eff_persona_name else ["Player"]),
         *[f"{c.name} (id='{c.id}')" for c in ctx.scene_characters],
     ]
     involved_roster_str = ", ".join(dict.fromkeys(involved_roster_parts))
@@ -309,8 +315,9 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         )
     transferable_items_block = build_transferable_items_prompt_block(
         persona_name=ctx.eff_persona_name, current_player_state=ctx.current_player_state,
-        persona_snapshot=ctx.persona_snapshot, scene_characters=ctx.scene_characters,
-        prev_states_by_char=ctx.prev_states_by_char, dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
+        persona_snapshot=ctx.persona_snapshot if ctx.is_persona_pov() else None,
+        scene_characters=ctx.scene_characters, prev_states_by_char=ctx.prev_states_by_char,
+        dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
         is_narrator_turn=ctx.is_narrator_turn,
         is_describe_turn=ctx.completed_turn.user_message.strip().lower().startswith("[describe"),
     )
@@ -342,6 +349,41 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"User Message: {ctx.completed_turn.user_message}\n"
         f"{speaker_label} Response:\n{ctx.completed_turn.raw_prose}"
     )
+
+
+def _resolve_eff_persona_name(ctx: ClerkTurnContext, valid_turn_ids: set[str]) -> tuple[bool, bool]:
+    remote_enabled = True
+    unlock_lore = False
+    ctx.remote_comms_medium = ""
+    eff_pov = ctx.effective_pov_actor_id()
+    is_persona_pov = ctx.is_persona_pov()
+    eff_persona_name: str | None = None
+    if not is_persona_pov and eff_pov:
+        pov_ch = next((c for c in ctx.known_participants if c.id == eff_pov), None)
+        if pov_ch is None and ctx.character is not None and ctx.character.id == eff_pov:
+            pov_ch = ctx.character
+        if pov_ch is None:
+            try:
+                pov_ch = ctx.repo.get_character(
+                    eff_pov, campaign_id=ctx.campaign_id, valid_turn_ids=valid_turn_ids
+                )
+            except Exception:
+                pov_ch = None
+        if pov_ch is not None and pov_ch.name and pov_ch.name.strip():
+            eff_persona_name = pov_ch.name.strip()
+    if eff_persona_name is None and is_persona_pov and ctx.persona_snapshot and ctx.persona_snapshot.name:
+        eff_persona_name = ctx.persona_snapshot.name.strip() or None
+    try:
+        camp_rec = ctx.repo.get_campaign(ctx.campaign_id)
+        remote_enabled = bool(getattr(camp_rec.world_settings, "remote_comms_enabled", True))
+        unlock_lore = bool(getattr(camp_rec.world_settings, "unlock_lore", False))
+        ctx.remote_comms_medium = getattr(camp_rec.world_settings, "remote_comms_medium", "") or ""
+        if eff_persona_name is None and is_persona_pov and camp_rec.persona_snapshot and camp_rec.persona_snapshot.name:
+            eff_persona_name = camp_rec.persona_snapshot.name.strip() or None
+    except Exception:
+        pass
+    ctx.eff_persona_name = eff_persona_name
+    return remote_enabled, unlock_lore
 
 
 async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
@@ -410,32 +452,18 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         prior_turns[-1].world_snapshot.campaign_elapsed_minutes if prior_turns else 0
     )
 
-    remote_enabled = True
-    unlock_lore = False
-    ctx.remote_comms_medium = ""
-    eff_persona_name: str | None = (
-        ctx.persona_snapshot.name.strip()
-        if (ctx.persona_snapshot is not None and ctx.persona_snapshot.name and ctx.persona_snapshot.name.strip())
-        else None
-    )
-    try:
-        camp_rec = ctx.repo.get_campaign(ctx.campaign_id)
-        remote_enabled = bool(getattr(camp_rec.world_settings, "remote_comms_enabled", True))
-        unlock_lore = bool(getattr(camp_rec.world_settings, "unlock_lore", False))
-        ctx.remote_comms_medium = getattr(camp_rec.world_settings, "remote_comms_medium", "") or ""
-        if eff_persona_name is None and camp_rec.persona_snapshot and camp_rec.persona_snapshot.name:
-            eff_persona_name = camp_rec.persona_snapshot.name.strip()
-    except Exception:
-        pass
-    ctx.eff_persona_name = eff_persona_name
+    eff_pov = ctx.effective_pov_actor_id()
+    is_persona_pov = ctx.is_persona_pov()
+    eff_ctrl_persona = ctx.effective_controlled_persona_id()
+    remote_enabled, unlock_lore = _resolve_eff_persona_name(ctx, valid_turn_ids)
 
     parent_snap = prior_turns[-1].world_snapshot if prior_turns else ctx.completed_turn.world_snapshot
     parent_states = prior_turns[-1].character_states if prior_turns else ctx.completed_turn.character_states
     threshold_allow_ids = {c.id for c in ctx.threshold_characters}
-    eff_pov = ctx.effective_pov_actor_id()
     mention_pool = [
         p for p in ctx.known_participants
-        if p.character_scope != "campaign_persona" and not is_controlled_actor(p.id, active_pov_actor_id=eff_pov, persona_character_id=ctx.persona_character_id)
+        if not (is_persona_pov and p.character_scope == "campaign_persona")
+        and not is_controlled_actor(p.id, active_pov_actor_id=eff_pov, persona_character_id=eff_ctrl_persona)
     ]
     eligible_mention_chars = filter_eligible_mention_characters(
         mention_pool,
@@ -494,6 +522,8 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     ctx.char_name_map = {c.id: c.name for c in ctx.known_participants}
     if ctx.character is not None:
         ctx.char_name_map[ctx.character.id] = ctx.character.name
+    if eff_pov and ctx.eff_persona_name and eff_pov not in ctx.char_name_map:
+        ctx.char_name_map[eff_pov] = ctx.eff_persona_name
 
 
 async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
@@ -558,7 +588,7 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
             present_characters=ctx.scene_characters,
             other_known_locations=ctx.candidate_known_locations,
             current_player_state=ctx.current_player_state,
-            persona_snapshot=ctx.persona_snapshot,
+            persona_snapshot=ctx.persona_snapshot if ctx.is_persona_pov() else None,
             prev_states_by_char=ctx.prev_states_by_char,
             dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
         )

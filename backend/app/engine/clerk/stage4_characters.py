@@ -46,12 +46,15 @@ def _eff_primary_id(ctx: ClerkTurnContext) -> str:
 
 def _allowed_rel_targets(ctx: ClerkTurnContext, char_id: str) -> set[str]:
     eff_primary = _eff_primary_id(ctx)
+    is_persona_pov = ctx.is_persona_pov()
     return {
         eff_primary,
         *(
             p.id
             for p in ctx.known_participants
-            if p.id != char_id and p.character_scope != "campaign_persona" and p.id != eff_primary
+            if p.id != char_id
+            and p.id != eff_primary
+            and not (is_persona_pov and p.character_scope == "campaign_persona")
         ),
     }
 

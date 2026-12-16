@@ -573,6 +573,7 @@ def format_zone4_co_present_section(
     campaign_elapsed_minutes: int,
     narrative_voice: str | None,
     primary_target_id: str | None = None,
+    player_label: str | None = None,
 ) -> str:
     """Format the Zone 4 <other_characters_in_room> section."""
     eff_primary = (primary_target_id or "").strip() or "user"
@@ -613,9 +614,13 @@ def format_zone4_co_present_section(
             player_edge = oc_care.relations.get(eff_primary) or oc_care.relations.get("user")
             if player_edge:
                 p_name = (
-                    persona_snapshot.name.strip()
-                    if persona_snapshot and persona_snapshot.name.strip()
-                    else "Player"
+                    player_label.strip()
+                    if player_label and player_label.strip()
+                    else (
+                        persona_snapshot.name.strip()
+                        if persona_snapshot and persona_snapshot.name.strip()
+                        else "Player"
+                    )
                 )
                 player_stance = f" [Stance toward {p_name}: {describe_edge_stance(player_edge)} (Trust: {describe_trust_tier(player_edge.trust)})]"
             if character.id != eff_primary and character.id != "user":

@@ -17,6 +17,7 @@ from app.db.repos.campaign_spatial.override_helpers import (
     compute_merged_met_character_ids,
     persist_party_relocation_conn,
 )
+from app.db.repos.fog_of_war import merge_discovered_states
 from app.engine.movement import reroute_movement_plan_after_relocation
 from app.engine.parties import (
     find_member_party,
@@ -24,7 +25,7 @@ from app.engine.parties import (
     resolve_location_override_movement,
 )
 from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
-from app.schemas.character import CharacterObjective, CognitionBlock
+from app.schemas.character import CharacterDiscoveredState, CharacterObjective, CognitionBlock
 from app.schemas.party import (
     LocationOverrideMoveMode,
     MovementPlan,
@@ -106,12 +107,29 @@ class CampaignOverridesMixin:
             **({moved_primary.character_id: moved_primary} if moved_primary is not None else {}),
             **{st.character_id: st for st in moved_extras},
         }
+        pov_id = campaign.active_pov_actor_id or campaign.persona_character_id
         merged_met = compute_merged_met_character_ids(
             prior_met_ids=leaf_turn.world_snapshot.met_character_ids,
             active_location_id=world_target_id,
             parties=reconciled_parties,
             states_by_char=all_moved_states,
         )
+        if pov_id and pov_id in all_moved_states:
+            pov_moved = all_moved_states[pov_id]
+            merged_disc = merge_discovered_states(
+                pov_moved.discovered_state,
+                CharacterDiscoveredState(
+                    visited_location_ids=merged_visited,
+                    visited_container_ids=merged_visited_containers,
+                    met_character_ids=merged_met,
+                ),
+            )
+            updated_pov = pov_moved.model_copy(update={"discovered_state": merged_disc})
+            if moved_primary is not None and moved_primary.character_id == pov_id:
+                moved_primary = updated_pov
+            moved_extras = [
+                updated_pov if st.character_id == pov_id else st for st in moved_extras
+            ]
         self.save_turn_node(
             turn_id=arrival_turn_id,
             campaign_id=campaign.id,
@@ -119,6 +137,7 @@ class CampaignOverridesMixin:
             depth_index=leaf_turn.depth_index + 1,
             user_message="",
             actor_id="__arrival__",
+            pov_actor_id=pov_id,
             raw_prose="",
             cognition=CognitionBlock(skipped=True),
             pre_turn=PreTurnAnalysis(active_speaker_id="__arrival__", speaker_order=[]),
@@ -145,7 +164,8 @@ class CampaignOverridesMixin:
                 first_visit_media=arrival_media,
             ),
         )
-        if world_target_id != old_loc_id:
+        is_persona_pov = not pov_id or pov_id == campaign.persona_character_id
+        if world_target_id != old_loc_id and is_persona_pov:
             conn = self._connect()
             try:
                 pts_row = conn.execute(
@@ -165,7 +185,6 @@ class CampaignOverridesMixin:
                         "UPDATE persona_turn_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ?",
                         (next_ps, next_pc, arrival_turn_id),
                     )
-                    pov_id = campaign.active_pov_actor_id or campaign.persona_character_id
                     if pov_id:
                         conn.execute(
                             """

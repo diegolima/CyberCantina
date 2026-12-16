@@ -299,6 +299,7 @@ def _apply_bundled_activation_gate(ctx: TurnExecutionContext) -> None:
         ctx.branch_turns,
         ctx.character,
         ctx.active_location.id,
+        primary_target_id=ctx.pov_actor_id or "user",
     )
 
 

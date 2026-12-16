@@ -13,6 +13,8 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _is_lore_visible,
     _lore_badge,
     _visible_location_exits_for_gm,
+    is_turn_visible_to_gm,
+    strip_unreceived_whispers_from_user_message,
 )
 from app.engine.movement import has_live_ongoing_appointment
 from app.schemas.character import CharacterRecord, CharacterStateSnapshot
@@ -23,10 +25,17 @@ from app.schemas.turn import TurnNodeRecord
 
 
 def _format_turn_prose_snippet(
-    turn: TurnNodeRecord, *, include_cognition: bool, max_chars: int = 1200
+    turn: TurnNodeRecord,
+    *,
+    include_cognition: bool,
+    vis: _BranchVisibility | None = None,
+    max_chars: int = 1200,
 ) -> str:
     loc_id = turn.world_snapshot.active_location_id
-    user_part = (turn.user_message or "").strip() or "[Scene / Narrator Turn]"
+    raw_user = (turn.user_message or "").strip()
+    if vis is not None and not vis.unlock_lore:
+        raw_user = strip_unreceived_whispers_from_user_message(raw_user, turn, vis).strip()
+    user_part = raw_user or "[Scene / Narrator Turn]"
     prose_part = (turn.raw_prose or "").strip()
     if len(prose_part) > max_chars:
         prose_part = prose_part[:max_chars].rstrip() + "…"
@@ -179,8 +188,30 @@ def _format_character_detail(
     vis: _BranchVisibility,
     detailed: bool,
 ) -> str:
-    equipped = [it.name for it in (state.equipped if state else char.equipped)]
-    inventory = [it.name for it in (state.inventory if state else char.inventory)]
+    eq_src = state.equipped if state else char.equipped
+    inv_src = state.inventory if state else char.inventory
+    if vis.unlock_lore:
+        equipped = [it.name for it in eq_src]
+        inventory = [it.name for it in inv_src]
+    else:
+        disclosed_keys: set[str] = set()
+        if state is not None:
+            if vis.pov_actor_id:
+                disclosed_keys.update((state.actor_disclosures or {}).get(vis.pov_actor_id, ()))
+            if vis.is_persona_pov:
+                disclosed_keys.update(state.unlocked_persona_keys or ())
+        equipped = [
+            it.name
+            for it in eq_src
+            if not getattr(it, "is_secret", False)
+            or (it.id in disclosed_keys or f"inv:{it.id}" in disclosed_keys)
+        ]
+        inventory = [
+            it.name
+            for it in inv_src
+            if not getattr(it, "is_secret", False)
+            or (it.id in disclosed_keys or f"inv:{it.id}" in disclosed_keys)
+        ]
     loc_id = state.current_location_id if state else None
     loc_name = _safe_gm_loc_label(loc_id, vis)
 
@@ -314,6 +345,17 @@ def _serialize_pinned_mention(
     """Resolve and format an explicit `@` mention subject to active-branch + `unlock_lore` gating."""
     bundle = vis.bundle
     if ref.kind == "persona":
+        if not vis.is_persona_pov:
+            p_cid = vis.persona_character_id
+            p_char = bundle.character_records.get(p_cid) if p_cid else None
+            if p_char is not None and (vis.unlock_lore or p_char.id in vis.visible_character_ids):
+                p_state = bundle.character_states.get(p_char.id)
+                return (
+                    f"### Pinned Character: {p_char.name}\n"
+                    + _format_character_detail(p_char, p_state, vis=vis, detailed=True),
+                    GmSourceRef(kind="character", id=p_char.id, label=p_char.name),
+                )
+            return None
         persona = bundle.campaign.persona_snapshot
         if not persona or persona.id != ref.id:
             return None
@@ -391,10 +433,10 @@ def _serialize_pinned_mention(
 
     if ref.kind == "turn":
         turn = vis.turn_by_id.get(ref.id)
-        if not turn:
+        if not turn or not is_turn_visible_to_gm(turn, vis):
             return None
         txt = f"### Pinned Turn {turn.depth_index}\n" + _format_turn_prose_snippet(
-            turn, include_cognition=vis.unlock_lore, max_chars=2800
+            turn, include_cognition=vis.unlock_lore, vis=vis, max_chars=2800
         )
         return txt, GmSourceRef(kind="turn", id=turn.id, label=f"Turn {turn.depth_index}")
 

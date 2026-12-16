@@ -99,6 +99,9 @@ class TurnContextBundle:
     threshold_contact_mode: str = "none"
     threshold_empty_room: bool = False
     wait_interruption_notes: list[str] = field(default_factory=list)
+    active_pov_actor_id: str | None = None
+    persona_character_id: str | None = None
+    pov_actor_record: CharacterRecord | None = None
 
 
 def _chunk_synopsis_fallback(chunk: EpisodicChunkRecord) -> str:

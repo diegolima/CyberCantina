@@ -666,6 +666,7 @@ class TurnsBundlesMixin:
             scope=scope,
             recent_limit=recent_limit,
             before_turn_id=before_turn_id,
+            persona_character_id=campaign.persona_character_id,
         )
 
     def get_campaign_turn_delta(

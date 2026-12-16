@@ -151,25 +151,18 @@ def build_clerk_threshold_visitors_block(ctx: ClerkTurnContext) -> str:
         active_location_id=ctx.active_location.id,
         visible_neighbor_ids=vis_nb_ids if vis_nb_ids else None,
         player_actor_id=ctx.effective_pov_actor_id(),
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=ctx.effective_controlled_persona_id(),
     )
     if not visitors:
         return ""
     eff_pov = ctx.effective_pov_actor_id()
+    eff_ctrl_persona = ctx.effective_controlled_persona_id()
     lines: list[str] = []
     for vis in visitors:
         if vis.unit_kind == "party":
             party = next((p for p in (ws.parties or ()) if p.id == vis.unit_id), None)
             ids_str = (
-                ", ".join(
-                    m
-                    for m in party.member_ids
-                    if not is_controlled_actor(
-                        m,
-                        active_pov_actor_id=eff_pov,
-                        persona_character_id=ctx.persona_character_id,
-                    )
-                )
+                ", ".join(m for m in party.member_ids if not is_controlled_actor(m, eff_ctrl_persona, eff_pov))
                 if party
                 else vis.unit_id
             )
@@ -353,8 +346,13 @@ def apply_threshold_spatial_override_before_stage1(ctx: ClerkTurnContext) -> Non
         )
         if not has_unlock_mut and target_nb is not None:
             p_items, p_bypass, e_items, e_bypass = resolve_player_access_inputs(
-                ctx.current_player_state, ctx.persona_snapshot, ws.parties or (),
-                ctx.prev_states_by_char, active_location_id=ctx.active_location.id,
+                ctx.current_player_state,
+                ctx.persona_snapshot if ctx.is_persona_pov() else None,
+                ws.parties or (),
+                ctx.prev_states_by_char,
+                active_location_id=ctx.active_location.id,
+                player_actor_id=ctx.effective_pov_actor_id(),
+                persona_character_id=ctx.effective_controlled_persona_id(),
             )
             acc = resolve_actor_edge_access(
                 ctx.active_location.id, dest_id, base_is_blocked=target_nb.is_blocked,
@@ -599,21 +597,16 @@ def _resolve_admit_candidate_ids(ctx: ClerkTurnContext) -> list[str]:
         location_names={},
         active_location_id=ctx.active_location.id,
         visible_neighbor_ids=vis_nb_ids if vis_nb_ids else None,
+        player_actor_id=ctx.effective_pov_actor_id(),
+        persona_character_id=ctx.effective_controlled_persona_id(),
     )
     out: list[str] = []
     for vis in visitors:
         if vis.unit_kind == "party":
             party = next((p for p in (ws.parties or ()) if p.id == vis.unit_id), None)
             if party:
-                npc_mids = [
-                    m
-                    for m in party.member_ids
-                    if not is_controlled_actor(
-                        m,
-                        active_pov_actor_id=ctx.effective_pov_actor_id(),
-                        persona_character_id=ctx.persona_character_id,
-                    )
-                ]
+                eff_pov_a, eff_ctrl_a = ctx.effective_pov_actor_id(), ctx.effective_controlled_persona_id()
+                npc_mids = [m for m in party.member_ids if not is_controlled_actor(m, eff_ctrl_a, eff_pov_a)]
                 if npc_mids:
                     out.append(npc_mids[0])
         else:
@@ -757,8 +750,9 @@ def _apply_admit_waiting_visitors(
             )
             ctx.threshold_skip_party_ids.add(party.id)
             eff_pov = ctx.effective_pov_actor_id()
+            eff_ctrl_persona = ctx.effective_controlled_persona_id()
             for mid in party.member_ids:
-                if is_controlled_actor(mid, ctx.persona_character_id, eff_pov):
+                if is_controlled_actor(mid, eff_ctrl_persona, eff_pov):
                     continue
                 _ensure_snapshot_for_relocation(ctx, mid, new_location_id=eff_new_loc_id, new_plan=None)
                 ctx.threshold_skip_char_ids.add(mid)

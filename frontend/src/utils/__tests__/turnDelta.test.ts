@@ -8,7 +8,10 @@ import type {
 import {
   applyPhase5TurnDelta,
   preserveProseVarietySummary,
+  slimTurnForFeed,
 } from "../turnDelta";
+import { turnRecordToTreeSummary } from "../turnTree";
+import { classifyTurnWitnessMode } from "../povFeedHelpers";
 
 function makeTurn(
   id: string,
@@ -260,5 +263,95 @@ describe("Batch 4 turnDelta & streamCampaignTurn", () => {
 
     expect(deltas.join("")).toBe("Neon rain.");
     expect(savedId).toBe("t1");
+  });
+
+  it("slimTurnForFeed retains minimal witness stubs (current_location_id, join_meta, in_transit) and turnRecordToTreeSummary preserves pov_actor_id", () => {
+    const richTurn: TurnNodeRecord = {
+      ...makeTurn("t_rich", 4, "t3", "Day 1, 10:20"),
+      actor_id: "char_persona",
+      pov_actor_id: "char_persona",
+      character_states: {
+        char_persona: {
+          turn_id: "t_rich",
+          character_id: "char_persona",
+          current_location_id: "loc_bar",
+          mood_label: "Tense",
+          valence: -0.3,
+          arousal: 0.7,
+          active_want: "Secret want",
+          active_plan: "Secret plan",
+          relationship_notes: { char_viktor: "Distrusts" },
+          inventory: [{ id: "i1", name: "Key", note: "", flags: [] }],
+        },
+        char_viktor: {
+          turn_id: "t_rich",
+          character_id: "char_viktor",
+          current_location_id: "loc_bar",
+          mood_label: "Alert",
+          valence: 0.1,
+          arousal: 0.5,
+          active_want: "Hide",
+          active_plan: "Slip away",
+          relationship_notes: {},
+          inventory: [],
+          join_meta: {
+            joined_at_turn_id: "t_rich",
+            joined_at_depth: 4,
+            join_location_id: "loc_bar",
+            entry_mode: "arrived",
+          },
+          movement_plan: {
+            mode: "manual",
+            target_location_ids: ["loc_docks"],
+            loop: false,
+            dwell_minutes: 0,
+            unit_speed_modifier: 1,
+            known_secret_links: [],
+            bypass_blocked_links: [],
+            status: "moving",
+            target_index: 0,
+            waypoints: ["loc_bar", "loc_docks"],
+            leg_elapsed_minutes: 2,
+            dwell_remaining_minutes: 0,
+            in_transit: true,
+          },
+        },
+      },
+    };
+
+    const slimmed = slimTurnForFeed(richTurn);
+    expect(slimmed.is_slim).toBe(true);
+    expect(slimmed.character_state).toBeNull();
+    expect(slimmed.recalled_items).toEqual([]);
+    expect(slimmed.character_states?.char_persona).toEqual({
+      turn_id: "t_rich",
+      character_id: "char_persona",
+      current_location_id: "loc_bar",
+      mood_label: "",
+      valence: 0,
+      arousal: 0,
+      active_want: "",
+      active_plan: "",
+      relationship_notes: {},
+      inventory: [],
+    });
+    expect(slimmed.character_states?.char_viktor?.current_location_id).toBe("loc_bar");
+    expect(slimmed.character_states?.char_viktor?.join_meta).toEqual(
+      richTurn.character_states!.char_viktor.join_meta
+    );
+    expect(slimmed.character_states?.char_viktor?.movement_plan?.in_transit).toBe(true);
+    // Witness classification stays identical on slimmed turns
+    expect(classifyTurnWitnessMode(slimmed, "char_viktor", "char_persona")).toBe("unwitnessed");
+    expect(classifyTurnWitnessMode(slimmed, "char_persona", "char_persona")).toBe("native");
+
+    const summaryWithPov = turnRecordToTreeSummary(richTurn, true);
+    expect(summaryWithPov.pov_actor_id).toBe("char_persona");
+    expect(summaryWithPov.is_on_active_branch).toBe(true);
+
+    const legacySummary = turnRecordToTreeSummary(
+      { ...richTurn, pov_actor_id: undefined },
+      false
+    );
+    expect(legacySummary.pov_actor_id).toBeNull();
   });
 });

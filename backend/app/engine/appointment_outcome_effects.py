@@ -498,9 +498,16 @@ def append_missed_appointment_event_shards(
     raw_shards_by_char: dict[str, list[MemoryShard]],
     modified_char_ids: set[str],
     load_raw_shards_fn: Callable[[str], Sequence[MemoryShard]] | None = None,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> None:
     """Append `mem_appt_miss_*` shards for missed-appointment events (matching Phase 5 Clerk)."""
     non_secret_set = set(non_secret_reachable_ids)
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not player_actor_id or player_actor_id == persona_character_id)
+        else None
+    )
     missed_events = [
         ev
         for ev in movement_events
@@ -514,7 +521,7 @@ def append_missed_appointment_event_shards(
             target_cids = [
                 m
                 for m in parties_by_id[ev.party_id].member_ids
-                if not is_controlled_actor(m)
+                if not is_controlled_actor(m, eff_ctrl_persona, player_actor_id)
             ]
         else:
             continue

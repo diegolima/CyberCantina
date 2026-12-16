@@ -37,7 +37,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
     revealedLoreIds = [], revealedEdgeIds = [], revealedPropIds = [], visitedLocationIds = [],
     metCharacterIds, activePovActorId = null, personaCharacterId = null,
     parties = [], characterStates = {}, characterRecords = {}, worldTimestamp = null,
-    isMutatingLocked = false, onBackToSeed, activePersona, activePersonaTurnState,
+    isMutatingLocked = false, onBackToSeed, activePersona, activePersonaTurnState, activePovTurnState,
     campaignId, isSlimBundle = false, campaignCharacters = [], activeLocationId,
     visitedContainerIds = [], appSettings = null, isAdmin = false, activeBranchTurns = [],
     onToggleItemEquip, onMutatePersonaItem, onUpdateCampaignMemories,
@@ -222,7 +222,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
             onOpenInternalMechanicsHelp={s.handleOpenInternalMechanicsHelp}
             onSaveWorldToLibrary={onSaveWorldToLibrary}
             edgeBlockOverrides={edgeBlockOverrides}
-            activePersonaTurnState={activePersonaTurnState}
+            activePersonaTurnState={activePovTurnState ?? activePersonaTurnState}
             activePovActorId={activePovActorId}
             onUpdateEdgeBranchLock={onUpdateEdgeBranchLock}
           />
@@ -295,7 +295,7 @@ export const WorldInspectorModal: React.FC<WorldInspectorModalProps> = (props) =
                     playerBypassBlockedLinks: resolveActorBypassBlockedLinks({
                       characterStates,
                       activePovActorId,
-                      personaTurnState: activePersonaTurnState,
+                      personaTurnState: activePovTurnState ?? activePersonaTurnState,
                     }),
                     onUpdatePlayerAccess,
                     isUpdatingAccess,

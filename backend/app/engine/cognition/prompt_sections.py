@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from app.engine.affective_engine import (
     compute_provisional_cognition_preview,
@@ -164,6 +165,8 @@ def compute_eligible_excuse_party_ids(
             world_edges=world.edges,
             valid_location_ids=valid_loc_ids,
             non_secret_reachable_location_ids=non_secret_reachable_location_ids,
+            player_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
         )
         if leader_allowed and "excuse_self" in leader_allowed:
             eligible.add(p.id)
@@ -243,6 +246,38 @@ def has_other_character_whispers(
     )
 
 
+def resolve_phase3_pov_context(context: Any) -> tuple[str | None, str | None, str | None]:
+    """Return `(eff_pov_id, eff_ctrl_persona_id, eff_player_label)` from a TurnContextBundle."""
+    eff_pov_id = (
+        getattr(context, "active_pov_actor_id", None)
+        or getattr(getattr(context, "leaf_turn", None), "pov_actor_id", None)
+        or getattr(context, "persona_character_id", None)
+    )
+    raw_persona_char_id = getattr(context, "persona_character_id", None)
+    eff_ctrl_persona_id = (
+        raw_persona_char_id
+        if (not eff_pov_id or (raw_persona_char_id is not None and eff_pov_id == raw_persona_char_id))
+        else None
+    )
+    pov_rec = getattr(context, "pov_actor_record", None)
+    p_snap = getattr(context, "persona_snapshot", None)
+    eff_player_label = (
+        (pov_rec.name.strip() if pov_rec is not None and pov_rec.name and pov_rec.name.strip() else None)
+        or ((getattr(context, "character_name_map", None) or {}).get(eff_pov_id) if eff_pov_id else None)
+        or (
+            p_snap.name.strip()
+            if (
+                p_snap is not None
+                and p_snap.name
+                and p_snap.name.strip()
+                and (not eff_pov_id or eff_pov_id == raw_persona_char_id)
+            )
+            else None
+        )
+    )
+    return eff_pov_id, eff_ctrl_persona_id, eff_player_label
+
+
 def build_prior_cognition_cue_from_result(
     *,
     char: CharacterRecord,
@@ -251,6 +286,7 @@ def build_prior_cognition_cue_from_result(
     char_w,
     pre_turn: PreTurnAnalysis,
     elapsed_minutes: int,
+    primary_target_id: str | None = None,
 ) -> PriorCognitionCue:
     """Build an outward-facing PriorCognitionCue for sequential Phase 3 dispatch without private leaks."""
     first_plan_action = cog.plan.splitlines()[0] if cog.plan else "observing"
@@ -264,6 +300,7 @@ def build_prior_cognition_cue_from_result(
         char_prev,
         char.baseline_psyche,
         elapsed_minutes=elapsed_minutes,
+        primary_target_id=(primary_target_id or "").strip() or "user",
     )
     cue_preview = compute_provisional_cognition_preview(
         cue_base_care,

@@ -175,7 +175,7 @@ def _build_holder_inventories(
     player_source = (
         ctx.current_player_state
         if ctx.current_player_state is not None
-        else ctx.persona_snapshot
+        else (ctx.persona_snapshot if ctx.is_persona_pov() else None)
     )
     if player_source is not None:
         for pit in [*player_source.equipped, *player_source.inventory]:

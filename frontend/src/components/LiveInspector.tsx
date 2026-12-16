@@ -1,10 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  MapPin,
-  UserPlus,
-  Users,
-} from "lucide-react";
+import { MapPin, UserPlus, Users } from "lucide-react";
 import type { RightPanelMode } from "../utils/campaignLayout";
 import { useDrawerSwipeDismiss } from "../hooks/useDrawerSwipeDismiss";
 import { useModalDialog } from "../hooks/useModalDialog";
@@ -306,10 +302,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     return [...rows.filter((r) => r.isPresent), ...rows.filter((r) => !r.isPresent)];
   }, [participants, character, bundle, prevTurn]);
 
-  const presentRows = useMemo(
-    () => characterRows.filter((r) => r.isPresent),
-    [characterRows]
-  );
+  const presentRows = useMemo(() => characterRows.filter((r) => r.isPresent), [characterRows]);
   const unlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
   const activeParties = getActiveParties(bundle);
   const effectiveCharacterStates = useMemo(
@@ -326,9 +319,10 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
             unlockLore,
             activeParties,
             movementPlan: effectiveCharacterStates[r.record.id]?.movement_plan ?? null,
+            povContext: bundle.campaign,
           })
       ),
-    [characterRows, unlockLore, activeParties, effectiveCharacterStates]
+    [characterRows, unlockLore, activeParties, effectiveCharacterStates, bundle.campaign]
   );
 
   const effectiveCharacterRecords = useMemo(() => {
@@ -348,9 +342,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
 
   const propTransferTargets = useMemo(() => {
     const povLabel = resolveActivePovDisplayName(bundle, "");
-    const playerLabel = povLabel ? `Player (${povLabel})` : "Player";
     return [
-      { id: "player", label: playerLabel },
+      { id: resolveActivePovActorId(bundle.campaign) ?? "player", label: povLabel ? `Player (${povLabel})` : "Player" },
       ...[...presentRows, ...absentRows].map((row) => ({
         id: row.record.id,
         label: row.isPresent ? row.record.name : row.transitStatusLabel?.startsWith("In transit") ? `${row.record.name} (${row.transitStatusLabel})` : `${row.record.name} (${row.elsewhereLocationName || "Elsewhere"})`,
@@ -761,7 +754,9 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           portraitUrl={personaPortraitUrl}
           showYouBadge={personaName.toLowerCase() !== "you"}
           onOpenPersona={
-            personaSnapshot && onOpenPersonaInCodex
+            (!activePovChar || activePovChar.id === personaCharacterId) &&
+            personaSnapshot &&
+            onOpenPersonaInCodex
               ? () => onOpenPersonaInCodex(personaSnapshot.id)
               : activePovChar && onOpenCharacterInCodex
                 ? () => onOpenCharacterInCodex(activePovChar.id)

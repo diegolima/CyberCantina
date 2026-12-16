@@ -115,6 +115,8 @@ export const PovCutArchiveShell: React.FC<{
   archiveOriginalPovLabels: readonly string[];
   turnCount: number;
   digestCount: number;
+  preCutChapterCount?: number;
+  hasOutOfWindowArchive?: boolean;
   onRewritePovNow?: () => void;
   isRewritingNow?: boolean;
   children: React.ReactNode;
@@ -122,6 +124,8 @@ export const PovCutArchiveShell: React.FC<{
   archiveOriginalPovLabels,
   turnCount,
   digestCount,
+  preCutChapterCount = 0,
+  hasOutOfWindowArchive = false,
   onRewritePovNow,
   isRewritingNow = false,
   children,
@@ -131,6 +135,8 @@ export const PovCutArchiveShell: React.FC<{
     archiveOriginalPovLabels.length > 0
       ? archiveOriginalPovLabels.join(", ")
       : "Previous POV";
+  const hasAnyArchivedContent =
+    turnCount > 0 || preCutChapterCount > 0 || hasOutOfWindowArchive;
 
   return (
     <div className="pov-cut-archive" data-pov-cut-archive="true">
@@ -147,7 +153,16 @@ export const PovCutArchiveShell: React.FC<{
               Viewed as {labelText}
             </span>
             <span className="pov-cut-archive-counts">
-              {turnCount} witnessed {turnCount === 1 ? "turn" : "turns"}
+              {turnCount > 0 || preCutChapterCount === 0
+                ? `${turnCount} witnessed ${turnCount === 1 ? "turn" : "turns"}`
+                : `${preCutChapterCount} archived ${
+                    preCutChapterCount === 1 ? "chapter" : "chapters"
+                  }`}
+              {turnCount > 0 && preCutChapterCount > 0
+                ? ` · ${preCutChapterCount} ${
+                    preCutChapterCount === 1 ? "chapter" : "chapters"
+                  }`
+                : ""}
               {digestCount > 0
                 ? ` · ${digestCount} offscreen ${
                     digestCount === 1 ? "span" : "spans"
@@ -160,7 +175,7 @@ export const PovCutArchiveShell: React.FC<{
           </span>
         </button>
 
-        {onRewritePovNow && turnCount > 0 && (
+        {onRewritePovNow && hasAnyArchivedContent && (
           <button
             type="button"
             className="btn pov-cut-rewrite-btn"
@@ -315,11 +330,17 @@ export const PovReplayBackfillBanner: React.FC<{
   unrewrittenWitnessedCount: number;
   hasMoreUncachedHistory: boolean;
   replay: PovReplayController;
+  backfillReplayOptions?: {
+    scope: "recent_window" | "earlier_backfill" | "all_from_cut";
+    recentLimit?: number;
+    beforeTurnId?: string | null;
+  };
 }> = ({
   activePovName,
   unrewrittenWitnessedCount,
   hasMoreUncachedHistory,
   replay,
+  backfillReplayOptions,
 }) => {
   if (
     replay.status === "streaming" ||
@@ -354,10 +375,12 @@ export const PovReplayBackfillBanner: React.FC<{
           data-pov-rewrite-earlier="true"
           disabled={replay.isUpdatingMode}
           onClick={() =>
-            void replay.startReplay({
-              scope: "earlier_backfill",
-              recentLimit: 20,
-            })
+            void replay.startReplay(
+              backfillReplayOptions ?? {
+                scope: "earlier_backfill",
+                recentLimit: 20,
+              }
+            )
           }
         >
           <Sparkles size={11} color="var(--accent-amber)" />
@@ -381,16 +404,26 @@ export const PovReplayBackfillBanner: React.FC<{
 export const PovCutBannerAndArchive: React.FC<{
   projection: PovFeedProjection;
   renderArchivedTurn: (turn: TurnNodeRecord, idx: number, total: number) => React.ReactNode;
+  preCutChapterCount?: number;
+  preCutChapterNodes?: React.ReactNode;
   replay?: PovReplayController;
   unrewrittenWitnessedCount?: number;
   hasMoreUncachedHistory?: boolean;
+  backfillReplayOptions?: {
+    scope: "recent_window" | "earlier_backfill" | "all_from_cut";
+    recentLimit?: number;
+    beforeTurnId?: string | null;
+  };
   gmUnlockLore?: boolean;
 }> = ({
   projection,
   renderArchivedTurn,
+  preCutChapterCount = 0,
+  preCutChapterNodes = null,
   replay,
   unrewrittenWitnessedCount = 0,
   hasMoreUncachedHistory = false,
+  backfillReplayOptions,
   gmUnlockLore = false,
 }) => {
   const showReplayBanner = Boolean(replay && replay.status !== "idle");
@@ -417,6 +450,7 @@ export const PovCutBannerAndArchive: React.FC<{
             unrewrittenWitnessedCount={unrewrittenWitnessedCount}
             hasMoreUncachedHistory={hasMoreUncachedHistory}
             replay={replay}
+            backfillReplayOptions={backfillReplayOptions}
           />
         )}
       </>
@@ -436,6 +470,8 @@ export const PovCutBannerAndArchive: React.FC<{
         archiveOriginalPovLabels={projection.archiveOriginalPovLabels}
         turnCount={turnCount}
         digestCount={digestCount}
+        preCutChapterCount={preCutChapterCount}
+        hasOutOfWindowArchive={projection.hasOutOfWindowArchive}
         isRewritingNow={Boolean(replay?.isUpdatingMode)}
         onRewritePovNow={
           replay && !gmUnlockLore
@@ -443,6 +479,7 @@ export const PovCutBannerAndArchive: React.FC<{
             : undefined
         }
       >
+        {preCutChapterNodes}
         {projection.archiveEntries.map((entry, idx) =>
           entry.kind === "digest" ? (
             <PovOffscreenDigestCard

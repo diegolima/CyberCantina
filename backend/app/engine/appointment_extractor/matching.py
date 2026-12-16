@@ -456,13 +456,24 @@ def mirror_copresent_added_entry(
     valid_loc_ids: set[str],
     player_location_id: str | None,
     world_timestamp: str,
+    player_actor_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> AppointmentEntry:
     """Best-effort reciprocal mirroring strictly onto co-present NPC characters and NPC parties."""
     char_by_id = {c.id: c for c in co_present_characters}
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not player_actor_id or player_actor_id == persona_character_id)
+        else None
+    )
     party_by_id = {
         p.id: p
         for p in co_present_npc_parties
-        if not party_contains_controlled_actor(p.member_ids)
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=eff_ctrl_persona,
+        )
     }
     targets: list[tuple[Literal["character", "party"], str]] = []
     for att in created.meeting_with:

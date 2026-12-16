@@ -187,7 +187,7 @@ async def commit_staged_import(
             eff_images=eff_images, eff_videos=eff_videos, personas_data=personas_data,
             worlds_data=worlds_data, characters_data=characters_data, themes_data=themes_data,
             campaign_world_ids=camp_world_ids, campaign_char_ids=camp_char_ids,
-            commit_warnings=commit_warnings,
+            commit_warnings=commit_warnings, campaigns_data=campaigns_data,
         )
         temp_staging_files = prep.temp_staging_files
 
@@ -242,6 +242,7 @@ async def commit_staged_import(
                 campaign_private_world_ids=campaign_private_world_ids,
                 campaign_private_char_ids=campaign_private_char_ids,
                 pending_origin_campaign_remaps=pending_origin_campaign_remaps,
+                zf=zf, prep=prep, eff_images=eff_images, actor_user=actor_user,
             )
             imported_campaigns.extend(camp_names)
             errors.extend(camp_errors)

@@ -117,11 +117,11 @@ export interface TurnPovViewRecord {
   turn_id: string;
   viewer_actor_id: string;
   witness_mode: TurnWitnessMode;
-  pov_prose: string;
-  pov_action_summary: string;
+  pov_prose: string | null;
+  pov_action_summary: string | null;
   source_hash: string;
   prompt_version: number;
-  model_name: string;
+  model_name: string | null;
   created_at: string;
 }
 

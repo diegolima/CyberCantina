@@ -112,7 +112,23 @@ def apply_location_override_in_place_conn(
             "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
             (_dump_movement_plan_json(next_plan), turn_id, cid),
         )
-    if world_target_id != old_loc_id:
+    camp_pov_row = conn.execute(
+        """
+        SELECT COALESCE(c.active_pov_actor_id, c.persona_character_id) AS pov_id,
+               c.persona_character_id
+        FROM turn_nodes tn
+        JOIN campaigns c ON c.id = tn.campaign_id
+        WHERE tn.id = ?
+        """,
+        (turn_id,),
+    ).fetchone()
+    pov_id = str(camp_pov_row["pov_id"]).strip() if camp_pov_row and camp_pov_row["pov_id"] else None
+    persona_char_id = (
+        str(camp_pov_row["persona_character_id"]).strip()
+        if camp_pov_row and camp_pov_row["persona_character_id"]
+        else None
+    )
+    if world_target_id != old_loc_id and (not pov_id or pov_id == persona_char_id):
         pts_row = conn.execute(
             "SELECT physical_stance, physical_context FROM persona_turn_states WHERE turn_id = ?",
             (turn_id,),
@@ -130,16 +146,6 @@ def apply_location_override_in_place_conn(
                 "UPDATE persona_turn_states SET physical_stance = ?, physical_context = ? WHERE turn_id = ?",
                 (next_ps, next_pc, turn_id),
             )
-    camp_pov_row = conn.execute(
-        """
-        SELECT COALESCE(c.active_pov_actor_id, c.persona_character_id) AS pov_id
-        FROM turn_nodes tn
-        JOIN campaigns c ON c.id = tn.campaign_id
-        WHERE tn.id = ?
-        """,
-        (turn_id,),
-    ).fetchone()
-    pov_id = str(camp_pov_row["pov_id"]).strip() if camp_pov_row and camp_pov_row["pov_id"] else None
     if pov_id and pov_id not in moving_npcs:
         pov_prev = all_prev_states.get(pov_id)
         if pov_prev is not None:

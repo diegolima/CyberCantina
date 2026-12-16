@@ -281,6 +281,88 @@ def _stage_entity_image_and_optional_video(
     return staged_img_url
 
 
+def _serialize_character_for_zcc(
+    repo: CantinaRepository,
+    char: Any,
+    *,
+    exported_world_ids: set[str],
+    media_sources: dict[str, Path],
+    include_videos: bool,
+    video_filter: set[str] | None,
+    owner_id: str,
+) -> dict[str, Any]:
+    char_data = char.model_dump()
+    char_data.pop("unsupported_fields", None)
+    char_data.pop("seed_update", None)
+    bio_norm = (char.character_bio or "").strip()
+    phys_norm = str(char_data.get("physical_appearance") or "").strip()
+    if not phys_norm or phys_norm == bio_norm:
+        char_data.pop("physical_appearance", None)
+    if not char_data.get("modifications"):
+        char_data.pop("modifications", None)
+
+    for ext_k, ext_v in (char.unsupported_fields or {}).items():
+        if ext_k in CANONICAL_CHARACTER_RECORD_KEYS:
+            continue
+        if ext_k == "physical_appearance" and (
+            not isinstance(ext_v, str) or not ext_v.strip() or ext_v.strip() == bio_norm
+        ):
+            continue
+        if ext_k == "modifications" and (not isinstance(ext_v, list) or len(ext_v) == 0):
+            continue
+        char_data[ext_k] = ext_v
+
+    if char.character_scope != "campaign_persona" and char.world_id not in exported_world_ids:
+        char_data["world_id"] = None
+        char_data["default_starting_location_id"] = None
+        char_data["default_routine"] = None
+        for it in char_data.get("equipped", []):
+            if it.get("lore_id"):
+                it["lore_id"] = None
+            if it.get("unlocks_links"):
+                it["unlocks_links"] = []
+        for it in char_data.get("inventory", []):
+            if it.get("lore_id"):
+                it["lore_id"] = None
+            if it.get("unlocks_links"):
+                it["unlocks_links"] = []
+
+    char_data["portraits"] = {
+        emotion: _stage_entity_image_and_optional_video(
+            repo,
+            entity_scope="character",
+            entity_id=char.id,
+            image_url=url,
+            image_category="portraits",
+            item_copy=None,
+            media_sources=media_sources,
+            include_videos=False,
+            selected_video_ids=None,
+            owner_id=owner_id,
+        )
+        for emotion, url in char.portraits.items()
+    }
+
+    rewritten_gallery: list[dict[str, Any]] = []
+    for g_item in char_data.get("gallery", []):
+        item_copy = dict(g_item)
+        item_copy["url"] = _stage_entity_image_and_optional_video(
+            repo,
+            entity_scope="character",
+            entity_id=char.id,
+            image_url=str(g_item.get("url") or ""),
+            image_category="gallery",
+            item_copy=item_copy,
+            media_sources=media_sources,
+            include_videos=include_videos,
+            selected_video_ids=video_filter,
+            owner_id=owner_id,
+        )
+        rewritten_gallery.append(item_copy)
+    char_data["gallery"] = rewritten_gallery
+    return char_data
+
+
 def _serialize_persona_for_zcc(
     persona: PersonaRecord,
     *,
@@ -476,6 +558,7 @@ def _count_zcc_media(
     worlds_raw: list[dict[str, Any]],
     personas_raw: list[dict[str, Any]],
     themes_raw: list[dict[str, Any]] | None = None,
+    campaigns_raw: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int, int, int]:
     """Count unique image and video entries referenced in a .zcc archive and sum uncompressed sizes."""
     zip_names = set(zf.namelist())
@@ -517,6 +600,25 @@ def _count_zcc_media(
             if pm:
                 image_members.add(pm)
         for g in c.get("gallery") or []:
+            if isinstance(g, dict):
+                gm = _resolve_zip_member(g.get("url", ""), zip_names)
+                if gm:
+                    image_members.add(gm)
+                vm = _resolve_zip_member(g.get("video_url", ""), zip_names)
+                if vm:
+                    video_members.add(vm)
+
+    for camp in campaigns_raw or []:
+        if not isinstance(camp, dict):
+            continue
+        cp = camp.get("campaign_persona_character")
+        if not isinstance(cp, dict):
+            continue
+        for rel in (cp.get("portraits") or {}).values():
+            pm = _resolve_zip_member(rel, zip_names)
+            if pm:
+                image_members.add(pm)
+        for g in cp.get("gallery") or []:
             if isinstance(g, dict):
                 gm = _resolve_zip_member(g.get("url", ""), zip_names)
                 if gm:

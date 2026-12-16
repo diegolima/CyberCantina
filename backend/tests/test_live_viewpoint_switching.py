@@ -110,7 +110,7 @@ def test_m0016_migration_upgrades_pre_m0016_database(tmp_path: Path) -> None:
     assert mig_row is not None
 
     loaded = repo.get_campaign(camp.id, owner_id=user.id)
-    assert loaded.pov_replay_mode == "cut"
+    assert loaded.pov_replay_mode == "replay"
     assert loaded.pov_cut_anchor_turn_id is None
 
 
@@ -546,6 +546,35 @@ def test_branch_checkout_undo_subtree_delete_and_zcc_roundtrip(tmp_path: Path) -
     assert after_sub_del.campaign.active_pov_actor_id == camp.persona_character_id
     assert after_sub_del.campaign.pov_cut_anchor_turn_id is None
 
+    # Switch to Kestrel at t1 (cut anchor = turn_1), save t2_undo as Kestrel, then delete_last_turn -> restores Persona POV & clears cut anchor
+    repo.switch_campaign_pov(
+        camp.id,
+        npc.id,
+        skip_handover=True,
+        autonomy_stance="cautious",
+        replay_mode="cut",
+        owner_id=user.id,
+    )
+    t1_for_undo = repo.get_turn_node(t1.id)
+    repo.save_turn_node(
+        turn_id="turn_2_undo",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Kestrel checks the rope.",
+        actor_id=camp.persona_character_id,
+        raw_prose="Vex waits silently.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t1_for_undo.world_snapshot.model_copy(update={"turn_id": "turn_2_undo"}),
+        recalled_items=[],
+        pov_actor_id=npc.id,
+    )
+    after_last_del = repo.delete_last_turn(camp.id, owner_id=user.id)
+    assert after_last_del.campaign.active_leaf_turn_id == t1.id
+    assert after_last_del.campaign.active_pov_actor_id == camp.persona_character_id
+    assert after_last_del.campaign.pov_cut_anchor_turn_id is None
+
     # Import into fresh DB and verify pov_replay_mode, pov_cut_anchor_turn_id, autonomy_stance, handover_seeded_at_turn_id
     repo2 = CantinaRepository(str(tmp_path / "zcc_import.db"), media_dir=str(tmp_path / "media2"))
     repo2.init_db()
@@ -574,3 +603,136 @@ def test_branch_checkout_undo_subtree_delete_and_zcc_roundtrip(tmp_path: Path) -
     imp_persona_state = imp_leaf.character_states[imp_camp.persona_character_id]
     assert imp_persona_state.autonomy_stance == "cautious"
     assert imp_persona_state.handover_seeded_at_turn_id == imp_camp.pov_cut_anchor_turn_id
+
+
+def test_pov_delete_last_turn_fk_restrict_pruner_and_409_removal_guards(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DELETE /turns/last restores POV & clears anchor; ON DELETE RESTRICT & pruner keep historical POV author; DELETE /characters returns curated 409."""
+    from fastapi.testclient import TestClient
+
+    from app import main as main_module
+    from app.auth import get_current_user
+
+    user = seed_user(empty_repo, username="d5_u", display_name="D5 User")
+    world = _seed_three_loc_world(empty_repo, owner_id=user.id)
+    npc_a = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Kestrel")
+    npc_b = seed_character(empty_repo, owner_id=user.id, world_id=world.id, name="Sable")
+    persona = empty_repo.create_persona(
+        PersonaCreatePayload(name="Vex", persona_bio="Scout", autonomous_profile=_make_profile()),
+        owner_id=user.id,
+    )
+    camp = empty_repo.create_campaign(
+        name="D5 Guard Run",
+        world_id=world.id,
+        character_id=npc_a.id,
+        character_ids=[npc_a.id, npc_b.id],
+        persona_id=persona.id,
+        opening_prose="*Turn 0.*",
+        owner_id=user.id,
+    )
+    assert camp.persona_character_id is not None
+    p_char_id = camp.persona_character_id
+    t0_id = camp.active_leaf_turn_id
+    assert t0_id is not None
+    t0 = empty_repo.get_turn_node(t0_id)
+
+    t1 = empty_repo.save_turn_node(
+        turn_id="d5_t1",
+        campaign_id=camp.id,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Vex greets Kestrel.",
+        actor_id=npc_a.id,
+        raw_prose="Kestrel nods.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "d5_t1"}),
+        recalled_items=[],
+        pov_actor_id=p_char_id,
+    )
+    # Switch to Kestrel at t1 (sets pov_cut_anchor_turn_id = t1.id), save t2 as Kestrel
+    empty_repo.switch_campaign_pov(
+        camp.id,
+        npc_a.id,
+        skip_handover=True,
+        replay_mode="cut",
+        owner_id=user.id,
+    )
+    t1_ref = empty_repo.get_turn_node(t1.id)
+    empty_repo.save_turn_node(
+        turn_id="d5_t2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Kestrel inspects the pier.",
+        actor_id=p_char_id,
+        raw_prose="Vex watches quietly.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t1_ref.world_snapshot.model_copy(update={"turn_id": "d5_t2"}),
+        recalled_items=[],
+        pov_actor_id=npc_a.id,
+    )
+
+    monkeypatch.setattr("app.routers.campaigns.get_repo", lambda: empty_repo)
+    main_module.app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(main_module.app)
+    try:
+        # 1. DELETE /characters/{cid} 409 curated detail for active POV and persona_character_id
+        r_del_active = client.delete(f"/api/campaigns/{camp.id}/characters/{npc_a.id}")
+        assert r_del_active.status_code == 409
+        assert r_del_active.json()["detail"] == (
+            "Cannot remove the active POV character. Switch viewpoints first."
+        )
+
+        r_del_persona = client.delete(f"/api/campaigns/{camp.id}/characters/{p_char_id}")
+        assert r_del_persona.status_code == 409
+        assert r_del_persona.json()["detail"] == (
+            "Cannot remove the campaign's bound player persona character."
+        )
+
+        # 2. DELETE /turns/last via REST restores parent POV & clears cut anchor
+        r_undo = client.delete(f"/api/campaigns/{camp.id}/turns/last")
+        assert r_undo.status_code == 200, r_undo.text
+        undo_data = r_undo.json()
+        assert undo_data["campaign"]["active_leaf_turn_id"] == t1.id
+        assert undo_data["campaign"]["active_pov_actor_id"] == p_char_id
+        assert undo_data["campaign"]["pov_cut_anchor_turn_id"] is None
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+    # 3. Re-create a turn authored by npc_b, switch back to Persona, retire npc_b, mark pending_deletion ->
+    #    ON DELETE RESTRICT blocks raw SQL DELETE and prune_pending_deletion_characters keeps npc_b!
+    empty_repo.switch_campaign_pov(camp.id, npc_b.id, skip_handover=True, owner_id=user.id)
+    t1_re = empty_repo.get_turn_node(t1.id)
+    empty_repo.save_turn_node(
+        turn_id="d5_t2_b",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Sable checks the gate.",
+        actor_id=npc_a.id,
+        raw_prose="Kestrel watches Sable.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t1_re.world_snapshot.model_copy(update={"turn_id": "d5_t2_b"}),
+        recalled_items=[],
+        pov_actor_id=npc_b.id,
+    )
+    empty_repo.switch_campaign_pov(camp.id, p_char_id, skip_handover=True, owner_id=user.id)
+    empty_repo.retire_campaign_character(camp.id, npc_b.id, owner_id=user.id)
+    empty_repo.mark_character_pending_deletion(npc_b.id, owner_id=user.id)
+
+    conn = empty_repo._connect()
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("DELETE FROM characters WHERE id = ?", (npc_b.id,))
+            conn.commit()
+    finally:
+        conn.close()
+
+    pruned = empty_repo.prune_pending_deletion_characters()
+    assert npc_b.id not in pruned
+    assert empty_repo.get_character(npc_b.id, owner_id=user.id) is not None

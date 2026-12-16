@@ -6,6 +6,7 @@ import json
 import sqlite3
 from typing import Any
 
+from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
 from app.db.repos.pov_view_helpers import load_active_pov_views
 from app.db.repos.turns.slim_projections import (
     _truncate_preview,
@@ -14,6 +15,8 @@ from app.db.repos.turns.slim_projections import (
     compute_swipe_group_key,
     compute_unchaptered_slice_start,
     format_chapters_markdown_text,
+    hydrate_slim_turn_character_stubs_from_rows,
+    project_pov_world_snapshot,
     project_slim_campaign_state_bundle,
     slim_chapter_record,
     slim_telemetry,
@@ -131,6 +134,7 @@ class TurnsSlimBundleMixin:
         turn_ids: list[str],
         *,
         full_char_state_ids: set[str] | None = None,
+        include_slim_char_stubs: bool = False,
     ) -> list[TurnNodeRecord]:
         if not turn_ids:
             return []
@@ -144,10 +148,20 @@ class TurnsSlimBundleMixin:
             turn_ids,
         ).fetchall()
         turns = [self._row_to_turn_node(r) for r in rows]
-        if full_char_state_ids:
-            to_pop = [t for t in turns if t.id in full_char_state_ids]
+        full_ids = full_char_state_ids or set()
+        if full_ids:
+            to_pop = [t for t in turns if t.id in full_ids]
             if to_pop:
                 self._populate_turn_character_states(conn, to_pop)
+        if include_slim_char_stubs:
+            stub_ids = [t.id for t in turns if t.id not in full_ids]
+            if stub_ids:
+                stub_ph = ",".join("?" for _ in stub_ids)
+                stub_rows = conn.execute(
+                    f"SELECT turn_id, character_id, current_location_id, join_meta_json, movement_plan_json FROM character_states WHERE turn_id IN ({stub_ph}) ORDER BY rowid ASC",
+                    stub_ids,
+                ).fetchall()
+                hydrate_slim_turn_character_stubs_from_rows(turns, stub_rows)
         return turns
 
     def _build_tree_and_major_events_conn(
@@ -163,6 +177,7 @@ class TurnsSlimBundleMixin:
                 t.parent_turn_id,
                 t.depth_index,
                 t.actor_id,
+                t.pov_actor_id,
                 t.user_message,
                 t.raw_prose,
                 t.post_turn_json,
@@ -231,6 +246,7 @@ class TurnsSlimBundleMixin:
                     parent_turn_id=parent_id,
                     depth_index=int(r["depth_index"]),
                     actor_id=str(r["actor_id"]),
+                    pov_actor_id=str(r["pov_actor_id"]) if r["pov_actor_id"] else None,
                     created_at=str(r["created_at"]),
                     is_bookmarked=bool(r["is_bookmarked"]),
                     user_note=str(r["user_note"]) if r["user_note"] else None,
@@ -260,10 +276,12 @@ class TurnsSlimBundleMixin:
             return
         self._filter_deleted_turn_media(turns_to_mask)
         gm_unlocked = bool(campaign.world_settings.unlock_lore)
+        _, pov_disc, _ = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         self._filter_turns_hidden_spawned_props(
             turns_to_mask,
             leaf_turn.world_snapshot,
             gm_lore_unlocked=gm_unlocked,
+            pov_revealed_prop_ids=pov_disc.revealed_prop_ids,
         )
         self._mask_secret_movement_for_branch(
             campaign,
@@ -313,6 +331,7 @@ class TurnsSlimBundleMixin:
                 conn,
                 hydrate_ids,
                 full_char_state_ids=set(extra_context_ids) | full_tail_ids,
+                include_slim_char_stubs=True,
             )
             by_id = {t.id: t for t in hydrated}
             turn_tree, major_events = self._build_tree_and_major_events_conn(
@@ -347,22 +366,28 @@ class TurnsSlimBundleMixin:
             has_more_earlier=hidden_count > 0,
         )
 
-        # Build branch-scoped world, locations, characters, and episodic chunks
+        # Project effective hidden/revealed location props on slim bundle locations and neighbors
+        # (handled below via apply_slim_world_prop_visibility).
         gm_lore_unlocked = bool(campaign.world_settings.unlock_lore)
-        world_filtered, active_loc, neighbors, visible_edges = (
-            self._hydrate_branch_world_and_locations(campaign, valid_turn_ids, leaf_turn)
+        world_filtered, active_loc, neighbors, visible_edges = self._hydrate_branch_world_and_locations(
+            campaign, valid_turn_ids, leaf_turn
         )
         all_episodic_chunks = self.list_campaign_episodic_chunks(campaign_id)
         episodic_chunks = [c for c in all_episodic_chunks if c.leaf_turn_id in valid_turn_ids]
         present_ids, char_records, persona_turn_state = self._load_branch_characters_and_persona(
             campaign, leaf_turn, active_loc.id, valid_turn_ids
         )
+        _, pov_disc, pov_active_loc_id = resolve_pov_discovered_state_for_turn(campaign, leaf_turn)
         world_filtered, active_loc = apply_slim_world_prop_visibility(
             world_filtered,
             active_loc,
             neighbors,
             leaf_turn.world_snapshot,
             gm_lore_unlocked=gm_lore_unlocked,
+            revealed_prop_ids_override=pov_disc.revealed_prop_ids,
+        )
+        projected_world_snapshot = project_pov_world_snapshot(
+            leaf_turn.world_snapshot, pov_active_loc_id, pov_disc
         )
         pov_views_by_turn_id = load_active_pov_views(
             self._connect, campaign, slimmed_loaded
@@ -377,7 +402,7 @@ class TurnsSlimBundleMixin:
             active_branch_major_events=major_events,
             turn_window=window_meta,
             previous_turn_character_states=prev_char_states,
-            current_world_snapshot=leaf_turn.world_snapshot,
+            current_world_snapshot=projected_world_snapshot,
             current_character_state=(
                 leaf_turn.character_state
                 or (prev_char_states.get(campaign.character_id) if campaign.character_id else None)
@@ -452,6 +477,7 @@ class TurnsSlimBundleMixin:
                 conn,
                 hydrate_ids,
                 full_char_state_ids=full_tail_ids & set(span_ids),
+                include_slim_char_stubs=True,
             )
         finally:
             conn.close()
@@ -534,6 +560,7 @@ class TurnsSlimBundleMixin:
                 conn,
                 hydrate_ids,
                 full_char_state_ids=full_tail_ids & set(slice_ids),
+                include_slim_char_stubs=True,
             )
         finally:
             conn.close()
@@ -623,11 +650,7 @@ class TurnsSlimBundleMixin:
         )
 
     def get_single_chapter(
-        self,
-        campaign_id: str,
-        chapter_id: str,
-        *,
-        owner_id: str | None = None,
+        self, campaign_id: str, chapter_id: str, *, owner_id: str | None = None
     ) -> CampaignChapterRecord:
         """Fetch a single active-branch chapter with full novel_prose."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
@@ -635,29 +658,19 @@ class TurnsSlimBundleMixin:
             raise KeyError(f"Chapter '{chapter_id}' not found")
         conn = self._connect()
         try:
-            refs = self._load_branch_turn_refs(
-                conn, campaign.active_leaf_turn_id, campaign_id
-            )
-            chapters = self.chapters.list_campaign_chapters_for_branch_refs_conn(
-                conn, campaign_id, refs
-            )
+            refs = self._load_branch_turn_refs(conn, campaign.active_leaf_turn_id, campaign_id)
+            chapters = self.chapters.list_campaign_chapters_for_branch_refs_conn(conn, campaign_id, refs)
         finally:
             conn.close()
         chapter = next((c for c in chapters if c.id == chapter_id), None)
         if chapter is None:
             raise KeyError(f"Chapter '{chapter_id}' not found in campaign '{campaign_id}'")
         return chapter.model_copy(
-            update={
-                "prose_loaded": True,
-                "has_prose": bool((chapter.novel_prose or "").strip()),
-            }
+            update={"prose_loaded": True, "has_prose": bool((chapter.novel_prose or "").strip())}
         )
 
     def export_chapters_markdown(
-        self,
-        campaign_id: str,
-        *,
-        owner_id: str | None = None,
+        self, campaign_id: str, *, owner_id: str | None = None
     ) -> ChapterMarkdownExportResponse:
         """Export all active-branch chapters with full novel_prose as Markdown."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
@@ -665,12 +678,8 @@ class TurnsSlimBundleMixin:
             return format_chapters_markdown_text(campaign.name, [])
         conn = self._connect()
         try:
-            refs = self._load_branch_turn_refs(
-                conn, campaign.active_leaf_turn_id, campaign_id
-            )
-            chapters = self.chapters.list_campaign_chapters_for_branch_refs_conn(
-                conn, campaign_id, refs
-            )
+            refs = self._load_branch_turn_refs(conn, campaign.active_leaf_turn_id, campaign_id)
+            chapters = self.chapters.list_campaign_chapters_for_branch_refs_conn(conn, campaign_id, refs)
         finally:
             conn.close()
         return format_chapters_markdown_text(campaign.name, chapters)

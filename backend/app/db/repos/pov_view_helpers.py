@@ -223,6 +223,7 @@ def select_uncached_pov_replay_turns(
     scope: PovReplayScope = "recent_window",
     recent_limit: int = 20,
     before_turn_id: str | None = None,
+    persona_character_id: str | None = None,
 ) -> list[TurnNodeRecord]:
     """Return chronological un-cached/stale witnessed turns on the active branch for `scope`."""
     if scope not in ("recent_window", "earlier_backfill", "all_from_cut"):
@@ -236,7 +237,10 @@ def select_uncached_pov_replay_turns(
     witnessed_indices = [
         idx
         for idx, t in enumerate(branch_turns)
-        if classify_turn_witness_mode(t, clean_viewer) == "witnessed"
+        if classify_turn_witness_mode(
+            t, clean_viewer, persona_character_id=persona_character_id
+        )
+        == "witnessed"
     ]
     if not witnessed_indices:
         return []
@@ -257,7 +261,7 @@ def select_uncached_pov_replay_turns(
             target_indices = (
                 witnessed_indices[:-eff_limit]
                 if len(witnessed_indices) > eff_limit
-                else []
+                else witnessed_indices
             )
     else:
         target_indices = witnessed_indices
@@ -271,6 +275,7 @@ def select_uncached_pov_replay_turns(
             clean_viewer,
             witness_mode="witnessed",
             ancestor_turns=branch_turns[:idx],
+            persona_character_id=persona_character_id,
         )
         is_fresh = (
             existing is not None

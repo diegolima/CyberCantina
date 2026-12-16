@@ -97,6 +97,17 @@ def _ensure_pov_snapshot_in_updated(
             )
         else:
             pov_char = next((p for p in ctx.known_participants if p.id == pov_id), None)
+            if pov_char is None:
+                get_char_fn = getattr(ctx.repo, "get_character", None)
+                if callable(get_char_fn):
+                    try:
+                        pov_char = get_char_fn(
+                            pov_id,
+                            campaign_id=ctx.campaign_id,
+                            valid_turn_ids=ctx.valid_turn_ids,
+                        )
+                    except Exception:
+                        pov_char = None
             ps = ctx.persona_snapshot
             existing = CharacterStateSnapshot(
                 turn_id=ctx.completed_turn.id,
@@ -120,11 +131,7 @@ def _ensure_pov_snapshot_in_updated(
                         "inventory": [ItemInstance.model_validate(it.model_dump()) for it in ps.inventory],
                     }
                 )
-    if (
-        ctx.current_player_state is not None
-        and ctx.player_state_settled
-        and (ctx.persona_character_id is None or pov_id == ctx.persona_character_id)
-    ):
+    if ctx.current_player_state is not None and ctx.player_state_settled:
         from app.schemas.character import ItemInstance
 
         ps_state = ctx.current_player_state

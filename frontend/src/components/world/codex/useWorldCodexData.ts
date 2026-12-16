@@ -158,11 +158,21 @@ export function useWorldCodexData({
     campaignCharacters = [],
     metCharacterIds,
     activeParties,
+    activePovActorId,
+    personaCharacterId,
     characterNameMap,
     activeBranchTurns = [],
     campaignPrimaryCharacterId,
     leafTurn,
   } = props;
+
+  const povContext = useMemo(
+    () => ({
+      active_pov_actor_id: activePovActorId ?? null,
+      persona_character_id: personaCharacterId ?? null,
+    }),
+    [activePovActorId, personaCharacterId]
+  );
 
   const effectiveLeafTurn =
     leafTurn ??
@@ -230,6 +240,7 @@ export function useWorldCodexData({
           unlockLore,
           metCharacterIds,
           activeParties,
+          povContext,
         })
       : [];
 
@@ -295,6 +306,7 @@ export function useWorldCodexData({
     invalidCountsBySection,
     metCharacterIds,
     activeParties,
+    povContext,
   ]);
 
   const globalSearchHits = useMemo(() => {
@@ -311,6 +323,7 @@ export function useWorldCodexData({
       unlockLore,
       revealedLoreIds,
       frozenOrderIds,
+      povContext,
     });
   }, [
     isGlobalSearchMode,
@@ -325,6 +338,7 @@ export function useWorldCodexData({
     unlockLore,
     revealedLoreIds,
     frozenOrderIds,
+    povContext,
   ]);
 
   const globalMechanicsHits = useMemo(() => {
@@ -389,7 +403,7 @@ export function useWorldCodexData({
       activePersona,
       campaignCharacters,
       categoryQuery,
-      { unlockLore, metCharacterIds, activeParties }
+      { unlockLore, metCharacterIds, activeParties, povContext }
     );
   }, [
     activeSection,
@@ -400,6 +414,7 @@ export function useWorldCodexData({
     unlockLore,
     metCharacterIds,
     activeParties,
+    povContext,
   ]);
 
   const mechanicsTree = useMemo(() => {

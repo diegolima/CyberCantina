@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.db.repository import CantinaRepository, utc_now_iso
-from app.schemas.character import CANONICAL_CHARACTER_RECORD_KEYS
 from app.schemas.import_export import ZccManifest, ZccManifestContents
 from app.schemas.persona import PersonaRecord
 from app.schemas.theme import ThemeRecord
@@ -19,10 +18,10 @@ from app.security.zcc_crypto import encrypt_file_to_zcc_enc
 from app.services import zcc_campaign_io
 from app.services.video_processor import cleanup_staging_paths
 from app.services.zcc.media_and_serialization import (
+    _serialize_character_for_zcc,
     _serialize_persona_for_zcc,
     _serialize_theme_for_zcc,
     _serialize_world_for_zcc,
-    _stage_entity_image_and_optional_video,
 )
 from app.services.zcc.world_cast_io import collect_world_bundled_cast_ids_for_worlds
 
@@ -59,88 +58,6 @@ def _load_export_entities(
         except KeyError:
             continue
     return worlds, personas, themes
-
-
-def _serialize_character_for_zcc(
-    repo: CantinaRepository,
-    char: Any,
-    *,
-    exported_world_ids: set[str],
-    media_sources: dict[str, Path],
-    include_videos: bool,
-    video_filter: set[str] | None,
-    owner_id: str,
-) -> dict[str, Any]:
-    char_data = char.model_dump()
-    char_data.pop("unsupported_fields", None)
-    char_data.pop("seed_update", None)
-    bio_norm = (char.character_bio or "").strip()
-    phys_norm = str(char_data.get("physical_appearance") or "").strip()
-    if not phys_norm or phys_norm == bio_norm:
-        char_data.pop("physical_appearance", None)
-    if not char_data.get("modifications"):
-        char_data.pop("modifications", None)
-
-    for ext_k, ext_v in (char.unsupported_fields or {}).items():
-        if ext_k in CANONICAL_CHARACTER_RECORD_KEYS:
-            continue
-        if ext_k == "physical_appearance" and (
-            not isinstance(ext_v, str) or not ext_v.strip() or ext_v.strip() == bio_norm
-        ):
-            continue
-        if ext_k == "modifications" and (not isinstance(ext_v, list) or len(ext_v) == 0):
-            continue
-        char_data[ext_k] = ext_v
-
-    if char.world_id not in exported_world_ids:
-        char_data["world_id"] = None
-        char_data["default_starting_location_id"] = None
-        char_data["default_routine"] = None
-        for it in char_data.get("equipped", []):
-            if it.get("lore_id"):
-                it["lore_id"] = None
-            if it.get("unlocks_links"):
-                it["unlocks_links"] = []
-        for it in char_data.get("inventory", []):
-            if it.get("lore_id"):
-                it["lore_id"] = None
-            if it.get("unlocks_links"):
-                it["unlocks_links"] = []
-
-    char_data["portraits"] = {
-        emotion: _stage_entity_image_and_optional_video(
-            repo,
-            entity_scope="character",
-            entity_id=char.id,
-            image_url=url,
-            image_category="portraits",
-            item_copy=None,
-            media_sources=media_sources,
-            include_videos=False,
-            selected_video_ids=None,
-            owner_id=owner_id,
-        )
-        for emotion, url in char.portraits.items()
-    }
-
-    rewritten_gallery: list[dict[str, Any]] = []
-    for g_item in char_data.get("gallery", []):
-        item_copy = dict(g_item)
-        item_copy["url"] = _stage_entity_image_and_optional_video(
-            repo,
-            entity_scope="character",
-            entity_id=char.id,
-            image_url=str(g_item.get("url") or ""),
-            image_category="gallery",
-            item_copy=item_copy,
-            media_sources=media_sources,
-            include_videos=include_videos,
-            selected_video_ids=video_filter,
-            owner_id=owner_id,
-        )
-        rewritten_gallery.append(item_copy)
-    char_data["gallery"] = rewritten_gallery
-    return char_data
 
 
 def _write_zcc_zip_and_maybe_encrypt(
@@ -203,6 +120,7 @@ def build_zcc_export_to_file(
     password: str | None = None,
     theme_ids: list[str] | None = None,
     include_theme_media: bool = True,
+    extra_media_sources: dict[str, Path] | None = None,
 ) -> Path:
     """Stream selected characters, worlds, personas, themes, optional campaigns, and media into a .zcc file."""
     video_filter = set(selected_video_ids) if selected_video_ids is not None else None
@@ -222,7 +140,7 @@ def build_zcc_export_to_file(
         owner_id=owner_id,
     )
     all_export_character_ids = [*dict.fromkeys([*character_ids, *bundled_extra_ids])]
-    media_sources: dict[str, Path] = {}
+    media_sources: dict[str, Path] = dict(extra_media_sources or {})
     exported_characters_json: list[dict[str, Any]] = []
     for cid in all_export_character_ids:
         try:
@@ -330,6 +248,8 @@ def build_campaign_zcc_export_to_file(
         timeline_scope=timeline_scope,
         strip_bookmark_comments=strip_bookmark_comments,
         include_gm_chat=include_gm_chat,
+        include_videos=include_videos,
+        selected_video_ids=selected_video_ids,
     )
     camp_name = str(extracted.campaign_payload.get("name") or "campaign")
     out_path = build_zcc_export_to_file(
@@ -345,6 +265,7 @@ def build_campaign_zcc_export_to_file(
         campaigns_json=[extracted.campaign_payload],
         base_only_worlds=True,
         password=password,
+        extra_media_sources=extracted.media_sources,
     )
     return out_path, camp_name
 

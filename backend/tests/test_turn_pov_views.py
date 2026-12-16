@@ -128,6 +128,30 @@ def test_m0017_migration_idempotently_creates_turn_pov_views_and_cascades(tmp_pa
     repo.delete_turn_subtree(camp.id, t1.id, owner_id=user.id)
     assert repo.get_turn_pov_views(camp.id, npc.id) == {}
 
+    # Verify ON DELETE CASCADE on viewer_actor_id (deleting character removes cached views)
+    npc_viewer = seed_character(repo, owner_id=user.id, world_id=world.id, name="Viewer Temp")
+    repo.upsert_turn_pov_view(
+        camp.id,
+        turn_id=t0_id,
+        viewer_actor_id=npc_viewer.id,
+        witness_mode="witnessed",
+        source_hash="h_viewer",
+        pov_prose="Viewer saw the dock bell.",
+    )
+    assert t0_id in repo.get_turn_pov_views(camp.id, npc_viewer.id)
+    conn_del = repo._connect()
+    try:
+        conn_del.execute("DELETE FROM characters WHERE id = ?", (npc_viewer.id,))
+        conn_del.commit()
+        leftover = conn_del.execute(
+            "SELECT COUNT(*) FROM turn_pov_views WHERE viewer_actor_id = ?",
+            (npc_viewer.id,),
+        ).fetchone()[0]
+    finally:
+        conn_del.close()
+    assert leftover == 0
+    assert repo.get_turn_pov_views(camp.id, npc_viewer.id) == {}
+
 
 def test_prefix_invariant_source_hash_ignores_siblings_and_descendants(tmp_path: Path) -> None:
     """source_hash depends strictly on turn + ancestor prefix, never siblings/descendants or foreign whispers."""
@@ -243,6 +267,23 @@ def test_prefix_invariant_source_hash_ignores_siblings_and_descendants(tmp_path:
         )
         != h_prefix
     )
+
+    # Mutating viewer CognitionBlock fields (feeling, recall, want, plan) changes source_hash
+    for cog_field, cog_val in (
+        ("feeling", "Tense by the doorway."),
+        ("recall", "Remembered the dock code."),
+        ("want", "Confront Bram immediately."),
+        ("plan", "Signal the guard."),
+    ):
+        t1_cog_mut = t1.model_copy(
+            update={
+                "cognitions": {
+                    **t1.cognitions,
+                    npc_a.id: t1.cognitions[npc_a.id].model_copy(update={cog_field: cog_val}),
+                }
+            }
+        )
+        assert compute_pov_view_source_hash(t1_cog_mut, npc_a.id, ancestor_turns=[t0]) != h_prefix
 
 
 def test_upsert_get_and_hydrate_pov_views_across_bundles_and_windows(tmp_path: Path) -> None:
@@ -612,3 +653,439 @@ def test_zcc_roundtrip_turn_pov_views_and_legacy_absence_tolerance(tmp_path: Pat
     imp_camp2 = next(iter(repo3.list_campaigns(owner_id=u3.id)))
     bundle2 = repo3.get_campaign_state_bundle(imp_camp2.id, owner_id=u3.id)
     assert bundle2.pov_views_by_turn_id == {}
+
+
+@pytest.mark.asyncio
+async def test_simulation_truth_isolation_ignores_turn_pov_views_prose(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 2 context assembly and Phase 5 clerk/episodic/vector indexing read canonical turn_nodes.raw_prose, never turn_pov_views.pov_prose."""
+    from typing import Any
+
+    from app.engine.context.assembler import assemble_four_zone_messages
+    from app.engine.llm_client import llm_client
+    from app.engine.phase5_clerk import run_phase5_post_turn_clerk
+    from app.schemas.turn import (
+        CharacterAgentDelta,
+        EpisodicChunkLLMOutput,
+        WorldPostTurnDelta,
+    )
+
+    repo = CantinaRepository(str(tmp_path / "sim_truth.db"), media_dir=str(tmp_path / "media"))
+    repo.init_db()
+    user = seed_user(repo, username="sim_truth_u", display_name="Sim Truth")
+    world = seed_world(repo, owner_id=user.id)
+    loc = world.locations[0]
+    npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Kael")
+    persona = repo.create_persona(
+        PersonaCreatePayload(name="Mira", persona_bio="Pilot", autonomous_profile=_make_profile()),
+        owner_id=user.id,
+    )
+    camp = repo.create_campaign(
+        name="Sim Truth Run",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Opening scene.*",
+        owner_id=user.id,
+    )
+    b0 = repo.get_campaign_state_bundle(camp.id, owner_id=user.id)
+    t0 = b0.active_branch_turns[-1]
+    assert camp.persona_character_id is not None
+
+    t1 = repo.save_turn_node(
+        turn_id="sim_t1",
+        campaign_id=camp.id,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Mira unlocks the freight gate.",
+        actor_id=npc.id,
+        pov_actor_id=camp.persona_character_id,
+        raw_prose="Canonical dock exchange.",
+        cognition=CognitionBlock(feeling="Alert"),
+        pre_turn=PreTurnAnalysis(present_character_ids=[camp.persona_character_id, npc.id]),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "sim_t1"}),
+        character_state=b0.character_states[npc.id].model_copy(update={"turn_id": "sim_t1"}),
+        extra_character_states=[
+            b0.character_states[camp.persona_character_id].model_copy(update={"turn_id": "sim_t1"})
+        ],
+        recalled_items=[],
+    )
+
+    sentinel = "POV_REWRITE_SENTINEL_NEVER_IN_SIM"
+    repo.upsert_turn_pov_view(
+        camp.id,
+        turn_id=t1.id,
+        viewer_actor_id=npc.id,
+        witness_mode="witnessed",
+        source_hash="h_sentinel",
+        pov_prose=sentinel,
+        pov_action_summary=sentinel,
+    )
+    switched = repo.switch_campaign_pov(camp.id, npc.id, skip_handover=True, owner_id=user.id)
+    assert switched.pov_views_by_turn_id[t1.id].pov_prose == sentinel
+
+    # Phase 2 prompt assembly ignores turn_pov_views.pov_prose completely
+    msgs = assemble_four_zone_messages(
+        world=world,
+        character=switched.character_records[camp.persona_character_id],
+        branch_turns=switched.active_branch_turns,
+        episodic_chunks=[],
+        active_location=loc,
+        neighbors=switched.neighbor_locations,
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(),
+        user_message="Follow-up action.",
+        present_characters=[switched.character_records[camp.persona_character_id]],
+        character_name_map={cid: r.name for cid, r in switched.character_records.items()},
+        is_solo=False,
+        persona_snapshot=switched.campaign.persona_snapshot,
+        current_player_state=switched.current_persona_turn_state,
+        active_pov_actor_id=npc.id,
+        persona_character_id=camp.persona_character_id,
+        pov_actor_record=npc,
+    )
+    all_p2_text = "\n".join(m["content"] for m in msgs)
+    assert "Canonical dock exchange." in all_p2_text
+    assert sentinel not in all_p2_text
+
+    # Phase 5 clerk & episodic chunk indexing also ignore turn_pov_views.pov_prose
+    seen_clerk_prompts: list[str] = []
+
+    async def fake_clerk_llm(messages: list[dict[str, str]], response_model: type[Any], **_kw: Any) -> Any:
+        seen_clerk_prompts.extend(m["content"] for m in messages)
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=2, transition_type="stay")
+        if response_model is CharacterAgentDelta:
+            return CharacterAgentDelta(mood_label="Alert")
+        if response_model is EpisodicChunkLLMOutput:
+            return EpisodicChunkLLMOutput(title="Dock", synopsis="Dock exchange.", summary="Canonical summary.")
+        return response_model()
+
+    async def fake_clerk_text(messages: list[dict[str, str]], **_kw: Any) -> str:
+        seen_clerk_prompts.extend(m["content"] for m in messages)
+        return "Canonical dock summary."
+
+    monkeypatch.setattr(llm_client, "complete_structured", fake_clerk_llm)
+    monkeypatch.setattr("app.engine.phase5_clerk.llm_client.complete_structured", fake_clerk_llm)
+    monkeypatch.setattr(llm_client, "complete_text", fake_clerk_text)
+    monkeypatch.setattr("app.engine.phase5_clerk.llm_client.complete_text", fake_clerk_text)
+
+    t2 = repo.save_turn_node(
+        turn_id="sim_t2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Kael checks the bolts.",
+        actor_id=camp.persona_character_id,
+        pov_actor_id=npc.id,
+        raw_prose="Mira watches Kael test the bolts.",
+        cognition=CognitionBlock(feeling="Steady"),
+        pre_turn=PreTurnAnalysis(present_character_ids=[camp.persona_character_id, npc.id]),
+        world_snapshot=t1.world_snapshot.model_copy(update={"turn_id": "sim_t2"}),
+        character_state=switched.character_states[camp.persona_character_id].model_copy(update={"turn_id": "sim_t2"}),
+        extra_character_states=[switched.character_states[npc.id].model_copy(update={"turn_id": "sim_t2"})],
+        recalled_items=[],
+    )
+    await run_phase5_post_turn_clerk(
+        repo=repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=switched.character_records[camp.persona_character_id],
+        completed_turn=t2,
+        active_location=loc,
+        neighbors=switched.neighbor_locations,
+        present_characters=[switched.character_records[camp.persona_character_id]],
+        all_participants=[switched.character_records[camp.persona_character_id], npc],
+        working_memory_turns=1,
+        persona_snapshot=switched.campaign.persona_snapshot,
+        pov_actor_id=npc.id,
+        persona_character_id=camp.persona_character_id,
+    )
+    assert all(sentinel not in p for p in seen_clerk_prompts)
+
+    conn = repo._connect()
+    try:
+        ep_rows = conn.execute(
+            "SELECT title, synopsis_text, summary_text FROM episodic_chunks WHERE campaign_id = ?",
+            (camp.id,),
+        ).fetchall()
+        vec_rows = conn.execute(
+            "SELECT title, content FROM vector_entries WHERE campaign_id = ?",
+            (camp.id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    assert all(sentinel not in " ".join(str(x) for x in r) for r in ep_rows)
+    assert all(sentinel not in " ".join(str(x) for x in r) for r in vec_rows)
+
+
+def test_zcc_whispers_source_hash_recomputation_and_pre_epic_sentinels(
+    tmp_path: Path,
+) -> None:
+    """ZCC remaps whispers_json, recomputes turn_pov_views.source_hash, and imports pre-epic sentinel-laden archives."""
+    from app.schemas.party import PartyRecord
+
+    repo1 = CantinaRepository(str(tmp_path / "src_zcc.db"), media_dir=str(tmp_path / "media1"))
+    repo1.init_db()
+    u1 = seed_user(repo1, username="zcc_src_u", display_name="Src User")
+    world = seed_world(repo1, owner_id=u1.id)
+    npc = seed_character(repo1, owner_id=u1.id, world_id=world.id, name="Orin")
+    persona = repo1.create_persona(
+        PersonaCreatePayload(name="Lyra", persona_bio="Medic", autonomous_profile=_make_profile()),
+        owner_id=u1.id,
+    )
+    camp = repo1.create_campaign(
+        name="Whispers & Hashes Run",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Turn 0.*",
+        owner_id=u1.id,
+    )
+    t0_id = camp.active_leaf_turn_id
+    assert t0_id is not None
+    t0 = repo1.get_turn_node(t0_id)
+    t1 = repo1.save_turn_node(
+        turn_id="zcc_t1",
+        campaign_id=camp.id,
+        parent_turn_id=t0_id,
+        depth_index=1,
+        user_message='@Orin: "Check the lock."',
+        actor_id=npc.id,
+        pov_actor_id=camp.persona_character_id,
+        raw_prose="Orin inspects the lock.",
+        cognition=CognitionBlock(skipped=True),
+        whispers=[CharacterWhisper(character_id=npc.id, character_name="Orin", raw_lines=['@Orin: "Check the lock."'])],
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "zcc_t1"}),
+        recalled_items=[],
+    )
+    h1 = compute_pov_view_source_hash(t1, npc.id, witness_mode="witnessed", ancestor_turns=[t0])
+    repo1.upsert_turn_pov_view(
+        camp.id,
+        turn_id=t1.id,
+        viewer_actor_id=npc.id,
+        witness_mode="witnessed",
+        source_hash=h1,
+        pov_prose="I checked the lock.",
+        pov_action_summary="Checked the lock.",
+    )
+    repo1.switch_campaign_pov(camp.id, npc.id, skip_handover=True, owner_id=u1.id)
+
+    zcc_path, _ = build_campaign_zcc_export_to_file(repo1, camp.id, owner_id=u1.id)
+
+    # Create pre-epic archive BEFORE _inspect_zcc_archive consumes zcc_path
+    pre_epic_zcc = tmp_path / "pre_epic_sentinels.zcc"
+    with zipfile.ZipFile(zcc_path, "r") as zin, zipfile.ZipFile(pre_epic_zcc, "w") as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "campaigns.json":
+                camps_json = json.loads(data)
+                c0 = camps_json[0]
+                for k in ("persona_character_id", "active_pov_actor_id", "pov_replay_mode", "pov_cut_anchor_turn_id", "turn_pov_views"):
+                    c0.pop(k, None)
+                c0.pop("persona_character", None)
+                if isinstance(c0.get("persona_snapshot"), dict):
+                    c0["persona_snapshot"].pop("autonomous_profile", None)
+                c0["appointments"] = [
+                    {
+                        "id": "appt_leg_1",
+                        "location_id": world.locations[0].id,
+                        "scheduled_arrival_at": "2026-01-01 12:00",
+                        "attendees": [{"kind": "player"}, {"kind": "character", "character_id": npc.id}],
+                        "status": "scheduled",
+                    }
+                ]
+                from typing import Any
+
+                for t_obj in c0.get("turns", []):
+                    t_obj.pop("pov_actor_id", None)
+                p_obj = PartyRecord(
+                    id="p_leg",
+                    name="Legacy Party",
+                    member_ids=["player", npc.id],
+                    leader_id="player",
+                    location_id=world.locations[0].id,
+                )
+                for snap_obj in c0.get("world_state_snapshots", []):
+                    snap_obj["parties_json"] = json.dumps([p_obj.model_dump()])
+                kept_cs: list[dict[str, Any]] = []
+                for cs_obj in c0.get("character_states", []):
+                    if cs_obj["character_id"] == camp.persona_character_id:
+                        continue
+                    cs_obj.pop("actor_disclosures_json", None)
+                    cs_obj.pop("actor_disclosure_provenance_json", None)
+                    cs_obj["relationship_notes_json"] = json.dumps({"user": "Trusted ally"})
+                    cs_obj["unlocked_persona_keys_json"] = json.dumps(["secret_age"])
+                    cs_obj["persona_knowledge_provenance_json"] = json.dumps(
+                        {"secret_age": {"unlocked_at_turn_id": cs_obj["turn_id"], "learned_from": "player"}}
+                    )
+                    cs_obj["affective_state_json"] = json.dumps(
+                        {
+                            "relations": {
+                                "user": {
+                                    "target_id": "user",
+                                    "warmth": 0.4,
+                                    "trust": 0.5,
+                                    "respect": 0.3,
+                                    "power": 0.0,
+                                    "grievance": 0.0,
+                                    "obligation": 0.0,
+                                }
+                            }
+                        }
+                    )
+                    kept_cs.append(cs_obj)
+                c0["character_states"] = kept_cs
+                data = json.dumps(camps_json).encode("utf-8")
+            zout.writestr(item, data)
+
+    # 1. Import into another user's repo -> whispers_json remapped & turn_pov_views.source_hash recomputed
+    repo2 = CantinaRepository(str(tmp_path / "dst_zcc.db"), media_dir=str(tmp_path / "media2"))
+    repo2.init_db()
+    u2 = seed_user(repo2, username="zcc_dst_u", display_name="Dst User")
+    insp = _inspect_zcc_archive(repo2, source=zcc_path, user_id=u2.id, staged_token="tok_whisp_hash")
+    res = asyncio.run(
+        commit_staged_import(
+            repo2,
+            ImportCommitRequest(staged_token=insp.staged_token, import_persona_as_standalone=False),
+            u2.id,
+        )
+    )
+    assert not res.errors
+    imp_camp = next(iter(repo2.list_campaigns(owner_id=u2.id)))
+    imp_bundle = repo2.get_campaign_state_bundle(imp_camp.id, owner_id=u2.id)
+    imp_t0, imp_t1 = imp_bundle.active_branch_turns[0], imp_bundle.active_branch_turns[1]
+    imp_npc_id = imp_camp.active_pov_actor_id
+    assert imp_npc_id is not None and imp_npc_id != npc.id
+    assert imp_t1.whispers[0].character_id == imp_npc_id
+    expected_hash = compute_pov_view_source_hash(
+        imp_t1,
+        imp_npc_id,
+        witness_mode="witnessed",
+        ancestor_turns=[imp_t0],
+        persona_character_id=imp_camp.persona_character_id,
+    )
+    assert imp_bundle.pov_views_by_turn_id[imp_t1.id].source_hash == expected_hash
+    assert imp_bundle.pov_views_by_turn_id[imp_t1.id].source_hash != h1
+
+    # 2. Pre-epic sentinel-laden .zcc archive (lacks persona_character_id/active_pov_actor_id/pov_actor_id/pov_replay_mode/actor_disclosures/autonomous_profile,
+    #    and contains "player"/"user" sentinels in parties/appointments/relationship_notes/care_state/unlocked_persona_keys)
+
+    repo3 = CantinaRepository(str(tmp_path / "dst_pre_epic.db"), media_dir=str(tmp_path / "media3"))
+    repo3.init_db()
+    u3 = seed_user(repo3, username="zcc_pre_u", display_name="Pre Epic User")
+    insp_pre = _inspect_zcc_archive(repo3, source=pre_epic_zcc, user_id=u3.id, staged_token="tok_pre_epic")
+    res_pre = asyncio.run(commit_staged_import(repo3, ImportCommitRequest(staged_token=insp_pre.staged_token), u3.id))
+    assert not res_pre.errors
+    pre_camp = next(iter(repo3.list_campaigns(owner_id=u3.id)))
+    assert pre_camp.pov_replay_mode == "replay"
+    assert pre_camp.persona_character_id is not None
+    assert pre_camp.active_pov_actor_id == pre_camp.persona_character_id
+    pre_bundle = repo3.get_campaign_state_bundle(pre_camp.id, owner_id=u3.id)
+    assert pre_bundle.current_world_snapshot.parties[0].member_ids[0] == pre_camp.persona_character_id
+    pre_npc_id = pre_camp.participant_character_ids[0]
+    pre_npc_st = pre_bundle.character_states[pre_npc_id]
+    assert pre_camp.persona_character_id in pre_npc_st.relationship_notes
+    assert "user" not in pre_npc_st.relationship_notes
+    assert pre_npc_st.care_state is not None and pre_camp.persona_character_id in pre_npc_st.care_state.relations
+
+
+def test_zcc_cross_user_campaign_persona_binary_media_roundtrip(
+    tmp_path: Path,
+) -> None:
+    """Cross-user .zcc campaign import preserves campaign_persona binary portrait & gallery files on disk even when import_persona_as_standalone=False."""
+    import io
+    from PIL import Image
+    from app.db.repos.media_assets import build_asset_url
+    from app.schemas.character import GalleryImage
+    from app.security.media_path import safe_resolve_asset_file_path
+
+    repo1 = CantinaRepository(str(tmp_path / "src_media.db"), media_dir=str(tmp_path / "media1"))
+    repo1.init_db()
+    u1 = seed_user(repo1, username="zcc_media_src_u", display_name="Src Media User")
+    world = seed_world(repo1, owner_id=u1.id)
+    npc = seed_character(repo1, owner_id=u1.id, world_id=world.id, name="Orin")
+    persona = repo1.create_persona(
+        PersonaCreatePayload(name="Lyra", persona_bio="Medic", autonomous_profile=_make_profile()),
+        owner_id=u1.id,
+    )
+
+    buf_p = io.BytesIO()
+    Image.new("RGB", (32, 32), color="blue").save(buf_p, format="WEBP")
+    p_bytes = buf_p.getvalue()
+    p_aid = "por_zcc_test1"
+    p_file = safe_resolve_asset_file_path(repo1.media_dir, "images", f"{p_aid}.webp")
+    p_file.parent.mkdir(parents=True, exist_ok=True)
+    p_file.write_bytes(p_bytes)
+    repo1.register_media_asset(
+        asset_id=p_aid,
+        owner_id=u1.id,
+        entity_scope="persona",
+        media_type="image",
+        role="portrait",
+        filename=f"{p_aid}.webp",
+        mime_type="image/webp",
+        byte_size=len(p_bytes),
+    )
+    repo1.update_persona_portrait(persona.id, build_asset_url(p_aid), owner_id=u1.id)
+
+    buf_g = io.BytesIO()
+    Image.new("RGB", (32, 32), color="green").save(buf_g, format="WEBP")
+    g_bytes = buf_g.getvalue()
+    g_aid = "img_zcc_test1"
+    g_file = safe_resolve_asset_file_path(repo1.media_dir, "images", f"{g_aid}.webp")
+    g_file.write_bytes(g_bytes)
+    repo1.register_media_asset(
+        asset_id=g_aid,
+        owner_id=u1.id,
+        entity_scope="persona",
+        media_type="image",
+        role="album",
+        filename=f"{g_aid}.webp",
+        mime_type="image/webp",
+        byte_size=len(g_bytes),
+    )
+    repo1.update_persona_gallery(
+        persona.id,
+        [GalleryImage(id=g_aid, url=build_asset_url(g_aid), caption="Clinic", created_at="2026-01-01T00:00:00Z")],
+        owner_id=u1.id,
+    )
+
+    camp = repo1.create_campaign(
+        name="Media Run",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Turn 0.*",
+        owner_id=u1.id,
+    )
+    zcc_path, _ = build_campaign_zcc_export_to_file(repo1, camp.id, owner_id=u1.id)
+
+    repo2 = CantinaRepository(str(tmp_path / "dst_media.db"), media_dir=str(tmp_path / "media2"))
+    repo2.init_db()
+    u2 = seed_user(repo2, username="zcc_media_dst_u", display_name="Dst Media User")
+    insp = _inspect_zcc_archive(repo2, source=zcc_path, user_id=u2.id, staged_token="tok_media_xuser")
+    res = asyncio.run(
+        commit_staged_import(
+            repo2,
+            ImportCommitRequest(staged_token=insp.staged_token, import_persona_as_standalone=False),
+            u2.id,
+        )
+    )
+    assert not res.errors
+    imp_camp = next(iter(repo2.list_campaigns(owner_id=u2.id)))
+    imp_bundle = repo2.get_campaign_state_bundle(imp_camp.id, owner_id=u2.id)
+    assert imp_camp.persona_character_id is not None
+    assert imp_camp.persona_snapshot is not None
+    assert imp_camp.persona_snapshot.portrait_url is not None
+    assert len(imp_camp.persona_snapshot.gallery) == 1
+    imp_p_char = imp_bundle.character_records[imp_camp.persona_character_id]
+    assert imp_p_char.portraits.get("default") == imp_camp.persona_snapshot.portrait_url
+    assert len(imp_p_char.gallery) == 1
+    imp_p_aid = imp_camp.persona_snapshot.portrait_url.rsplit("/", 1)[-1]
+    imp_g_aid = imp_camp.persona_snapshot.gallery[0].url.rsplit("/", 1)[-1]
+    assert safe_resolve_asset_file_path(repo2.media_dir, "images", f"{imp_p_aid}.webp").is_file()
+    assert safe_resolve_asset_file_path(repo2.media_dir, "images", f"{imp_g_aid}.webp").is_file()

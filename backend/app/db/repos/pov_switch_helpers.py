@@ -12,6 +12,10 @@ from app.db.repos.base import (
     _dump_movement_plan_json,
     utc_now_iso,
 )
+from app.db.repos.campaign_bundled_helpers import (
+    is_character_retired_on_branch,
+    load_active_branch_turn_ids_conn,
+)
 from app.db.repos.character_clone_helpers import parse_character_row_record
 from app.engine.affective_engine import seed_initial_care_state
 from app.errors import DomainBadRequestError, DomainConflictError
@@ -465,20 +469,22 @@ def apply_pov_switch_conn(
         raise DomainBadRequestError("Target actor is already the active viewpoint.")
 
     if clean_target != (campaign.persona_character_id or ""):
+        valid_turn_ids = load_active_branch_turn_ids_conn(conn, campaign.id, leaf_turn.id)
         cc_row = conn.execute(
             """
-            SELECT cc.character_id
+            SELECT cc.character_id, cc.is_retired, cc.retired_at_turn_id
             FROM campaign_characters cc
             JOIN characters ch ON ch.id = cc.character_id
             WHERE cc.campaign_id = ?
               AND cc.character_id = ?
-              AND COALESCE(cc.is_retired, 0) = 0
               AND COALESCE(ch.pending_deletion, 0) = 0
               AND COALESCE(ch.character_scope, 'library') != 'campaign_persona'
             """,
             (campaign.id, clean_target),
         ).fetchone()
-        if cc_row is None:
+        if cc_row is None or is_character_retired_on_branch(
+            cc_row["is_retired"], cc_row["retired_at_turn_id"], valid_turn_ids
+        ):
             raise DomainConflictError(
                 "Target character is not an active participant in this campaign."
             )
@@ -554,12 +560,10 @@ def apply_pov_switch_conn(
     conn.execute(
         """
         UPDATE world_state_snapshots
-        SET active_location_id = ?,
-            parties_json = ?
+        SET parties_json = ?
         WHERE turn_id = ?
         """,
         (
-            char_states[clean_target].current_location_id,
             json.dumps([p.model_dump() for p in updated_parties]),
             leaf_turn.id,
         ),

@@ -512,11 +512,13 @@ def _render_cognition_armed_route_directive(
     if pre_turn.spatial_intent != "stay":
         return None
     c_stance = character_state.physical_stance if character_state is not None else "unspecified"
+    c_autonomy = getattr(character_state, "autonomy_stance", "autonomous")
     if is_route_departure_suppressed(
         character_id,
         physical_stance=c_stance,
         pre_turn=pre_turn,
         choice_resolution=choice_resolution,
+        autonomy_stance=c_autonomy,
     ):
         return None
 
@@ -533,12 +535,14 @@ def _render_cognition_armed_route_directive(
         if char_party.leader_id != character_id:
             lst = all_character_states.get(char_party.leader_id) if all_character_states else None
             l_stance = lst.physical_stance if lst is not None else "unspecified"
+            l_autonomy = getattr(lst, "autonomy_stance", "autonomous")
             l_choice = pre_turn.choice_resolutions.get(char_party.leader_id)
             if is_route_departure_suppressed(
                 char_party.leader_id,
                 physical_stance=l_stance,
                 pre_turn=pre_turn,
                 choice_resolution=l_choice,
+                autonomy_stance=l_autonomy,
             ):
                 return None
         eligible, target_loc, stop_lbl, is_secret = is_unit_eligible_for_armed_route_departure(

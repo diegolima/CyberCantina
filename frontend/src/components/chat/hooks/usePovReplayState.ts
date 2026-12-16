@@ -128,6 +128,7 @@ export function usePovReplayState({
       setCurrentTurnDepth(null);
       setError(null);
 
+      let terminalEventSeen = false;
       try {
         await streamPovReplay(
           targetCampaignId,
@@ -168,6 +169,7 @@ export function usePovReplayState({
               if (ctrl.signal.aborted || campaignIdRef.current !== targetCampaignId) {
                 return;
               }
+              terminalEventSeen = true;
               setCompleted(ev.completed);
               setTotal(ev.total);
               setCurrentTurnDepth(null);
@@ -177,6 +179,7 @@ export function usePovReplayState({
               if (ctrl.signal.aborted || campaignIdRef.current !== targetCampaignId) {
                 return;
               }
+              terminalEventSeen = true;
               setCompleted(ev.completed);
               setTotal(ev.total);
               setError(ev.detail || "Failed to rewrite witnessed turns.");
@@ -185,6 +188,14 @@ export function usePovReplayState({
           },
           ctrl.signal
         );
+        if (
+          !terminalEventSeen &&
+          !ctrl.signal.aborted &&
+          campaignIdRef.current === targetCampaignId
+        ) {
+          setError("POV rewrite stream ended unexpectedly before completion.");
+          setStatus("error");
+        }
       } catch (err: unknown) {
         if (ctrl.signal.aborted || isAbortError(err)) {
           return;

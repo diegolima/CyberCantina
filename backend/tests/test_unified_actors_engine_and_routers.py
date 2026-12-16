@@ -16,6 +16,7 @@ from app.engine.gm_talk import _compute_branch_visibility
 from app.engine.gm_tools import execute_gm_tool
 from app.engine.llm_client import llm_client
 from app.engine.parties import resolve_phase5_spatial_and_parties
+from app.engine.phase1_pre.disclosures_and_dice import detect_persona_disclosures
 from app.routers.campaign_routes.turn_exec.context_helpers import (
     compute_turn_setup_fow_state,
     resolve_pov_and_filter_participants,
@@ -32,6 +33,8 @@ from app.schemas.character import (
     CharacterDiscoveredState,
     CharacterWizardDraft,
     CognitionBlock,
+    ItemInstance,
+    MemoryShard,
     PersonaLoreEntry,
     VoiceAnchor,
 )
@@ -74,6 +77,22 @@ def _npc_with_secret(
         initial_message=f"*{name} nods.*",
         age=hidden_age,
         age_is_secret=True,
+        inventory=[
+            ItemInstance(
+                id=f"item_{secret_lore_id}",
+                name="Ceramic Knife",
+                is_secret=True,
+                trigger_keywords=["ceramic knife"],
+            )
+        ],
+        memory_shards=[
+            MemoryShard(
+                id=f"shard_{secret_lore_id}",
+                title="Private Trauma",
+                content="Vault code 9912",
+                keywords=["9912"],
+            )
+        ],
         lore_entries=[
             PersonaLoreEntry(
                 id=secret_lore_id,
@@ -516,7 +535,9 @@ async def test_per_character_fow_turn_updates_and_gm_scoping(
     assert vis_player.unlock_lore is False
     assert sec_edge.id not in vis_player.revealed_edge_ids
     assert dock.id not in vis_player.visited_location_ids
-    assert all(c.character_scope != "campaign_persona" for c in nyx_bundle.character_records.values() if c.id in vis_player.visible_character_ids)
+    # Former Persona becomes visible as an AI cast member when switched to Nyx, while Nyx is excluded as active POV
+    assert pid in vis_player.visible_character_ids
+    assert nyx.id not in vis_player.visible_character_ids
 
     empty_repo.update_campaign_world_settings(camp.id, CampaignWorldSettings(unlock_lore=True), owner_id=uid)
     gm_bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=uid)
@@ -600,3 +621,39 @@ def test_generalized_speaker_secret_disclosures_and_gossip(empty_repo: CantinaRe
     assert gossip2[0].source_character_id == mara.id
     assert gossip2[0].recipient_character_id == zara.id
     assert gossip2[0].trait_key == "lore_syn"
+
+    # 3. Active POV Kira discloses secret age + secret ItemInstance in user_message (memory_shards never unlocked)
+    user_msg = 'I am 37 years old, carry a ceramic knife, and remember 9912.'
+    revealed_keys = detect_persona_disclosures(
+        user_message=user_msg,
+        persona_snapshot=b0.campaign.persona_snapshot,
+        already_unlocked_keys=set(),
+        present_characters_count=1,
+        mode="token_matching",
+        subject_character=kira,
+        subject_state=states2[kira.id],
+    )
+    assert set(revealed_keys) == {"age", "item_lore_syn"}
+    assert "shard_lore_syn" not in revealed_keys
+
+    states3, _, _ = apply_generalized_disclosures_and_gossip(
+        turn_id="t_disc_3",
+        raw_prose='*Kira taps the table.* "Remember 9912 if anything goes sideways."',
+        present_characters=[mara],
+        all_participants=[kira, mara, zara],
+        character_states=states2,
+        pov_actor_id=kira.id,
+        persona_character_id=pid,
+        persona_snapshot=b0.campaign.persona_snapshot,
+        current_player_state=b0.current_persona_turn_state,
+        player_revealed_keys=revealed_keys,
+        speaker_id=kira.id,
+    )
+    mara_kira_disc = states3[mara.id].actor_disclosures.get(kira.id, [])
+    assert {"age", "item_lore_syn"} <= set(mara_kira_disc)
+    assert "shard_lore_syn" not in mara_kira_disc
+    assert states3[mara.id].actor_disclosure_provenance[kira.id]["age"]["learned_from"] == kira.id
+    assert states3[mara.id].actor_disclosure_provenance[kira.id]["item_lore_syn"]["learned_from"] == kira.id
+    # Absent Zara did NOT receive Kira's direct POV disclosure
+    assert "age" not in states3[zara.id].actor_disclosures.get(kira.id, [])
+    assert "item_lore_syn" not in states3[zara.id].actor_disclosures.get(kira.id, [])

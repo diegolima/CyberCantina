@@ -4,14 +4,20 @@ import type {
   CampaignStateBundle,
   CharacterRecord,
   LocationNode,
-  MovementEvent,
-  PartyRecord,
   TurnNodeRecord,
   TurnWitnessMode,
 } from "../types";
-import { resolveActivePovActorId } from "./actorIdentity";
+import {
+  resolveActivePovActorId,
+  resolveCampaignPersonaActorId,
+} from "./actorIdentity";
+import {
+  buildOffscreenDigestForSpan,
+  type PovOffscreenDigest,
+} from "./povDigestHelpers";
+import { getActiveBranchTurnsCount } from "./turnTree";
 
-export type { TurnWitnessMode };
+export { buildOffscreenDigestForSpan, type PovOffscreenDigest, type TurnWitnessMode };
 
 export interface PovActorBadgeMeta {
   actorId: string;
@@ -122,15 +128,24 @@ export function classifyTurnWitnessMode(
     | "pre_turn"
     | "cognitions"
   >,
-  viewerActorId: string | null | undefined
+  viewerActorId: string | null | undefined,
+  personaCharacterId?: string | null
 ): TurnWitnessMode {
   const cleanViewer = (viewerActorId ?? "").trim();
   if (!cleanViewer || turn.depth_index === 0) return "native";
-  const turnPov = (turn.pov_actor_id ?? "").trim();
+  const cleanPersona = (personaCharacterId ?? "").trim();
+  const turnPov = (turn.pov_actor_id ?? "").trim() || cleanPersona;
   if (!turnPov || turnPov === cleanViewer) return "native";
 
   const viewerState = turn.character_states?.[cleanViewer];
-  const isNonWaypoint = turn.actor_id !== "__arrival__" && turn.actor_id !== "__fast_travel__";
+  const isNonWaypoint =
+    turn.actor_id !== "__arrival__" && turn.actor_id !== "__fast_travel__";
+  const isRemote =
+    isNonWaypoint &&
+    (Boolean(turn.pre_turn?.remote_comms_character_ids?.includes(cleanViewer)) ||
+      Boolean(turn.pre_turn?.threshold_target_character_ids?.includes(cleanViewer)));
+  const activeLocId = turn.world_snapshot?.active_location_id;
+
   if (viewerState?.join_meta) {
     const jm = viewerState.join_meta;
     if (jm.entry_mode === "arrived") {
@@ -138,10 +153,12 @@ export function classifyTurnWitnessMode(
         return "unwitnessed";
       }
     } else if (turn.depth_index <= jm.joined_at_depth) {
+      const jLoc = jm.join_location_id;
       if (
         !isNonWaypoint ||
         jm.witness_from_depth == null ||
-        turn.depth_index < jm.witness_from_depth
+        turn.depth_index < jm.witness_from_depth ||
+        (Boolean(jLoc) && activeLocId !== jLoc && !isRemote)
       ) {
         return "unwitnessed";
       }
@@ -157,7 +174,6 @@ export function classifyTurnWitnessMode(
   const isViewerInTransit =
     turn.actor_id !== cleanViewer && (inTransitByPlan || inTransitByParty);
 
-  const activeLocId = turn.world_snapshot?.active_location_id;
   if (
     !isViewerInTransit &&
     (turn.actor_id === cleanViewer ||
@@ -170,11 +186,7 @@ export function classifyTurnWitnessMode(
   if (!isNonWaypoint) {
     return "unwitnessed";
   }
-
-  if (turn.pre_turn?.remote_comms_character_ids?.includes(cleanViewer)) {
-    return "witnessed";
-  }
-  if (turn.pre_turn?.threshold_target_character_ids?.includes(cleanViewer)) {
+  if (isRemote) {
     return "witnessed";
   }
   const viewerCog = turn.cognitions?.[cleanViewer];
@@ -182,136 +194,6 @@ export function classifyTurnWitnessMode(
     return "witnessed";
   }
   return "unwitnessed";
-}
-
-export interface PovOffscreenDigest {
-  id: string;
-  startTurnId: string;
-  endTurnId: string;
-  startDepth: number;
-  endDepth: number;
-  turnCount: number;
-  startTimestamp: string;
-  endTimestamp: string;
-  elapsedMinutes: number | null;
-  locationsVisited: string[];
-  movementHighlights: string[];
-}
-
-function summarizeOffscreenMovementEvent(
-  ev: MovementEvent,
-  viewerActorId: string,
-  parties: readonly PartyRecord[],
-  locNameMap: Readonly<Record<string, string>>
-): string | null {
-  const toName = locNameMap[ev.to_location_id] || ev.to_location_id;
-  const fromName = locNameMap[ev.from_location_id] || ev.from_location_id;
-  const isDirectTarget = ev.character_id === viewerActorId;
-  const partyId = ev.party_id || ev.unit_id;
-  const matchedParty =
-    ev.unit_kind === "party"
-      ? parties.find((p) => p.id === partyId && p.member_ids.includes(viewerActorId))
-      : undefined;
-  const isPartyTarget = Boolean(matchedParty);
-  if (!isDirectTarget && !isPartyTarget) return null;
-
-  const prefix =
-    !isDirectTarget && isPartyTarget
-      ? `${matchedParty?.name || ev.unit_name || "Party"}: `
-      : "";
-
-  let summary: string | null;
-  switch (ev.kind) {
-    case "route_departure":
-    case "excused_departure":
-      summary = `Departed ${fromName} toward ${toName}.`;
-      break;
-    case "moved":
-    case "arrived_destination":
-    case "arrived_at_player_location":
-      summary = `Arrived at ${toName}.`;
-      break;
-    case "in_transit":
-      summary = `Traveled between ${fromName} and ${toName}.`;
-      break;
-    case "knocked_at_threshold":
-      summary = `Waited at the threshold of ${toName}.`;
-      break;
-    case "blocked":
-      summary = `Route toward ${toName} was blocked.`;
-      break;
-    case "rerouted":
-      summary = `Rerouted toward ${toName}.`;
-      break;
-    case "appointment_started":
-    case "appointment_partial_started":
-    case "appointment_completed":
-    case "appointment_missed":
-      summary = ev.note?.trim() || `${ev.kind.replace(/_/g, " ")} at ${toName}.`;
-      break;
-    default:
-      summary = ev.note?.trim() || null;
-  }
-  return summary ? `${prefix}${summary}` : null;
-}
-
-/** Build a deterministic, spoiler-safe offscreen digest for a contiguous span of unwitnessed turns. */
-export function buildOffscreenDigestForSpan(
-  turns: readonly TurnNodeRecord[],
-  viewerActorId: string,
-  locNameMap: Readonly<Record<string, string>>
-): PovOffscreenDigest {
-  const first = turns[0];
-  const last = turns[turns.length - 1];
-  const startElapsed = first.world_snapshot?.campaign_elapsed_minutes;
-  const endElapsed = last.world_snapshot?.campaign_elapsed_minutes;
-  const elapsedMinutes =
-    typeof startElapsed === "number" && typeof endElapsed === "number"
-      ? Math.max(0, endElapsed - startElapsed)
-      : null;
-
-  const locationsVisited: string[] = [];
-  const seenLocs = new Set<string>();
-  const movementHighlights: string[] = [];
-  const seenHighlights = new Set<string>();
-
-  for (const t of turns) {
-    const locId = t.character_states?.[viewerActorId]?.current_location_id;
-    if (locId) {
-      const locName = locNameMap[locId] || locId;
-      if (!seenLocs.has(locName)) {
-        seenLocs.add(locName);
-        locationsVisited.push(locName);
-      }
-    }
-    const turnParties = t.world_snapshot?.parties ?? [];
-    for (const ev of t.post_turn?.party_event_delta?.movement_events ?? []) {
-      const line = summarizeOffscreenMovementEvent(
-        ev,
-        viewerActorId,
-        turnParties,
-        locNameMap
-      );
-      if (line && !seenHighlights.has(line)) {
-        seenHighlights.add(line);
-        movementHighlights.push(line);
-      }
-    }
-  }
-
-  return {
-    id: `offscreen:${first.id}:${last.id}`,
-    startTurnId: first.id,
-    endTurnId: last.id,
-    startDepth: first.depth_index,
-    endDepth: last.depth_index,
-    turnCount: turns.length,
-    startTimestamp: first.world_snapshot?.world_timestamp || "",
-    endTimestamp: last.world_snapshot?.world_timestamp || "",
-    elapsedMinutes,
-    locationsVisited,
-    movementHighlights,
-  };
 }
 
 export type PovArchiveEntry =
@@ -333,6 +215,10 @@ export interface PovFeedProjection {
   isPovCutActive: boolean;
   /** ID of the last turn before the active POV cutover (or null if none). */
   cutAnchorTurnId: string | null;
+  /** Depth index of the cut anchor turn (when known from loaded turns, turn_tree, or chapters). */
+  cutAnchorDepth: number | null;
+  /** True when POV Cut is active but the cut anchor precedes loaded unchaptered turns. */
+  hasOutOfWindowArchive: boolean;
   /** Names of original POVs represented inside the collapsed archive. */
   archiveOriginalPovLabels: string[];
   /** Collapsed archive items (witnessed turns + offscreen digests) before the active POV cut. */
@@ -348,14 +234,27 @@ export interface PovFeedProjection {
 export function computePovFeedProjection(params: {
   bundle: Pick<
     CampaignStateBundle,
-    "campaign" | "active_branch_turns" | "character_records" | "visible_locations"
+    | "campaign"
+    | "active_branch_turns"
+    | "character_records"
+    | "visible_locations"
+    | "turn_tree"
+    | "chapters"
   >;
   allCharacters?: readonly CharacterRecord[];
   visibleLocations?: readonly LocationNode[];
   gmUnlockLore: boolean;
+  loadedChaptersById?: Readonly<Record<string, readonly TurnNodeRecord[]>>;
 }): PovFeedProjection {
-  const { bundle, allCharacters = [], visibleLocations, gmUnlockLore } = params;
+  const {
+    bundle,
+    allCharacters = [],
+    visibleLocations,
+    gmUnlockLore,
+    loadedChaptersById,
+  } = params;
   const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  const personaCharacterId = resolveCampaignPersonaActorId(bundle.campaign);
   const actorNameMap = buildPovActorNameMap(bundle, allCharacters);
   const activePovName =
     (activePovActorId && actorNameMap[activePovActorId]) ||
@@ -368,14 +267,32 @@ export function computePovFeedProjection(params: {
   }
 
   const turns = bundle.active_branch_turns ?? [];
+  const loadedChapterTurnLists = Object.values(loadedChaptersById ?? {});
+  const treeNodes = (bundle.turn_tree ?? []).filter((n) => n.is_on_active_branch);
+  const effectivePovOf = (node: {
+    depth_index: number;
+    pov_actor_id?: string | null;
+  }) =>
+    node.depth_index > 0
+      ? (node.pov_actor_id ?? "").trim() || personaCharacterId || ""
+      : "";
+
   const hasCrossPovTurns = Boolean(
     activePovActorId &&
-      turns.some(
-        (t) =>
-          t.depth_index > 0 &&
-          Boolean(t.pov_actor_id?.trim()) &&
-          t.pov_actor_id?.trim() !== activePovActorId
-      )
+      (turns.some((t) => {
+        const p = effectivePovOf(t);
+        return Boolean(p) && p !== activePovActorId;
+      }) ||
+        loadedChapterTurnLists.some((list) =>
+          list.some((t) => {
+            const p = effectivePovOf(t);
+            return Boolean(p) && p !== activePovActorId;
+          })
+        ) ||
+        treeNodes.some((n) => {
+          const p = effectivePovOf(n);
+          return Boolean(p) && p !== activePovActorId;
+        }))
   );
   const explicitCutAnchorId = bundle.campaign.pov_cut_anchor_turn_id?.trim() || null;
   const hasCrossPovHistory = hasCrossPovTurns || Boolean(explicitCutAnchorId);
@@ -386,6 +303,8 @@ export function computePovFeedProjection(params: {
     hasCrossPovHistory,
     isPovCutActive: false,
     cutAnchorTurnId: explicitCutAnchorId,
+    cutAnchorDepth: null,
+    hasOutOfWindowArchive: false,
     archiveOriginalPovLabels: [],
     archiveEntries: [],
     archivedTurnIds: new Set<string>(),
@@ -393,34 +312,95 @@ export function computePovFeedProjection(params: {
     suppressedUnwitnessedTurnIds: new Set<string>(),
   };
 
-  if (!activePovActorId || gmUnlockLore || !hasCrossPovHistory || turns.length === 0) {
+  if (!activePovActorId || gmUnlockLore || !hasCrossPovHistory) {
     return emptyProjection;
   }
 
-  const replayMode = bundle.campaign.pov_replay_mode ?? "cut";
-  // Determine cut index: either explicit anchor turn index, or last non-native POV turn index.
+  const replayMode = bundle.campaign.pov_replay_mode ?? "replay";
   let cutEndIdx = -1;
+  let cutAnchorDepth: number | null = null;
   if (explicitCutAnchorId) {
     cutEndIdx = turns.findIndex((t) => t.id === explicitCutAnchorId);
+    if (cutEndIdx >= 0) {
+      cutAnchorDepth = turns[cutEndIdx].depth_index;
+    } else {
+      const treeMatch =
+        treeNodes.find((n) => n.id === explicitCutAnchorId) ??
+        (bundle.turn_tree ?? []).find((n) => n.id === explicitCutAnchorId);
+      if (treeMatch) {
+        cutAnchorDepth = treeMatch.depth_index;
+      } else {
+        for (const chTurns of loadedChapterTurnLists) {
+          const m = chTurns.find((t) => t.id === explicitCutAnchorId);
+          if (m) {
+            cutAnchorDepth = m.depth_index;
+            break;
+          }
+        }
+      }
+    }
   }
-  if (cutEndIdx < 0) {
+  if (cutEndIdx < 0 && cutAnchorDepth === null) {
     for (let i = turns.length - 1; i >= 0; i -= 1) {
       const t = turns[i];
-      if (t.depth_index > 0 && t.pov_actor_id && t.pov_actor_id !== activePovActorId) {
+      const tPov = effectivePovOf(t);
+      if (tPov && tPov !== activePovActorId) {
         cutEndIdx = i;
+        cutAnchorDepth = t.depth_index;
+        break;
+      }
+    }
+  }
+  if (cutEndIdx < 0 && cutAnchorDepth === null && treeNodes.length > 0) {
+    for (let i = treeNodes.length - 1; i >= 0; i -= 1) {
+      const n = treeNodes[i];
+      const nPov = effectivePovOf(n);
+      if (nPov && nPov !== activePovActorId) {
+        cutAnchorDepth = n.depth_index;
         break;
       }
     }
   }
 
-  const isPovCutActive = replayMode === "cut" && cutEndIdx >= 0;
-  const archiveTurns = isPovCutActive ? turns.slice(0, cutEndIdx + 1) : [];
-  const postCutTurns = isPovCutActive ? turns.slice(cutEndIdx + 1) : turns;
+  const isPovCutActive =
+    replayMode === "cut" &&
+    (cutEndIdx >= 0 || cutAnchorDepth !== null || Boolean(explicitCutAnchorId));
+  const archiveTurns = isPovCutActive
+    ? cutEndIdx >= 0
+      ? turns.slice(0, cutEndIdx + 1)
+      : cutAnchorDepth !== null
+        ? turns.filter((t) => t.depth_index <= cutAnchorDepth)
+        : []
+    : [];
+  const postCutTurns = isPovCutActive
+    ? cutEndIdx >= 0
+      ? turns.slice(cutEndIdx + 1)
+      : cutAnchorDepth !== null
+        ? turns.filter((t) => t.depth_index > cutAnchorDepth)
+        : turns
+    : turns;
+  const hasOutOfWindowArchive = Boolean(
+    isPovCutActive &&
+      cutEndIdx < 0 &&
+      (Boolean(explicitCutAnchorId) || cutAnchorDepth !== null)
+  );
 
   const archivedTurnIds = new Set<string>();
   const archiveEntries: PovArchiveEntry[] = [];
   const archiveLabelsSeen = new Set<string>();
   const archiveOriginalPovLabels: string[] = [];
+
+  const personaFallbackLabel =
+    bundle.campaign.persona_snapshot?.name?.trim() || "Persona";
+  const resolveOriginalLabel = (rawPovId: string | null | undefined) => {
+    const origPovId = (rawPovId ?? "").trim() || (personaCharacterId ?? "");
+    return (
+      (origPovId && actorNameMap[origPovId]) ||
+      (origPovId && personaCharacterId && origPovId === personaCharacterId
+        ? personaFallbackLabel
+        : activePovName)
+    );
+  };
 
   let unwitnessedRun: TurnNodeRecord[] = [];
   const flushArchiveUnwitnessed = () => {
@@ -434,14 +414,12 @@ export function computePovFeedProjection(params: {
 
   for (const t of archiveTurns) {
     archivedTurnIds.add(t.id);
-    const wMode = classifyTurnWitnessMode(t, activePovActorId);
+    const wMode = classifyTurnWitnessMode(t, activePovActorId, personaCharacterId);
     if (wMode === "unwitnessed") {
       unwitnessedRun.push(t);
     } else {
       flushArchiveUnwitnessed();
-      const origPovId = (t.pov_actor_id ?? "").trim();
-      const origLabel =
-        (origPovId && actorNameMap[origPovId]) || activePovName;
+      const origLabel = resolveOriginalLabel(t.pov_actor_id);
       if (origLabel && !archiveLabelsSeen.has(origLabel)) {
         archiveLabelsSeen.add(origLabel);
         archiveOriginalPovLabels.push(origLabel);
@@ -455,28 +433,70 @@ export function computePovFeedProjection(params: {
   }
   flushArchiveUnwitnessed();
 
-  const digestByFirstTurnId = new Map<string, PovOffscreenDigest>();
-  const suppressedUnwitnessedTurnIds = new Set<string>();
-  let mainUnwitnessed: TurnNodeRecord[] = [];
-  const flushMainUnwitnessed = () => {
-    if (mainUnwitnessed.length === 0) return;
-    const digest = buildOffscreenDigestForSpan(mainUnwitnessed, activePovActorId, locNameMap);
-    digestByFirstTurnId.set(mainUnwitnessed[0].id, digest);
-    for (let i = 1; i < mainUnwitnessed.length; i += 1) {
-      suppressedUnwitnessedTurnIds.add(mainUnwitnessed[i].id);
+  if (isPovCutActive && archiveOriginalPovLabels.length === 0 && cutAnchorDepth !== null) {
+    for (const node of treeNodes) {
+      if (node.depth_index <= 0 || node.depth_index > cutAnchorDepth) continue;
+      const nPov = effectivePovOf(node);
+      if (!nPov || nPov === activePovActorId) continue;
+      const lbl = resolveOriginalLabel(node.pov_actor_id);
+      if (lbl && !archiveLabelsSeen.has(lbl)) {
+        archiveLabelsSeen.add(lbl);
+        archiveOriginalPovLabels.push(lbl);
+      }
     }
-    mainUnwitnessed = [];
-  };
-
-  for (const t of postCutTurns) {
-    const wMode = classifyTurnWitnessMode(t, activePovActorId);
-    if (wMode === "unwitnessed") {
-      mainUnwitnessed.push(t);
-    } else {
-      flushMainUnwitnessed();
+    if (archiveOriginalPovLabels.length === 0) {
+      for (const chTurns of loadedChapterTurnLists) {
+        for (const t of chTurns) {
+          if (t.depth_index <= 0 || t.depth_index > cutAnchorDepth) continue;
+          const tPov = effectivePovOf(t);
+          if (!tPov || tPov === activePovActorId) continue;
+          const lbl = resolveOriginalLabel(t.pov_actor_id);
+          if (lbl && !archiveLabelsSeen.has(lbl)) {
+            archiveLabelsSeen.add(lbl);
+            archiveOriginalPovLabels.push(lbl);
+          }
+        }
+      }
     }
   }
-  flushMainUnwitnessed();
+
+  const digestByFirstTurnId = new Map<string, PovOffscreenDigest>();
+  const suppressedUnwitnessedTurnIds = new Set<string>();
+  const collectUnwitnessedSpans = (list: readonly TurnNodeRecord[]) => {
+    let run: TurnNodeRecord[] = [];
+    const flushRun = () => {
+      if (run.length === 0) return;
+      const digest = buildOffscreenDigestForSpan(run, activePovActorId, locNameMap);
+      digestByFirstTurnId.set(run[0].id, digest);
+      for (let i = 1; i < run.length; i += 1) {
+        suppressedUnwitnessedTurnIds.add(run[i].id);
+      }
+      run = [];
+    };
+    for (const t of list) {
+      const wMode = classifyTurnWitnessMode(t, activePovActorId, personaCharacterId);
+      if (wMode === "unwitnessed") {
+        run.push(t);
+      } else {
+        flushRun();
+      }
+    }
+    flushRun();
+  };
+
+  collectUnwitnessedSpans(postCutTurns);
+
+  const activeBranchTurnIds = new Set(turns.map((t) => t.id));
+  for (const chTurns of loadedChapterTurnLists) {
+    const extraTurns = chTurns.filter((t) => !activeBranchTurnIds.has(t.id));
+    if (extraTurns.length === 0) continue;
+    if (isPovCutActive && cutAnchorDepth !== null) {
+      collectUnwitnessedSpans(extraTurns.filter((t) => t.depth_index <= cutAnchorDepth));
+      collectUnwitnessedSpans(extraTurns.filter((t) => t.depth_index > cutAnchorDepth));
+    } else {
+      collectUnwitnessedSpans(extraTurns);
+    }
+  }
 
   return {
     activePovActorId,
@@ -484,6 +504,8 @@ export function computePovFeedProjection(params: {
     hasCrossPovHistory,
     isPovCutActive,
     cutAnchorTurnId: cutEndIdx >= 0 ? turns[cutEndIdx]?.id ?? null : explicitCutAnchorId,
+    cutAnchorDepth,
+    hasOutOfWindowArchive,
     archiveOriginalPovLabels,
     archiveEntries,
     archivedTurnIds,
@@ -515,8 +537,13 @@ export function resolveEffectiveTurnPovDisplay(params: {
 }): ResolvedTurnPovDisplay {
   const { turn, bundle, gmUnlockLore, allCharacters = [] } = params;
   const activePovActorId = resolveActivePovActorId(bundle.campaign);
-  const witnessMode = classifyTurnWitnessMode(turn, activePovActorId);
-  const replayMode = bundle.campaign.pov_replay_mode ?? "cut";
+  const personaCharacterId = resolveCampaignPersonaActorId(bundle.campaign);
+  const witnessMode = classifyTurnWitnessMode(
+    turn,
+    activePovActorId,
+    personaCharacterId
+  );
+  const replayMode = bundle.campaign.pov_replay_mode ?? "replay";
   const rawView = bundle.pov_views_by_turn_id?.[turn.id] ?? null;
   const matchesActiveViewer = Boolean(
     rawView &&
@@ -525,10 +552,11 @@ export function resolveEffectiveTurnPovDisplay(params: {
         rawView.viewer_actor_id === activePovActorId)
   );
   const povView = matchesActiveViewer ? rawView : null;
-  const hasCachedPovView = Boolean(povView && povView.pov_prose.trim());
+  const hasCachedPovView = Boolean(povView && povView.pov_prose?.trim());
 
   const originalPovBadge = resolvePovActorBadge({
-    povActorId: turn.pov_actor_id,
+    povActorId:
+      turn.pov_actor_id ?? (turn.depth_index > 0 ? personaCharacterId : null),
     campaign: bundle.campaign,
     characterRecords: bundle.character_records,
     allCharacters,
@@ -545,9 +573,11 @@ export function resolveEffectiveTurnPovDisplay(params: {
   return {
     witnessMode,
     isRewrittenView,
-    displayProse: isRewrittenView ? povView!.pov_prose : turn.raw_prose,
+    displayProse: isRewrittenView
+      ? (povView!.pov_prose ?? turn.raw_prose)
+      : turn.raw_prose,
     displayUserMessage:
-      isRewrittenView && povView!.pov_action_summary.trim()
+      isRewrittenView && povView!.pov_action_summary?.trim()
         ? povView!.pov_action_summary
         : turn.user_message,
     originalPovLabel,
@@ -557,40 +587,137 @@ export function resolveEffectiveTurnPovDisplay(params: {
   };
 }
 
+/** Collect deduplicated loaded turns across active branch and expanded slim chapters in depth order. */
+function collectLoadedWitnessedTurns(
+  bundle: Pick<
+    CampaignStateBundle,
+    "campaign" | "active_branch_turns" | "pov_views_by_turn_id"
+  >,
+  loadedChaptersById?: Readonly<Record<string, readonly TurnNodeRecord[]>>
+): {
+  witnessed: TurnNodeRecord[];
+  activePovActorId: string | null;
+} {
+  const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  if (!activePovActorId) {
+    return { witnessed: [], activePovActorId: null };
+  }
+  const personaCharacterId = resolveCampaignPersonaActorId(bundle.campaign);
+  const byId = new Map<string, TurnNodeRecord>();
+  for (const list of Object.values(loadedChaptersById ?? {})) {
+    for (const t of list) {
+      byId.set(t.id, t);
+    }
+  }
+  for (const t of bundle.active_branch_turns ?? []) {
+    byId.set(t.id, t);
+  }
+  const sorted = Array.from(byId.values()).sort(
+    (a, b) => a.depth_index - b.depth_index
+  );
+  const witnessed = sorted.filter(
+    (t) =>
+      t.depth_index > 0 &&
+      t.actor_id !== "__arrival__" &&
+      t.actor_id !== "__fast_travel__" &&
+      classifyTurnWitnessMode(t, activePovActorId, personaCharacterId) ===
+        "witnessed"
+  );
+  return { witnessed, activePovActorId };
+}
+
 /** Count loaded witnessed prose turns missing a cached `TurnPovViewRecord` for the active POV. */
 export function countUncachedWitnessedTurns(
   bundle: Pick<
     CampaignStateBundle,
     "campaign" | "active_branch_turns" | "pov_views_by_turn_id"
   >,
-  gmUnlockLore: boolean
+  gmUnlockLore: boolean,
+  loadedChaptersById?: Readonly<Record<string, readonly TurnNodeRecord[]>>
 ): number {
   if (gmUnlockLore) return 0;
-  const activePovActorId = resolveActivePovActorId(bundle.campaign);
+  const { witnessed, activePovActorId } = collectLoadedWitnessedTurns(
+    bundle,
+    loadedChaptersById
+  );
   if (!activePovActorId) return 0;
   const views = bundle.pov_views_by_turn_id ?? {};
   let missing = 0;
-  for (const t of bundle.active_branch_turns ?? []) {
-    if (
-      t.depth_index <= 0 ||
-      t.actor_id === "__arrival__" ||
-      t.actor_id === "__fast_travel__"
-    ) {
-      continue;
-    }
-    if (classifyTurnWitnessMode(t, activePovActorId) !== "witnessed") {
-      continue;
-    }
+  for (const t of witnessed) {
     const existing = views[t.id];
     if (
       !existing ||
       existing.viewer_actor_id !== activePovActorId ||
-      !existing.pov_prose.trim()
+      !existing.pov_prose?.trim()
     ) {
       missing += 1;
     }
   }
   return missing;
+}
+
+/** Resolve the optimal replay scope and `beforeTurnId` for `"Rewrite earlier turns"`. */
+export function resolveBackfillReplayRequest(
+  bundle: Pick<
+    CampaignStateBundle,
+    | "campaign"
+    | "active_branch_turns"
+    | "pov_views_by_turn_id"
+    | "turn_tree"
+    | "turn_window"
+    | "chapters"
+  >,
+  gmUnlockLore: boolean,
+  loadedChaptersById?: Readonly<Record<string, readonly TurnNodeRecord[]>>
+): {
+  scope: "recent_window" | "earlier_backfill" | "all_from_cut";
+  recentLimit: number;
+  beforeTurnId?: string | null;
+} {
+  if (gmUnlockLore) {
+    return { scope: "earlier_backfill", recentLimit: 20 };
+  }
+  const { witnessed, activePovActorId } = collectLoadedWitnessedTurns(
+    bundle,
+    loadedChaptersById
+  );
+  if (!activePovActorId) {
+    return { scope: "earlier_backfill", recentLimit: 20 };
+  }
+  const views = bundle.pov_views_by_turn_id ?? {};
+  const isCached = (t: TurnNodeRecord) => {
+    const existing = views[t.id];
+    return Boolean(
+      existing &&
+        existing.viewer_actor_id === activePovActorId &&
+        existing.pov_prose?.trim()
+    );
+  };
+  const earliestRewritten = witnessed.find((t) => isCached(t)) ?? null;
+  const unrewritten = witnessed.filter((t) => !isCached(t));
+  const totalBranchCount = getActiveBranchTurnsCount(bundle as CampaignStateBundle);
+
+  if (unrewritten.length === 0) {
+    return {
+      scope: "earlier_backfill",
+      recentLimit: 20,
+      beforeTurnId: earliestRewritten?.id ?? null,
+    };
+  }
+  if (totalBranchCount <= 20) {
+    return { scope: "recent_window", recentLimit: 20 };
+  }
+  if (
+    earliestRewritten &&
+    unrewritten.every((t) => t.depth_index < earliestRewritten.depth_index)
+  ) {
+    return {
+      scope: "earlier_backfill",
+      recentLimit: 20,
+      beforeTurnId: earliestRewritten.id,
+    };
+  }
+  return { scope: "all_from_cut", recentLimit: 20 };
 }
 
 /** Resolve ordered unique POV actor badges represented inside a chapter's turn span. */

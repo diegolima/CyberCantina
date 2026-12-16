@@ -6,6 +6,8 @@ import asyncio
 
 from collections.abc import Mapping, Sequence
 
+from typing import Any
+
 from app.config import settings
 from app.engine.affective_engine import (
     ensure_snapshot_care_state,
@@ -78,6 +80,7 @@ from app.engine.cognition.prompt_sections import (
     post_process_cognition_block,
     render_cautious_autonomy_guardrail,
     render_prior_cues_section,
+    resolve_phase3_pov_context,
 )
 from app.engine.cognition.remote_comms import (
     emit_empty_phase3_events,
@@ -140,6 +143,9 @@ async def run_character_cognition_agent(
     leader_excuse_eligible: bool = False,
     overheard_remote_speech: str = "",
     suppress_subtext: bool = False,
+    primary_target_id: str | None = None,
+    persona_character_id: str | None = None,
+    player_label: str | None = None,
     _fallback_out: list[bool] | None = None,
 ) -> CognitionBlock:
     """Execute a single character subconscious cognition agent turn."""
@@ -200,16 +206,15 @@ async def run_character_cognition_agent(
                 f"- Directive: {r.plan_directive}\n"
             )
         elif is_party_invite_roll:
-            player_label = (
-                known_persona.name.strip()
-                if known_persona is not None and known_persona.name and known_persona.name.strip()
-                else "Player"
+            eff_player_label = (
+                player_label.strip() if player_label and player_label.strip()
+                else (known_persona.name.strip() if known_persona is not None and known_persona.name and known_persona.name.strip() else "Player")
             )
             roll_text = (
-                f"\n=== PARTY INVITATION PERSUASION CHECK ({player_label} -> {character.name}) ===\n"
-                f"- Roll Meaning: This check measures how persuasively {player_label}'s recruitment pitch landed "
+                f"\n=== PARTY INVITATION PERSUASION CHECK ({eff_player_label} -> {character.name}) ===\n"
+                f"- Roll Meaning: This check measures how persuasively {eff_player_label}'s recruitment pitch landed "
                 f"(NOT {character.name}'s willpower to refuse).\n"
-                f"- Polarity: Clean/Critical Success means {player_label}'s pitch landed persuasively and pulls toward accept; "
+                f"- Polarity: Clean/Critical Success means {eff_player_label}'s pitch landed persuasively and pulls toward accept; "
                 f"Failure/Critical Failure means the pitch fell flat or backfired and pulls toward refuse.\n"
                 f"- Attempt: {r.action_description} ({r.skill_or_approach})\n"
                 f"- Result: [{r.outcome_tier}] (d20({r.d20_raw}) + {r.modifier} = {r.total} vs DC {r.difficulty_class})\n"
@@ -254,20 +259,16 @@ async def run_character_cognition_agent(
     else:
         anchor_guideline = "*(Anchor guideline: Evolve your emotional stance naturally from this baseline unless this turn introduces an acute shock, betrayal, or danger.)*"
 
-    prior_care = ensure_snapshot_care_state(
-        previous_state,
-        character.baseline_psyche,
-    )
+    eff_primary = (primary_target_id or "").strip() or "user"
+    eff_ctrl_persona = persona_character_id if (not primary_target_id or primary_target_id == persona_character_id) else None
+    eff_player_label = player_label.strip() if player_label and player_label.strip() else (known_persona.name.strip() if known_persona is not None and known_persona.name else None)
+    prior_care = ensure_snapshot_care_state(previous_state, character.baseline_psyche, primary_target_id=eff_primary)
     co_present_name_map = {c.id: c.name for c in co_present_characters}
     co_present_ids_set = {c.id for c in co_present_characters}
     affective_anchor_block = render_zone4_affective_block(
-        prior_care,
-        character_name=character.name,
-        persona_name=known_persona.name if known_persona is not None else None,
-        character_name_map=co_present_name_map,
-        active_speaker_id=pre_turn.active_speaker_id,
-        co_present_ids=co_present_ids_set,
-        max_npc_edges=2,
+        prior_care, character_name=character.name, persona_name=eff_player_label,
+        character_name_map=co_present_name_map, active_speaker_id=pre_turn.active_speaker_id,
+        co_present_ids=co_present_ids_set, max_npc_edges=2, primary_target_id=eff_primary,
     )
 
     choice_directive_text = ""
@@ -497,23 +498,15 @@ async def run_character_cognition_agent(
             current_location_id=active_location.id,
         )
     party_cognition_section = render_cognition_party_context(
-        character_id=character.id,
-        character_name=character.name,
-        active_parties=eff_parties,
-        active_location_id=active_location.id,
-        pre_turn=pre_turn,
-        character_name_map=party_name_map,
-        character_state=previous_state,
-        persona_name=known_persona.name if known_persona is not None else None,
-        world_timestamp=eff_world_time or None,
-        world_edges=world.edges,
-        location_names={loc.id: loc.name for loc in world.locations},
+        character_id=character.id, character_name=character.name, active_parties=eff_parties,
+        active_location_id=active_location.id, pre_turn=pre_turn, character_name_map=party_name_map,
+        character_state=previous_state, persona_name=eff_player_label, world_timestamp=eff_world_time or None,
+        world_edges=world.edges, location_names={loc.id: loc.name for loc in world.locations},
         valid_location_ids={loc.id for loc in world.locations},
-        non_secret_reachable_location_ids=eff_reachable_ids,
-        choice_resolution=choice_resolution,
-        leader_excusing_self=leader_excusing_self,
-        leader_excuse_eligible=leader_excuse_eligible,
-        all_character_states=all_character_states,
+        non_secret_reachable_location_ids=eff_reachable_ids, choice_resolution=choice_resolution,
+        leader_excusing_self=leader_excusing_self, leader_excuse_eligible=leader_excuse_eligible,
+        all_character_states=all_character_states, player_actor_id=primary_target_id,
+        persona_character_id=eff_ctrl_persona,
     )
     party_ctx_block = f"{party_cognition_section}\n\n" if party_cognition_section else ""
     arrivals_ctx_block = f"{recent_arrivals_cue.strip()}\n\n" if recent_arrivals_cue and recent_arrivals_cue.strip() else ""
@@ -557,20 +550,13 @@ async def run_character_cognition_agent(
     active_client = getattr(p3_mod, "llm_client", llm_client) if p3_mod else llm_client
 
     travel_intent_enum = resolve_character_travel_intent_enum(
-        character.id,
-        eff_parties,
-        active_location.id,
-        player_moving=(pre_turn.spatial_intent != "stay"),
-        is_narrator=False,
-        pre_turn=pre_turn,
-        choice_resolution=choice_resolution,
-        character_state=previous_state,
-        world_timestamp=world_timestamp,
-        world_edges=world.edges,
+        character.id, eff_parties, active_location.id, player_moving=(pre_turn.spatial_intent != "stay"),
+        is_narrator=False, pre_turn=pre_turn, choice_resolution=choice_resolution,
+        character_state=previous_state, world_timestamp=world_timestamp, world_edges=world.edges,
         valid_location_ids={loc.id for loc in world.locations},
         non_secret_reachable_location_ids=eff_reachable_ids,
-        leader_excusing_self=leader_excusing_self,
-        leader_excuse_eligible=leader_excuse_eligible,
+        leader_excusing_self=leader_excusing_self, leader_excuse_eligible=leader_excuse_eligible,
+        player_actor_id=primary_target_id, persona_character_id=eff_ctrl_persona,
     )
     include_party_invite = bool(
         pre_turn.party_action is not None
@@ -638,22 +624,40 @@ async def run_character_cognition_agent(
         if _fallback_out is not None:
             _fallback_out.append(True)
         return heuristic_character_cognition(
-            user_message=user_message,
-            character=character,
-            previous_state=previous_state,
-            pre_turn=pre_turn,
-            prior_cues=prior_cues,
-            role=role,
-            choice_resolution=choice_resolution,
-            known_persona=known_persona,
-            public_message=public_message,
-            char_whisper=char_whisper,
-            active_parties=eff_parties,
+            user_message=user_message, character=character, previous_state=previous_state, pre_turn=pre_turn,
+            prior_cues=prior_cues, role=role, choice_resolution=choice_resolution, known_persona=known_persona,
+            public_message=public_message, char_whisper=char_whisper, active_parties=eff_parties,
             active_location_id=active_location.id,
-            active_location_name=_resolve_location_name(
-                previous_state.current_location_id, active_location, world
-            ),
+            active_location_name=_resolve_location_name(previous_state.current_location_id, active_location, world),
+            primary_target_id=primary_target_id, persona_character_id=eff_ctrl_persona,
         )
+
+
+def _heuristic_entry_fallback(
+    *,
+    context: TurnContextBundle,
+    entry: Phase3RosterEntry,
+    char: CharacterRecord,
+    known_p: DiscoveredPersonaView | None,
+    pub_text: str,
+    char_w: Any,
+    c_res: Any,
+    eff_pov_id: str | None,
+    eff_ctrl_persona_id: str | None,
+    prior_cues: list[PriorCognitionCue] | None = None,
+) -> tuple[CharacterStateSnapshot, CognitionBlock]:
+    char_prev = context.all_character_states.get(char.id) or resolve_character_previous_state(
+        context.branch_turns, char, context.active_location.id, primary_target_id=eff_pov_id or "user",
+    )
+    cog = heuristic_character_cognition(
+        user_message=context.user_message, character=char, previous_state=char_prev, pre_turn=context.pre_turn,
+        prior_cues=prior_cues, role=entry.role, choice_resolution=c_res, known_persona=known_p,
+        public_message=pub_text, char_whisper=char_w, active_parties=context.active_parties,
+        active_location_id=context.active_location.id,
+        active_location_name=_resolve_location_name(char_prev.current_location_id, context.active_location, context.world),
+        primary_target_id=eff_pov_id, persona_character_id=eff_ctrl_persona_id,
+    )
+    return char_prev, cog
 
 
 async def run_phase3_multi_cognition(
@@ -688,6 +692,8 @@ async def run_phase3_multi_cognition(
                 roster=roster,
             )
         )
+
+    eff_pov_id, eff_ctrl_persona_id, eff_player_label = resolve_phase3_pov_context(context)
 
     results: dict[str, CognitionBlock] = {}
     semaphore = asyncio.Semaphore(4)
@@ -776,33 +782,17 @@ async def run_phase3_multi_cognition(
                         leader_excuse_eligible=l_excuse_eligible,
                         overheard_remote_speech=overheard_remote_block,
                         suppress_subtext=has_other_character_whispers(decomp, char.id),
-                        _fallback_out=fb_flags,
+                        primary_target_id=eff_pov_id, persona_character_id=eff_ctrl_persona_id,
+                        player_label=eff_player_label, _fallback_out=fb_flags,
                     )
                 used_fallback = any(fb_flags)
             except ContentFilterBlockedError:
                 raise
             except Exception as err:
                 logger.warning("Parallel Phase 3 error for %s: %s", char.name, err)
-                char_prev = context.all_character_states.get(
-                    char.id
-                ) or resolve_character_previous_state(
-                    context.branch_turns, char, context.active_location.id
-                )
-                cog = heuristic_character_cognition(
-                    user_message=context.user_message,
-                    character=char,
-                    previous_state=char_prev,
-                    pre_turn=context.pre_turn,
-                    role=entry.role,
-                    choice_resolution=c_res,
-                    known_persona=known_p,
-                    public_message=pub_text,
-                    char_whisper=char_w,
-                    active_parties=context.active_parties,
-                    active_location_id=context.active_location.id,
-                    active_location_name=_resolve_location_name(
-                        char_prev.current_location_id, context.active_location, context.world
-                    ),
+                char_prev, cog = _heuristic_entry_fallback(
+                    context=context, entry=entry, char=char, known_p=known_p, pub_text=pub_text,
+                    char_w=char_w, c_res=c_res, eff_pov_id=eff_pov_id, eff_ctrl_persona_id=eff_ctrl_persona_id,
                 )
                 used_fallback = True
 
@@ -923,46 +913,27 @@ async def run_phase3_multi_cognition(
                     leader_excuse_eligible=l_excuse_eligible,
                     overheard_remote_speech=overheard_remote_block,
                     suppress_subtext=has_other_character_whispers(decomp, char.id),
-                    _fallback_out=fb_flags,
+                    primary_target_id=eff_pov_id, persona_character_id=eff_ctrl_persona_id,
+                    player_label=eff_player_label, _fallback_out=fb_flags,
                 )
                 used_fallback = any(fb_flags)
             except ContentFilterBlockedError:
                 raise
             except Exception as err:
                 logger.warning("Sequential Phase 3 error for %s: %s", char.name, err)
-                char_prev = context.all_character_states.get(
-                    char.id
-                ) or resolve_character_previous_state(
-                    context.branch_turns, char, context.active_location.id
-                )
-                cog = heuristic_character_cognition(
-                    user_message=context.user_message,
-                    character=char,
-                    previous_state=char_prev,
-                    pre_turn=context.pre_turn,
+                char_prev, cog = _heuristic_entry_fallback(
+                    context=context, entry=entry, char=char, known_p=known_p, pub_text=pub_text,
+                    char_w=char_w, c_res=c_res, eff_pov_id=eff_pov_id, eff_ctrl_persona_id=eff_ctrl_persona_id,
                     prior_cues=list(prior_cues),
-                    role=entry.role,
-                    choice_resolution=c_res,
-                    known_persona=known_p,
-                    public_message=pub_text,
-                    char_whisper=char_w,
-                    active_parties=context.active_parties,
-                    active_location_id=context.active_location.id,
-                    active_location_name=_resolve_location_name(
-                        char_prev.current_location_id, context.active_location, context.world
-                    ),
                 )
                 used_fallback = True
 
             results[char.id] = cog
             prior_cues.append(
                 build_prior_cognition_cue_from_result(
-                    char=char,
-                    char_prev=char_prev,
-                    cog=cog,
-                    char_w=char_w,
-                    pre_turn=context.pre_turn,
+                    char=char, char_prev=char_prev, cog=cog, char_w=char_w, pre_turn=context.pre_turn,
                     elapsed_minutes=context.leaf_turn.world_snapshot.campaign_elapsed_minutes,
+                    primary_target_id=eff_pov_id,
                 )
             )
 

@@ -19,6 +19,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _compute_branch_visibility,
     _container_breadcrumb,
     _lore_badge,
+    is_turn_visible_to_gm,
 )
 from app.engine.parties import get_player_party
 from app.schemas.gm import GmMentionCandidate, GmMentionCategory
@@ -77,7 +78,7 @@ def _collect_character_mentions(
     present_ids: set[str],
 ) -> None:
     persona = bundle.campaign.persona_snapshot
-    if persona is not None:
+    if vis.is_persona_pov and persona is not None:
         acc.add(
             GmMentionCandidate(
                 kind="persona",
@@ -102,7 +103,7 @@ def _collect_character_mentions(
                 badge="Active POV",
             ),
             extra_search=f"{pov_char.tagline} {pov_char.core_persona}",
-            boost=2,
+            boost=-5,
         )
     for char in bundle.character_records.values():
         if char.id not in vis.visible_character_ids:
@@ -206,8 +207,11 @@ def _collect_turn_mentions(
     acc: _MentionSearchAccumulator,
     bundle: CampaignStateBundle,
     turn_digits: str | None,
+    vis: _BranchVisibility | None = None,
 ) -> None:
     for turn in reversed(bundle.active_branch_turns):
+        if vis is not None and not is_turn_visible_to_gm(turn, vis):
+            continue
         turn_num = str(turn.depth_index)
         label = f"Turn {turn.depth_index}"
         preview_src = turn.user_note or turn.user_message or turn.raw_prose or "Opening Scene"
@@ -392,7 +396,7 @@ def search_gm_mentions(
     player_party = get_player_party(
         bundle.current_world_snapshot.parties or [],
         player_actor_id=vis.pov_actor_id,
-        persona_character_id=vis.persona_character_id,
+        persona_character_id=vis.persona_character_id if vis.is_persona_pov else None,
     )
     party_ids = set(player_party.member_ids) if player_party else set()
     present_ids = set(bundle.present_character_ids or [])
@@ -402,7 +406,7 @@ def search_gm_mentions(
         _collect_character_mentions(acc, bundle, vis, party_ids, present_ids)
     _collect_lore_and_spatial_mentions(acc, vis, bundle, category)
     if category in (None, "turns"):
-        _collect_turn_mentions(acc, bundle, turn_digits)
+        _collect_turn_mentions(acc, bundle, turn_digits, vis)
     if category in (None, "chapters"):
         _collect_chapter_mentions(acc, bundle, chapter_digits)
     _collect_mechanics_mentions(acc, category)

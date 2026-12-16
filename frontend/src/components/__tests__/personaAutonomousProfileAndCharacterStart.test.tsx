@@ -25,6 +25,8 @@ import { TurnCard } from "../chat/TurnCard";
 import { NewCampaignIdentitySection } from "../newCampaign/NewCampaignIdentitySection";
 import { buildCreateCampaignPayload } from "../newCampaign/newCampaignInitializers";
 import { PersonaAutonomousProfileTab } from "../persona/PersonaAutonomousProfileTab";
+import personaAutonomousProfileTabSource from "../persona/PersonaAutonomousProfileTab.tsx?raw";
+import povAutonomousQuickSetupCardSource from "../chat/pov/PovAutonomousQuickSetupCard.tsx?raw";
 import {
   createDefaultAutonomousProfile,
   sanitizeAutonomousProfileForSave,
@@ -506,5 +508,16 @@ describe("Persona autonomous profile & direct cast character start", () => {
     expect(entries.find((e) => e.record.id === "char_viktor")?.isMetOrPromoted).toBe(
       true
     );
+  });
+
+  it("uses TagChipsInput rather than comma-joined <input> handlers in PovAutonomousQuickSetupCard and PersonaAutonomousProfileTab", () => {
+    for (const [label, source] of [
+      ["PovAutonomousQuickSetupCard.tsx", povAutonomousQuickSetupCardSource],
+      ["PersonaAutonomousProfileTab.tsx", personaAutonomousProfileTabSource],
+    ] as const) {
+      expect(source, label).toContain("<TagChipsInput");
+      expect(source, label).not.toMatch(/<input[^>]*value=\{[^}]*\.join\(/s);
+      expect(source, label).not.toMatch(/\.split\(\s*["'],["']\s*\)\.filter\(/);
+    }
   });
 });

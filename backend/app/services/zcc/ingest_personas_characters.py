@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import uuid
 import zipfile
 from pathlib import Path
@@ -51,6 +52,7 @@ def _write_portrait_asset(
     pre_bytes: bytes | None,
     written_files: list[Path],
     registered_asset_ids: list[str],
+    conn: sqlite3.Connection | None = None,
 ) -> str:
     p_asset_id = f"por_{uuid.uuid4().hex[:10]}"
     filename = f"{p_asset_id}.webp"
@@ -75,6 +77,7 @@ def _write_portrait_asset(
         filename=filename,
         mime_type="image/webp",
         byte_size=len(webp_bytes),
+        conn=conn,
     )
     registered_asset_ids.append(p_asset_id)
     return build_asset_url(p_asset_id)
@@ -95,6 +98,7 @@ def _write_gallery_asset_and_video(
     pre_map: dict[tuple[int, str, str], bytes],
     written_files: list[Path],
     registered_asset_ids: list[str],
+    conn: sqlite3.Connection | None = None,
 ) -> GalleryImage:
     g_id = f"img_{uuid.uuid4().hex[:10]}"
     filename = f"{g_id}.webp"
@@ -122,6 +126,7 @@ def _write_gallery_asset_and_video(
         mime_type="image/webp",
         byte_size=len(webp_bytes),
         label=caption_str,
+        conn=conn,
     )
     registered_asset_ids.append(g_id)
     staged_v = prep.staged_videos.get((entity_scope, entity_idx, g_idx))
@@ -136,19 +141,29 @@ def _write_gallery_asset_and_video(
             vid_dst.parent.mkdir(parents=True, exist_ok=True)
             os.replace(v_src, vid_dst)
         written_files.append(vid_dst)
-        repo.attach_or_replace_linked_video(
-            g_id,
-            video_id=vid_id,
-            owner_id=user_id,
-            entity_scope=entity_scope,
-            filename=vid_fname,
-            mime_type=v_probe.mime_type,
-            byte_size=v_probe.byte_size,
-            duration_ms=v_probe.duration_ms,
-            width=v_probe.width,
-            height=v_probe.height,
-            label=caption_str,
-        )
+        if conn is not None:
+            repo.register_media_asset(
+                asset_id=vid_id, owner_id=user_id, entity_scope=entity_scope,
+                media_type="video", role="linked_video", filename=vid_fname,
+                mime_type=v_probe.mime_type, byte_size=v_probe.byte_size,
+                label=caption_str, parent_image_id=g_id, duration_ms=v_probe.duration_ms,
+                width=v_probe.width, height=v_probe.height, conn=conn,
+            )
+            registered_asset_ids.append(vid_id)
+        else:
+            repo.attach_or_replace_linked_video(
+                g_id,
+                video_id=vid_id,
+                owner_id=user_id,
+                entity_scope=entity_scope,
+                filename=vid_fname,
+                mime_type=v_probe.mime_type,
+                byte_size=v_probe.byte_size,
+                duration_ms=v_probe.duration_ms,
+                width=v_probe.width,
+                height=v_probe.height,
+                label=caption_str,
+            )
     return GalleryImage(
         id=g_id,
         url=build_asset_url(g_id),
@@ -475,6 +490,83 @@ def _build_draft_from_zcc_character(
         gallery=new_gallery,
         unsupported_fields=unsupported_fields,
     )
+
+
+def _resolve_imported_campaign_persona_media(
+    repo: CantinaRepository,
+    zf: zipfile.ZipFile | None,
+    raw_persona_char: dict[str, Any],
+    camp_idx: int,
+    *,
+    user_id: str,
+    actor_user: UserProfile | None,
+    eff_images: bool,
+    prep: PreparedImportMedia | None,
+    zip_names: set[str],
+    written_files: list[Path],
+    registered_asset_ids: list[str],
+    imported_persona: Any = None,
+    conn: sqlite3.Connection | None = None,
+) -> tuple[dict[str, str], list[GalleryImage]]:
+    """Extract and register portraits/gallery assets for an imported campaign_persona character."""
+    new_portraits: dict[str, str] = {}
+    new_gallery: list[GalleryImage] = []
+    if eff_images and zf is not None and prep is not None:
+        neg_idx = -1 - camp_idx
+        for emotion, rel_path in (raw_persona_char.get("portraits") or {}).items():
+            clean_emotion = str(emotion).strip().lower()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member and clean_emotion in VALID_EMOTIONS:
+                new_portraits[clean_emotion] = _write_portrait_asset(
+                    repo,
+                    zf,
+                    user_id=user_id,
+                    actor_user=actor_user,
+                    entity_scope="character",
+                    zip_member=zip_member,
+                    pre_bytes=prep.pre_rendered_campaign_persona_media.get(
+                        (neg_idx, "portrait", clean_emotion)
+                    ),
+                    written_files=written_files,
+                    registered_asset_ids=registered_asset_ids,
+                    conn=conn,
+                )
+            elif isinstance(rel_path, str) and rel_path.startswith(("http://", "https://")):
+                new_portraits[clean_emotion] = rel_path
+
+        for g_idx, g_item in enumerate(raw_persona_char.get("gallery") or []):
+            if not isinstance(g_item, dict):
+                continue
+            rel_path = str(g_item.get("url") or "").strip()
+            zip_member = _resolve_zip_member(rel_path, zip_names)
+            if zip_member:
+                new_gallery.append(
+                    _write_gallery_asset_and_video(
+                        repo,
+                        zf,
+                        user_id=user_id,
+                        actor_user=actor_user,
+                        entity_scope="character",
+                        entity_idx=neg_idx,
+                        g_idx=g_idx,
+                        g_item=g_item,
+                        zip_member=zip_member,
+                        prep=prep,
+                        pre_map=prep.pre_rendered_campaign_persona_media,
+                        written_files=written_files,
+                        registered_asset_ids=registered_asset_ids,
+                        conn=conn,
+                    )
+                )
+            elif rel_path.startswith(("http://", "https://")):
+                new_gallery.append(GalleryImage.model_validate(g_item))
+
+    if imported_persona is not None and eff_images:
+        if not new_portraits and imported_persona.portrait_url:
+            new_portraits = {"default": imported_persona.portrait_url}
+        if not new_gallery and imported_persona.gallery:
+            new_gallery = list(imported_persona.gallery)
+    return new_portraits, new_gallery
 
 
 def _ingest_single_character(

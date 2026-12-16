@@ -3,6 +3,7 @@ import type {
   CampaignStateBundle,
   CampaignTurnDelta,
   CampaignTurnWindowMeta,
+  CharacterStateSnapshot,
   PhaseTelemetrySummary,
   TelemetryPhaseKey,
   TurnNodeRecord,
@@ -84,9 +85,68 @@ function slimTelemetry(
   };
 }
 
+function slimCharacterStateForWitness(
+  snap: CharacterStateSnapshot,
+  turnId: string,
+): CharacterStateSnapshot {
+  return {
+    turn_id: snap.turn_id || turnId,
+    character_id: snap.character_id,
+    current_location_id: snap.current_location_id,
+    mood_label: "",
+    valence: 0,
+    arousal: 0,
+    active_want: "",
+    active_plan: "",
+    relationship_notes: {},
+    inventory: [],
+    ...(snap.join_meta ? { join_meta: snap.join_meta } : {}),
+    ...(snap.movement_plan?.in_transit
+      ? {
+          movement_plan: {
+            mode: snap.movement_plan.mode ?? "manual",
+            target_location_ids: [],
+            loop: false,
+            dwell_minutes: 0,
+            unit_speed_modifier: 1,
+            known_secret_links: [],
+            bypass_blocked_links: [],
+            status: snap.movement_plan.status ?? "moving",
+            target_index: 0,
+            waypoints: [],
+            leg_elapsed_minutes: 0,
+            dwell_remaining_minutes: 0,
+            in_transit: true,
+          },
+        }
+      : {}),
+  };
+}
+
+function slimCharacterStatesForWitness(
+  turn: TurnNodeRecord,
+): Record<string, CharacterStateSnapshot> {
+  const out: Record<string, CharacterStateSnapshot> = {};
+  for (const [cid, snap] of Object.entries(turn.character_states ?? {})) {
+    if (snap) {
+      out[cid] = slimCharacterStateForWitness(snap, turn.id);
+    }
+  }
+  if (
+    turn.character_state?.character_id &&
+    !out[turn.character_state.character_id]
+  ) {
+    out[turn.character_state.character_id] = slimCharacterStateForWitness(
+      turn.character_state,
+      turn.id,
+    );
+  }
+  return out;
+}
+
 /**
  * Strip heavy snapshots/recalls/telemetry from an older turn for slim feed storage
- * while keeping fields needed to render the collapsed TurnCard UI.
+ * while keeping fields needed to render the collapsed TurnCard UI and witness checks.
  */
 export function slimTurnForFeed(turn: TurnNodeRecord): TurnNodeRecord {
   if (turn.is_slim) return turn;
@@ -97,7 +157,7 @@ export function slimTurnForFeed(turn: TurnNodeRecord): TurnNodeRecord {
     recalled_items_count:
       turn.recalled_items_count ?? turn.recalled_items.length,
     character_state: null,
-    character_states: {},
+    character_states: slimCharacterStatesForWitness(turn),
     recalled_items: [],
     telemetry: slimTelemetry(turn.telemetry),
   };

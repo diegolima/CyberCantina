@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+import zipfile
+from pathlib import Path
 from typing import Any
 
 from app.db.repos.character_clone_helpers import insert_character_row_conn
 from app.db.repository import CantinaRepository
+from app.schemas.auth import UserProfile
 from app.schemas.character import CharacterWizardDraft, dump_items_json
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.world import (
@@ -17,6 +20,10 @@ from app.schemas.world import (
     extract_edge_link_fields,
     normalize_lore_category,
     remap_ghost_coords_dict,
+)
+from app.services.zcc.ingest_media_prep import PreparedImportMedia
+from app.services.zcc.ingest_personas_characters import (
+    _resolve_imported_campaign_persona_media,
 )
 from app.services.zcc.campaign_remap_core import (
     _remap_id,
@@ -29,6 +36,7 @@ from app.services.zcc.campaign_remap_turns import (
     _remap_post_turn_json,
     _remap_pre_turn_json,
     _remap_recalled_items_json,
+    _remap_whispers_json,
 )
 
 
@@ -66,19 +74,21 @@ def _prepare_campaign_ids(
         if (import_as_standalone and old_persona_id)
         else None
     )
+    imported_persona = None
     persona_snapshot_json = camp.get("persona_snapshot_json")
+    if new_persona_id:
+        imported_persona = repo.get_persona(new_persona_id, owner_id=user_id)
     if new_persona_id and isinstance(persona_snapshot_json, str) and persona_snapshot_json:
         try:
             snap_obj = json.loads(persona_snapshot_json)
-            if isinstance(snap_obj, dict):
-                snap_obj["id"] = new_persona_id
-                imported_p = repo.get_persona(new_persona_id, owner_id=user_id)
-                if imported_p:
-                    snap_obj["avatar_url"] = imported_p.avatar_url
-                    snap_obj["gallery"] = [g.model_dump() for g in imported_p.gallery]
-                persona_snapshot_json = json.dumps(snap_obj)
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            snap_obj = None
+        if isinstance(snap_obj, dict):
+            snap_obj["id"] = new_persona_id
+            if imported_persona is not None:
+                snap_obj["portrait_url"] = imported_persona.portrait_url
+                snap_obj["gallery"] = [g.model_dump() for g in imported_persona.gallery]
+            persona_snapshot_json = json.dumps(snap_obj)
 
     raw_turns = _topological_sort_turns(
         [t for t in (camp.get("turns") or []) if isinstance(t, dict)]
@@ -134,8 +144,8 @@ def _prepare_campaign_ids(
 
     old_active_leaf = camp.get("active_leaf_turn_id")
     new_active_leaf = id_remap.get(str(old_active_leaf)) if old_active_leaf else None
-    raw_replay_mode = str(camp.get("pov_replay_mode") or "cut").strip().lower()
-    pov_replay_mode = raw_replay_mode if raw_replay_mode in ("cut", "replay") else "cut"
+    raw_replay_mode = str(camp.get("pov_replay_mode") or "replay").strip().lower()
+    pov_replay_mode = raw_replay_mode if raw_replay_mode in ("cut", "replay") else "replay"
     old_cut_anchor = camp.get("pov_cut_anchor_turn_id")
     new_cut_anchor = id_remap.get(str(old_cut_anchor)) if old_cut_anchor else None
 
@@ -149,6 +159,7 @@ def _prepare_campaign_ids(
         "new_world_id": new_world_id,
         "new_char_id": new_char_id,
         "new_persona_id": new_persona_id,
+        "imported_persona": imported_persona,
         "persona_snapshot_json": persona_snapshot_json,
         "new_active_leaf": new_active_leaf,
         "pov_replay_mode": pov_replay_mode,
@@ -173,50 +184,64 @@ def _materialize_imported_campaign_persona_conn(
     user_id: str,
     id_remap: dict[str, str],
     now: str,
-) -> str:
+    imported_persona: Any = None,
+    resolved_media: tuple[dict[str, str], list[Any]] | None = None,
+) -> tuple[str, dict[str, str], list[Any]]:
     old_id = str(raw_persona_char.get("id") or "").strip()
     new_id = f"char_{uuid.uuid4().hex[:10]}"
     if old_id:
         id_remap[old_id] = new_id
-    draft_input = {
-        k: v
-        for k, v in raw_persona_char.items()
-        if k
-        not in (
-            "id",
-            "world_id",
-            "character_scope",
-            "origin_campaign_id",
-            "pending_deletion",
-            "version",
-            "created_at",
-            "seed_update",
-        )
+    skip_keys = {
+        "id", "world_id", "character_scope", "origin_campaign_id",
+        "pending_deletion", "version", "created_at", "seed_update",
     }
+    draft_input = {k: v for k, v in raw_persona_char.items() if k not in skip_keys}
     draft_input["default_starting_location_id"] = None
     draft_input["default_routine"] = None
+    if resolved_media is not None:
+        draft_input["portraits"] = resolved_media[0]
+        draft_input["gallery"] = [g.model_dump() for g in resolved_media[1]]
+    elif imported_persona is not None:
+        if imported_persona.portrait_url:
+            draft_input["portraits"] = {"default": imported_persona.portrait_url}
+        if imported_persona.gallery:
+            draft_input["gallery"] = [g.model_dump() for g in imported_persona.gallery]
     draft = CharacterWizardDraft.model_validate(draft_input)
     insert_character_row_conn(
         conn,
-        character_id=new_id,
-        owner_id=user_id,
-        character_scope="campaign_persona",
-        origin_campaign_id=campaign_id,
-        world_id=None,
-        default_loc_id=None,
-        default_routine_json=None,
-        draft=draft,
+        character_id=new_id, owner_id=user_id, character_scope="campaign_persona",
+        origin_campaign_id=campaign_id, world_id=None, default_loc_id=None,
+        default_routine_json=None, draft=draft,
         equipped_json=dump_items_json(draft.equipped),
         inventory_json=dump_items_json(draft.inventory),
         clean_tags=list(draft.tags),
         address_aliases_json=json.dumps(draft.address_aliases),
-        creator_str=draft.creator,
-        creator_notes_str=draft.creator_notes,
+        creator_str=draft.creator, creator_notes_str=draft.creator_notes,
         portraits_json=json.dumps(draft.portraits or {}),
         gallery_json=json.dumps([g.model_dump() for g in draft.gallery]),
         now=str(raw_persona_char.get("created_at") or now),
     )
-    return new_id
+    return new_id, dict(draft.portraits or {}), list(draft.gallery)
+
+
+def _sync_imported_persona_snapshot_media(
+    raw_snapshot_json: Any,
+    portraits: dict[str, str],
+    gallery: list[Any],
+) -> str | None:
+    if not isinstance(raw_snapshot_json, str) or not raw_snapshot_json:
+        return raw_snapshot_json
+    try:
+        snap_obj = json.loads(raw_snapshot_json)
+    except (TypeError, ValueError):
+        return raw_snapshot_json
+    if not isinstance(snap_obj, dict):
+        return raw_snapshot_json
+    snap_obj["portrait_url"] = portraits.get("default") or next(
+        iter(portraits.values()), None
+    )
+    snap_obj["gallery"] = [g.model_dump() for g in gallery]
+    return json.dumps(snap_obj)
 
 
 def _insert_campaign_header_and_cast(
@@ -227,7 +252,17 @@ def _insert_campaign_header_and_cast(
     id_remap: dict[str, str],
     now: str,
     pending_origin_campaign_remaps: dict[str, str] | None = None,
-) -> None:
+    *,
+    repo: CantinaRepository | None = None,
+    camp_idx: int = 0,
+    zf: zipfile.ZipFile | None = None,
+    prep: PreparedImportMedia | None = None,
+    eff_images: bool = False,
+    actor_user: UserProfile | None = None,
+    zip_names: set[str] | None = None,
+    written_files: list[Path] | None = None,
+    registered_asset_ids: list[str] | None = None,
+) -> str | None:
     new_camp_id = ctx["new_camp_id"]
     new_char_id = ctx["new_char_id"]
     old_camp_id = str(camp.get("id") or "")
@@ -261,14 +296,30 @@ def _insert_campaign_header_and_cast(
     )
     raw_persona_char = camp.get("campaign_persona_character")
     if isinstance(raw_persona_char, dict):
-        new_persona_char_id: str | None = _materialize_imported_campaign_persona_conn(
-            conn,
-            raw_persona_char=raw_persona_char,
-            campaign_id=new_camp_id,
-            user_id=user_id,
-            id_remap=id_remap,
-            now=now,
+        resolved_media: tuple[dict[str, str], list[Any]] | None = None
+        if repo is not None and zf is not None and written_files is not None and registered_asset_ids is not None:
+            resolved_media = _resolve_imported_campaign_persona_media(
+                repo, zf, raw_persona_char, camp_idx,
+                user_id=user_id, actor_user=actor_user, eff_images=eff_images,
+                prep=prep, zip_names=zip_names or set(), written_files=written_files,
+                registered_asset_ids=registered_asset_ids,
+                imported_persona=ctx.get("imported_persona"),
+                conn=conn,
+            )
+        new_persona_char_id, mat_portraits, mat_gallery = _materialize_imported_campaign_persona_conn(
+            conn, raw_persona_char=raw_persona_char, campaign_id=new_camp_id,
+            user_id=user_id, id_remap=id_remap, now=now,
+            imported_persona=ctx.get("imported_persona"), resolved_media=resolved_media,
         )
+        if resolved_media is not None and ctx.get("new_persona_id") is None:
+            synced_snap = _sync_imported_persona_snapshot_media(
+                ctx.get("persona_snapshot_json"), mat_portraits, mat_gallery
+            )
+            if synced_snap != ctx.get("persona_snapshot_json"):
+                conn.execute(
+                    "UPDATE campaigns SET persona_snapshot_json = ? WHERE id = ?",
+                    (synced_snap, new_camp_id),
+                )
     else:
         new_persona_char_id = id_remap.get(old_persona_char_id) if old_persona_char_id else None
 
@@ -342,28 +393,34 @@ def _insert_campaign_header_and_cast(
             """,
             (new_camp_id, mapped_cid, shards_json, str(mem.get("updated_at") or now)),
         )
+    return new_persona_char_id
 
 
 def _insert_turn_nodes(
     conn: sqlite3.Connection,
     raw_turns: list[dict[str, Any]],
     new_camp_id: str,
-    new_char_id: str,
+    new_char_id: str | None,
     id_remap: dict[str, str],
     now: str,
+    new_persona_char_id: str | None = None,
 ) -> None:
     for t in raw_turns:
         old_tid = str(t.get("id") or "")
         new_tid = id_remap[old_tid]
         old_parent = t.get("parent_turn_id")
         new_parent = id_remap.get(str(old_parent)) if old_parent else None
-        mapped_actor = str(_remap_id(str(t.get("actor_id") or new_char_id), id_remap))
-        raw_pov = t.get("pov_actor_id")
-        mapped_pov = (
-            str(_remap_id(str(raw_pov), id_remap)) if raw_pov else None
-        )
+        mapped_actor = str(_remap_id(str(t.get("actor_id") or new_char_id or "__narrator__"), id_remap))
+        raw_pov = str(t.get("pov_actor_id") or "").strip()
+        if not raw_pov:
+            mapped_pov = None
+        elif raw_pov.lower() in ("player", "user"):
+            mapped_pov = new_persona_char_id
+        else:
+            mapped_pov = id_remap.get(raw_pov)
         recalled_json = _remap_recalled_items_json(t.get("recalled_items_json"), id_remap)
         cognitions_json = _remap_cognitions_json(t.get("cognitions_json"), id_remap)
+        whispers_json = _remap_whispers_json(t.get("whispers_json"), id_remap, new_persona_char_id)
         pre_turn_json = _remap_pre_turn_json(t.get("pre_turn_json"), id_remap)
         post_turn_json = _remap_post_turn_json(t.get("post_turn_json"), id_remap)
         imported_routing_json: str | None = None
@@ -394,24 +451,12 @@ def _insert_turn_nodes(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_tid,
-                new_camp_id,
-                new_parent,
-                int(t.get("depth_index") or 0),
-                str(t.get("user_message") or ""),
-                mapped_actor,
-                mapped_pov,
-                str(t.get("raw_prose") or ""),
-                str(t.get("cognition_json") or "{}"),
-                cognitions_json,
-                t.get("whispers_json"),
-                pre_turn_json,
-                post_turn_json,
-                recalled_json,
-                t.get("telemetry_json"),
-                imported_routing_json,
-                1 if t.get("is_bookmarked") else 0,
-                t.get("user_note"),
+                new_tid, new_camp_id, new_parent, int(t.get("depth_index") or 0),
+                str(t.get("user_message") or ""), mapped_actor, mapped_pov,
+                str(t.get("raw_prose") or ""), str(t.get("cognition_json") or "{}"),
+                cognitions_json, whispers_json, pre_turn_json, post_turn_json,
+                recalled_json, t.get("telemetry_json"), imported_routing_json,
+                1 if t.get("is_bookmarked") else 0, t.get("user_note"),
                 str(t.get("created_at") or now),
             ),
         )
@@ -446,20 +491,11 @@ def _insert_improvised_containers_and_locations(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_cont_id,
-                new_world_id,
-                mapped_ct,
-                mapped_parent_c,
-                int(cont.get("depth") or 1),
-                str(cont.get("name") or "Area"),
-                str(cont.get("description") or ""),
-                str(cont.get("environmental_tags_json") or "[]"),
-                cont.get("ui_x"),
-                cont.get("ui_y"),
-                ghost_coords_json,
-                cont.get("icon"),
-                mapped_img,
-                str(cont.get("created_at") or now),
+                new_cont_id, new_world_id, mapped_ct, mapped_parent_c,
+                int(cont.get("depth") or 1), str(cont.get("name") or "Area"),
+                str(cont.get("description") or ""), str(cont.get("environmental_tags_json") or "[]"),
+                cont.get("ui_x"), cont.get("ui_y"), ghost_coords_json,
+                cont.get("icon"), mapped_img, str(cont.get("created_at") or now),
             ),
         )
 
@@ -491,28 +527,14 @@ def _insert_improvised_containers_and_locations(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_loc_id,
-                new_world_id,
-                mapped_ct,
-                mapped_sup,
-                mapped_cont_id,
-                1 if loc.get("is_entry_exit") else 0,
-                str(loc.get("name") or "Location"),
-                str(loc.get("summary") or ""),
-                str(loc.get("description") or ""),
+                new_loc_id, new_world_id, mapped_ct, mapped_sup, mapped_cont_id,
+                1 if loc.get("is_entry_exit") else 0, str(loc.get("name") or "Location"),
+                str(loc.get("summary") or ""), str(loc.get("description") or ""),
                 str(loc.get("environmental_tags_json") or "[]"),
                 1 if loc.get("is_starting_location") else 0,
-                (
-                    0
-                    if loc.get("is_starting_location")
-                    else (1 if loc.get("is_character_starting_location") else 0)
-                ),
-                str(loc.get("starting_message") or ""),
-                loc.get("ui_x"),
-                loc.get("ui_y"),
-                loc.get("icon"),
-                mapped_img,
-                mapped_anchor,
+                0 if loc.get("is_starting_location") else (1 if loc.get("is_character_starting_location") else 0),
+                str(loc.get("starting_message") or ""), loc.get("ui_x"), loc.get("ui_y"),
+                loc.get("icon"), mapped_img, mapped_anchor,
             ),
         )
 
@@ -554,22 +576,11 @@ def _insert_improvised_edges_and_props(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_edge_id,
-                new_world_id,
-                from_id,
-                to_id,
-                str(edge.get("direction_label") or "forward"),
-                edge.get("compass_direction"),
-                extract_edge_distance_meters(edge),
-                speed_modifier,
-                travel_mode,
-                json.dumps(obstacles),
-                1 if is_blocked else 0,
-                1 if is_secret else 0,
-                distance_mode,
-                1 if is_vertical else 0,
-                mapped_ct,
-                mapped_sup,
+                new_edge_id, new_world_id, from_id, to_id,
+                str(edge.get("direction_label") or "forward"), edge.get("compass_direction"),
+                extract_edge_distance_meters(edge), speed_modifier, travel_mode,
+                json.dumps(obstacles), 1 if is_blocked else 0, 1 if is_secret else 0,
+                distance_mode, 1 if is_vertical else 0, mapped_ct, mapped_sup,
             ),
         )
 
@@ -593,16 +604,10 @@ def _insert_improvised_edges_and_props(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_pid,
-                new_world_id,
-                mapped_loc_id,
-                new_camp_id,
-                str(pr.get("name") or "Prop")[:160],
-                str(pr.get("note") or "")[:300],
-                str(pr.get("flags_json") or "[]"),
-                mapped_lore,
-                1 if pr.get("is_hidden") else 0,
-                int(pr.get("sort_order") or 0),
+                new_pid, new_world_id, mapped_loc_id, new_camp_id,
+                str(pr.get("name") or "Prop")[:160], str(pr.get("note") or "")[:300],
+                str(pr.get("flags_json") or "[]"), mapped_lore,
+                1 if pr.get("is_hidden") else 0, int(pr.get("sort_order") or 0),
                 remapped_unlocks_json,
             ),
         )
@@ -734,19 +739,10 @@ def _insert_campaign_lore(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                new_ln_id,
-                new_world_id,
-                mapped_lid,
-                mapped_cid,
-                new_camp_id,
-                mapped_ct,
-                mapped_orig,
-                camp_is_major,
-                camp_ev_ts,
-                str(ln.get("title") or "Lore"),
-                clean_cat,
-                str(ln.get("content") or "Details"),
-                str(ln.get("entity_tags_json") or '["lore"]'),
+                new_ln_id, new_world_id, mapped_lid, mapped_cid, new_camp_id,
+                mapped_ct, mapped_orig, camp_is_major, camp_ev_ts,
+                str(ln.get("title") or "Lore"), clean_cat,
+                str(ln.get("content") or "Details"), str(ln.get("entity_tags_json") or '["lore"]'),
             ),
         )
 

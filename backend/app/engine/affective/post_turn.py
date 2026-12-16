@@ -90,18 +90,13 @@ def _canonicalize_target_token(
     resolved_user = eff_primary if eff_primary in allowed_target_ids else ("user" if "user" in allowed_target_ids else None)
     if low in _USER_ALIASES:
         return resolved_user
-    if persona_name and persona_name.strip():
-        p_clean = persona_name.strip().lower()
-        p_first = p_clean.split()[0] if p_clean.split() else ""
-        if low == p_clean or (len(p_first) >= 3 and low == p_first):
-            return resolved_user
 
     # Exact or case-insensitive character_id match
     for aid in allowed_target_ids:
         if aid != "user" and low == aid.lower():
             return aid
 
-    # Display name match against character_name_map
+    # Display name match against character_name_map (prioritized before persona_name fallback)
     if character_name_map:
         for cid, cname in character_name_map.items():
             if cid not in allowed_target_ids:
@@ -111,6 +106,12 @@ def _canonicalize_target_token(
             if low == cname_low or (len(c_first) >= 3 and low == c_first):
                 if cid != self_id:
                     return cid
+
+    if persona_name and persona_name.strip():
+        p_clean = persona_name.strip().lower()
+        p_first = p_clean.split()[0] if p_clean.split() else ""
+        if low == p_clean or (len(p_first) >= 3 and low == p_first):
+            return resolved_user
 
     return None
 
@@ -315,8 +316,10 @@ def _build_target_aliases(
     aliases: set[str] = {target_id.strip().lower()}
     if target_id in ("user", primary_target_id):
         aliases.update({"user", "player", "you"})
-        if persona_name and persona_name.strip():
-            p_low = persona_name.strip().lower()
+        mapped_name = character_name_map.get(target_id, "").strip() if character_name_map and target_id != "user" else ""
+        eff_label = mapped_name or (persona_name.strip() if persona_name and persona_name.strip() else "")
+        if eff_label:
+            p_low = eff_label.lower()
             aliases.add(p_low)
             p_first = p_low.split()[0]
             if len(p_first) >= 3:

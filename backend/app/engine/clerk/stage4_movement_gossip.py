@@ -79,6 +79,7 @@ async def _extract_auto_routines_for_new_parties(
     }
     formed_set = set(ctx.party_event_delta.formed_party_ids or [])
     eff_pov = ctx.effective_pov_actor_id()
+    eff_ctrl_persona = ctx.effective_controlled_persona_id()
     converted_set = {
         pid
         for pid in (ctx.party_event_delta.updated_party_ids or [])
@@ -86,7 +87,7 @@ async def _extract_auto_routines_for_new_parties(
         and party_contains_controlled_actor(
             prior_parties_by_id[pid].member_ids,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=eff_ctrl_persona,
         )
     }
     newly_npc_party_ids = formed_set | converted_set
@@ -104,7 +105,7 @@ async def _extract_auto_routines_for_new_parties(
             and not party_contains_controlled_actor(
                 p.member_ids,
                 active_pov_actor_id=eff_pov,
-                persona_character_id=ctx.persona_character_id,
+                persona_character_id=eff_ctrl_persona,
             )
             and p.movement_plan is None
             and p.location_id in ext_valid_loc_ids
@@ -144,7 +145,7 @@ async def _extract_auto_routines_for_new_parties(
                         if not is_controlled_actor(
                             m,
                             active_pov_actor_id=eff_pov,
-                            persona_character_id=ctx.persona_character_id,
+                            persona_character_id=eff_ctrl_persona,
                         )
                         and (
                             st := ctx.updated_states_by_char.get(m)
@@ -339,7 +340,7 @@ def _record_missed_appointment_memories(
                 if not is_controlled_actor(
                     m,
                     active_pov_actor_id=ctx.effective_pov_actor_id(),
-                    persona_character_id=ctx.persona_character_id,
+                    persona_character_id=ctx.effective_controlled_persona_id(),
                 )
             ]
         else:
@@ -398,7 +399,7 @@ async def _extract_auto_appointments_from_dialogue(
         if not party_contains_controlled_actor(
             p.member_ids,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=ctx.effective_controlled_persona_id(),
         )
         and (p.location_id == ctx.new_location_id or p.id in pre_scene_party_ids)
     ]
@@ -472,7 +473,7 @@ async def _extract_auto_appointments_from_dialogue(
         "remote_comms_characters": remote_chars,
         "touches_schedule": touches_schedule,
         "player_actor_id": eff_pov,
-        "persona_character_id": ctx.persona_character_id,
+        "persona_character_id": ctx.effective_controlled_persona_id(),
     }
     if ctx.appointment_extractor_prompt_template is not None:
         optional_kwargs["prompt_template"] = ctx.appointment_extractor_prompt_template
@@ -506,7 +507,7 @@ async def _extract_auto_appointments_from_dialogue(
                         if party_contains_controlled_actor(
                             c_party.member_ids,
                             active_pov_actor_id=ctx.effective_pov_actor_id(),
-                            persona_character_id=ctx.persona_character_id,
+                            persona_character_id=ctx.effective_controlled_persona_id(),
                         )
                         else "paused_in_npc_party"
                     )
@@ -555,7 +556,7 @@ def _finalize_requested_ends_for_turn(
         if not party_contains_controlled_actor(
             p.member_ids,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=ctx.effective_controlled_persona_id(),
         )
     ) or any(
         pl is not None and any(a.end_requested_at is not None for a in pl.appointments)
@@ -576,7 +577,7 @@ def _finalize_requested_ends_for_turn(
         location_names={loc.id: loc.name for loc in ctx.world_rec.locations},
         world_timestamp=ctx.new_timestamp,
         player_actor_id=eff_pov,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=ctx.effective_controlled_persona_id(),
     )
     ctx.updated_world_snapshot.parties = end_res.parties
     for cid, next_plan in end_res.char_plans.items():
@@ -605,19 +606,20 @@ async def advance_movements_routines_and_gossip(ctx: ClerkTurnContext) -> None:
     movement_events: list[MovementEvent] = []
     all_outcomes: list[AppointmentOutcome] = []
     eff_pov = ctx.effective_pov_actor_id()
+    eff_ctrl_persona = ctx.effective_controlled_persona_id()
     player_follower_char_ids = {
         m
         for p in (ctx.updated_world_snapshot.parties or [])
         if party_contains_controlled_actor(
             p.member_ids,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=eff_ctrl_persona,
         )
         for m in p.member_ids
         if not is_controlled_actor(
             m,
             active_pov_actor_id=eff_pov,
-            persona_character_id=ctx.persona_character_id,
+            persona_character_id=eff_ctrl_persona,
         )
     }
 

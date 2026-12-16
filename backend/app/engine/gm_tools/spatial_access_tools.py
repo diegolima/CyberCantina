@@ -99,15 +99,26 @@ def mask_gm_spatial_access_proposals_for_player(
     revealed_edge_pairs: set[tuple[str, str]],
     non_secret_reachable_ids: set[str],
     visible_char_ids: set[str],
+    persona_character_id: str | None = None,
+    pov_actor_id: str | None = None,
 ) -> list[GmSpatialAccessProposal]:
     """Redact spatial access proposals touching unrevealed secret links or hidden NPCs in Player Mode."""
     if unlock_lore or not proposals:
         return list(proposals)
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not pov_actor_id or pov_actor_id == persona_character_id)
+        else None
+    )
     masked: list[GmSpatialAccessProposal] = []
     for prop in proposals:
         touches_secret = False
         for ch in prop.draft.changes:
-            if ch.actor_id and not is_controlled_actor(ch.actor_id) and ch.actor_id not in visible_char_ids:
+            if (
+                ch.actor_id
+                and not is_controlled_actor(ch.actor_id, eff_ctrl_persona, pov_actor_id)
+                and ch.actor_id not in visible_char_ids
+            ):
                 touches_secret = True
                 break
             if _edge_is_secret_hidden(
@@ -141,7 +152,11 @@ def _actor_items_and_bypass(
     raw_states: dict[str, Any],
 ) -> tuple[str, list[ItemInstance | PersonaItemInstance], list[MovementLinkOverride]]:
     persona_char_id = getattr(bundle.campaign, "persona_character_id", None)
-    if actor_id == USER_PARTY_MEMBER_ID or (persona_char_id and actor_id == persona_char_id):
+    active_pov_id = getattr(bundle.campaign, "active_pov_actor_id", None)
+    is_persona_pov = not active_pov_id or (
+        persona_char_id is not None and active_pov_id == persona_char_id
+    )
+    if actor_id == USER_PARTY_MEMBER_ID or (is_persona_pov and persona_char_id and actor_id == persona_char_id):
         pts = bundle.current_persona_turn_state
         p_rec = bundle.campaign.persona_snapshot
         st_p = raw_states.get(actor_id)
@@ -200,9 +215,13 @@ def _resolve_actor_ref(
     eff_pov_id = vis.pov_actor_id or persona_char_id
     pov_rec = bundle.character_records.get(eff_pov_id) if eff_pov_id else None
     p_name = (
-        bundle.campaign.persona_snapshot.name
-        if bundle.campaign.persona_snapshot
-        else (pov_rec.name if pov_rec is not None else "Player")
+        pov_rec.name
+        if (not vis.is_persona_pov and pov_rec is not None)
+        else (
+            bundle.campaign.persona_snapshot.name
+            if bundle.campaign.persona_snapshot
+            else (pov_rec.name if pov_rec is not None else "Player")
+        )
     )
     if low in (USER_PARTY_MEMBER_ID, "player", "persona", "user", p_name.strip().casefold()) or (
         eff_pov_id and low == eff_pov_id.casefold()
@@ -257,7 +276,8 @@ def _tool_get_spatial_access(
     edge_filter = str(args.get("edge_id") or "").strip()
     actor_filter = str(args.get("actor_query") or args.get("actor_id_or_name") or "").strip()
 
-    player_actor_key = getattr(bundle.campaign, "persona_character_id", None) or USER_PARTY_MEMBER_ID
+    player_actor_key = vis.pov_actor_id or getattr(bundle.campaign, "persona_character_id", None) or USER_PARTY_MEMBER_ID
+    eff_ctrl_persona = vis.persona_character_id if vis.is_persona_pov else None
     target_actor_ids: list[str] = [
         player_actor_key,
         *[cid for cid in sorted(visible_cids) if cid != player_actor_key],
@@ -270,7 +290,7 @@ def _tool_get_spatial_access(
         if err or aid is None:
             return {"error": err or f"Actor '{actor_filter}' not found."}, sources, None
         target_actor_ids = [aid]
-        if not is_controlled_actor(aid, vis.persona_character_id, vis.pov_actor_id) and aname:
+        if not is_controlled_actor(aid, eff_ctrl_persona, vis.pov_actor_id) and aname:
             sources.append(GmSourceRef(kind="character", id=aid, label=aname))
 
     actor_profiles: list[tuple[str, str, list[ItemInstance | PersonaItemInstance], list[MovementLinkOverride], list[MovementLinkOverride]]] = []

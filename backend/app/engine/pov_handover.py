@@ -326,7 +326,7 @@ async def synthesize_handover_draft(
         baseline=baseline, out_state=out_state, bond_targets=bond_targets
     )
     eff_profile = profile or settings.clerk_profile
-    model_name = getattr(eff_profile, "model_name", "") or ""
+    model_name = getattr(eff_profile, "model", "") or getattr(eff_profile, "model_name", "") or ""
     if not witnessed and not bond_targets:
         return fallback, source_hash, model_name
 

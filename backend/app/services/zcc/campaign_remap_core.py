@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -23,6 +24,7 @@ class ExtractedCampaignBundle:
     world_id: str
     character_ids: list[str]
     persona_id: str | None
+    media_sources: dict[str, Path] = dataclass_field(default_factory=dict)
 
 
 def _compute_active_turn_chain(

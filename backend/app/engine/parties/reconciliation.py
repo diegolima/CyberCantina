@@ -88,6 +88,7 @@ class _Phase5ResolutionState:
     excused_handled_cids: set[str] = field(default_factory=set)
     player_actor_id: str | None = None
     persona_character_id: str | None = None
+    prev_autonomy_stances: Mapping[str, str] | None = None
 
     def eff_player_id(self) -> str:
         return (self.player_actor_id or "").strip() or (self.persona_character_id or "").strip() or USER_PARTY_MEMBER_ID
@@ -126,10 +127,9 @@ def _effective_stance(
 
 
 def _is_excuse_suppressed(state: _Phase5ResolutionState, cid: str) -> bool:
-    if _effective_stance(state.char_deltas, state.prev_physical_stances, cid) in (
-        "restrained",
-        "incapacitated",
-    ):
+    if state.prev_autonomy_stances and state.prev_autonomy_stances.get(cid, "autonomous") == "cautious":
+        return True
+    if _effective_stance(state.char_deltas, state.prev_physical_stances, cid) in ("restrained", "incapacitated"):
         return True
     if cid in state.choice_targets:
         return True
@@ -203,7 +203,10 @@ def _resolve_narrator_phase5(
         state,
         followed_set=followed_set,
         prior_char_movement_plans=prior_char_movement_plans,
-        is_suppressed=lambda cid: _effective_stance(state.char_deltas, state.prev_physical_stances, cid) in ("restrained", "incapacitated"),
+        is_suppressed=lambda cid: (
+            (state.prev_autonomy_stances and state.prev_autonomy_stances.get(cid, "autonomous") == "cautious")
+            or _effective_stance(state.char_deltas, state.prev_physical_stances, cid) in ("restrained", "incapacitated")
+        ),
         is_following_player=lambda cid: cid in followed_set or _should_prose_follow_player(state, cid),
         player_actor_id=state.player_actor_id,
         persona_character_id=state.persona_character_id,
@@ -692,6 +695,7 @@ def resolve_phase5_spatial_and_parties(
     prose_engaged_char_ids: set[str] | None = None,
     player_actor_id: str | None = None,
     persona_character_id: str | None = None,
+    prev_autonomy_stances: Mapping[str, str] | None = None,
 ) -> tuple[list[PartyRecord], dict[str, str], PartyEventDelta | None]:
     """Resolve authoritative Phase 5 member locations and Model 1 party state."""
     names = name_map or {}
@@ -707,31 +711,19 @@ def resolve_phase5_spatial_and_parties(
         else (set(end_locs.values()) | set(valid_neighbor_ids))
     )
     state = _Phase5ResolutionState(
-        start_location_id=start_location_id,
-        new_player_location_id=new_player_location_id,
+        start_location_id=start_location_id, new_player_location_id=new_player_location_id,
         player_moved=new_player_location_id != start_location_id,
-        all_character_locations=all_character_locations,
-        cognitions=cognitions,
-        char_deltas=char_deltas,
-        valid_neighbor_ids=valid_neighbor_ids,
-        party_action=party_action,
-        turn_id=turn_id,
-        names=names,
-        loc_names=location_names or {},
-        rng=rng,
-        eff_edges=edges or (),
-        eff_valid=eff_valid_pre,
-        world_timestamp=world_timestamp,
+        all_character_locations=all_character_locations, cognitions=cognitions,
+        char_deltas=char_deltas, valid_neighbor_ids=valid_neighbor_ids,
+        party_action=party_action, turn_id=turn_id, names=names,
+        loc_names=location_names or {}, rng=rng, eff_edges=edges or (),
+        eff_valid=eff_valid_pre, world_timestamp=world_timestamp,
         excuse_anchor_ts=prev_world_timestamp or world_timestamp,
-        turn_elapsed_minutes=turn_elapsed_minutes,
-        prev_physical_stances=prev_physical_stances,
-        choice_targets=choice_target_ids or set(),
-        in_transit_ids=in_transit_ids,
-        end_locs=end_locs,
-        world_accompanying_char_ids=set(world_accompanying_char_ids or ()),
-        prose_engaged_char_ids=prose_engaged_char_ids,
-        player_actor_id=player_actor_id,
-        persona_character_id=persona_character_id,
+        turn_elapsed_minutes=turn_elapsed_minutes, prev_physical_stances=prev_physical_stances,
+        choice_targets=choice_target_ids or set(), in_transit_ids=in_transit_ids,
+        end_locs=end_locs, world_accompanying_char_ids=set(world_accompanying_char_ids or ()),
+        prose_engaged_char_ids=prose_engaged_char_ids, player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id, prev_autonomy_stances=prev_autonomy_stances,
     )
 
     if is_narrator_turn:

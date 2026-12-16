@@ -620,6 +620,47 @@ def require_campaign_row_conn(
         raise KeyError(f"Campaign '{campaign_id}' not found")
 
 
+def load_active_branch_turn_ids_conn(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    active_leaf_turn_id: str | None,
+) -> set[str]:
+    """Return all turn IDs on the active branch ending at `active_leaf_turn_id`."""
+    if not active_leaf_turn_id:
+        return set()
+    rows = conn.execute(
+        """
+        WITH RECURSIVE branch_path AS (
+            SELECT id, parent_turn_id
+            FROM turn_nodes
+            WHERE id = ? AND campaign_id = ?
+            UNION ALL
+            SELECT t.id, t.parent_turn_id
+            FROM turn_nodes t
+            JOIN branch_path bp ON t.id = bp.parent_turn_id
+            WHERE t.campaign_id = ?
+        )
+        SELECT id FROM branch_path
+        """,
+        (active_leaf_turn_id, campaign_id, campaign_id),
+    ).fetchall()
+    return {str(row["id"]) for row in rows}
+
+
+def is_character_retired_on_branch(
+    is_retired: Any,
+    retired_at_turn_id: Any,
+    valid_turn_ids: set[str],
+) -> bool:
+    """Return True iff a character is retired on the active branch (`valid_turn_ids`)."""
+    if not is_retired:
+        return False
+    if retired_at_turn_id is None:
+        return True
+    clean_ret = str(retired_at_turn_id).strip()
+    return not clean_ret or clean_ret in valid_turn_ids
+
+
 def load_campaign_record_conn(
     conn: sqlite3.Connection,
     *,
@@ -662,29 +703,40 @@ def load_campaign_record_conn(
         ).fetchone()
     if not r:
         raise KeyError(f"Campaign '{campaign_id}' not found")
+    keys = r.keys()
+    valid_turn_ids = load_active_branch_turn_ids_conn(
+        conn, campaign_id, r["active_leaf_turn_id"]
+    )
     cc_rows = conn.execute(
         """
-        SELECT cc.character_id
+        SELECT cc.character_id, cc.is_retired, cc.retired_at_turn_id
         FROM campaign_characters cc
         LEFT JOIN characters ch ON ch.id = cc.character_id
         WHERE cc.campaign_id = ?
-          AND COALESCE(cc.is_retired, 0) = 0
           AND COALESCE(ch.character_scope, 'library') != 'campaign_persona'
         ORDER BY cc.created_at ASC
         """,
         (campaign_id,),
     ).fetchall()
-    participant_ids = [row["character_id"] for row in cc_rows]
-    retired_primary = bool(
-        r["character_id"]
-        and conn.execute(
-            "SELECT 1 FROM campaign_characters WHERE campaign_id = ? AND character_id = ? AND COALESCE(is_retired, 0) = 1",
+    participant_ids = [
+        row["character_id"]
+        for row in cc_rows
+        if not is_character_retired_on_branch(
+            row["is_retired"], row["retired_at_turn_id"], valid_turn_ids
+        )
+    ]
+    retired_primary = False
+    if r["character_id"]:
+        prim_cc = conn.execute(
+            "SELECT is_retired, retired_at_turn_id FROM campaign_characters WHERE campaign_id = ? AND character_id = ?",
             (campaign_id, r["character_id"]),
         ).fetchone()
-    )
+        if prim_cc is not None:
+            retired_primary = is_character_retired_on_branch(
+                prim_cc["is_retired"], prim_cc["retired_at_turn_id"], valid_turn_ids
+            )
     if r["character_id"] and not retired_primary and r["character_id"] not in participant_ids:
         participant_ids.insert(0, r["character_id"])
-    keys = r.keys()
     preset_id = r["prompt_preset_id"] if "prompt_preset_id" in keys else None
     persona_id = r["persona_id"] if "persona_id" in keys else None
     persona_character_id = r["persona_character_id"] if "persona_character_id" in keys else None
@@ -739,7 +791,7 @@ def load_campaign_record_conn(
         active_leaf_turn_id=r["active_leaf_turn_id"],
         prompt_preset_id=preset_id,
         world_settings=world_settings,
-        pov_replay_mode=("replay" if ("pov_replay_mode" in keys and r["pov_replay_mode"] == "replay") else "cut"),
+        pov_replay_mode=("cut" if ("pov_replay_mode" in keys and r["pov_replay_mode"] == "cut") else "replay"),
         pov_cut_anchor_turn_id=r["pov_cut_anchor_turn_id"] if "pov_cut_anchor_turn_id" in keys else None,
         created_at=r["created_at"],
     )

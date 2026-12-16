@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from app.db.repos.base import _parse_join_meta_json, _parse_movement_plan_json
 from app.schemas.chapter import CampaignChapterRecord, ChapterMarkdownExportResponse
 from app.schemas.character import CharacterStateSnapshot
+from app.schemas.party import MovementPlan
 from app.schemas.telemetry import (
     PhaseTelemetrySummary,
     TelemetryPhaseKey,
@@ -92,9 +94,20 @@ def _extract_speaker_display(turn: TurnNodeRecord) -> TurnSpeakerDisplay | None:
         return turn.speaker_display
     if turn.actor_id in NON_CHARACTER_ACTORS:
         return None
-    snap = turn.character_states.get(turn.actor_id)
-    if snap is None and turn.character_state and turn.character_state.character_id == turn.actor_id:
-        snap = turn.character_state
+    dict_snap = turn.character_states.get(turn.actor_id)
+    single_snap = (
+        turn.character_state
+        if turn.character_state and turn.character_state.character_id == turn.actor_id
+        else None
+    )
+    if single_snap is not None and (
+        single_snap.care_state is not None
+        or dict_snap is None
+        or dict_snap.care_state is None
+    ):
+        snap = single_snap
+    else:
+        snap = dict_snap
     if snap is None:
         return None
     return TurnSpeakerDisplay(
@@ -144,6 +157,75 @@ def slim_telemetry(telemetry: TurnTelemetry | None) -> TurnTelemetry | None:
     )
 
 
+def project_pov_world_snapshot(
+    leaf_snap: Any,
+    pov_active_loc_id: str,
+    pov_disc: Any,
+) -> Any:
+    """Project `leaf_snap` discovery ledgers and active location to the active POV."""
+    return leaf_snap.model_copy(
+        update={
+            "active_location_id": pov_active_loc_id,
+            "visited_location_ids": list(pov_disc.visited_location_ids),
+            "visited_container_ids": list(pov_disc.visited_container_ids),
+            "revealed_lore_ids": list(pov_disc.revealed_lore_ids),
+            "revealed_edge_ids": list(pov_disc.revealed_edge_ids),
+            "revealed_prop_ids": list(pov_disc.revealed_prop_ids),
+            "met_character_ids": list(pov_disc.met_character_ids),
+        }
+    )
+
+
+def slim_character_state_stub(st: CharacterStateSnapshot) -> CharacterStateSnapshot:
+    """Return a minimal CharacterStateSnapshot stub retaining location, join_meta, and in_transit."""
+    slim_plan = (
+        MovementPlan(mode=st.movement_plan.mode, in_transit=True)
+        if st.movement_plan is not None and st.movement_plan.in_transit
+        else None
+    )
+    return CharacterStateSnapshot(
+        turn_id=st.turn_id,
+        character_id=st.character_id,
+        current_location_id=st.current_location_id,
+        mood_label="",
+        active_want="",
+        active_plan="",
+        join_meta=st.join_meta,
+        movement_plan=slim_plan,
+    )
+
+
+def hydrate_slim_turn_character_stubs_from_rows(
+    turns: Sequence[TurnNodeRecord],
+    rows: Sequence[Any],
+) -> None:
+    """Attach minimal CharacterStateSnapshot stubs onto non-tail turns from light SQL rows."""
+    stubs_by_turn: dict[str, dict[str, CharacterStateSnapshot]] = {}
+    for r in rows:
+        tid = str(r["turn_id"])
+        cid = str(r["character_id"])
+        join_meta = _parse_join_meta_json(r["join_meta_json"])
+        mp = _parse_movement_plan_json(r["movement_plan_json"])
+        slim_plan = (
+            MovementPlan(mode=mp.mode, in_transit=True)
+            if mp is not None and mp.in_transit
+            else None
+        )
+        stubs_by_turn.setdefault(tid, {})[cid] = CharacterStateSnapshot(
+            turn_id=tid,
+            character_id=cid,
+            current_location_id=str(r["current_location_id"] or ""),
+            mood_label="",
+            active_want="",
+            active_plan="",
+            join_meta=join_meta,
+            movement_plan=slim_plan,
+        )
+    for t in turns:
+        if t.id in stubs_by_turn:
+            t.character_states = stubs_by_turn[t.id]
+
+
 def slim_turn_node(turn: TurnNodeRecord) -> TurnNodeRecord:
     """Return a slim copy of an older turn omitting heavy snapshot/recall/telemetry arrays."""
     if turn.is_slim:
@@ -154,13 +236,17 @@ def slim_turn_node(turn: TurnNodeRecord) -> TurnNodeRecord:
         if turn.recalled_items_count is not None
         else len(turn.recalled_items)
     )
+    slim_states = {
+        cid: slim_character_state_stub(st)
+        for cid, st in (turn.character_states or {}).items()
+    }
     return turn.model_copy(
         update={
             "is_slim": True,
             "speaker_display": speaker_disp,
             "recalled_items_count": recalled_count,
             "character_state": None,
-            "character_states": {},
+            "character_states": slim_states,
             "recalled_items": [],
             "telemetry": slim_telemetry(turn.telemetry),
         }
@@ -306,6 +392,7 @@ def apply_slim_world_prop_visibility(
     leaf_snap: Any,
     *,
     gm_lore_unlocked: bool,
+    revealed_prop_ids_override: Sequence[str] | None = None,
 ) -> tuple[Any, Any]:
     """Project effective hidden/revealed location props on slim bundle locations and neighbors."""
     from app.db.repos.turns.props_and_hydration import resolve_effective_location_props
@@ -314,7 +401,11 @@ def apply_slim_world_prop_visibility(
         loc.model_copy(
             update={
                 "props": resolve_effective_location_props(
-                    loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                    loc,
+                    leaf_snap,
+                    include_hidden=gm_lore_unlocked,
+                    preserve_hidden_flag=True,
+                    revealed_prop_ids_override=revealed_prop_ids_override,
                 )
             }
         )
@@ -323,7 +414,11 @@ def apply_slim_world_prop_visibility(
     updated_active = active_loc.model_copy(
         update={
             "props": resolve_effective_location_props(
-                active_loc, leaf_snap, include_hidden=gm_lore_unlocked, preserve_hidden_flag=True
+                active_loc,
+                leaf_snap,
+                include_hidden=gm_lore_unlocked,
+                preserve_hidden_flag=True,
+                revealed_prop_ids_override=revealed_prop_ids_override,
             )
         }
     )
@@ -335,6 +430,7 @@ def apply_slim_world_prop_visibility(
                     leaf_snap,
                     include_hidden=gm_lore_unlocked,
                     preserve_hidden_flag=True,
+                    revealed_prop_ids_override=revealed_prop_ids_override,
                 )
             }
         )

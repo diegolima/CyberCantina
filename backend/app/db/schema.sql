@@ -347,7 +347,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     active_leaf_turn_id TEXT NULL,
     prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
     world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false, "auto_extract_party_routines": false, "auto_extract_appointments": false}',
-    pov_replay_mode TEXT NOT NULL DEFAULT 'cut',
+    pov_replay_mode TEXT NOT NULL DEFAULT 'replay',
     pov_cut_anchor_turn_id TEXT NULL,
     created_at TEXT NOT NULL
 );

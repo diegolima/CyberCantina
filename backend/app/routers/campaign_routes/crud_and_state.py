@@ -290,7 +290,6 @@ async def remove_campaign_character(
         with campaign_error_boundary(
             not_found_detail="Campaign or character not found on active turn.",
             bad_request_detail="Invalid character removal request.",
-            conflict_detail="Only characters added on the active leaf turn can be removed.",
         ):
             return await asyncio.to_thread(_run)
 

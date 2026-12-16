@@ -6,6 +6,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 const EMPTY_SIBLINGS: TurnTreeNodeLike[] = [];
 import type {
+  CampaignChapterRecord,
   CampaignStateBundle,
   CampaignStreamError,
   CampaignTurnSendOptions,
@@ -32,12 +33,9 @@ import {
   groupTurnsWithFastTravelRuns,
 } from "../../../utils/fastTravelHelpers";
 import {
-  resolveActivePovDisplayName,
-  resolveBundleDiscoveredState,
-} from "../../../utils/actorIdentity";
-import {
   computePovFeedProjection,
   countUncachedWitnessedTurns,
+  resolveBackfillReplayRequest,
   resolveChapterPovBadges,
 } from "../../../utils/povFeedHelpers";
 import {
@@ -46,7 +44,6 @@ import {
   resolveEffectiveTurnError,
 } from "../chatHelpers";
 import type { ContextHealthTab } from "../ContextHealthModal";
-import { GmTalkDrawer } from "../GmTalkDrawer";
 import { LiveStreamingTurnCard } from "../LiveStreamingTurnCard";
 import { TurnCard } from "../TurnCard";
 import { ViewpointSwitchDrawer } from "../ViewpointSwitchDrawer";
@@ -57,6 +54,7 @@ import {
   PovPausedTransitFromBundle,
 } from "../pov/PovCutFeedElements";
 import { ChatFeedErrorBanner } from "./ChatFeedErrorBanner";
+import { ChatFeedGmTalkDrawer } from "./ChatFeedGmTalkDrawer";
 
 export interface ChatTurnFeedProps {
   turnFeedRef: React.RefObject<HTMLDivElement>;
@@ -195,23 +193,36 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   onOpenMechanicsHelp,
 }) => {
   const isSlimMode = bundle.bundle_mode === "slim";
+  const loadedChaptersById = lazyTurns?.loadedChaptersById;
   const povProjection = computePovFeedProjection({
     bundle,
     allCharacters: allCampaignCharacters,
     visibleLocations: bundle.visible_locations,
     gmUnlockLore,
+    loadedChaptersById,
   });
+  const cutAnchorDepth = povProjection.cutAnchorDepth;
   const postCutBranchTurns = povProjection.isPovCutActive
     ? bundle.active_branch_turns.filter(
-        (t) => !povProjection.archivedTurnIds.has(t.id)
+        (t) =>
+          !povProjection.archivedTurnIds.has(t.id) &&
+          (cutAnchorDepth === null || t.depth_index > cutAnchorDepth)
       )
     : bundle.active_branch_turns;
+  const preCutChapters =
+    isSlimMode && povProjection.isPovCutActive && cutAnchorDepth !== null
+      ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth <= cutAnchorDepth)
+      : [];
+  const postCutChapters =
+    povProjection.isPovCutActive && cutAnchorDepth !== null
+      ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth > cutAnchorDepth)
+      : bundle.chapters;
   const feedSegments = groupBranchTurnsByChapters(
     postCutBranchTurns,
-    bundle.chapters,
+    postCutChapters,
     {
       isSlimMode,
-      loadedChaptersById: lazyTurns?.loadedChaptersById,
+      loadedChaptersById,
     }
   );
   const hasUnchapteredEarlier = Boolean(
@@ -474,6 +485,78 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     );
   };
 
+  const renderFastTravelGroupWithPov = (
+    turns: readonly TurnNodeRecord[],
+    insideChapter: boolean
+  ) => {
+    const nodes: React.ReactNode[] = [];
+    let batch: TurnNodeRecord[] = [];
+    const flushBatch = () => {
+      if (batch.length > 0) {
+        nodes.push(renderFastTravelGroup(batch, insideChapter));
+        batch = [];
+      }
+    };
+    for (const t of turns) {
+      const digest = povProjection.digestByFirstTurnId.get(t.id);
+      if (digest) {
+        flushBatch();
+        nodes.push(
+          <PovOffscreenDigestCard
+            key={digest.id}
+            digest={digest}
+            activePovName={povProjection.activePovName}
+          />
+        );
+      } else if (povProjection.suppressedUnwitnessedTurnIds.has(t.id)) {
+        flushBatch();
+      } else {
+        batch.push(t);
+      }
+    }
+    flushBatch();
+    return nodes.length > 0 ? <>{nodes}</> : null;
+  };
+
+  const renderChapterSegment = (
+    chapter: CampaignChapterRecord,
+    turns: { turn: TurnNodeRecord; turnIdx: number }[],
+    isPreCutArchive: boolean
+  ) => {
+    const isExpanded = Boolean(expandedChapterIds[chapter.id]);
+    const filteredTurns =
+      !isPreCutArchive && povProjection.isPovCutActive && cutAnchorDepth !== null
+        ? turns.filter((item) => item.turn.depth_index > cutAnchorDepth)
+        : turns;
+    const chapterItems = isExpanded ? groupTurnsWithFastTravelRuns(filteredTurns) : [];
+    return (
+      <ChapterCard
+        key={chapter.id}
+        chapter={chapter}
+        povBadges={resolveChapterPovBadges({ chapter, bundle, allCharacters: allCampaignCharacters })}
+        isExpanded={isExpanded}
+        isLoading={Boolean(lazyTurns?.chapterLoadingIds[chapter.id])}
+        loadError={lazyTurns?.chapterErrorsById[chapter.id] ?? null}
+        onToggleExpand={(cid) =>
+          lazyTurns
+            ? lazyTurns.toggleChapter(cid)
+            : setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }))
+        }
+        onRetry={lazyTurns?.retryChapter}
+        onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
+        onAskNeuromancer={(ch) => gmTalk.openWithChapter(ch)}
+      >
+        {isExpanded
+          ? chapterItems.map((cItem, cIdx) =>
+              cItem.kind === "fast_travel_group"
+                ? renderFastTravelGroupWithPov(cItem.turns, true)
+                : renderTurnItem(cItem.turn, cItem.turnIdx, true, cIdx, chapterItems.length)
+            )
+          : null}
+      </ChapterCard>
+    );
+  };
+
   const { error: normalizedError, isPersistedPending } = resolveEffectiveTurnError(
     streamError,
     bundle.active_branch_turns,
@@ -506,10 +589,34 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         <PovCutBannerAndArchive
           projection={povProjection}
           replay={povSwitch?.replay}
-          unrewrittenWitnessedCount={countUncachedWitnessedTurns(bundle, gmUnlockLore)}
+          unrewrittenWitnessedCount={countUncachedWitnessedTurns(
+            bundle,
+            gmUnlockLore,
+            loadedChaptersById
+          )}
           hasMoreUncachedHistory={Boolean(
             isSlimMode && (bundle.turn_window?.has_more_earlier || (bundle.chapters?.length ?? 0) > 0)
           )}
+          backfillReplayOptions={resolveBackfillReplayRequest(
+            bundle,
+            gmUnlockLore,
+            loadedChaptersById
+          )}
+          preCutChapterCount={preCutChapters.length}
+          preCutChapterNodes={
+            preCutChapters.length > 0
+              ? preCutChapters.map((ch) =>
+                  renderChapterSegment(
+                    ch,
+                    (loadedChaptersById?.[ch.id] ?? []).map((turn, turnIdx) => ({
+                      turn,
+                      turnIdx,
+                    })),
+                    true
+                  )
+                )
+              : null
+          }
           gmUnlockLore={gmUnlockLore}
           renderArchivedTurn={(turn, idx, total) => renderTurnItem(turn, idx, false, idx, total, true)}
         />
@@ -536,46 +643,11 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
             return (
               <React.Fragment key={lastHop.id}>
                 {segIdx === firstTurnSegmentIdx && renderLoadEarlierBar()}
-                {renderFastTravelGroup(seg.turns, false)}
+                {renderFastTravelGroupWithPov(seg.turns, false)}
               </React.Fragment>
             );
           }
-          const isExpanded = Boolean(expandedChapterIds[seg.chapter.id]);
-          const chapterItems = isExpanded ? groupTurnsWithFastTravelRuns(seg.turns) : [];
-          return (
-            <ChapterCard
-              key={seg.chapter.id}
-              chapter={seg.chapter}
-              povBadges={resolveChapterPovBadges({ chapter: seg.chapter, bundle, allCharacters: allCampaignCharacters })}
-              isExpanded={isExpanded}
-              isLoading={Boolean(lazyTurns?.chapterLoadingIds[seg.chapter.id])}
-              loadError={lazyTurns?.chapterErrorsById[seg.chapter.id] ?? null}
-              onToggleExpand={(cid) => {
-                if (lazyTurns) {
-                  lazyTurns.toggleChapter(cid);
-                } else {
-                  setExpandedChapterIds((prev) => ({ ...prev, [cid]: !prev[cid] }));
-                }
-              }}
-              onRetry={lazyTurns?.retryChapter}
-              onOpenInStory={(cid) => onOpenChapterInStory?.(cid)}
-              onAskNeuromancer={(ch) => gmTalk.openWithChapter(ch)}
-            >
-              {isExpanded
-                ? chapterItems.map((cItem, cIdx) =>
-                    cItem.kind === "fast_travel_group"
-                      ? renderFastTravelGroup(cItem.turns, true)
-                      : renderTurnItem(
-                          cItem.turn,
-                          cItem.turnIdx,
-                          true,
-                          cIdx,
-                          chapterItems.length
-                        )
-                  )
-                : null}
-            </ChapterCard>
-          );
+          return renderChapterSegment(seg.chapter, seg.turns, false);
         })}
         {firstTurnSegmentIdx === -1 && renderLoadEarlierBar()}
 
@@ -662,129 +734,18 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
       )}
 
       {/* Out-of-Character GM Talk Slide-Out Drawer ("Neuromancer") */}
-      {gmTalk.isOpen && (
-        <GmTalkDrawer
-          drawerRef={gmDrawerRef}
-          campaignTitle={bundle.campaign.name}
-          worldName={bundle.campaign.world_name || "Active World"}
-          unlockLore={gmUnlockLore}
-          isClosing={gmTalk.isClosing}
-          isExpanded={gmTalk.isExpanded}
-          isCampaignStreaming={isBusy}
-          messages={gmTalk.messages}
-          isLoading={gmTalk.isLoading}
-          isStreaming={gmTalk.isStreaming}
-          streamingText={gmTalk.streamingText}
-          streamingSources={gmTalk.streamingSources}
-          toolStatus={gmTalk.toolStatus}
-          toolNotice={gmTalk.toolNotice}
-          error={gmTalk.error}
-          clearConfirm={gmTalk.clearConfirm}
-          isClearing={gmTalk.isClearing}
-          copiedId={gmTalk.copiedId}
-          expandedSources={gmTalk.expandedSources}
-          modelMeta={gmTalk.modelMeta}
-          draftingMessageId={gmTalk.draftingMessageId}
-          savingProposalId={gmTalk.savingProposalId}
-          proposalErrors={gmTalk.proposalErrors}
-          onInsertAtTrigger={gmTalk.insertAtTrigger}
-          onClearChat={() => {
-            void gmTalk.handleClearChat();
-          }}
-          onCopyMessage={gmTalk.copyMessage}
-          onToggleSources={gmTalk.toggleSources}
-          onDraftCodexEntry={(msgId) => {
-            void gmTalk.draftCodexEntry(msgId);
-          }}
-          onConfirmCodexProposal={(msgId, propId, draft, replaceId) => {
-            void gmTalk.confirmCodexProposal(msgId, propId, draft, replaceId);
-          }}
-          onCancelCodexProposal={(msgId, propId) => {
-            void gmTalk.cancelCodexProposal(msgId, propId);
-          }}
-          visibleLocations={bundle.visible_locations}
-          visibleContainers={bundle.containers ?? []}
-          visibleEdges={bundle.visible_edges}
-          revealedEdgeIds={resolveBundleDiscoveredState(bundle).revealed_edge_ids}
-          visitedLocationIds={resolveBundleDiscoveredState(bundle).visited_location_ids}
-          activeLocationId={bundle.active_location?.id ?? null}
-          worldTimestamp={bundle.current_world_snapshot?.world_timestamp ?? null}
-          parties={bundle.current_world_snapshot?.parties ?? []}
-          characterStates={bundle.character_states}
-          participants={allCampaignCharacters}
-          personaName={resolveActivePovDisplayName(bundle, "") || null}
-          onConfirmMovementProposal={(msgId, propId, draft) => {
-            void gmTalk.confirmMovementProposal(msgId, propId, draft);
-          }}
-          onCancelMovementProposal={(msgId, propId) => {
-            void gmTalk.cancelMovementProposal(msgId, propId);
-          }}
-          onConfirmChapterProposal={(msgId, prop, selectedIds, editedMap) => {
-            void gmTalk.confirmChapterProposal(msgId, prop, selectedIds, editedMap);
-          }}
-          onCancelChapterProposal={(msgId, propId) => {
-            void gmTalk.cancelChapterProposal(msgId, propId);
-          }}
-          onConfirmSpatialAccessProposal={(msgId, propId, draft) => {
-            void gmTalk.confirmSpatialAccessProposal(msgId, propId, draft);
-          }}
-          onCancelSpatialAccessProposal={(msgId, propId) => {
-            void gmTalk.cancelSpatialAccessProposal(msgId, propId);
-          }}
-          onConfirmCharacterProposal={(msgId, propId, draft) => {
-            void gmTalk.confirmCharacterProposal(msgId, propId, draft);
-          }}
-          onCancelCharacterProposal={(msgId, propId) => {
-            void gmTalk.cancelCharacterProposal(msgId, propId);
-          }}
-          onOpenChapter={
-            onOpenChapterInStory
-              ? (cid) => {
-                  gmTalk.minimize();
-                  onOpenChapterInStory(cid);
-                }
-              : undefined
-          }
-          modelOverride={gmTalk.modelOverride}
-          showChapterSwitchPrompt={gmTalk.showChapterSwitchPrompt}
-          pendingChapterSwitch={gmTalk.pendingChapterSwitch}
-          chapterModelHint={gmTalk.chapterModelHint}
-          toolsUnsupportedNotice={gmTalk.toolsUnsupportedNotice}
-          readOnlyChapterNotice={gmTalk.readOnlyChapterNotice}
-          onConfirmUseChapterModel={() => {
-            void gmTalk.confirmUseChapterModel();
-          }}
-          onKeepDefaultModel={() => {
-            void gmTalk.keepDefaultModel();
-          }}
-          onSwitchToChapterModel={gmTalk.switchToChapterModel}
-          onSwitchBackToDefaultModel={gmTalk.switchBackToDefaultModel}
-          onDismissChapterModelHint={gmTalk.dismissChapterModelHint}
-          onDismissToolsUnsupportedNotice={gmTalk.dismissToolsUnsupportedNotice}
-          onDismissReadOnlyChapterNotice={gmTalk.dismissReadOnlyChapterNotice}
-          onOpenCodex={onOpenCodex}
-          onOpenPartyModal={
-            onOpenPartyModal
-              ? () => {
-                  gmTalk.minimize();
-                  onOpenPartyModal();
-                }
-              : undefined
-          }
-          onOpenMechanicsHelp={
-            onOpenMechanicsHelp
-              ? (topicId) => {
-                  gmTalk.minimize();
-                  onOpenMechanicsHelp(topicId);
-                }
-              : undefined
-          }
-          onDismissToolNotice={gmTalk.dismissToolNotice}
-          onDismissError={gmTalk.dismissError}
-          onToggleExpanded={gmTalk.toggleExpanded}
-          onMinimize={gmTalk.minimize}
-        />
-      )}
+      <ChatFeedGmTalkDrawer
+        gmDrawerRef={gmDrawerRef}
+        bundle={bundle}
+        allCampaignCharacters={allCampaignCharacters}
+        gmUnlockLore={gmUnlockLore}
+        isBusy={isBusy}
+        gmTalk={gmTalk}
+        onOpenChapterInStory={onOpenChapterInStory}
+        onOpenCodex={onOpenCodex}
+        onOpenPartyModal={onOpenPartyModal}
+        onOpenMechanicsHelp={onOpenMechanicsHelp}
+      />
 
       {/* Dedicated Viewpoint Switch Slide-Up Drawer (Independent of GM Talk) */}
       {povSwitch?.isOpen && (

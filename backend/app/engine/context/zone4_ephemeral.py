@@ -242,14 +242,19 @@ def _resolve_and_format_zone4_exits(
     player_actor_id: str | None = None,
     persona_character_id: str | None = None,
 ) -> tuple[str, str, str]:
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not player_actor_id or (persona_character_id is not None and player_actor_id == persona_character_id))
+        else None
+    )
     player_items, player_bypass, escort_items, escort_bypass = resolve_player_access_inputs(
         current_player_state,
-        persona_snapshot,
+        persona_snapshot if (not player_actor_id or player_actor_id == persona_character_id) else None,
         eff_parties,
         z4_states,
         active_location_id=active_location_id,
         player_actor_id=player_actor_id,
-        persona_character_id=persona_character_id,
+        persona_character_id=eff_ctrl_persona,
     )
     return format_zone4_exits_and_rng(
         neighbors=neighbors,
@@ -367,6 +372,7 @@ def build_zone4_ephemeral_tail_frame(
         campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
         narrative_voice=narrative_voice,
         primary_target_id=primary_target_id,
+        player_label=player_label,
     )
 
     if is_narrator:
@@ -656,6 +662,7 @@ def build_zone4_ephemeral_tail_frame(
             world=world,
             campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
             primary_target_id=primary_target_id,
+            player_label=player_label,
         )
         if not is_narrator and remote_comms_characters
         else ""
@@ -750,6 +757,7 @@ def build_zone4_ephemeral_tail_frame(
         threshold_empty_room=threshold_empty_room, wait_interruption_notes=wait_interruption_notes,
         visitors_cue_override=threshold_visitors_cue, is_narrator=is_narrator,
         primary_target_id=primary_target_id, persona_character_id=persona_character_id,
+        player_label=player_label,
     )
 
     return (

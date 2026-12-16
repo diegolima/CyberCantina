@@ -325,12 +325,12 @@ def normalize_stance_updates(
             t_low in _USER_ALIASES
             or t_low.startswith("player ")
             or t_low.startswith("user ")
-            or (p_low and t_low == p_low)
-            or (len(p_first) >= 3 and t_low == p_first)
         ):
             canonical_key = eff_primary if eff_primary != self_id else None
         else:
             for ch in chars:
+                if ch.id == eff_primary:
+                    continue
                 if ch.id.lower() == t_low or ch.name.strip().lower() == t_low:
                     canonical_key = ch.id
                     break
@@ -339,7 +339,8 @@ def normalize_stance_updates(
                 matches = [
                     ch
                     for ch in chars
-                    if ch.name.strip()
+                    if ch.id != eff_primary
+                    and ch.name.strip()
                     and len(ch.name.split()[0]) >= 3
                     and (
                         ch.name.split()[0].lower() == t_low
@@ -348,6 +349,10 @@ def normalize_stance_updates(
                 ]
                 if len(matches) == 1:
                     canonical_key = matches[0].id
+            if canonical_key is None and (
+                (p_low and t_low == p_low) or (len(p_first) >= 3 and t_low == p_first)
+            ):
+                canonical_key = eff_primary if eff_primary != self_id else None
 
         if canonical_key is None:
             continue

@@ -296,10 +296,7 @@ export function computeVisibleMapPresence(params: {
   const partiesArr = [...parties];
   for (const [cid, st] of Object.entries(characterStates)) {
     const rec = characterRecords[cid];
-    if (
-      isControlledActorId(cid, povContext) ||
-      rec?.character_scope === "campaign_persona"
-    ) {
+    if (isControlledActorId(cid, povContext)) {
       continue;
     }
     if (
@@ -380,8 +377,6 @@ export function resolveActiveCampaignCharacterStates(
   primaryCharacterId?: string
 ): Record<string, CharacterStateSnapshot> {
   const primaryId = primaryCharacterId ?? bundle.campaign.character_id;
-  const activePovId = resolveActivePovActorId(bundle.campaign);
-  const personaCharId = resolveCampaignPersonaActorId(bundle.campaign);
   const allStates = bundle.character_states ?? {};
   const withPrimary =
     !primaryId || allStates[primaryId] || !bundle.current_character_state
@@ -392,13 +387,7 @@ export function resolveActiveCampaignCharacterStates(
   const allowed = new Set(participantIds ?? []);
   const filtered: Record<string, CharacterStateSnapshot> = {};
   for (const [cid, st] of Object.entries(withPrimary)) {
-    const rec = bundle.character_records?.[cid];
-    if (
-      isControlledActorId(cid, bundle.campaign) ||
-      (personaCharId && cid === personaCharId) ||
-      (activePovId && cid === activePovId) ||
-      rec?.character_scope === "campaign_persona"
-    ) {
+    if (isControlledActorId(cid, bundle.campaign)) {
       continue;
     }
     if (!hasParticipantFilter || cid === primaryId || allowed.has(cid)) {
@@ -436,6 +425,7 @@ export function resolveCharacterMapVisibility(params: {
   characterStates: Record<string, CharacterStateSnapshot>;
   presence: VisibleMapPresenceModel;
   locationNameById: ReadonlyMap<string, string>;
+  povContext?: PovActorContext;
 }): CharacterMapVisibilityResult {
   const {
     characterId,
@@ -444,12 +434,14 @@ export function resolveCharacterMapVisibility(params: {
     characterStates,
     presence,
     locationNameById,
+    povContext,
   } = params;
 
   const isInTransit = isCharacterInTransit(
     characterId,
     [...parties],
-    characterStates
+    characterStates,
+    povContext
   );
 
   if (presence.hiddenCharacterIds.has(characterId)) {

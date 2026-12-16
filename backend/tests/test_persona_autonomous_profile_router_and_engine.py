@@ -181,26 +181,40 @@ def test_persona_autonomous_profile_crud_and_ai_draft(
         parsed_fb = PersonaAutonomousProfile.model_validate(r_fb.json()["profile"])
         assert has_minimum_autonomous_profile(parsed_fb) is True
 
-        # 4. Content filter -> curated 422, default persona -> 400, missing world -> 404
+        # 4. Content filter -> curated 422, offline error (allow_offline_fallback=False) -> curated 502, default persona -> 400, missing world -> 404
         async def blocked_llm(*_a: Any, **_kw: Any) -> Any:
             raise ContentFilterBlockedError("safety detail")
 
         monkeypatch.setattr(llm_client, "complete_structured", blocked_llm)
         r_blk = client.post("/api/personas/draft-autonomous-profile", json={"name": "Rowan"})
         assert r_blk.status_code == 422
+        assert r_blk.json()["detail"] == "Autonomous profile generation was blocked by provider content filtering."
         assert "safety detail" not in r_blk.text
+
+        monkeypatch.setattr("app.wizards.persona_profile_wizard.settings.allow_offline_fallback", False)
+
+        async def runtime_fail_llm(*_a: Any, **_kw: Any) -> Any:
+            raise RuntimeError("INTERNAL_PERSONA_TRACE_DO_NOT_LEAK")
+
+        monkeypatch.setattr(llm_client, "complete_structured", runtime_fail_llm)
+        r_err = client.post("/api/personas/draft-autonomous-profile", json={"name": "Rowan"})
+        assert r_err.status_code == 502
+        assert r_err.json()["detail"] == "Failed to draft autonomous profile. Check your model provider and try again."
+        assert "INTERNAL_PERSONA_TRACE" not in r_err.text
 
         r_def = client.post(
             "/api/personas/draft-autonomous-profile",
             json={"persona_id": default_persona_id_for_user(u.id)},
         )
         assert r_def.status_code == 400
+        assert r_def.json()["detail"] == "The default 'User' persona is hard-coded and cannot be modified."
 
         r_missing_world = client.post(
             "/api/personas/draft-autonomous-profile",
             json={"name": "Rowan", "world_id": "world_missing"},
         )
         assert r_missing_world.status_code == 404
+        assert r_missing_world.json()["detail"] == "World not found."
 
         r_clear = client.put(f"/api/personas/{p_id}", json={"autonomous_profile": None})
         assert r_clear.status_code == 200
@@ -369,6 +383,17 @@ async def test_character_start_rest_and_full_turn_engine_without_persona(
         assert nov_name == "Lyra" and nov_pronouns == "she/her"
 
         # End-to-end Turn 1 execution on persona_id=None campaign preserves Lyra's starting gear
+        # and skips CARE / CharacterAgentDelta updates for active POV Lyra (NG5/I6.5)
+        lyra_st_before = bundle.character_states[lyra.id]
+        invoked_char_agents: list[str] = []
+        from app.engine.character_agent import run_character_post_turn_agent as _orig_char_agent
+
+        async def spy_char_agent(*args: Any, **kwargs: Any) -> Any:
+            ch = kwargs.get("character") or (args[0] if args else None)
+            if ch is not None:
+                invoked_char_agents.append(ch.id)
+            return await _orig_char_agent(*args, **kwargs)
+
         async def fake_stream_chat(*_a: Any, **_kw: Any) -> Any:
             yield "*Splinters crunch beneath Lyra's boots as she checks the stacks.*"
 
@@ -386,6 +411,7 @@ async def test_character_start_rest_and_full_turn_engine_without_persona(
         monkeypatch.setattr("app.engine.phase3_actor.llm_client.stream_chat", fake_stream_chat)
         monkeypatch.setattr("app.engine.phase1_pre.llm_client.complete_structured", fake_structured)
         monkeypatch.setattr("app.engine.phase5_clerk.llm_client.complete_structured", fake_structured)
+        monkeypatch.setattr("app.engine.phase5_clerk.run_character_post_turn_agent", spy_char_agent)
 
         r_turn = client.post(
             f"/api/campaigns/{camp_id}/turns",
@@ -396,5 +422,208 @@ async def test_character_start_rest_and_full_turn_engine_without_persona(
         lyra_st = after_bundle["character_states"][lyra.id]
         assert [it["name"] for it in lyra_st["equipped"]] == ["Thermal Greatcoat"]
         assert [it["name"] for it in lyra_st["inventory"]] == ["Encrypted Cipher"]
+        assert lyra.id not in invoked_char_agents
+        assert lyra_st["mood_label"] == lyra_st_before.mood_label
+        assert lyra_st["valence"] == pytest.approx(lyra_st_before.valence)
+        assert lyra_st["arousal"] == pytest.approx(lyra_st_before.arousal)
+        assert lyra_st["care_state"] == (
+            lyra_st_before.care_state.model_dump(mode="json") if lyra_st_before.care_state else None
+        )
     finally:
         main_module.app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_cast_pov_isolation_from_persona_across_zone1_post_clerk_overrides_cognition_and_care(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Switching to cast character B isolates B's equipment, stance, name, and CARE target from Persona A."""
+    from app.engine.affective.post_turn import _build_target_aliases
+    from app.engine.cognition.runner import resolve_phase3_pov_context
+    from app.engine.phase2_context import resolve_phase2_turn_context
+    from app.schemas.character import CognitionBlock
+    from app.schemas.persona import PersonaAutonomousProfile, PersonaItemInstance
+    from app.schemas.turn import CampaignTurnDelta
+
+    u = seed_user(empty_repo, username="cast_iso_u", display_name="Cast Iso")
+    world = seed_world(
+        empty_repo,
+        owner_id=u.id,
+        locations=[
+            LocationNodeDraft(key="bar", name="Bar", summary="Bar", description="Bar.", is_starting_location=True),
+            LocationNodeDraft(key="dock", name="Dock", summary="Dock", description="Dock."),
+        ],
+        edges=[
+            LocationEdgeDraft(from_key="bar", to_key="dock", direction_label="Out", reverse_direction_label="In")
+        ],
+    )
+    bar = next(loc for loc in world.locations if loc.name == "Bar")
+    dock = next(loc for loc in world.locations if loc.name == "Dock")
+
+    cast_b = _seed_char_with_gear(empty_repo, u.id, world.id, "Bram Cast", scope="library")
+    npc_c = _seed_char_with_gear(empty_repo, u.id, world.id, "Cora NPC", scope="library")
+    persona_a = empty_repo.create_persona(
+        PersonaCreatePayload(
+            name="Alpha Persona",
+            persona_bio="Original protagonist.",
+            equipped=[PersonaItemInstance(name="Persona Velvet Cape", is_secret=False)],
+            autonomous_profile=PersonaAutonomousProfile(
+                baseline_psyche=BaselinePsyche(
+                    mood_label="Calm",
+                    core_drive="Survive",
+                    core_fear="Exposure",
+                    default_want="Watch",
+                    default_plan="Stay still",
+                ),
+                core_persona="Calm operative.",
+                communication_style=["Direct"],
+            ),
+        ),
+        owner_id=u.id,
+    )
+    camp = empty_repo.create_campaign(
+        name="POV Isolation",
+        world_id=world.id,
+        character_id=cast_b.id,
+        character_ids=[cast_b.id, npc_c.id],
+        persona_id=persona_a.id,
+        owner_id=u.id,
+    )
+    assert camp.persona_character_id is not None
+    p_id = camp.persona_character_id
+    # Give Persona A kneeling stance in legacy persona_turn_states
+    empty_repo.override_player_physical_state(
+        camp.id, physical_stance="kneeling", physical_context="behind the bar", owner_id=u.id
+    )
+
+    # Switch POV to cast_b
+    switched = empty_repo.switch_campaign_pov(camp.id, cast_b.id, skip_handover=True, owner_id=u.id)
+    assert switched.campaign.active_pov_actor_id == cast_b.id
+
+    # 1. Zone 1 & Zone 4 use cast_b's equipment/stance/name, NOT Persona A's Velvet Cape or kneeling
+    p2_ctx = await resolve_phase2_turn_context(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world=world,
+        branch_turns=switched.active_branch_turns,
+        pre_turn=PreTurnAnalysis(),
+        user_message="Check your gear.",
+        active_location=bar,
+        neighbors=switched.neighbor_locations,
+        present_characters=[npc_c, switched.character_records[p_id]],
+        character_name_map={cid: r.name for cid, r in switched.character_records.items()},
+        episodic_chunks=[],
+        active_pov_actor_id=cast_b.id,
+        persona_character_id=p_id,
+        pov_actor_record=cast_b,
+        persona_snapshot=switched.campaign.persona_snapshot,
+    )
+    assert p2_ctx.active_pov_actor_id == cast_b.id
+    p3_target_id, p3_ctrl_persona, p3_label = resolve_phase3_pov_context(p2_ctx)
+    assert p3_label == "Bram Cast"
+    assert p3_target_id == cast_b.id
+    assert p3_ctrl_persona is None
+
+    msgs = assemble_four_zone_messages(
+        world=world,
+        character=npc_c,
+        branch_turns=switched.active_branch_turns,
+        episodic_chunks=[],
+        active_location=bar,
+        neighbors=switched.neighbor_locations,
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(),
+        user_message="Check your gear.",
+        present_characters=[npc_c, switched.character_records[p_id]],
+        character_name_map={cid: r.name for cid, r in switched.character_records.items()},
+        is_solo=False,
+        persona_snapshot=switched.campaign.persona_snapshot,
+        current_player_state=switched.current_persona_turn_state,
+        active_pov_actor_id=cast_b.id,
+        persona_character_id=p_id,
+        pov_actor_record=cast_b,
+    )
+    assert "=== PLAYER / PROTAGONIST ===\nName: Bram Cast" in msgs[0]["content"]
+    equip_start = msgs[-1]["content"].index('<player_visible_equipment player="Bram Cast">')
+    equip_end = msgs[-1]["content"].index("</player_visible_equipment>", equip_start)
+    equip_block = msgs[-1]["content"][equip_start:equip_end]
+    assert "Thermal Greatcoat" in equip_block
+    assert "Persona Velvet Cape" not in equip_block
+
+    # 2. Affective target aliases prioritize cast_b's name over Persona A's name
+    aliases = _build_target_aliases(
+        cast_b.id,
+        primary_target_id=cast_b.id,
+        persona_name="Alpha Persona",
+        character_name_map={cast_b.id: "Bram Cast", p_id: "Alpha Persona"},
+    )
+    assert "bram cast" in aliases and "alpha persona" not in aliases
+
+    # 3. Override location while POV is cast_b updates cast_b's discovered_state and leaves Persona A's persona_turn_states untouched
+    overridden = empty_repo.override_campaign_location(camp.id, dock.id, move_mode="alone", owner_id=u.id)
+    assert dock.id in overridden.character_states[cast_b.id].discovered_state.visited_location_ids
+    pts_leaf = empty_repo.get_campaign_persona_turn_state(overridden.campaign.active_leaf_turn_id or "", campaign_id=camp.id)
+    assert pts_leaf is not None and pts_leaf.physical_stance == "kneeling"
+
+    # 4. run_phase5_post_turn_clerk does NOT overwrite persona_turn_states or Persona A's CharacterStateSnapshot when POV is cast_b
+    from app.engine.phase5_clerk import run_phase5_post_turn_clerk
+
+    async def fake_clerk_structured(
+        _messages: list[dict[str, str]], response_model: type[Any], **_kw: Any
+    ) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=4,
+                transition_type="stay",
+                player_physical_stance="crouched",
+            )
+        if response_model is CharacterAgentDelta:
+            return CharacterAgentDelta(mood_label="Steady")
+        return response_model()
+
+    monkeypatch.setattr(llm_client, "complete_structured", fake_clerk_structured)
+    monkeypatch.setattr("app.engine.phase5_clerk.llm_client.complete_structured", fake_clerk_structured)
+
+    t0 = overridden.active_branch_turns[-1]
+    t_cast = empty_repo.save_turn_node(
+        turn_id="cast_iso_t1",
+        campaign_id=camp.id,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Bram crouches near the bollard and nods to Cora.",
+        actor_id=npc_c.id,
+        pov_actor_id=cast_b.id,
+        raw_prose="Cora nods back at Bram.",
+        cognition=CognitionBlock(feeling="Alert"),
+        pre_turn=PreTurnAnalysis(present_character_ids=[cast_b.id, npc_c.id]),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "cast_iso_t1", "active_location_id": dock.id}),
+        character_state=overridden.character_states[npc_c.id].model_copy(update={"turn_id": "cast_iso_t1"}),
+        extra_character_states=[
+            overridden.character_states[cast_b.id].model_copy(update={"turn_id": "cast_iso_t1", "current_location_id": dock.id}),
+            overridden.character_states[p_id].model_copy(update={"turn_id": "cast_iso_t1", "current_location_id": bar.id}),
+        ],
+        recalled_items=[],
+    )
+    assert isinstance(CampaignTurnDelta.model_fields, dict)
+    await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=npc_c,
+        completed_turn=t_cast,
+        active_location=dock,
+        neighbors=overridden.neighbor_locations,
+        present_characters=[npc_c],
+        all_participants=[npc_c, cast_b, overridden.character_records[p_id]],
+        persona_snapshot=overridden.campaign.persona_snapshot,
+        current_player_state=overridden.current_persona_turn_state,
+        pov_actor_id=cast_b.id,
+        persona_character_id=p_id,
+    )
+    after_pc = empty_repo.get_campaign_state_bundle(camp.id, owner_id=u.id)
+    pts_after_pc = empty_repo.get_campaign_persona_turn_state(t_cast.id, campaign_id=camp.id)
+    assert pts_after_pc is not None and pts_after_pc.physical_stance == "kneeling"
+    assert after_pc.character_states[cast_b.id].physical_stance == "crouching"
+    assert after_pc.character_states[p_id].physical_stance == "kneeling"
+    assert after_pc.character_states[p_id].current_location_id == bar.id

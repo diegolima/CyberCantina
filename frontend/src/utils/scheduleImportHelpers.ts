@@ -193,10 +193,7 @@ export function buildCampaignScheduleCopySources(params: {
 
   const soloSources: ScheduleCopySource[] = [];
   for (const [charId, st] of statesById.entries()) {
-    if (
-      isControlledActorId(charId, povContext) ||
-      characterRecords?.[charId]?.character_scope === "campaign_persona"
-    ) {
+    if (isControlledActorId(charId, povContext)) {
       continue;
     }
     soloSources.push({

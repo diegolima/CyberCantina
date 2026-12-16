@@ -29,6 +29,7 @@ from app.engine.gm_talk.filtering_and_visibility import (
     _estimate_tokens,
     _lore_badge,
     is_party_visible_to_gm,
+    is_turn_visible_to_gm,
     logger,
 )
 from app.engine.gm_talk.serialization import (
@@ -300,10 +301,34 @@ async def _retrieve_gm_rag_context(
             if tid and (tid in pinned_turn_ids or tid in retrieved_ids):
                 continue
             if hit.source_type == "episodic_chunk":
+                if not vis.unlock_lore:
+                    chunk = next(
+                        (
+                            c
+                            for c in (getattr(bundle, "episodic_chunks", None) or ())
+                            if c.id == hit.id or (tid and c.id == tid)
+                        ),
+                        None,
+                    )
+                    if chunk is not None and not any(
+                        chunk.start_turn_depth <= t.depth_index <= chunk.end_turn_depth
+                        and is_turn_visible_to_gm(t, vis)
+                        for t in bundle.active_branch_turns
+                    ):
+                        continue
                 block = f"- [Episodic Recap] {hit.title}: {hit.content}"
                 fallback_lbl = "Episode"
             else:
-                block = f"- [Turn Recap] {hit.title}: {hit.content[:450]}"
+                turn_obj = vis.turn_by_id.get(tid) if tid else None
+                if not vis.unlock_lore:
+                    if turn_obj is None or not is_turn_visible_to_gm(turn_obj, vis):
+                        continue
+                    safe_snip = _format_turn_prose_snippet(
+                        turn_obj, include_cognition=False, vis=vis, max_chars=450
+                    )
+                    block = f"- [Turn Recap] {hit.title}: {safe_snip}"
+                else:
+                    block = f"- [Turn Recap] {hit.title}: {hit.content[:450]}"
                 fallback_lbl = "Turn"
             tok = _estimate_tokens(block)
             if rag_tokens + tok <= rag_budget or not retrieved_blocks:
@@ -463,15 +488,16 @@ def _build_gm_world_scene_and_party_blocks(
 
     party_lines = _format_gm_pov_summary_lines(bundle, vis)
 
+    eff_ctrl_persona = vis.persona_character_id if vis.is_persona_pov else None
     player_party = get_player_party(
         snap.parties or [],
         player_actor_id=vis.pov_actor_id,
-        persona_character_id=vis.persona_character_id,
+        persona_character_id=eff_ctrl_persona,
     )
     party_char_ids = [
         mid
         for mid in (player_party.member_ids if player_party else [])
-        if not is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+        if not is_controlled_actor(mid, eff_ctrl_persona, vis.pov_actor_id)
     ]
     if party_char_ids:
         party_lines.append(f"Player's Party ({player_party.name if player_party else 'Party'}):")
@@ -488,7 +514,7 @@ def _build_gm_world_scene_and_party_blocks(
         cid
         for cid in bundle.present_character_ids
         if cid not in party_char_ids
-        and not is_controlled_actor(cid, vis.persona_character_id, vis.pov_actor_id)
+        and not is_controlled_actor(cid, eff_ctrl_persona, vis.pov_actor_id)
     ]
     if other_present:
         party_lines.append("Other Present Characters:")
@@ -504,7 +530,7 @@ def _build_gm_world_scene_and_party_blocks(
     for np_party in snap.parties or []:
         if party_contains_controlled_actor(
             np_party.member_ids,
-            persona_character_id=vis.persona_character_id,
+            persona_character_id=eff_ctrl_persona,
             active_pov_actor_id=vis.pov_actor_id,
         ) or not is_party_visible_to_gm(np_party, vis):
             continue
@@ -540,14 +566,20 @@ def _build_recent_turns_block(
     safe_ctx: int,
     working_memory_turns: int,
     include_cognition: bool,
+    vis: _BranchVisibility | None = None,
 ) -> str:
     """Format bounded recent active-branch turns for Neuromancer context."""
     turns_budget = max(800, int(safe_ctx * 0.35))
     n_recent = max(1, int(working_memory_turns or 12))
+    visible_turns = (
+        [t for t in bundle.active_branch_turns if is_turn_visible_to_gm(t, vis)]
+        if vis is not None
+        else list(bundle.active_branch_turns)
+    )
     turn_blocks_rev: list[str] = []
     turns_tok = 0
-    for turn in reversed(bundle.active_branch_turns[-n_recent:]):
-        txt = _format_turn_prose_snippet(turn, include_cognition=include_cognition)
+    for turn in reversed(visible_turns[-n_recent:]):
+        txt = _format_turn_prose_snippet(turn, include_cognition=include_cognition, vis=vis)
         t_tok = _estimate_tokens(txt)
         if turns_tok + t_tok > turns_budget and turn_blocks_rev:
             break
@@ -615,6 +647,7 @@ async def build_gm_context_and_messages(
         safe_ctx=safe_ctx,
         working_memory_turns=working_memory_turns,
         include_cognition=vis.unlock_lore,
+        vis=vis,
     )
 
     if vis.unlock_lore:

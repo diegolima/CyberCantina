@@ -23,12 +23,53 @@ from app.routers.campaign_routes.prose_diagnostics_routes import (
     attach_delta_prose_variety_summary,
 )
 from app.routers.campaign_routes.slim_context import project_turn_delta_for_slim
+from app.routers.campaign_routes.turn_exec.context_helpers import build_player_state_fallback
 from app.routers.campaign_routes.turn_exec.context_setup import prepare_turn_context
 from app.routers.campaign_routes.turn_exec.types import TurnExecutionContext
 from app.schemas.actor_identity import is_controlled_actor, party_contains_controlled_actor
 from app.schemas.character import CharacterDiscoveredState, CharacterStateSnapshot
 from app.schemas.turn import TurnNodeRecord, TurnSubmitRequest
 from app.schemas.world import LocationEdge, LocationNode
+
+
+def _resolve_pov_player_label(ctx: TurnExecutionContext) -> str | None:
+    if ctx.pov_actor_record is not None and ctx.pov_actor_record.name.strip():
+        return ctx.pov_actor_record.name
+    if ctx.persona_snapshot is not None and (
+        not ctx.pov_actor_id or ctx.pov_actor_id == ctx.persona_character_id
+    ):
+        return ctx.persona_snapshot.name
+    return None
+
+
+def _resolve_ft_ctrl_persona(ctx: TurnExecutionContext) -> str | None:
+    return (
+        ctx.persona_character_id
+        if (not ctx.pov_actor_id or ctx.pov_actor_id == ctx.persona_character_id)
+        else None
+    )
+
+
+def _refresh_pov_player_state_after_hop(
+    ctx: TurnExecutionContext,
+    saved_turn: TurnNodeRecord,
+    plan: FastTravelSimulationPlan,
+) -> None:
+    ctx.parent_turn = saved_turn
+    ctx.current_player_state = (
+        plan.updated_persona_turn_state
+        if plan.updated_persona_turn_state is not None
+        else build_player_state_fallback(
+            ctx.repo,
+            turn_id=saved_turn.id,
+            parent_turn=saved_turn,
+            persona_snapshot=ctx.persona_snapshot,
+            pov_actor_id=ctx.pov_actor_id,
+            persona_character_id=ctx.persona_character_id,
+            pov_actor_record=ctx.pov_actor_record,
+        )
+    )
+    ctx.active_location = plan.destination
 
 
 def _has_co_located_companions(
@@ -40,13 +81,18 @@ def _has_co_located_companions(
 ) -> bool:
     parties = parent_turn.world_snapshot.parties or ()
     char_states = parent_turn.character_states or {}
+    eff_ctrl_persona = (
+        persona_character_id
+        if (not player_actor_id or player_actor_id == persona_character_id)
+        else None
+    )
     player_party = next(
         (
             p
             for p in parties
             if party_contains_controlled_actor(
                 p.member_ids,
-                persona_character_id=persona_character_id,
+                persona_character_id=eff_ctrl_persona,
                 active_pov_actor_id=player_actor_id,
             )
         ),
@@ -58,10 +104,10 @@ def _has_co_located_companions(
         parties,
         char_states,
         player_actor_id=player_actor_id,
-        persona_character_id=persona_character_id,
+        persona_character_id=eff_ctrl_persona,
     )
     return any(
-        not is_controlled_actor(mid, persona_character_id, player_actor_id)
+        not is_controlled_actor(mid, eff_ctrl_persona, player_actor_id)
         and mid not in in_transit
         and (st := char_states.get(mid)) is not None
         and st.current_location_id == location_id
@@ -104,7 +150,7 @@ async def _commit_fast_travel_hop(
             **extra_by_id,
         },
         player_actor_id=ctx.pov_actor_id,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=_resolve_ft_ctrl_persona(ctx),
     )
     dest_npc_ids = [
         cid
@@ -285,7 +331,8 @@ async def _execute_single_edge_fast_travel(
         ),
         load_char_fn=_safe_load_char,
         player_actor_id=ctx.pov_actor_id,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=_resolve_ft_ctrl_persona(ctx),
+        player_label=_resolve_pov_player_label(ctx),
     )
     if not res.eligible or res.plan is None:
         return
@@ -330,7 +377,7 @@ async def _execute_multi_hop_fast_travel(
         participants=ctx.participants,
         world_snapshot=ctx.parent_turn.world_snapshot,
         player_actor_id=ctx.pov_actor_id,
-        persona_character_id=ctx.persona_character_id,
+        persona_character_id=_resolve_ft_ctrl_persona(ctx),
     )
     if block_reason == "ongoing_appointment":
         raise FastTravelValidationError(
@@ -436,9 +483,7 @@ async def _execute_multi_hop_fast_travel(
             user_message=hop_msg,
             plan=plan,
         )
-        ctx.parent_turn = saved_turn
-        ctx.current_player_state = plan.updated_persona_turn_state
-        ctx.active_location = plan.destination
+        _refresh_pov_player_state_after_hop(ctx, saved_turn, plan)
         ctx.next_depth += 1
         ctx.valid_turn_ids = set(ctx.valid_turn_ids) | {saved_turn.id}
         ctx.branch_turns = [*prior_branch_turns, saved_turn]

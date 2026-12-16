@@ -12,6 +12,7 @@ from app.schemas.actor_identity import (
     is_controlled_actor,
     resolve_turn_pov_actor_id,
 )
+from app.schemas.pov import classify_turn_witness_mode
 from app.schemas.party import PartyRecord
 from app.schemas.turn import CampaignStateBundle, TurnNodeRecord
 from app.schemas.world import (
@@ -180,6 +181,7 @@ class _BranchVisibility:
     visible_character_ids: set[str] = field(default_factory=set)
     persona_character_id: str | None = None
     pov_actor_id: str | None = None
+    is_persona_pov: bool = True
 
 
 def _container_ancestors(
@@ -249,12 +251,16 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         visited_location_ids=visited_location_ids,
         current_location_id=bundle.active_location.id,
     )
+    is_persona_pov = not pov_actor_id or (
+        persona_char_id is not None and pov_actor_id == persona_char_id
+    )
+    eff_ctrl_persona_id = persona_char_id if is_persona_pov else None
     char_records_map = getattr(bundle, "character_records", None) or {}
     ai_cast = [
         c
         for c in char_records_map.values()
-        if c.character_scope != "campaign_persona"
-        and not is_controlled_actor(c.id, persona_char_id, pov_actor_id)
+        if not (is_persona_pov and c.character_scope == "campaign_persona")
+        and not is_controlled_actor(c.id, eff_ctrl_persona_id, pov_actor_id)
     ]
     visible_chars = filter_eligible_mention_characters(
         ai_cast,
@@ -282,15 +288,91 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
         visible_character_ids=visible_character_ids,
         persona_character_id=persona_char_id,
         pov_actor_id=pov_actor_id,
+        is_persona_pov=is_persona_pov,
     )
+
+
+def is_turn_visible_to_gm(turn: TurnNodeRecord, vis: _BranchVisibility) -> bool:
+    """Return True if `turn` is visible under GM Mode or was witnessed by `vis.pov_actor_id`."""
+    if vis.unlock_lore or not vis.pov_actor_id:
+        return True
+    return (
+        classify_turn_witness_mode(
+            turn,
+            vis.pov_actor_id,
+            persona_character_id=vis.persona_character_id,
+        )
+        != "unwitnessed"
+    )
+
+
+def strip_unreceived_whispers_from_user_message(
+    user_message: str,
+    turn: TurnNodeRecord,
+    vis: _BranchVisibility,
+) -> str:
+    """In Player Mode, strip directed whispers targeting other characters on witnessed non-native turns."""
+    if vis.unlock_lore or not vis.pov_actor_id or not user_message:
+        return user_message
+    mode = classify_turn_witness_mode(
+        turn,
+        vis.pov_actor_id,
+        persona_character_id=vis.persona_character_id,
+    )
+    if mode == "native":
+        return user_message
+    other_whispers = [
+        w
+        for w in (getattr(turn, "whispers", None) or ())
+        if getattr(w, "character_id", None) != vis.pov_actor_id
+    ]
+    if not other_whispers:
+        return user_message
+    drop_raw = {
+        line.strip()
+        for w in other_whispers
+        for line in (getattr(w, "raw_lines", None) or ())
+        if line and line.strip()
+    }
+    other_mentions = {
+        f"@{w.character_name.strip().casefold()}"
+        for w in other_whispers
+        if getattr(w, "character_name", None) and w.character_name.strip()
+    }
+    kept_lines: list[str] = []
+    for raw_line in user_message.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            kept_lines.append(raw_line)
+            continue
+        if stripped in drop_raw:
+            continue
+        low_line = stripped.casefold()
+        if any(
+            low_line == m
+            or low_line.startswith(m + " ")
+            or low_line.startswith(m + ":")
+            or low_line.startswith(m + ",")
+            for m in other_mentions
+        ):
+            continue
+        cleaned_line = raw_line
+        for rl in sorted(drop_raw, key=len, reverse=True):
+            if len(rl) >= 4 and rl in cleaned_line:
+                cleaned_line = cleaned_line.replace(rl, "").strip()
+        if cleaned_line:
+            kept_lines.append(cleaned_line)
+    cleaned = "\n".join(kept_lines).strip()
+    return cleaned if cleaned else "[Scene exchange]"
 
 
 def is_party_visible_to_gm(party: PartyRecord, vis: _BranchVisibility) -> bool:
     """Return True if at least one NPC member in `party` is visible under `vis`."""
     if vis.unlock_lore:
         return True
+    eff_ctrl_persona = vis.persona_character_id if vis.is_persona_pov else None
     return any(
-        not is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+        not is_controlled_actor(mid, eff_ctrl_persona, vis.pov_actor_id)
         and mid in vis.visible_character_ids
         for mid in party.member_ids
     )
@@ -300,10 +382,11 @@ def visible_party_member_ids(party: PartyRecord, vis: _BranchVisibility) -> list
     """Return party member IDs visible under `vis`."""
     if vis.unlock_lore:
         return list(party.member_ids)
+    eff_ctrl_persona = vis.persona_character_id if vis.is_persona_pov else None
     return [
         mid
         for mid in party.member_ids
-        if is_controlled_actor(mid, vis.persona_character_id, vis.pov_actor_id)
+        if is_controlled_actor(mid, eff_ctrl_persona, vis.pov_actor_id)
         or mid in vis.visible_character_ids
     ]
 

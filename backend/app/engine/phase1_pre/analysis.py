@@ -463,6 +463,7 @@ def _resolve_phase1_dice_and_choices(
             character_rolls,
             party_action=party_action,
             persona_snapshot=persona_snapshot,
+            player_name=(subject_character.name if is_subj_char and subject_character is not None else None),
         )
         analysis.character_rolls = character_rolls
         room_char_id_set = {c.id for c in room_chars}

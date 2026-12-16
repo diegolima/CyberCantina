@@ -306,7 +306,7 @@ export const PovHandoverCard: React.FC<PovHandoverCardProps> = ({
               aria-checked={replayMode === "replay"}
               className={`btn btn-sm ${replayMode === "replay" ? "btn-cyan" : ""}`}
               onClick={() => onChangeReplayMode("replay")}
-              title="Streaming POV Rewriter arrives in Increment #4; saves replay preference"
+              title="Rewrites recent witnessed turns from the new protagonist's perspective with live progress"
             >
               Replay Turns
             </button>

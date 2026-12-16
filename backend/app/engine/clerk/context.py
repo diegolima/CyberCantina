@@ -257,6 +257,15 @@ class ClerkTurnContext:
             or None
         )
 
+    def is_persona_pov(self) -> bool:
+        eff_pov = self.effective_pov_actor_id()
+        return not eff_pov or (
+            self.persona_character_id is not None and eff_pov == self.persona_character_id
+        )
+
+    def effective_controlled_persona_id(self) -> str | None:
+        return self.persona_character_id if self.is_persona_pov() else None
+
     # Stage 0 derived setup & dispatch outputs
     clerk_prof: ModelProfile = None  # type: ignore[assignment]
     eff_dispatch: AgentDispatchMode = "parallel"

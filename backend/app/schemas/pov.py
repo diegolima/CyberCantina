@@ -101,14 +101,20 @@ class TurnPovViewRecord(BaseModel):
 def classify_turn_witness_mode(
     turn: Any,
     viewer_actor_id: str | None,
+    persona_character_id: str | None = None,
 ) -> TurnWitnessMode:
     """Classify whether `viewer_actor_id` experienced `turn` natively, witnessed it, or was offscreen."""
     clean_viewer = (viewer_actor_id or "").strip()
     depth_index = int(getattr(turn, "depth_index", 0) or 0)
     if not clean_viewer or depth_index == 0:
         return "native"
-    turn_pov = (getattr(turn, "pov_actor_id", None) or "").strip()
-    if not turn_pov or turn_pov == clean_viewer:
+    raw_turn_pov = (getattr(turn, "pov_actor_id", None) or "").strip()
+    clean_persona = (persona_character_id or "").strip()
+    if raw_turn_pov.lower() in ("player", "user"):
+        turn_pov = clean_persona
+    else:
+        turn_pov = raw_turn_pov or clean_persona
+    if turn_pov and turn_pov == clean_viewer:
         return "native"
 
     actor_id = str(getattr(turn, "actor_id", "") or "")
@@ -183,10 +189,13 @@ def compute_pov_view_source_hash(
     witness_mode: TurnWitnessMode | None = None,
     ancestor_turns: Sequence[Any] | None = None,
     prompt_version: int = POV_REWRITE_PROMPT_VERSION,
+    persona_character_id: str | None = None,
 ) -> str:
     """Compute a strictly prefix-invariant SHA-256 hash for `(turn, viewer_actor_id)`."""
     clean_viewer = (viewer_actor_id or "").strip()
-    eff_mode = witness_mode or classify_turn_witness_mode(turn, clean_viewer)
+    eff_mode = witness_mode or classify_turn_witness_mode(
+        turn, clean_viewer, persona_character_id=persona_character_id
+    )
     turn_id = str(getattr(turn, "id", "") or "")
     depth_index = int(getattr(turn, "depth_index", 0) or 0)
 
@@ -252,9 +261,10 @@ def compute_pov_view_source_hash(
         },
         "viewer_cognition": (
             {
-                "inner_thought": getattr(viewer_cog, "inner_thought", ""),
-                "speech_intent": getattr(viewer_cog, "speech_intent", ""),
-                "action_intent": getattr(viewer_cog, "action_intent", ""),
+                "feeling": getattr(viewer_cog, "feeling", ""),
+                "recall": getattr(viewer_cog, "recall", ""),
+                "want": getattr(viewer_cog, "want", ""),
+                "plan": getattr(viewer_cog, "plan", ""),
             }
             if viewer_cog is not None and not bool(getattr(viewer_cog, "skipped", False))
             else None

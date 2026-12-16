@@ -12,7 +12,9 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.auth import get_current_user
+from app.db.repos.campaign_bundled_helpers import is_character_retired_on_branch
 from app.dependencies import get_effective_user_model_settings
+from app.engine.bundled_activation import is_bundled_character_promoted
 from app.engine.llm_client import (
     ContentFilterBlockedError,
     EmptyTruncatedOutputError,
@@ -93,7 +95,7 @@ class PovCandidatesResponse(BaseModel):
     outgoing_persona_has_minimum_profile: bool = True
     outgoing_persona_profile: PersonaAutonomousProfile | None = None
     active_leaf_turn_id: str | None = None
-    pov_replay_mode: PovReplayMode = "cut"
+    pov_replay_mode: PovReplayMode = "replay"
     candidates: list[PovSwitchCandidate] = Field(default_factory=list)
 
 
@@ -138,7 +140,7 @@ class PovSwitchExecuteRequest(BaseModel):
     handover_draft: PovHandoverDraft | None = None
     autonomy_stance: AutonomyStance | None = None
     skip_handover: bool = False
-    replay_mode: PovReplayMode | None = "cut"
+    replay_mode: PovReplayMode | None = "replay"
 
 
 class PovReplayModeUpdateRequest(BaseModel):
@@ -173,26 +175,39 @@ def _resolve_active_pov(bundle: CampaignStateBundle) -> str | None:
     )
 
 
-def _active_participant_ids_set(repo: object, bundle: CampaignStateBundle) -> set[str]:
+def _active_participant_ids_set(repo: object, bundle: CampaignStateBundle, active_pov: str | None) -> set[str]:
+    valid_turn_ids = {t.id for t in bundle.active_branch_turns}
     conn_fn = getattr(repo, "_connect", None)
     if callable(conn_fn):
         conn = conn_fn()
         try:
             rows = conn.execute(
-                """
-                SELECT character_id
-                FROM campaign_characters
-                WHERE campaign_id = ? AND COALESCE(is_retired, 0) = 0
-                """,
+                "SELECT character_id, is_retired, retired_at_turn_id FROM campaign_characters WHERE campaign_id = ?",
                 (bundle.campaign.id,),
             ).fetchall()
-            active = {str(r["character_id"]) for r in rows}
+            active = {
+                str(r["character_id"])
+                for r in rows
+                if not is_character_retired_on_branch(r["is_retired"], r["retired_at_turn_id"], valid_turn_ids)
+            }
             if bundle.campaign.persona_character_id:
                 active.add(bundle.campaign.persona_character_id)
-            return active
         finally:
             conn.close()
-    return set(bundle.character_records.keys())
+    else:
+        active = set(bundle.character_records.keys())
+    met_ids = set(bundle.current_world_snapshot.met_character_ids or ())
+    parties = bundle.current_world_snapshot.parties or ()
+    return {
+        cid for cid in active
+        if (rec := bundle.character_records.get(cid)) is not None
+        and (
+            rec.character_scope != "world_bundled"
+            or cid == active_pov
+            or cid in met_ids
+            or is_bundled_character_promoted(cid, parties, bundle.character_states)
+        )
+    }
 
 
 @router.get("/api/campaigns/{campaign_id}/pov/candidates", response_model=PovCandidatesResponse)
@@ -226,13 +241,13 @@ def get_campaign_pov_candidates(
             persona_snap.autonomous_profile if persona_snap is not None else None
         )
     )
-    active_ids = _active_participant_ids_set(repo, bundle)
+    active_ids = _active_participant_ids_set(repo, bundle, active_pov)
     loc_names = {loc.id: loc.name for loc in bundle.visible_locations}
     in_transit_ids = get_in_transit_character_ids(
         bundle.current_world_snapshot.parties or [],
         bundle.character_states,
         player_actor_id=active_pov,
-        persona_character_id=persona_char_id,
+        persona_character_id=(persona_char_id if outgoing_is_persona else None),
     )
     party_by_member: dict[str, tuple[str, str]] = {}
     for p in bundle.current_world_snapshot.parties or ():
@@ -393,9 +408,9 @@ async def refine_campaign_pov_handover(
 ) -> PovHandoverRefineResponse:
     """Statelessly refine a handover draft with a director note without touching GM chat history."""
     repo, _camp = require_owned_campaign(campaign_id, current_user.id)
-    bundle = await asyncio.to_thread(
-        repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
-    )
+    with campaign_error_boundary(not_found_detail="Campaign not found."):
+        await asyncio.to_thread(repo.ensure_campaign_persona_materialized, campaign_id, owner_id=current_user.id)
+        bundle = await asyncio.to_thread(repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id)
     outgoing_id = _resolve_active_pov(bundle)
     if not outgoing_id:
         raise HTTPException(status_code=400, detail="Campaign has no active POV actor.")
@@ -737,9 +752,8 @@ async def stream_campaign_pov_replay_endpoint(
         not_found_detail="Campaign or branch turn not found.",
         bad_request_detail="Invalid POV replay request.",
     ):
-        bundle = await asyncio.to_thread(
-            repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id
-        )
+        await asyncio.to_thread(repo.ensure_campaign_persona_materialized, campaign_id, owner_id=current_user.id)
+        bundle = await asyncio.to_thread(repo.get_campaign_state_bundle, campaign_id, owner_id=current_user.id)
         eff_viewer_id = (payload.viewer_actor_id or _resolve_active_pov(bundle) or "").strip()
         if not eff_viewer_id or (
             eff_viewer_id not in bundle.character_records

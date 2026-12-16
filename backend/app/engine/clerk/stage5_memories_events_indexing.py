@@ -491,10 +491,11 @@ async def persist_and_index_turn_post_clerk(
     )
     from app.schemas.actor_identity import is_controlled_actor
 
+    eff_ctrl_persona = ctx.effective_controlled_persona_id()
     colocated_post = [
         cid for cid, st in ctx.updated_states_by_char.items()
         if cid not in in_transit_post and st.current_location_id == ctx.new_location_id
-        and not is_controlled_actor(cid, ctx.persona_character_id, eff_pov)
+        and not is_controlled_actor(cid, eff_ctrl_persona, eff_pov)
     ]
     merged_met = list(dict.fromkeys([
         *(ctx.completed_turn.world_snapshot.met_character_ids or ()),
@@ -503,15 +504,16 @@ async def persist_and_index_turn_post_clerk(
     ]))
     ctx.updated_world_snapshot = ctx.updated_world_snapshot.model_copy(update={"met_character_ids": merged_met})
 
+    is_persona_pov = ctx.is_persona_pov()
     updated_turn = ctx.repo.update_turn_post_clerk(
         turn_id=ctx.completed_turn.id,
         post_turn=composite_post_turn,
         updated_world_snapshot=ctx.updated_world_snapshot,
         updated_character_state=primary_char_state,
         extra_character_states=extra_char_states,
-        updated_persona_turn_state=ctx.current_player_state,
-        claimed_player_items=claimed_player_items,
-        removed_player_item_ids=removed_player_item_ids,
+        updated_persona_turn_state=ctx.current_player_state if is_persona_pov else None,
+        claimed_player_items=claimed_player_items if is_persona_pov else None,
+        removed_player_item_ids=removed_player_item_ids if is_persona_pov else None,
         appointment_history_rows=ctx.appointment_history_rows or None,
     )
 

@@ -35,8 +35,13 @@ def _authed_client(
     return TestClient(main_module.app)
 
 
-def _seed_legacy_campaign_state(empty_repo: CantinaRepository):
-    u = seed_user(empty_repo, username="legacy_u", display_name="Legacy User")
+def _seed_legacy_campaign_state(
+    empty_repo: CantinaRepository,
+    *,
+    username: str = "legacy_u",
+    autonomous_profile: PersonaAutonomousProfile | None = None,
+):
+    u = seed_user(empty_repo, username=username, display_name="Legacy User")
     world = seed_world(
         empty_repo,
         owner_id=u.id,
@@ -95,6 +100,7 @@ def _seed_legacy_campaign_state(empty_repo: CantinaRepository):
             persona_bio="Transfer student with a spare key.",
             equipped=[PersonaItemInstance(name="Denim Jacket", is_secret=False)],
             inventory=[PersonaItemInstance(name="Brass Key", is_secret=True)],
+            autonomous_profile=autonomous_profile,
         ),
         owner_id=u.id,
     )
@@ -149,6 +155,23 @@ def _seed_legacy_campaign_state(empty_repo: CantinaRepository):
                 f'[{{"from_location_id":"{lobby.id}","to_location_id":"{office.id}","bidirectional":true}}]',
             ),
         )
+        # Seed legacy "player" party & "user" relation sentinel to verify remapping on materialization
+        conn.execute(
+            "UPDATE world_state_snapshots SET parties_json = ? WHERE turn_id = ?",
+            (
+                f'[{{"id":"party_leg","name":"Legacy Party","member_ids":["player","{npc.id}"],"leader_id":"player","location_id":"{lobby.id}"}}]',
+                t0_id,
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE character_states
+            SET relationship_notes_json = '{"user": "Helpful student"}',
+                affective_state_json = '{"relations": {"user": {"target_id": "user", "warmth": 0.3, "trust": 0.4, "respect": 0.2, "power": 0.0, "grievance": 0.0, "obligation": 0.0}}}'
+            WHERE turn_id = ? AND character_id = ?
+            """,
+            (t0_id, npc.id),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -185,18 +208,63 @@ def test_legacy_campaign_turn_submission_retry_phase5_and_fk_guard(
 
     client = _authed_client(empty_repo, monkeypatch, u.id)
     try:
-        # 1. Submitting a new turn must NOT fail FK with persona_* ID
+        # 1. Submitting a new turn auto-materializes persona_character_id, remaps legacy sentinels, and backfills all turns
         res = client.post(
             f"/api/campaigns/{camp.id}/turns",
             json={"user_message": "Good morning, Dr. Vance."},
         )
         assert res.status_code == 200, res.text
         bundle = res.json()
+        p_char_id = bundle["campaign"]["persona_character_id"]
+        assert p_char_id and p_char_id.startswith("char_")
+        assert bundle["campaign"]["active_pov_actor_id"] == p_char_id
         leaf_id = bundle["campaign"]["active_leaf_turn_id"]
         leaf_turn = next(t for t in bundle["active_branch_turns"] if t["id"] == leaf_id)
-        assert leaf_turn["pov_actor_id"] is None
+        assert leaf_turn["pov_actor_id"] == p_char_id
+        t0_turn = next(t for t in bundle["active_branch_turns"] if t["id"] == t0_id)
+        assert t0_turn["pov_actor_id"] == p_char_id
+        assert p_char_id in t0_turn["character_states"]
+        # Legacy "player" party & "user" relation sentinels were remapped to persona_character_id
+        assert bundle["current_world_snapshot"]["parties"][0]["member_ids"] == [p_char_id, npc.id]
+        assert bundle["current_world_snapshot"]["parties"][0]["leader_id"] == p_char_id
+        npc_st = bundle["character_states"][npc.id]
+        assert "user" not in npc_st["relationship_notes"]
+        assert "user" not in npc_st["care_state"]["relations"]
+        assert p_char_id in npc_st["care_state"]["relations"]
         assert bundle["current_persona_turn_state"]["physical_stance"] == "standing"
         assert len(bundle["current_persona_turn_state"]["player_bypass_blocked_links"]) == 1
+
+        # Historical checkout to t0_id + switch to NPC + switch back succeeds cleanly
+        assert client.put(
+            f"/api/campaigns/{camp.id}/pov/persona-autonomous-profile",
+            json={
+                "autonomous_profile": PersonaAutonomousProfile(
+                    baseline_psyche=BaselinePsyche(
+                        mood_label="Curious",
+                        core_drive="Uncover campus secrets",
+                        core_fear="Expulsion",
+                        default_want="Inspect files",
+                        default_plan="Keep low profile",
+                    ),
+                    core_persona="Resourceful transfer student.",
+                    communication_style=["Direct"],
+                ).model_dump(),
+                "save_to_master": False,
+            },
+        ).status_code == 200
+        r_chk = client.post(f"/api/campaigns/{camp.id}/checkout", json={"turn_id": t0_id})
+        assert r_chk.status_code == 200, r_chk.text
+        assert client.post(
+            f"/api/campaigns/{camp.id}/pov/switch",
+            json={"target_actor_id": npc.id, "skip_handover": True},
+        ).status_code == 200
+        r_back = client.post(
+            f"/api/campaigns/{camp.id}/pov/switch",
+            json={"target_actor_id": p_char_id, "skip_handover": True},
+        )
+        assert r_back.status_code == 200, r_back.text
+        assert r_back.json()["campaign"]["active_pov_actor_id"] == p_char_id
+        client.post(f"/api/campaigns/{camp.id}/checkout", json={"turn_id": leaf_id})
 
         # 2. Retrying Phase 5 on that turn must also resolve participants without FK/persona_* issues
         r_retry = client.post(f"/api/campaigns/{camp.id}/turns/{leaf_id}/retry-phase5")
@@ -294,5 +362,110 @@ def test_legacy_campaign_lazy_materialization_on_pov_endpoints(
         assert r_switch.status_code == 200, r_switch.text
         assert r_switch.json()["campaign"]["active_pov_actor_id"] == npc.id
         assert t0_id == bundle.campaign.active_leaf_turn_id
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+
+def test_legacy_campaign_direct_unmaterialized_pov_endpoints(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Direct calls to handover-synthesize, handover-refine, switch, and replay/stream work without calling /pov/candidates first."""
+    from app.engine.pov_handover import _HandoverSynthesisLLMOutput
+    from app.schemas.pov import PovHandoverDraft
+
+    async def fake_structured(
+        _messages: list[dict[str, str]],
+        response_model: type[Any],
+        **_kw: Any,
+    ) -> Any:
+        if response_model is _HandoverSynthesisLLMOutput:
+            return _HandoverSynthesisLLMOutput(
+                mood_label="Calmly focused",
+                valence=0.1,
+                arousal=0.3,
+                active_want="Speak with Dr. Vance",
+                active_plan="Present the transfer papers",
+                bonds=[],
+            )
+        if response_model.__name__ == "_AutonomousProfileLLMOutput":
+            return response_model(
+                core_persona="Resourceful transfer student.",
+                communication_style=["Direct"],
+                personality_traits=["Observant"],
+                moral_code=["Keep promises"],
+                quirks_flaws=["Fidgets with brass key"],
+                mood_label="Curious",
+                valence=0.1,
+                arousal=0.35,
+                core_drive="Uncover campus secrets",
+                core_fear="Expulsion",
+                default_want="Inspect files",
+                default_plan="Keep low profile",
+            )
+        return response_model(
+            pov_prose="Dr. Vance adjusted his glasses as Jake waited.",
+            pov_action_summary="Watched Jake enter the lobby.",
+        )
+
+    monkeypatch.setattr(llm_client, "complete_structured", fake_structured)
+    monkeypatch.setattr("app.routers.campaigns.llm_client", llm_client)
+
+    # 1. Direct POST /pov/handover-synthesize & POST /pov/handover-refine on unmaterialized legacy DB
+    u1, _w1, _l1, _o1, npc1, _p1, camp1, _t0_1 = _seed_legacy_campaign_state(empty_repo)
+    client1 = _authed_client(empty_repo, monkeypatch, u1.id)
+    try:
+        r_syn = client1.post(f"/api/campaigns/{camp1.id}/pov/handover-synthesize", json={})
+        assert r_syn.status_code == 200, r_syn.text
+        syn_data = r_syn.json()
+        assert syn_data["outgoing_actor_id"].startswith("char_")
+
+        r_ref = client1.post(
+            f"/api/campaigns/{camp1.id}/pov/handover-refine",
+            json={"draft": syn_data["draft"], "director_note": "Make Jake slightly nervous."},
+        )
+        assert r_ref.status_code == 200, r_ref.text
+        assert PovHandoverDraft.model_validate(r_ref.json()["draft"]).active_want == "Speak with Dr. Vance"
+
+        r_prof = client1.post(
+            f"/api/campaigns/{camp1.id}/pov/persona-autonomous-profile/draft",
+            json={"director_note": "Keep him curious."},
+        )
+        assert r_prof.status_code == 200, r_prof.text
+        assert r_prof.json()["profile"]["core_persona"] == "Resourceful transfer student."
+    finally:
+        main_module.app.dependency_overrides.clear()
+
+    # 2. Direct POST /pov/switch (skip_handover=True) and POST /pov/replay/stream on unmaterialized legacy DB
+    u2, _w2, _l2, _o2, npc2, _p2, camp2, _t0_2 = _seed_legacy_campaign_state(
+        empty_repo,
+        username="legacy_u2",
+        autonomous_profile=PersonaAutonomousProfile(
+            baseline_psyche=BaselinePsyche(
+                mood_label="Curious",
+                core_drive="Uncover campus secrets",
+                core_fear="Expulsion",
+                default_want="Inspect files",
+                default_plan="Keep low profile",
+            ),
+            core_persona="Resourceful transfer student.",
+            communication_style=["Direct"],
+        ),
+    )
+    client2 = _authed_client(empty_repo, monkeypatch, u2.id)
+    try:
+        r_sw = client2.post(
+            f"/api/campaigns/{camp2.id}/pov/switch",
+            json={"target_actor_id": npc2.id, "skip_handover": True},
+        )
+        assert r_sw.status_code == 200, r_sw.text
+        assert r_sw.json()["campaign"]["active_pov_actor_id"] == npc2.id
+
+        r_rep = client2.post(
+            f"/api/campaigns/{camp2.id}/pov/replay/stream",
+            json={"scope": "recent_window", "recent_limit": 5},
+        )
+        assert r_rep.status_code == 200, r_rep.text
+        assert "event: complete" in r_rep.text
     finally:
         main_module.app.dependency_overrides.clear()
