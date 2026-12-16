@@ -533,9 +533,10 @@ export function resolveEffectiveTurnPovDisplay(params: {
     "campaign" | "character_records" | "pov_views_by_turn_id"
   >;
   gmUnlockLore: boolean;
+  preferCanonical?: boolean;
   allCharacters?: readonly CharacterRecord[];
 }): ResolvedTurnPovDisplay {
-  const { turn, bundle, gmUnlockLore, allCharacters = [] } = params;
+  const { turn, bundle, preferCanonical = false, allCharacters = [] } = params;
   const activePovActorId = resolveActivePovActorId(bundle.campaign);
   const personaCharacterId = resolveCampaignPersonaActorId(bundle.campaign);
   const witnessMode = classifyTurnWitnessMode(
@@ -564,7 +565,7 @@ export function resolveEffectiveTurnPovDisplay(params: {
   const originalPovLabel = originalPovBadge?.label ?? null;
 
   const isRewrittenView =
-    !gmUnlockLore &&
+    !preferCanonical &&
     Boolean(activePovActorId) &&
     witnessMode === "witnessed" &&
     replayMode === "replay" &&

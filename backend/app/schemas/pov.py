@@ -16,7 +16,7 @@ PovReplayMode = Literal["cut", "replay"]
 TurnWitnessMode = Literal["native", "witnessed", "unwitnessed"]
 PovReplayScope = Literal["recent_window", "earlier_backfill", "all_from_cut"]
 
-POV_REWRITE_PROMPT_VERSION = 1
+POV_REWRITE_PROMPT_VERSION = 2
 _WAYPOINT_ACTORS: frozenset[str] = frozenset({"__arrival__", "__fast_travel__"})
 
 

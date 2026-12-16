@@ -179,7 +179,7 @@ def project_pov_world_snapshot(
 def slim_character_state_stub(st: CharacterStateSnapshot) -> CharacterStateSnapshot:
     """Return a minimal CharacterStateSnapshot stub retaining location, join_meta, and in_transit."""
     slim_plan = (
-        MovementPlan(mode=st.movement_plan.mode, in_transit=True)
+        MovementPlan(mode="manual", in_transit=True)
         if st.movement_plan is not None and st.movement_plan.in_transit
         else None
     )
@@ -207,7 +207,7 @@ def hydrate_slim_turn_character_stubs_from_rows(
         join_meta = _parse_join_meta_json(r["join_meta_json"])
         mp = _parse_movement_plan_json(r["movement_plan_json"])
         slim_plan = (
-            MovementPlan(mode=mp.mode, in_transit=True)
+            MovementPlan(mode="manual", in_transit=True)
             if mp is not None and mp.in_transit
             else None
         )

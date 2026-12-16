@@ -165,6 +165,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   const [confirmDelete, setConfirmDelete] = useState<boolean>(
     Boolean(initialDeleteConfirm)
   );
+  const [showCanonicalInGm, setShowCanonicalInGm] = useState<boolean>(false);
 
   const effectiveModelPopoverOpen = isModelPopoverOpen ?? localModelPopoverOpen;
   const effectiveSwipePopoverOpen = isSwipePopoverOpen ?? localSwipePopoverOpen;
@@ -238,8 +239,13 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
     turn,
     bundle,
     gmUnlockLore,
+    preferCanonical: gmUnlockLore && showCanonicalInGm,
     allCharacters: allCampaignCharacters,
   });
+
+  useEffect(() => {
+    setShowCanonicalInGm(false);
+  }, [turn.id, activePovId]);
   const effectiveTurnPovId =
     turn.pov_actor_id?.trim() || (turn.depth_index > 0 ? personaCharId : null) || null;
   let personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
@@ -602,6 +608,35 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
                 Rewritten from {povDisplay.originalPovLabel}&apos;s turn
               </span>
             )}
+            {gmUnlockLore && (
+              <button
+                type="button"
+                className="btn-ghost pov-gm-canonical-toggle"
+                data-pov-gm-canonical-toggle={turn.id}
+                onClick={() => setShowCanonicalInGm(true)}
+              >
+                Show canonical
+              </button>
+            )}
+          </div>
+        ) : gmUnlockLore &&
+          showCanonicalInGm &&
+          povDisplay.hasCachedPovView &&
+          povDisplay.witnessMode === "witnessed" &&
+          (bundle.campaign.pov_replay_mode ?? "replay") === "replay" ? (
+          <div className="pov-turn-provenance-row" data-pov-gm-canonical="true">
+            <span className="pov-pill pov-pill--amber">Canonical · GM</span>
+            <span className="pov-turn-provenance-note">
+              Viewing canonical {povDisplay.originalPovLabel || "Original POV"} turn
+            </span>
+            <button
+              type="button"
+              className="btn-ghost pov-gm-canonical-toggle"
+              data-pov-gm-canonical-toggle={turn.id}
+              onClick={() => setShowCanonicalInGm(false)}
+            >
+              Show POV replay
+            </button>
           </div>
         ) : (
           !gmUnlockLore &&

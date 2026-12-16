@@ -1089,3 +1089,107 @@ def test_zcc_cross_user_campaign_persona_binary_media_roundtrip(
     imp_g_aid = imp_camp.persona_snapshot.gallery[0].url.rsplit("/", 1)[-1]
     assert safe_resolve_asset_file_path(repo2.media_dir, "images", f"{imp_p_aid}.webp").is_file()
     assert safe_resolve_asset_file_path(repo2.media_dir, "images", f"{imp_g_aid}.webp").is_file()
+
+
+def test_chapter_turns_and_slim_stubs_handle_in_transit_routine_plan(tmp_path: Path) -> None:
+    """Slim character stubs with mode='routine' and in_transit=True must not fail MovementPlan validation."""
+    from app.db.repos.turns.slim_projections import (
+        hydrate_slim_turn_character_stubs_from_rows,
+        slim_character_state_stub,
+    )
+    from app.schemas.party import MovementPlan, RouteStop, RoutineEntry
+
+    repo = CantinaRepository(str(tmp_path / "routine_stub.db"), media_dir=str(tmp_path / "media"))
+    repo.init_db()
+    user = seed_user(repo)
+    world = seed_world(repo, owner_id=user.id)
+    loc_a = world.locations[0].id
+    loc_b = world.locations[1].id if len(world.locations) > 1 else loc_a
+    npc = seed_character(repo, owner_id=user.id, world_id=world.id, name="Lilly")
+    persona = repo.create_persona(
+        PersonaCreatePayload(name="Jake", persona_bio="Student", autonomous_profile=_make_profile()),
+        owner_id=user.id,
+    )
+    camp = repo.create_campaign(
+        name="Routine Stub Check",
+        world_id=world.id,
+        character_id=npc.id,
+        persona_id=persona.id,
+        opening_prose="*Opening.*",
+        owner_id=user.id,
+    )
+    t0_id = camp.active_leaf_turn_id
+    assert t0_id is not None
+    t0 = repo.get_turn_node(t0_id)
+
+    routine_plan = MovementPlan(
+        mode="routine",
+        routine_entries=[RoutineEntry(target_time="08:00", location_id=loc_b)],
+        route_stops=[RouteStop(location_id=loc_b)],
+        in_transit=True,
+        in_transit_from_location_id=loc_a,
+        in_transit_to_location_id=loc_b,
+    )
+    t1 = repo.save_turn_node(
+        turn_id="turn_routine_1",
+        campaign_id=camp.id,
+        parent_turn_id=t0_id,
+        depth_index=1,
+        user_message="Walks down the hall.",
+        actor_id=npc.id,
+        raw_prose="Lilly passes by.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "turn_routine_1"}),
+        character_state=t0.character_states[npc.id].model_copy(
+            update={"turn_id": "turn_routine_1", "movement_plan": routine_plan}
+        ),
+        recalled_items=[],
+        pov_actor_id=camp.persona_character_id,
+    )
+    t2 = repo.save_turn_node(
+        turn_id="turn_routine_2",
+        campaign_id=camp.id,
+        parent_turn_id=t1.id,
+        depth_index=2,
+        user_message="Continues.",
+        actor_id=npc.id,
+        raw_prose="Still moving.",
+        cognition=CognitionBlock(skipped=True),
+        pre_turn=PreTurnAnalysis(),
+        world_snapshot=t1.world_snapshot.model_copy(update={"turn_id": "turn_routine_2"}),
+        recalled_items=[],
+        pov_actor_id=camp.persona_character_id,
+    )
+    chap, _ = repo.chapters.create_campaign_chapter(
+        camp.id,
+        t1.id,
+        owner_id=user.id,
+        title="Morning Routine",
+    )
+
+    stub = slim_character_state_stub(t1.character_states[npc.id])
+    assert stub.movement_plan is not None
+    assert stub.movement_plan.in_transit is True
+    assert stub.movement_plan.mode == "manual"
+
+    hydrate_slim_turn_character_stubs_from_rows(
+        [t1],
+        [
+            {
+                "turn_id": t1.id,
+                "character_id": npc.id,
+                "current_location_id": loc_a,
+                "join_meta_json": None,
+                "movement_plan_json": routine_plan.model_dump_json(),
+            }
+        ],
+    )
+    assert t1.character_states[npc.id].movement_plan is not None
+    assert t1.character_states[npc.id].movement_plan.in_transit is True
+
+    chap_resp = repo.get_chapter_turns(camp.id, chap.id, owner_id=user.id)
+    assert [t.id for t in chap_resp.turns] == [t0_id, t1.id]
+    assert chap_resp.turns[1].character_states[npc.id].movement_plan is not None
+    assert chap_resp.turns[1].character_states[npc.id].movement_plan.in_transit is True
+    assert t2.id != t1.id

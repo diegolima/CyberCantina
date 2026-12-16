@@ -427,8 +427,17 @@ describe("POV Turn Replay Rewriter & Multi-POV Chapters UI", () => {
       bundle,
       gmUnlockLore: true,
     });
-    expect(gmView.isRewrittenView).toBe(false);
-    expect(gmView.displayProse).toBe("CANONICAL VALERIE PROSE AT CANTINA");
+    expect(gmView.isRewrittenView).toBe(true);
+    expect(gmView.displayProse).toBe("REWRITTEN VIKTOR PROSE AT CANTINA");
+
+    const gmCanonicalView = resolveEffectiveTurnPovDisplay({
+      turn: t1,
+      bundle,
+      gmUnlockLore: true,
+      preferCanonical: true,
+    });
+    expect(gmCanonicalView.isRewrittenView).toBe(false);
+    expect(gmCanonicalView.displayProse).toBe("CANONICAL VALERIE PROSE AT CANTINA");
 
     const cutBundle = makeBundle({
       campaign: { ...bundle.campaign, pov_replay_mode: "cut" },
@@ -480,6 +489,7 @@ describe("POV Turn Replay Rewriter & Multi-POV Chapters UI", () => {
     expect(rewrittenHtml).toContain("Valerie slid the manifest across the bar while you watched.");
     expect(rewrittenHtml).toContain("POV Replay · Viktor Vance");
     expect(rewrittenHtml).not.toContain("CANONICAL VALERIE PROSE AT CANTINA");
+    expect(rewrittenHtml).not.toContain("Show canonical");
 
     const unrewrittenHtml = ReactDOMServer.renderToStaticMarkup(
       <TurnCard {...sharedProps} turn={t2} bundle={bundle} />
@@ -497,8 +507,10 @@ describe("POV Turn Replay Rewriter & Multi-POV Chapters UI", () => {
     const gmHtml = ReactDOMServer.renderToStaticMarkup(
       <TurnCard {...sharedProps} turn={t1} bundle={gmBundle} />
     );
-    expect(gmHtml).toContain("CANONICAL VALERIE PROSE AT CANTINA");
-    expect(gmHtml).not.toContain("POV Replay · Viktor Vance");
+    expect(gmHtml).toContain("REWRITTEN VIKTOR PROSE AT CANTINA");
+    expect(gmHtml).toContain("POV Replay · Viktor Vance");
+    expect(gmHtml).toContain("Show canonical");
+    expect(gmHtml).toContain('data-pov-gm-canonical-toggle="t1"');
   });
 
   it("renders mirrored SSE replay progress, Pause/Resume/Switch to POV Cut, Rewrite POV now, and Rewrite earlier turns", () => {

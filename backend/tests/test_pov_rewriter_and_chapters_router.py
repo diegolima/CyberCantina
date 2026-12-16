@@ -20,12 +20,14 @@ from app.engine.chapter_novelizer import (
 )
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.pov_rewriter import (
+    _build_rewriter_messages,
     build_offline_pov_turn_rewrite,
     rewrite_turn_for_pov,
     sanitize_turn_for_pov_rewriter,
 )
 from app.providers.resolver import ProviderUnavailableError
 from app.routers import campaigns as campaigns_facade
+from app.schemas.pov import POV_REWRITE_PROMPT_VERSION, compute_pov_view_source_hash
 from app.schemas.character import (
     BaselinePsyche,
     CharacterStateSnapshot,
@@ -905,3 +907,94 @@ def test_cross_branch_prefix_cache_reuse_and_dormant_branch_zero_llm_cost(
         assert empty_repo.get_turn_pov_views(camp.id, kira.id)[t1_shared.id].pov_prose == "Rewrite #1"
     finally:
         main_module.app.dependency_overrides.clear()
+
+
+def test_pov_rewriter_uses_first_person_and_invalidates_v1_cache(
+    empty_repo: CantinaRepository,
+) -> None:
+    """POV rewriter prompts and offline fallback enforce first person, and v2 invalidates v1 cache."""
+    u = seed_user(empty_repo, username="fp_u", display_name="FP U")
+    world, locs = seed_linear_world(empty_repo, owner_id=u.id)
+    lilly = seed_character(empty_repo, owner_id=u.id, world_id=world.id, name="Lilly Shepherd")
+    persona = empty_repo.create_persona(
+        PersonaCreatePayload(
+            name="Jake",
+            persona_bio="Transfer student",
+            autonomous_profile=PersonaAutonomousProfile(
+                baseline_psyche=BaselinePsyche(
+                    mood_label="Calm",
+                    core_drive="Learn",
+                    core_fear="Failure",
+                    default_want="Explore",
+                    default_plan="Walk around",
+                ),
+                core_persona="Curious",
+                communication_style=["Direct"],
+            ),
+        ),
+        owner_id=u.id,
+    )
+    camp = empty_repo.create_campaign(
+        name="First Person Test",
+        world_id=world.id,
+        character_id=lilly.id,
+        character_locations={lilly.id: locs[0].id},
+        persona_id=persona.id,
+        owner_id=u.id,
+    )
+    b0 = empty_repo.get_campaign_state_bundle(camp.id, owner_id=u.id)
+    assert b0 is not None and b0.campaign.persona_character_id
+    p_id = b0.campaign.persona_character_id
+    t0 = b0.active_branch_turns[-1]
+
+    t1 = empty_repo.save_turn_node(
+        turn_id="turn_fp_1",
+        campaign_id=camp.id,
+        parent_turn_id=t0.id,
+        depth_index=1,
+        user_message="Lilly exits Room 101 and walks to the stairs.",
+        actor_id=lilly.id,
+        pov_actor_id=p_id,
+        raw_prose="Lilly pauses in the hallway.",
+        cognition=CognitionBlock(feeling="Expectant"),
+        pre_turn=PreTurnAnalysis(present_character_ids=[p_id, lilly.id]),
+        world_snapshot=t0.world_snapshot.model_copy(update={"turn_id": "turn_fp_1"}),
+        character_state=b0.character_states[lilly.id].model_copy(update={"turn_id": "turn_fp_1"}),
+        extra_character_states=[
+            b0.character_states[p_id].model_copy(update={"turn_id": "turn_fp_1"})
+        ],
+        recalled_items=[],
+    )
+    bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=u.id)
+    assert bundle is not None
+
+    packet = sanitize_turn_for_pov_rewriter(bundle, t1, viewer_actor_id=lilly.id, ancestor_turns=[t0])
+    msgs = _build_rewriter_messages(packet)
+    sys_msg = msgs[0]["content"]
+    assert "FIRST PERSON ('I', 'me', 'my', 'myself')" in sys_msg
+    assert "third-person limited" not in sys_msg.lower()
+    assert "NEVER 'Lilly Shepherd exits...'" in sys_msg
+
+    prose, summary = build_offline_pov_turn_rewrite(packet)
+    assert "Lilly Shepherd:" not in prose
+    assert summary.startswith("As I witnessed it:") or summary.startswith("I witnessed")
+
+    assert POV_REWRITE_PROMPT_VERSION == 2
+    v1_hash = compute_pov_view_source_hash(
+        t1, lilly.id, ancestor_turns=[t0], persona_character_id=p_id, prompt_version=1
+    )
+    empty_repo.upsert_turn_pov_view(
+        camp.id,
+        turn_id=t1.id,
+        viewer_actor_id=lilly.id,
+        witness_mode="witnessed",
+        pov_prose="Old third-person v1 prose.",
+        pov_action_summary="Old summary.",
+        source_hash=v1_hash,
+        prompt_version=1,
+    )
+    empty_repo.switch_campaign_pov(camp.id, lilly.id, skip_handover=True, owner_id=u.id)
+    uncached = empty_repo.list_uncached_pov_replay_turns(
+        camp.id, viewer_actor_id=lilly.id, scope="recent_window", owner_id=u.id
+    )
+    assert [t.id for t in uncached] == [t1.id]

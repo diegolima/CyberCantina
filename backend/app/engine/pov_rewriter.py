@@ -33,15 +33,16 @@ class _PovTurnRewriteLLMOutput(BaseModel):
 
     pov_prose: str = Field(
         description=(
-            "Narrative prose for this turn rewritten strictly from the active viewer character's "
-            "limited perspective, preserving witnessed dialogue, sensory detail, and actions "
-            "without adding undisclosed spoilers or inventing events."
+            "Narrative prose for this turn rewritten strictly in FIRST PERSON ('I', 'me', 'my', "
+            "'myself') from the active viewer character's subjective perspective, preserving witnessed "
+            "dialogue, sensory detail, and actions without adding undisclosed spoilers or inventing events."
         )
     )
     pov_action_summary: str = Field(
         description=(
-            "One concise past-tense sentence (under 220 characters) summarizing what the viewer "
-            "character observed or did on this turn."
+            "One concise FIRST-PERSON past-tense or narrative-present sentence (using 'I' / 'me' / 'my', "
+            "under 220 characters) summarizing what I did or observed on this turn (never refer to the "
+            "viewer character in third person)."
         )
     )
 
@@ -272,12 +273,12 @@ def sanitize_turn_for_pov_rewriter(
 
 
 def build_offline_pov_turn_rewrite(packet: SanitizedPovTurnInput) -> tuple[str, str]:
-    """Deterministically reframe sanitized scene context from `viewer_name`'s perspective."""
+    """Deterministically reframe sanitized scene context from `viewer_name`'s first-person perspective."""
     if packet.is_remote_only_recap:
         prose = packet.visible_scene_prose or (
-            f"{packet.viewer_name} received a brief remote transmission."
+            "I received a brief remote transmission."
         )
-        summary = f"{packet.viewer_name} handled a remote exchange."
+        summary = "I handled a remote exchange."
         return prose, summary[:240]
 
     body_parts: list[str] = []
@@ -288,11 +289,11 @@ def build_offline_pov_turn_rewrite(packet: SanitizedPovTurnInput) -> tuple[str, 
     if packet.viewer_cognition is not None:
         feeling = (packet.viewer_cognition.feeling or "").strip()
         if feeling:
-            body_parts.append(f"*{packet.viewer_name}: {feeling}*")
+            body_parts.append(f"*{feeling}*")
 
     prose = "\n\n".join(p for p in body_parts if p.strip()).strip()
     if not prose:
-        prose = f"{packet.viewer_name} observed the moment unfold at {packet.location_name or 'the scene'}."
+        prose = f"I observed the moment unfold at {packet.location_name or 'the scene'}."
 
     first_sentence = ""
     for line in (packet.visible_scene_prose or prose).splitlines():
@@ -302,9 +303,9 @@ def build_offline_pov_turn_rewrite(packet: SanitizedPovTurnInput) -> tuple[str, 
             first_sentence = clean[: dot + 1] if 15 <= dot <= 180 else clean[:180]
             break
     summary = (
-        f"As {packet.viewer_name} witnessed it: {first_sentence}"
+        f"As I witnessed it: {first_sentence}"
         if first_sentence
-        else f"{packet.viewer_name} witnessed the exchange with {packet.original_pov_name}."
+        else f"I witnessed the exchange with {packet.original_pov_name}."
     )
     return prose[:12000], summary[:240]
 
@@ -314,18 +315,22 @@ def _build_rewriter_messages(packet: SanitizedPovTurnInput) -> list[dict[str, st
     style_hint = ", ".join(packet.viewer_communication_style) or "Natural, grounded"
     system_prompt = (
         "You are a narrative perspective adapter for an interactive roleplay chronicle.\n"
-        f"Rewrite the witnessed scene strictly from {packet.viewer_name}'s{pronoun_hint} "
-        "subjective viewpoint (third-person limited anchored in "
-        f"{packet.viewer_name}, or keeping natural 'you' only if quoting addressed speech).\n\n"
-        "=== STRICT EPISTEMIC & CONTINUITY RULES ===\n"
+        f"You are writing AS {packet.viewer_name}{pronoun_hint} in FIRST PERSON ('I', 'me', 'my', "
+        "'myself'). Rewrite BOTH `pov_prose` and `pov_action_summary` strictly from "
+        f"{packet.viewer_name}'s first-person subjective viewpoint.\n\n"
+        "=== STRICT VOICE, EPISTEMIC & CONTINUITY RULES ===\n"
+        f"- Mandatory first-person self-reference: refer to {packet.viewer_name} ONLY as 'I' / 'me' / "
+        f"'my' / 'myself' in all narration and action summaries (e.g., 'I exit Room 101 and pause "
+        f"by the staircase', NEVER '{packet.viewer_name} exits...' and NEVER 'she'/'he'/'they' for "
+        f"yourself). Only keep '{packet.viewer_name}' or 'you' inside verbatim quoted speech spoken by "
+        "other characters.\n"
+        f"- Observe others externally: refer to {packet.original_pov_name} and every other character "
+        "in third person as observed by me, without narrating their private unvoiced thoughts.\n"
         "- Preserve canon fidelity: keep all witnessed spoken dialogue, physical actions, spatial "
         "details, and sensory cues faithfully consistent with the scene.\n"
-        "- Strict spoiler firewall: depict ONLY what "
-        f"{packet.viewer_name} personally perceived, heard, deduced, or felt. Never invent hidden "
-        "thoughts for other characters, reveal unshown dice/DCs, or leak events outside this scene.\n"
-        "- Shift pronouns & focalization cleanly so "
-        f"{packet.original_pov_name} is observed externally by {packet.viewer_name}, rather than "
-        f"narrated from {packet.original_pov_name}'s interiority.\n"
+        "- Strict spoiler firewall: depict ONLY what I personally perceived, heard, deduced, or felt. "
+        "Never invent hidden thoughts for other characters, reveal unshown dice/DCs, or leak events "
+        "outside this scene.\n"
         "- Keep prose vivid and concise (Markdown, *italics* for emphasis/thought, no HTML tags, "
         "no out-of-character turn numbers or mechanics)."
     )

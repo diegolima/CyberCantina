@@ -746,3 +746,11 @@
   font-size: 0.71rem;
   color: var(--text-muted);
 }
+
+.pov-gm-canonical-toggle {
+  font-size: 0.69rem;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
