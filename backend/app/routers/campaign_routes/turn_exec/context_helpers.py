@@ -40,10 +40,15 @@ def resolve_pov_and_filter_participants(
     persona_char_id = getattr(ctx.campaign, "persona_character_id", None) or (
         ctx.persona_snapshot.id if ctx.persona_snapshot is not None else None
     )
+    req_parent_id = getattr(getattr(ctx, "req", None), "parent_turn_id", None)
+    active_leaf_id = getattr(ctx.campaign, "active_leaf_turn_id", None)
+    branching_historical = bool(req_parent_id and active_leaf_id and req_parent_id != active_leaf_id)
+    parent_pov = getattr(ctx.parent_turn, "pov_actor_id", None)
+    camp_active_pov = getattr(ctx.campaign, "active_pov_actor_id", None)
     pov_actor_id = resolve_turn_pov_actor_id(
-        getattr(ctx.parent_turn, "pov_actor_id", None),
+        parent_pov if branching_historical else camp_active_pov,
         persona_character_id=persona_char_id,
-        fallback_active_pov_actor_id=getattr(ctx.campaign, "active_pov_actor_id", None),
+        fallback_active_pov_actor_id=camp_active_pov if branching_historical else parent_pov,
     )
     pov_actor_record: CharacterRecord | None = (
         ctx.primary_character

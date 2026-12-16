@@ -194,6 +194,14 @@ from app.routers.campaign_routes.save_world_routes import (  # noqa: F401
 from app.routers.campaign_routes.persona_routes import (  # noqa: F401
     mutate_campaign_persona_item,
 )
+from app.routers.campaign_routes.pov_routes import (  # noqa: F401
+    draft_campaign_persona_autonomous_profile_endpoint,
+    get_campaign_pov_candidates,
+    refine_campaign_pov_handover,
+    save_campaign_persona_autonomous_profile_endpoint,
+    switch_campaign_pov_endpoint,
+    synthesize_campaign_pov_handover,
+)
 from app.routers.campaign_routes.turn_delete_routes import (  # noqa: F401
     delete_campaign_turn_subtree,
     preview_campaign_turn_subtree_delete,

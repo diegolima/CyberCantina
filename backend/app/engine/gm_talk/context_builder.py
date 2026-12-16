@@ -384,6 +384,45 @@ def _format_chapters_toc_block(
     return "\n".join([header, *rows])
 
 
+def _format_gm_pov_summary_lines(
+    bundle: CampaignStateBundle,
+    vis: _BranchVisibility,
+) -> list[str]:
+    """Render Active Controlled POV (and former AI-controlled Persona if switched) for GM Talk."""
+    persona = bundle.campaign.persona_snapshot
+    pov_actor = bundle.character_records.get(vis.pov_actor_id) if vis.pov_actor_id else None
+    is_switched = bool(
+        vis.pov_actor_id
+        and pov_actor is not None
+        and vis.persona_character_id
+        and vis.pov_actor_id != vis.persona_character_id
+    )
+    if (is_switched or persona is None) and pov_actor is not None:
+        pov_st = bundle.character_states.get(pov_actor.id)
+        eq_list = pov_st.equipped if pov_st is not None else pov_actor.equipped
+        inv_list = pov_st.inventory if pov_st is not None else pov_actor.inventory
+        role_lbl = "Currently Played by User" if is_switched else "Cast Character"
+        lines = [
+            f"Active Controlled POV ({role_lbl}): {pov_actor.name} (id='{pov_actor.id}') — {pov_actor.tagline}\n"
+            f"  Bio: {_collapse_inline(pov_actor.character_bio or pov_actor.core_persona, 300)}\n"
+            f"  Equipped: {', '.join(it.name for it in eq_list) or 'none'} | "
+            f"Inventory: {', '.join(it.name for it in inv_list) or 'none'}"
+        ]
+        if is_switched and persona is not None:
+            lines.append(
+                f"Campaign Persona (Currently AI-Controlled NPC): {persona.name} — {persona.tagline}"
+            )
+        return lines
+    if persona is not None:
+        return [
+            f"Active Controlled POV (Player Persona): {persona.name} — {persona.tagline}\n"
+            f"  Bio: {_collapse_inline(persona.persona_bio, 300)}\n"
+            f"  Equipped: {', '.join(it.name for it in persona.equipped) or 'none'} | "
+            f"Inventory: {', '.join(it.name for it in persona.inventory) or 'none'}"
+        ]
+    return ["Player Persona: Standard unnamed protagonist"]
+
+
 def _build_gm_world_scene_and_party_blocks(
     world: WorldRecord,
     bundle: CampaignStateBundle,
@@ -422,34 +461,7 @@ def _build_gm_world_scene_and_party_blocks(
         scene_lines.append(scene_props_block)
     scene_block = "\n".join(scene_lines)
 
-    party_lines: list[str] = []
-    persona = bundle.campaign.persona_snapshot
-    pov_actor = (
-        bundle.character_records.get(vis.pov_actor_id)
-        if vis.pov_actor_id
-        else None
-    )
-    if persona is not None:
-        eq = ", ".join(it.name for it in persona.equipped) or "none"
-        inv = ", ".join(it.name for it in persona.inventory) or "none"
-        party_lines.append(
-            f"Player Persona: {persona.name} — {persona.tagline}\n"
-            f"  Bio: {_collapse_inline(persona.persona_bio, 300)}\n"
-            f"  Equipped: {eq} | Inventory: {inv}"
-        )
-    elif pov_actor is not None:
-        pov_st = bundle.character_states.get(pov_actor.id)
-        eq_list = pov_st.equipped if pov_st is not None else pov_actor.equipped
-        inv_list = pov_st.inventory if pov_st is not None else pov_actor.inventory
-        eq = ", ".join(it.name for it in eq_list) or "none"
-        inv = ", ".join(it.name for it in inv_list) or "none"
-        party_lines.append(
-            f"Active POV Character: {pov_actor.name} — {pov_actor.tagline}\n"
-            f"  Bio: {_collapse_inline(pov_actor.character_bio or pov_actor.core_persona, 300)}\n"
-            f"  Equipped: {eq} | Inventory: {inv}"
-        )
-    else:
-        party_lines.append("Player Persona: Standard unnamed protagonist")
+    party_lines = _format_gm_pov_summary_lines(bundle, vis)
 
     player_party = get_player_party(
         snap.parties or [],

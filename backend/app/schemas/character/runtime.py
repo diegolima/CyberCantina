@@ -30,6 +30,7 @@ from app.schemas.character.items_and_markup import (
     coerce_item_list,
 )
 from app.schemas.character.records import CharacterObjective
+from app.schemas.pov import AutonomyStance
 from app.schemas.party import (
     MovementPlan,
     PartyInviteDecision,
@@ -526,6 +527,18 @@ class CharacterStateSnapshot(BaseModel):
     physical_context: str = Field(
         default="",
         description="Concise micro-spatial/body context (orientation, cover, hands/contact).",
+    )
+    autonomy_stance: AutonomyStance = Field(
+        default="autonomous",
+        description="AI-control autonomy guardrail after POV handover ('autonomous' | 'cautious').",
+    )
+    handover_seeded_at_turn_id: str | None = Field(
+        default=None,
+        description="Leaf turn ID where this actor last received an AI handover state seed.",
+    )
+    paused_transit_from_location_id: str | None = Field(
+        default=None,
+        description="Origin location ID captured if mid-leg transit was anchored upon switching POV to this actor.",
     )
 
     @field_validator("equipped", mode="before")

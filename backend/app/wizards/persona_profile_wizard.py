@@ -198,6 +198,7 @@ async def draft_persona_autonomous_profile(
     world: WorldRecord | None = None,
     existing_profile: PersonaAutonomousProfile | None = None,
     director_note: str | None = None,
+    witnessed_turn_excerpts: Sequence[str] = (),
     profile: ModelProfile | None = None,
 ) -> PersonaAutonomousProfile:
     """Draft or refine an AI autonomous profile for a user Persona via constrained JSON."""
@@ -231,6 +232,13 @@ async def draft_persona_autonomous_profile(
         else ""
     )
     note_ctx = f"\nDirector Note: {director_note.strip()}\n" if (director_note or "").strip() else ""
+    scenes_ctx = (
+        "\nRecent Witnessed Story Excerpts:\n"
+        + "\n".join(f"- {s.strip()}" for s in witnessed_turn_excerpts if s and s.strip())
+        + "\n"
+        if witnessed_turn_excerpts
+        else ""
+    )
 
     system_prompt = (
         "You are designing an autonomous AI roleplay profile for a player Persona so they can step into "
@@ -245,7 +253,7 @@ async def draft_persona_autonomous_profile(
         f"Tags: {', '.join(t for t in tags if t.strip()) or 'None'}\n"
         f"Persona Bio: {persona_bio.strip() or 'None'}\n"
         f"Background Lore:\n{lore_ctx}\n"
-        f"{world_ctx}{existing_ctx}{note_ctx}"
+        f"{world_ctx}{scenes_ctx}{existing_ctx}{note_ctx}"
     )
 
     try:

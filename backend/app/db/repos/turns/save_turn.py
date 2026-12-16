@@ -291,6 +291,10 @@ class TurnsSaveMixin:
                         ),
                     }
                 )
+            if carried.paused_transit_from_location_id is not None:
+                carried = carried.model_copy(
+                    update={"paused_transit_from_location_id": None}
+                )
             states_by_char[cid] = carried
 
     @staticmethod
@@ -313,9 +317,10 @@ class TurnsSaveMixin:
                 physical_stance, physical_context, arc_objective_json,
                 movement_plan_json, join_meta_json,
                 bypass_blocked_links_json, discovered_state_json,
-                actor_disclosures_json, actor_disclosure_provenance_json
+                actor_disclosures_json, actor_disclosure_provenance_json,
+                autonomy_stance, handover_seeded_at_turn_id, paused_transit_from_location_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 turn_id,
@@ -341,6 +346,9 @@ class TurnsSaveMixin:
                 st.discovered_state.model_dump_json(),
                 json.dumps(st.actor_disclosures),
                 _dump_provenance_json(st.actor_disclosure_provenance),
+                st.autonomy_stance,
+                st.handover_seeded_at_turn_id,
+                st.paused_transit_from_location_id,
             ),
         )
         if persona_char_id is None or st.character_id != persona_char_id:

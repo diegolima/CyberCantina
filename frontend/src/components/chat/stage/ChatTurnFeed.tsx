@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { ArrowDown, ChevronUp, GitBranch, Loader2, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ChevronUp, GitBranch, Loader2 } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../../hooks/useCampaignLazyTurns";
 
 const useIsomorphicLayoutEffect =
@@ -35,6 +35,7 @@ import {
   resolveActivePovDisplayName,
   resolveBundleDiscoveredState,
 } from "../../../utils/actorIdentity";
+import { computePovFeedProjection } from "../../../utils/povFeedHelpers";
 import {
   type ChatStageProps,
   isTurnFeedScrolledAwayFromBottom,
@@ -44,7 +45,14 @@ import type { ContextHealthTab } from "../ContextHealthModal";
 import { GmTalkDrawer } from "../GmTalkDrawer";
 import { LiveStreamingTurnCard } from "../LiveStreamingTurnCard";
 import { TurnCard } from "../TurnCard";
-import { getTurnErrorHeading } from "./chatStageHelpers";
+import { ViewpointSwitchDrawer } from "../ViewpointSwitchDrawer";
+import type { useViewpointSwitchState } from "../hooks/useViewpointSwitchState";
+import {
+  PovCutBannerAndArchive,
+  PovOffscreenDigestCard,
+  PovPausedTransitFromBundle,
+} from "../pov/PovCutFeedElements";
+import { ChatFeedErrorBanner } from "./ChatFeedErrorBanner";
 
 export interface ChatTurnFeedProps {
   turnFeedRef: React.RefObject<HTMLDivElement>;
@@ -110,6 +118,7 @@ export interface ChatTurnFeedProps {
   onRetryPhase5?: (turnId: string) => Promise<void> | void;
   onDismissStreamError?: () => void;
   gmTalk: ReturnType<typeof useGmTalk>;
+  povSwitch?: ReturnType<typeof useViewpointSwitchState>;
   gmUnlockLore: boolean;
   onOpenCodex?: () => void;
   onOpenPartyModal?: () => void;
@@ -175,14 +184,26 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   onRetryPhase5,
   onDismissStreamError,
   gmTalk,
+  povSwitch,
   gmUnlockLore,
   onOpenCodex,
   onOpenPartyModal,
   onOpenMechanicsHelp,
 }) => {
   const isSlimMode = bundle.bundle_mode === "slim";
+  const povProjection = computePovFeedProjection({
+    bundle,
+    allCharacters: allCampaignCharacters,
+    visibleLocations: bundle.visible_locations,
+    gmUnlockLore,
+  });
+  const postCutBranchTurns = povProjection.isPovCutActive
+    ? bundle.active_branch_turns.filter(
+        (t) => !povProjection.archivedTurnIds.has(t.id)
+      )
+    : bundle.active_branch_turns;
   const feedSegments = groupBranchTurnsByChapters(
-    bundle.active_branch_turns,
+    postCutBranchTurns,
     bundle.chapters,
     {
       isSlimMode,
@@ -331,8 +352,24 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
     turnIdx: number,
     insideChapter: boolean,
     segmentTurnIndex: number,
-    segmentTurnCount: number
+    segmentTurnCount: number,
+    bypassPovCollapse = false
   ) => {
+    if (!bypassPovCollapse) {
+      const digest = povProjection.digestByFirstTurnId.get(turn.id);
+      if (digest) {
+        return (
+          <PovOffscreenDigestCard
+            key={digest.id}
+            digest={digest}
+            activePovName={povProjection.activePovName}
+          />
+        );
+      }
+      if (povProjection.suppressedUnwitnessedTurnIds.has(turn.id)) {
+        return null;
+      }
+    }
     const isRoot = turn.depth_index === 0;
     const isLastTurn = !isRoot && turn.id === lastTurnId;
     const isEditingThisTurn = isLastTurn && editingTurn?.id === turn.id;
@@ -462,6 +499,13 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           setShowJumpToLatest((prev) => (prev === away ? prev : away));
         }}
       >
+        <PovCutBannerAndArchive
+          projection={povProjection}
+          renderArchivedTurn={(turn, idx, total) =>
+            renderTurnItem(turn, idx, false, idx, total, true)
+          }
+        />
+
         {coalescedFeed.map((seg, segIdx) => {
           if (seg.kind === "turn") {
             const segIdxInUnchaptered = unchapteredCursor++;
@@ -564,82 +608,33 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           />
         )}
 
+        <PovPausedTransitFromBundle
+          activePovActorId={povProjection.activePovActorId}
+          activePovName={povProjection.activePovName}
+          pausedFromId={
+            povProjection.activePovActorId
+              ? bundle.character_states?.[povProjection.activePovActorId]
+                  ?.paused_transit_from_location_id
+              : null
+          }
+          activeLocationName={bundle.active_location.name}
+          visibleLocations={bundle.visible_locations}
+        />
+
         {normalizedError && (
-          <div
-            className="turn-card turn-error-card"
-            role="alert"
-            style={{
-              borderColor: "var(--accent-rose)",
-              background: "rgba(244, 63, 94, 0.1)",
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              flexWrap: "wrap",
-            }}
-          >
-            <div style={{ fontSize: "0.82rem", color: "#fda4af", flex: "1 1 220px" }}>
-              <strong>{getTurnErrorHeading(normalizedError.kind)}</strong>{" "}
-              {normalizedError.message}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              {normalizedError.kind === "turn_pre_save" &&
-                normalizedError.retryable &&
-                normalizedError.failedTurnOpts && (
-                  <button
-                    type="button"
-                    className="btn btn-amber"
-                    disabled={isBusy}
-                    onClick={() => {
-                      void onSendTurn(normalizedError.failedTurnOpts!);
-                    }}
-                  >
-                    <RefreshCw size={13} />
-                    <span>Retry</span>
-                  </button>
-                )}
-              {normalizedError.kind === "turn_pre_save" && onOpenSettings && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={onOpenSettings}
-                >
-                  Model Settings
-                </button>
-              )}
-              {normalizedError.kind === "turn_post_save" &&
-                normalizedError.retryable &&
-                normalizedError.failedTurnId &&
-                onRetryPhase5 && (
-                  <button
-                    type="button"
-                    className="btn btn-amber"
-                    disabled={isBusy}
-                    onClick={() => {
-                      void onRetryPhase5(normalizedError.failedTurnId!);
-                    }}
-                  >
-                    <RefreshCw size={13} />
-                    <span>Retry State Sync</span>
-                  </button>
-                )}
-              {!isPersistedPending && onDismissStreamError && (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={onDismissStreamError}
-                  aria-label="Dismiss error"
-                  title="Dismiss error"
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-          </div>
+          <ChatFeedErrorBanner
+            normalizedError={normalizedError}
+            isPersistedPending={isPersistedPending}
+            isBusy={isBusy}
+            onSendTurn={onSendTurn}
+            onOpenSettings={onOpenSettings}
+            onRetryPhase5={onRetryPhase5}
+            onDismissStreamError={onDismissStreamError}
+          />
         )}
       </div>
 
-      {showJumpToLatest && !gmTalk.isOpen && (
+      {showJumpToLatest && !gmTalk.isOpen && !povSwitch?.isOpen && (
         <button
           type="button"
           className="btn turn-feed-jump-btn"
@@ -779,6 +774,15 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
           onDismissError={gmTalk.dismissError}
           onToggleExpanded={gmTalk.toggleExpanded}
           onMinimize={gmTalk.minimize}
+        />
+      )}
+
+      {/* Dedicated Viewpoint Switch Slide-Up Drawer (Independent of GM Talk) */}
+      {povSwitch?.isOpen && (
+        <ViewpointSwitchDrawer
+          povState={povSwitch}
+          isCampaignBusy={isBusy}
+          onOpenMechanicsHelp={onOpenMechanicsHelp}
         />
       )}
     </div>

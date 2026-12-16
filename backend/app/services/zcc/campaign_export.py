@@ -566,6 +566,16 @@ def extract_campaign_export_bundle(
         "campaign_persona_character": persona_char_dump,
         "persona_snapshot_json": camp_row["persona_snapshot_json"],
         "active_leaf_turn_id": camp_row["active_leaf_turn_id"],
+        "pov_replay_mode": (
+            str(camp_row["pov_replay_mode"])
+            if "pov_replay_mode" in camp_row.keys() and camp_row["pov_replay_mode"]
+            else "cut"
+        ),
+        "pov_cut_anchor_turn_id": (
+            str(camp_row["pov_cut_anchor_turn_id"])
+            if "pov_cut_anchor_turn_id" in camp_row.keys() and camp_row["pov_cut_anchor_turn_id"]
+            else None
+        ),
         "world_settings_json": camp_row["world_settings_json"],
         "created_at": camp_row["created_at"],
         "timeline_scope": timeline_scope,

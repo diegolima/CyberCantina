@@ -349,7 +349,7 @@ async def test_character_start_rest_and_full_turn_engine_without_persona(
         # Verify GM Talk, GM Tools, and Novelizer label Lyra cleanly when persona_snapshot=None
         vis = _compute_branch_visibility(bundle)
         _, _, gm_party_block = _build_gm_world_scene_and_party_blocks(world, bundle, vis)
-        assert "Active POV Character: Lyra" in gm_party_block
+        assert "Active Controlled POV (Cast Character): Lyra" in gm_party_block
         mentions = search_gm_mentions(empty_repo, camp_id, u.id, q="Lyra")
         assert any(m.id == lyra.id and m.badge == "Active POV" for m in mentions)
         tool_res, _, _ = await execute_gm_tool(

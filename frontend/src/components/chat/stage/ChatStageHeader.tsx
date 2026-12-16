@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  ArrowLeftRight,
   Clock,
   MapPin,
   Menu,
@@ -32,6 +33,10 @@ export interface ChatStageHeaderProps {
   isBusy: boolean;
   activeTurnDepth: number;
   onOpenStoryTimelines?: () => void;
+  activePovName?: string | null;
+  isPovDrawerOpen?: boolean;
+  onTogglePovDrawer?: () => void;
+  isPovSwitchDisabled?: boolean;
 }
 
 export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
@@ -55,6 +60,10 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
   isBusy,
   activeTurnDepth,
   onOpenStoryTimelines,
+  activePovName,
+  isPovDrawerOpen = false,
+  onTogglePovDrawer,
+  isPovSwitchDisabled = false,
 }) => {
   return (
     <header className="stage-header">
@@ -204,6 +213,32 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
             )}
           </div>
         </div>
+        {onTogglePovDrawer && (
+          <button
+            type="button"
+            className={`btn stage-pov-switch-btn ${
+              isPovDrawerOpen ? "active" : ""
+            }`}
+            disabled={isPovSwitchDisabled}
+            aria-expanded={isPovDrawerOpen}
+            aria-label={
+              activePovName
+                ? `Switch Viewpoint (currently ${activePovName})`
+                : "Switch Viewpoint"
+            }
+            title={
+              activePovName
+                ? `Switch Viewpoint · Currently ${activePovName}`
+                : "Switch Viewpoint"
+            }
+            onClick={onTogglePovDrawer}
+          >
+            <ArrowLeftRight size={13} color="var(--accent-violet)" />
+            <span className="stage-pov-switch-label">
+              {activePovName || "Switch POV"}
+            </span>
+          </button>
+        )}
         {onToggleInspector && (
           <button
             type="button"

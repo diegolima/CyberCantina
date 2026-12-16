@@ -255,6 +255,12 @@ def finalize_character_agent_delta(
         known_characters=list(all_participants),
         primary_target_id=primary_target_id,
     )
+    if (
+        getattr(prev_state, "autonomy_stance", "autonomous") == "cautious"
+        and delta.location_transition == "move_to_neighbor"
+    ):
+        delta.location_transition = "stay_here"
+        delta.target_location_id = None
     for mem in delta.new_memories:
         mem.character_id = character.id
     return delta

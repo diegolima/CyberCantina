@@ -134,6 +134,10 @@ def _prepare_campaign_ids(
 
     old_active_leaf = camp.get("active_leaf_turn_id")
     new_active_leaf = id_remap.get(str(old_active_leaf)) if old_active_leaf else None
+    raw_replay_mode = str(camp.get("pov_replay_mode") or "cut").strip().lower()
+    pov_replay_mode = raw_replay_mode if raw_replay_mode in ("cut", "replay") else "cut"
+    old_cut_anchor = camp.get("pov_cut_anchor_turn_id")
+    new_cut_anchor = id_remap.get(str(old_cut_anchor)) if old_cut_anchor else None
 
     world_settings_json = camp.get("world_settings_json") or '{"describe_on_first_visit": true}'
     if not isinstance(world_settings_json, str):
@@ -147,6 +151,8 @@ def _prepare_campaign_ids(
         "new_persona_id": new_persona_id,
         "persona_snapshot_json": persona_snapshot_json,
         "new_active_leaf": new_active_leaf,
+        "pov_replay_mode": pov_replay_mode,
+        "new_cut_anchor": new_cut_anchor,
         "world_settings_json": world_settings_json,
         "raw_turns": raw_turns,
         "spatial_deltas": spatial_deltas,
@@ -234,9 +240,9 @@ def _insert_campaign_header_and_cast(
             id, owner_id, name, world_id, character_id, persona_id,
             persona_character_id, active_pov_actor_id,
             persona_snapshot_json, active_leaf_turn_id, prompt_preset_id,
-            world_settings_json, created_at
+            world_settings_json, pov_replay_mode, pov_cut_anchor_turn_id, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?, ?, ?, ?)
         """,
         (
             new_camp_id,
@@ -248,6 +254,8 @@ def _insert_campaign_header_and_cast(
             ctx["persona_snapshot_json"],
             ctx["new_active_leaf"],
             ctx["world_settings_json"],
+            ctx["pov_replay_mode"],
+            ctx["new_cut_anchor"],
             str(camp.get("created_at") or now),
         ),
     )

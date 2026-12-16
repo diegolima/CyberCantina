@@ -151,7 +151,7 @@ def test_mechanics_catalog_integrity_and_zero_db_contamination(
 
     catalog = load_mechanics_catalog()
     assert len(catalog.subcategories) == 7
-    assert len(catalog.articles) == 27
+    assert len(catalog.articles) == 28
     article_ids = {a.id for a in catalog.articles}
     subcat_ids = {s.id for s in catalog.subcategories}
 
@@ -217,7 +217,7 @@ def test_gm_mentions_scoping_and_api_limit(
     seeded = _seed_mechanics_campaign(repo, user_id)
     cid = seeded["campaign"].id
 
-    # 1. `@mechanics:` category lists umbrella + all 27 articles when limit=30
+    # 1. `@mechanics:` category lists umbrella + all 28 articles when limit=30
     cat_res = client.get(
         f"/api/campaigns/{cid}/gm/mentions",
         headers=headers,
@@ -225,7 +225,7 @@ def test_gm_mentions_scoping_and_api_limit(
     )
     assert cat_res.status_code == 200
     items = cat_res.json()["items"]
-    assert len(items) == 28
+    assert len(items) == 29
     assert items[0]["kind"] == "mechanic"
     assert items[0]["id"] == UMBRELLA_MECHANIC_ID
     assert items[0]["label"] == "Mechanics"

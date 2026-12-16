@@ -601,3 +601,145 @@ def apply_character_retirement_conn(
             "UPDATE character_states SET movement_plan_json = ? WHERE turn_id = ? AND character_id = ?",
             (_dump_movement_plan_json(transferred_plan), leaf_turn.id, sole_id),
         )
+
+
+def require_campaign_row_conn(
+    conn: sqlite3.Connection,
+    campaign_id: str,
+    owner_id: str | None = None,
+) -> None:
+    """Raise KeyError if campaign_id (scoped to owner_id when supplied) does not exist."""
+    if owner_id is not None:
+        row = conn.execute(
+            "SELECT id FROM campaigns WHERE id = ? AND owner_id = ?",
+            (campaign_id, owner_id),
+        ).fetchone()
+    else:
+        row = conn.execute("SELECT id FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+    if not row:
+        raise KeyError(f"Campaign '{campaign_id}' not found")
+
+
+def load_campaign_record_conn(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str,
+    owner_id: str | None,
+    hydrate_persona_fn: Any,
+):
+    """Fetch and hydrate a CampaignRecord (participants, persona snapshot, world settings, POV state)."""
+    from app.db.repos.campaign_defaults import resolve_campaign_world_settings_and_portrait
+    from app.schemas.persona import PersonaRecord, get_default_persona
+    from app.schemas.turn import CampaignRecord
+
+    if owner_id is not None:
+        r = conn.execute(
+            """
+            SELECT c.*,
+                   w.name AS joined_world_name,
+                   ch.name AS joined_character_name,
+                   ch.portraits_json AS joined_character_portraits_json
+            FROM campaigns c
+            LEFT JOIN worlds w ON w.id = c.world_id
+            LEFT JOIN characters ch ON ch.id = c.character_id
+            WHERE c.id = ? AND c.owner_id = ?
+            """,
+            (campaign_id, owner_id),
+        ).fetchone()
+    else:
+        r = conn.execute(
+            """
+            SELECT c.*,
+                   w.name AS joined_world_name,
+                   ch.name AS joined_character_name,
+                   ch.portraits_json AS joined_character_portraits_json
+            FROM campaigns c
+            LEFT JOIN worlds w ON w.id = c.world_id
+            LEFT JOIN characters ch ON ch.id = c.character_id
+            WHERE c.id = ?
+            """,
+            (campaign_id,),
+        ).fetchone()
+    if not r:
+        raise KeyError(f"Campaign '{campaign_id}' not found")
+    cc_rows = conn.execute(
+        """
+        SELECT cc.character_id
+        FROM campaign_characters cc
+        LEFT JOIN characters ch ON ch.id = cc.character_id
+        WHERE cc.campaign_id = ?
+          AND COALESCE(cc.is_retired, 0) = 0
+          AND COALESCE(ch.character_scope, 'library') != 'campaign_persona'
+        ORDER BY cc.created_at ASC
+        """,
+        (campaign_id,),
+    ).fetchall()
+    participant_ids = [row["character_id"] for row in cc_rows]
+    retired_primary = bool(
+        r["character_id"]
+        and conn.execute(
+            "SELECT 1 FROM campaign_characters WHERE campaign_id = ? AND character_id = ? AND COALESCE(is_retired, 0) = 1",
+            (campaign_id, r["character_id"]),
+        ).fetchone()
+    )
+    if r["character_id"] and not retired_primary and r["character_id"] not in participant_ids:
+        participant_ids.insert(0, r["character_id"])
+    keys = r.keys()
+    preset_id = r["prompt_preset_id"] if "prompt_preset_id" in keys else None
+    persona_id = r["persona_id"] if "persona_id" in keys else None
+    persona_character_id = r["persona_character_id"] if "persona_character_id" in keys else None
+    active_pov_actor_id = r["active_pov_actor_id"] if "active_pov_actor_id" in keys else None
+    persona_snapshot = None
+    if "persona_snapshot_json" in keys and r["persona_snapshot_json"]:
+        try:
+            persona_snapshot = PersonaRecord.model_validate_json(r["persona_snapshot_json"])
+        except Exception:
+            pass
+    if persona_snapshot is not None:
+        persona_snapshot = hydrate_persona_fn(conn, [persona_snapshot])[0]
+    is_char_start_campaign = (
+        persona_snapshot is None
+        and not persona_id
+        and not persona_character_id
+        and bool(active_pov_actor_id)
+    )
+    if persona_snapshot is None and not is_char_start_campaign:
+        default_p = get_default_persona(
+            owner_id=r["owner_id"] if "owner_id" in keys and r["owner_id"] else "default_user"
+        )
+        persona_snapshot = default_p
+        if not persona_id:
+            persona_id = default_p.id
+    world_settings, joined_portrait_url = resolve_campaign_world_settings_and_portrait(
+        conn,
+        campaign_id=campaign_id,
+        raw_world_settings_json=(
+            r["world_settings_json"] if "world_settings_json" in keys else None
+        ),
+        raw_portraits_json=(
+            r["joined_character_portraits_json"]
+            if "joined_character_portraits_json" in keys
+            else None
+        ),
+        participant_count=len(participant_ids),
+    )
+    return CampaignRecord(
+        id=r["id"],
+        name=r["name"],
+        world_id=r["world_id"],
+        character_id=r["character_id"],
+        world_name=r["joined_world_name"] if "joined_world_name" in keys else None,
+        character_name=r["joined_character_name"] if "joined_character_name" in keys else None,
+        character_portrait_url=joined_portrait_url,
+        persona_id=persona_id,
+        persona_character_id=persona_character_id,
+        active_pov_actor_id=active_pov_actor_id,
+        persona_snapshot=persona_snapshot,
+        participant_character_ids=participant_ids,
+        active_leaf_turn_id=r["active_leaf_turn_id"],
+        prompt_preset_id=preset_id,
+        world_settings=world_settings,
+        pov_replay_mode=("replay" if ("pov_replay_mode" in keys and r["pov_replay_mode"] == "replay") else "cut"),
+        pov_cut_anchor_turn_id=r["pov_cut_anchor_turn_id"] if "pov_cut_anchor_turn_id" in keys else None,
+        created_at=r["created_at"],
+    )

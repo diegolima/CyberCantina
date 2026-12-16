@@ -20,6 +20,7 @@ import type {
   TravelIntent,
 } from "./party";
 import type { PersonaKnowledgeProvenance, PersonaLoreEntry } from "./persona";
+import type { AutonomyStance } from "./pov";
 import type { PhysicalStance } from "./physical";
 import type { WorldWizardDraft } from "./world";
 
@@ -430,4 +431,7 @@ export interface CharacterStateSnapshot {
   care_state?: AffectiveCareState | null;
   physical_stance?: PhysicalStance;
   physical_context?: string;
+  autonomy_stance?: AutonomyStance;
+  handover_seeded_at_turn_id?: string | null;
+  paused_transit_from_location_id?: string | null;
 }

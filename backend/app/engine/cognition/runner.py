@@ -76,6 +76,7 @@ from app.engine.cognition.prompt_sections import (
     build_prior_cognition_cue_from_result,
     has_other_character_whispers,
     post_process_cognition_block,
+    render_cautious_autonomy_guardrail,
     render_prior_cues_section,
 )
 from app.engine.cognition.remote_comms import (
@@ -538,6 +539,7 @@ async def run_character_cognition_agent(
     user_prompt += (
         f"{party_ctx_block}"
         f"{arrivals_ctx_block}"
+        f"{render_cautious_autonomy_guardrail(previous_state)}"
         f"Shared Scene Action (Observed by everyone in the room):\n"
         f"\"{eff_public}\""
         f"{overheard_block}"

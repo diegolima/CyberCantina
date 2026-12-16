@@ -35,6 +35,8 @@ def snapshot_preservation_fields(prev_st: CharacterStateSnapshot) -> dict[str, A
             subj: dict(entries)
             for subj, entries in (prev_st.actor_disclosure_provenance or {}).items()
         },
+        "autonomy_stance": prev_st.autonomy_stance,
+        "handover_seeded_at_turn_id": prev_st.handover_seeded_at_turn_id,
     }
 
 

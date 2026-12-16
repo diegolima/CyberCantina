@@ -26,6 +26,15 @@ import type {
   PersonaItemActionPayload,
   PersonaTurnStateSnapshot,
   PhysicalStateOverridePayload,
+  PovCampaignAutonomousProfileDraftRequest,
+  PovCampaignAutonomousProfileDraftResponse,
+  PovCampaignAutonomousProfileSaveRequest,
+  PovCandidatesResponse,
+  PovHandoverRefineRequest,
+  PovHandoverRefineResponse,
+  PovHandoverSynthesizeRequest,
+  PovHandoverSynthesizeResponse,
+  PovSwitchRequest,
   ProseDiagnosticsResponse,
   TurnBookmarkSummaryResponse,
   TurnBookmarkUpdatePayload,
@@ -668,5 +677,68 @@ export const campaignsApi = {
     fetchJson<CharacterBondHistoryResponse>(
       `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/characters/${encodeURIComponent(characterId)}/bond-history`,
       { signal }
+    ),
+
+  getPovCandidates: (campaignId: string, signal?: AbortSignal) =>
+    fetchJson<PovCandidatesResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/candidates`,
+      { signal }
+    ),
+
+  synthesizePovHandover: (
+    campaignId: string,
+    payload: PovHandoverSynthesizeRequest = {}
+  ) =>
+    fetchJson<PovHandoverSynthesizeResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/handover-synthesize`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  refinePovHandover: (
+    campaignId: string,
+    payload: PovHandoverRefineRequest
+  ) =>
+    fetchJson<PovHandoverRefineResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/handover-refine`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  draftCampaignPersonaAutonomousProfile: (
+    campaignId: string,
+    payload: PovCampaignAutonomousProfileDraftRequest = {}
+  ) =>
+    fetchJson<PovCampaignAutonomousProfileDraftResponse>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/persona-autonomous-profile/draft`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  saveCampaignPersonaAutonomousProfile: (
+    campaignId: string,
+    payload: PovCampaignAutonomousProfileSaveRequest
+  ) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/persona-autonomous-profile`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  switchCampaignPov: (campaignId: string, payload: PovSwitchRequest) =>
+    fetchJson<CampaignStateBundle>(
+      `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/pov/switch`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
     ),
 };

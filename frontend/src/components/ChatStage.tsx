@@ -9,6 +9,7 @@ import {
   formatNarratorGuidanceLines,
   stripNarratorGuidanceLines,
 } from "../utils/mentions";
+import { resolveActivePovDisplayName } from "../utils/actorIdentity";
 import { getTurnTreeNodes } from "../utils/turnTree";
 import { getLatestBranchTurnId } from "./chat/arrivalHelpers";
 import { type ChatStageProps } from "./chat/chatHelpers";
@@ -26,6 +27,7 @@ import { useProseGuidanceState } from "./chat/hooks/useProseGuidanceState";
 import { useProseVarietyAutoState } from "./chat/hooks/useProseVarietyAutoState";
 import { useTurnEditAndActions } from "./chat/hooks/useTurnEditAndActions";
 import { useTurnSubmission } from "./chat/hooks/useTurnSubmission";
+import { useViewpointSwitchState } from "./chat/hooks/useViewpointSwitchState";
 import { isNonPrimaryRoutingDecision } from "./chat/routingHelpers";
 import { ChatStageHeader } from "./chat/stage/ChatStageHeader";
 import { ChatTurnFeed } from "./chat/stage/ChatTurnFeed";
@@ -185,15 +187,15 @@ export const ChatStage: React.FC<ChatStageProps> = ({
 
   const gmUnlockLore = Boolean(bundle.campaign.world_settings?.unlock_lore);
   const gmTalk = useGmTalk({
-    campaignId: bundle.campaign.id,
-    activeLeafTurnId: bundle.campaign.active_leaf_turn_id ?? null,
-    unlockLore: gmUnlockLore,
-    isCampaignStreaming: isBusy,
-    textareaRef,
-    dirtyChapterId,
-    onCampaignBundleChange,
-    onChapterUpdated,
+    campaignId: bundle.campaign.id, activeLeafTurnId: bundle.campaign.active_leaf_turn_id ?? null,
+    unlockLore: gmUnlockLore, isCampaignStreaming: isBusy, textareaRef, dirtyChapterId,
+    onCampaignBundleChange, onChapterUpdated,
   });
+  const povSwitch = useViewpointSwitchState({
+    campaignId: bundle.campaign.id, activeLeafTurnId: bundle.campaign.active_leaf_turn_id ?? null,
+    onCampaignBundleChange,
+  });
+  const activePovDisplayName = resolveActivePovDisplayName(bundle, "");
 
   const effectiveWandParentId = editingTurn
     ? (editingTurn.parent_turn_id ?? null)
@@ -533,71 +535,43 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         isBusy={isBusy}
         activeTurnDepth={activeTurnDepth}
         onOpenStoryTimelines={onOpenStoryTimelines}
+        activePovName={activePovDisplayName || null}
+        isPovDrawerOpen={povSwitch.isOpen}
+        isPovSwitchDisabled={isBusy}
+        onTogglePovDrawer={() => {
+          if (gmTalk.isOpen) gmTalk.minimize();
+          povSwitch.toggle();
+        }}
       />
 
       <ChatTurnFeed
-        turnFeedRef={turnFeedRef}
-        gmDrawerRef={gmDrawerRef}
-        bundle={bundle}
-        character={character}
-        allCampaignCharacters={allCampaignCharacters}
-        presentCharacterIds={presentCharacterIds}
-        siblingsByParent={siblingsByParent}
-        childCountByParent={childCountByParent}
-        activeLeafContinuationCount={activeLeafContinuationCount}
-        lastBranchTurn={lastBranchTurn}
-        lastTurnId={lastTurnId}
-        isBusy={isBusy}
-        isDeletingTurn={turnEditActions.isDeletingTurn}
-        isMobileLayout={isMobileLayout}
-        editingTurn={editingTurn}
-        hasDeleteLastHandler={Boolean(onDeleteLastTurn)}
-        highlightedTurnId={highlightedTurnId}
-        openCognitionIds={stageEffects.openCognitionIds}
-        openMemoryIds={stageEffects.openMemoryIds}
-        arrivalManualOverrides={stageEffects.arrivalManualOverrides}
-        expandedChapterIds={expandedChapterIds}
-        setExpandedChapterIds={setExpandedChapterIds}
-        lazyTurns={lazyTurns}
-        inspectionDetailsByTurnId={turnInspection.detailsByTurnId}
-        inspectionLoadingByTurnId={turnInspection.loadingByTurnId}
-        inspectionErrorsByTurnId={turnInspection.errorsByTurnId}
-        onRetryInspectionTurn={turnInspection.loadDetail}
-        phase3Progress={phase3Progress}
-        phase4ProgressByTurn={phase4ProgressByTurn}
-        liveStream={liveStream}
-        streamError={streamError}
-        routingConfig={routingConfig}
-        openTurnPopover={openTurnPopover}
-        setOpenTurnPopover={setOpenTurnPopover}
-        showJumpToLatest={showJumpToLatest}
-        setShowJumpToLatest={setShowJumpToLatest}
-        onToggleArrivalCard={stageEffects.handleToggleArrivalCard}
-        onToggleCognition={stageEffects.toggleCognition}
-        onToggleMemories={turnInspection.handleToggleMemories}
-        onCheckoutTurn={onCheckoutTurn}
-        onBranchFromTurn={turnEditActions.handleBranchFromTurn}
-        onStartEdit={turnEditActions.handleStartEdit}
-        onCancelEdit={turnEditActions.handleCancelEdit}
-        onSwipeRegenerate={turnEditActions.handleSwipeRegenerate}
-        onRetryWithRoute={turnEditActions.handleRetryWithRoute}
-        onDeleteLast={turnEditActions.handleDeleteLast}
-        setActiveAgentModal={setActiveAgentModal}
-        onUpdateTurnBookmark={onUpdateTurnBookmark}
-        onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
-        onOpenContextHealthTurn={handleOpenContextHealthTurn}
-        onOpenChapterInStory={onOpenChapterInStory}
-        onRequestCloseChapter={onRequestCloseChapter}
-        onOpenStoryTimelines={onOpenStoryTimelines}
-        onSendTurn={onSendTurn}
-        onOpenSettings={onOpenSettings}
-        onRetryPhase5={onRetryPhase5}
-        onDismissStreamError={onDismissStreamError}
-        gmTalk={gmTalk}
-        gmUnlockLore={gmUnlockLore}
-        onOpenCodex={onOpenCodex}
-        onOpenPartyModal={onOpenPartyModal}
-        onOpenMechanicsHelp={onOpenMechanicsHelp}
+        turnFeedRef={turnFeedRef} gmDrawerRef={gmDrawerRef} bundle={bundle} character={character}
+        allCampaignCharacters={allCampaignCharacters} presentCharacterIds={presentCharacterIds}
+        siblingsByParent={siblingsByParent} childCountByParent={childCountByParent}
+        activeLeafContinuationCount={activeLeafContinuationCount} lastBranchTurn={lastBranchTurn}
+        lastTurnId={lastTurnId} isBusy={isBusy} isDeletingTurn={turnEditActions.isDeletingTurn}
+        isMobileLayout={isMobileLayout} editingTurn={editingTurn} hasDeleteLastHandler={Boolean(onDeleteLastTurn)}
+        highlightedTurnId={highlightedTurnId} openCognitionIds={stageEffects.openCognitionIds}
+        openMemoryIds={stageEffects.openMemoryIds} arrivalManualOverrides={stageEffects.arrivalManualOverrides}
+        expandedChapterIds={expandedChapterIds} setExpandedChapterIds={setExpandedChapterIds}
+        lazyTurns={lazyTurns} inspectionDetailsByTurnId={turnInspection.detailsByTurnId}
+        inspectionLoadingByTurnId={turnInspection.loadingByTurnId} inspectionErrorsByTurnId={turnInspection.errorsByTurnId}
+        onRetryInspectionTurn={turnInspection.loadDetail} phase3Progress={phase3Progress}
+        phase4ProgressByTurn={phase4ProgressByTurn} liveStream={liveStream} streamError={streamError}
+        routingConfig={routingConfig} openTurnPopover={openTurnPopover} setOpenTurnPopover={setOpenTurnPopover}
+        showJumpToLatest={showJumpToLatest} setShowJumpToLatest={setShowJumpToLatest}
+        onToggleArrivalCard={stageEffects.handleToggleArrivalCard} onToggleCognition={stageEffects.toggleCognition}
+        onToggleMemories={turnInspection.handleToggleMemories} onCheckoutTurn={onCheckoutTurn}
+        onBranchFromTurn={turnEditActions.handleBranchFromTurn} onStartEdit={turnEditActions.handleStartEdit}
+        onCancelEdit={turnEditActions.handleCancelEdit} onSwipeRegenerate={turnEditActions.handleSwipeRegenerate}
+        onRetryWithRoute={turnEditActions.handleRetryWithRoute} onDeleteLast={turnEditActions.handleDeleteLast}
+        setActiveAgentModal={setActiveAgentModal} onUpdateTurnBookmark={onUpdateTurnBookmark}
+        onSummarizeTurnForBookmark={onSummarizeTurnForBookmark} onOpenContextHealthTurn={handleOpenContextHealthTurn}
+        onOpenChapterInStory={onOpenChapterInStory} onRequestCloseChapter={onRequestCloseChapter}
+        onOpenStoryTimelines={onOpenStoryTimelines} onSendTurn={onSendTurn} onOpenSettings={onOpenSettings}
+        onRetryPhase5={onRetryPhase5} onDismissStreamError={onDismissStreamError}
+        gmTalk={gmTalk} povSwitch={povSwitch} gmUnlockLore={gmUnlockLore}
+        onOpenCodex={onOpenCodex} onOpenPartyModal={onOpenPartyModal} onOpenMechanicsHelp={onOpenMechanicsHelp}
       />
 
       {/* Quick Action Bar + Composer (Shared between Story Mode and GM Talk Mode) */}
@@ -686,7 +660,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         handleRemoveOption={choicesState.handleRemoveOption}
         handleCancelEdit={turnEditActions.handleCancelEdit}
         handleSend={turnSubmission.handleSend}
-        onOpenGmTalk={() => gmTalk.open()}
+        onOpenGmTalk={() => {
+          if (povSwitch.isOpen) povSwitch.close();
+          gmTalk.open();
+        }}
         onOpenMechanicsHelp={onOpenMechanicsHelp}
         routingConfig={routingConfig}
         campaignRoutingMode={bundle.campaign.world_settings?.routing_mode ?? "auto"}
@@ -722,7 +699,10 @@ export const ChatStage: React.FC<ChatStageProps> = ({
             void gmTalk.sendMessage();
           },
           onStop: gmTalk.stopStreaming,
-          onToggleOpen: gmTalk.toggle,
+          onToggleOpen: () => {
+            if (povSwitch.isOpen) povSwitch.close();
+            gmTalk.toggle();
+          },
           onMinimize: gmTalk.minimize,
         }}
       />

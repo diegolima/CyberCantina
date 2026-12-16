@@ -28,9 +28,21 @@ from app.db.repos.campaign_defaults import (
     merge_bundled_cast_for_campaign_create,
     normalize_starting_parties_for_create,
     resolve_campaign_persona_for_create,
-    resolve_campaign_world_settings_and_portrait,
 )
-from app.schemas.persona import PersonaRecord, get_default_persona
+from app.db.repos.campaign_routine_helpers import (
+    build_campaign_starting_routine_plans,
+    build_joined_character_default_routine_plan,
+)
+from app.db.repos.base import (
+    ActivePovRemovalForbiddenError,
+    CharacterAlreadyInBranchError,
+    ForbiddenMovementPlanError,
+    LeafCharacterRemovalForbiddenError,
+    PersonaRemovalForbiddenError,
+    _delete_campaign_rows,
+    _dump_movement_plan_json,
+    utc_now_iso,
+)
 from app.schemas.turn import (
     CampaignRecord,
     CampaignStateBundle,
@@ -46,23 +58,26 @@ from app.db.repos.campaign_bundled_helpers import (
     apply_character_retirement_conn,
     build_join_metadata_for_add,
     cleanup_unreferenced_removed_character_conn,
+    load_campaign_record_conn,
     persist_joined_character_conn,
     reconcile_leaf_met_character_ids_on_undo_conn,
     reconcile_parties_on_character_removal,
+    require_campaign_row_conn,
 )
-from app.db.repos.campaign_routine_helpers import (
-    build_campaign_starting_routine_plans,
-    build_joined_character_default_routine_plan,
+from app.db.repos.pov_switch_helpers import (
+    apply_pov_switch_conn,
+    get_pov_handover_cache_conn,
+    save_campaign_persona_autonomous_profile_conn,
+    set_campaign_pov_replay_mode_conn,
+    upsert_pov_handover_cache_conn,
 )
-from app.db.repos.base import (
-    ActivePovRemovalForbiddenError,
-    CharacterAlreadyInBranchError,
-    ForbiddenMovementPlanError,
-    LeafCharacterRemovalForbiddenError,
-    PersonaRemovalForbiddenError,
-    _delete_campaign_rows,
-    _dump_movement_plan_json,
-    utc_now_iso,
+from app.errors import DomainBadRequestError
+from app.schemas.persona import PersonaAutonomousProfile, get_default_persona
+from app.schemas.pov import (
+    AutonomyStance,
+    PovHandoverCacheEntry,
+    PovHandoverDraft,
+    PovReplayMode,
 )
 
 
@@ -809,122 +824,141 @@ class CampaignsMixin:
     ) -> CampaignRecord:
         conn = self._connect()
         try:
-            if owner_id is not None:
-                r = conn.execute(
-                    """
-                    SELECT c.*,
-                           w.name AS joined_world_name,
-                           ch.name AS joined_character_name,
-                           ch.portraits_json AS joined_character_portraits_json
-                    FROM campaigns c
-                    LEFT JOIN worlds w ON w.id = c.world_id
-                    LEFT JOIN characters ch ON ch.id = c.character_id
-                    WHERE c.id = ? AND c.owner_id = ?
-                    """,
-                    (campaign_id, owner_id),
-                ).fetchone()
-            else:
-                r = conn.execute(
-                    """
-                    SELECT c.*,
-                           w.name AS joined_world_name,
-                           ch.name AS joined_character_name,
-                           ch.portraits_json AS joined_character_portraits_json
-                    FROM campaigns c
-                    LEFT JOIN worlds w ON w.id = c.world_id
-                    LEFT JOIN characters ch ON ch.id = c.character_id
-                    WHERE c.id = ?
-                    """,
-                    (campaign_id,),
-                ).fetchone()
-            if not r:
-                raise KeyError(f"Campaign '{campaign_id}' not found")
-            cc_rows = conn.execute(
-                """
-                SELECT cc.character_id
-                FROM campaign_characters cc
-                LEFT JOIN characters ch ON ch.id = cc.character_id
-                WHERE cc.campaign_id = ?
-                  AND COALESCE(cc.is_retired, 0) = 0
-                  AND COALESCE(ch.character_scope, 'library') != 'campaign_persona'
-                ORDER BY cc.created_at ASC
-                """,
-                (campaign_id,),
-            ).fetchall()
-            participant_ids = [row["character_id"] for row in cc_rows]
-            retired_primary = bool(
-                r["character_id"]
-                and conn.execute(
-                    "SELECT 1 FROM campaign_characters WHERE campaign_id = ? AND character_id = ? AND COALESCE(is_retired, 0) = 1",
-                    (campaign_id, r["character_id"]),
-                ).fetchone()
-            )
-            if r["character_id"] and not retired_primary and r["character_id"] not in participant_ids:
-                participant_ids.insert(0, r["character_id"])
-            preset_id = r["prompt_preset_id"] if "prompt_preset_id" in r.keys() else None
-            persona_id = r["persona_id"] if "persona_id" in r.keys() else None
-            persona_character_id = (
-                r["persona_character_id"]
-                if "persona_character_id" in r.keys()
-                else None
-            )
-            active_pov_actor_id = (
-                r["active_pov_actor_id"]
-                if "active_pov_actor_id" in r.keys()
-                else None
-            )
-            persona_snapshot = None
-            if "persona_snapshot_json" in r.keys() and r["persona_snapshot_json"]:
-                try:
-                    persona_snapshot = PersonaRecord.model_validate_json(r["persona_snapshot_json"])
-                except Exception:
-                    pass
-            if persona_snapshot is not None:
-                persona_snapshot = self._hydrate_persona_records_conn(conn, [persona_snapshot])[0]
-            is_char_start_campaign = (
-                persona_snapshot is None
-                and not persona_id
-                and not persona_character_id
-                and bool(active_pov_actor_id)
-            )
-            if persona_snapshot is None and not is_char_start_campaign:
-                default_p = get_default_persona(owner_id=r["owner_id"] if "owner_id" in r.keys() and r["owner_id"] else "default_user")
-                persona_snapshot = default_p
-                if not persona_id:
-                    persona_id = default_p.id
-            world_settings, joined_portrait_url = resolve_campaign_world_settings_and_portrait(
+            return load_campaign_record_conn(
                 conn,
                 campaign_id=campaign_id,
-                raw_world_settings_json=(
-                    r["world_settings_json"] if "world_settings_json" in r.keys() else None
-                ),
-                raw_portraits_json=(
-                    r["joined_character_portraits_json"]
-                    if "joined_character_portraits_json" in r.keys()
-                    else None
-                ),
-                participant_count=len(participant_ids),
-            )
-            return CampaignRecord(
-                id=r["id"],
-                name=r["name"],
-                world_id=r["world_id"],
-                character_id=r["character_id"],
-                world_name=r["joined_world_name"] if "joined_world_name" in r.keys() else None,
-                character_name=r["joined_character_name"] if "joined_character_name" in r.keys() else None,
-                character_portrait_url=joined_portrait_url,
-                persona_id=persona_id,
-                persona_character_id=persona_character_id,
-                active_pov_actor_id=active_pov_actor_id,
-                persona_snapshot=persona_snapshot,
-                participant_character_ids=participant_ids,
-                active_leaf_turn_id=r["active_leaf_turn_id"],
-                prompt_preset_id=preset_id,
-                world_settings=world_settings,
-                created_at=r["created_at"],
+                owner_id=owner_id,
+                hydrate_persona_fn=self._hydrate_persona_records_conn,
             )
         finally:
             conn.close()
+
+    def _run_write_tx(self, fn: Any):
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            result = fn(conn)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def get_pov_handover_cache(
+        self,
+        campaign_id: str,
+        turn_id: str,
+        outgoing_actor_id: str,
+        *,
+        expected_source_hash: str | None = None,
+    ) -> PovHandoverCacheEntry | None:
+        """Return cached target-independent POV handover synthesis draft if valid."""
+        conn = self._connect()
+        try:
+            return get_pov_handover_cache_conn(
+                conn,
+                campaign_id=campaign_id,
+                turn_id=turn_id,
+                outgoing_actor_id=outgoing_actor_id,
+                expected_source_hash=expected_source_hash,
+            )
+        finally:
+            conn.close()
+
+    def upsert_pov_handover_cache(
+        self,
+        campaign_id: str,
+        turn_id: str,
+        outgoing_actor_id: str,
+        draft: PovHandoverDraft,
+        *,
+        source_hash: str,
+        model_name: str = "",
+    ) -> PovHandoverCacheEntry:
+        """Insert or replace target-independent POV handover synthesis cache row."""
+        return self._run_write_tx(
+            lambda conn: upsert_pov_handover_cache_conn(
+                conn,
+                campaign_id=campaign_id,
+                turn_id=turn_id,
+                outgoing_actor_id=outgoing_actor_id,
+                draft=draft,
+                source_hash=source_hash,
+                model_name=model_name,
+            )
+        )
+
+    def save_campaign_persona_autonomous_profile(
+        self,
+        campaign_id: str,
+        profile: PersonaAutonomousProfile,
+        *,
+        save_to_master: bool = False,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Persist Persona Autonomous Profile on campaign snapshot, campaign_persona, and optional master persona."""
+        self._run_write_tx(
+            lambda conn: save_campaign_persona_autonomous_profile_conn(
+                conn,
+                campaign_id=campaign_id,
+                owner_id=owner_id,
+                profile=profile,
+                save_to_master=save_to_master,
+            )
+        )
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def switch_campaign_pov(
+        self,
+        campaign_id: str,
+        target_actor_id: str,
+        *,
+        handover_draft: PovHandoverDraft | None = None,
+        autonomy_stance: AutonomyStance | None = None,
+        skip_handover: bool = False,
+        replay_mode: PovReplayMode | None = None,
+        owner_id: str | None = None,
+    ) -> CampaignStateBundle:
+        """Atomically switch active POV actor on the active leaf turn with handover seeding."""
+        campaign = self.get_campaign(campaign_id, owner_id=owner_id)
+        if not campaign.active_leaf_turn_id:
+            raise DomainBadRequestError("Campaign has no active leaf turn to switch viewpoints.")
+        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
+        self._run_write_tx(
+            lambda conn: apply_pov_switch_conn(
+                conn,
+                campaign=campaign,
+                leaf_turn=leaf_turn,
+                target_actor_id=target_actor_id,
+                handover_draft=handover_draft,
+                autonomy_stance=autonomy_stance,
+                skip_handover=skip_handover,
+                replay_mode=replay_mode,
+            )
+        )
+        return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
+
+    def set_campaign_pov_replay_mode(
+        self,
+        campaign_id: str,
+        replay_mode: PovReplayMode,
+        *,
+        cut_anchor_turn_id: str | None = None,
+        owner_id: str | None = None,
+    ) -> CampaignRecord:
+        """Persist `pov_replay_mode` ('cut' | 'replay') and optional cut anchor turn ID."""
+        self._run_write_tx(
+            lambda conn: set_campaign_pov_replay_mode_conn(
+                conn,
+                campaign_id=campaign_id,
+                replay_mode=replay_mode,
+                cut_anchor_turn_id=cut_anchor_turn_id,
+                owner_id=owner_id,
+            )
+        )
+        return self.get_campaign(campaign_id, owner_id=owner_id)
 
     def set_campaign_prompt_preset(
         self,
@@ -933,24 +967,14 @@ class CampaignsMixin:
         owner_id: str | None = None,
     ) -> CampaignRecord:
         """Assign or clear an active prompt preset on a specific campaign."""
-        conn = self._connect()
-        try:
-            if owner_id is not None:
-                r = conn.execute(
-                    "SELECT id FROM campaigns WHERE id = ? AND owner_id = ?",
-                    (campaign_id, owner_id),
-                ).fetchone()
-            else:
-                r = conn.execute("SELECT id FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
-            if not r:
-                raise KeyError(f"Campaign '{campaign_id}' not found")
+        def _apply(conn: Any) -> None:
+            require_campaign_row_conn(conn, campaign_id, owner_id)
             conn.execute(
                 "UPDATE campaigns SET prompt_preset_id = ? WHERE id = ?",
                 (prompt_preset_id, campaign_id),
             )
-            conn.commit()
-        finally:
-            conn.close()
+
+        self._run_write_tx(_apply)
         return self.get_campaign(campaign_id, owner_id=owner_id)
 
     def update_campaign_world_settings(
@@ -961,38 +985,21 @@ class CampaignsMixin:
     ) -> CampaignStateBundle:
         """Update per-campaign world settings forward-only without touching the base world."""
         self.get_campaign(campaign_id, owner_id=owner_id)
-        conn = self._connect()
-        try:
-            conn.execute(
+        self._run_write_tx(
+            lambda conn: conn.execute(
                 "UPDATE campaigns SET world_settings_json = ? WHERE id = ?",
                 (world_settings.model_dump_json(), campaign_id),
             )
-            conn.commit()
-        finally:
-            conn.close()
+        )
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)
 
     def delete_campaign(
         self, campaign_id: str, owner_id: str | None = None
     ) -> None:
         """Delete a campaign, its entire turn tree, episodic vectors, and campaign-improvised locations."""
-        conn = self._connect()
-        try:
-            if owner_id is not None:
-                row = conn.execute(
-                    "SELECT id FROM campaigns WHERE id = ? AND owner_id = ?",
-                    (campaign_id, owner_id),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT id FROM campaigns WHERE id = ?", (campaign_id,)
-                ).fetchone()
-            if not row:
-                raise KeyError(f"Campaign '{campaign_id}' not found")
+        def _apply(conn: Any) -> list[str]:
+            require_campaign_row_conn(conn, campaign_id, owner_id)
+            return _delete_campaign_rows(conn, campaign_id)
 
-            deleted_origin_ids = _delete_campaign_rows(conn, campaign_id)
-            conn.commit()
-            for oc_id in deleted_origin_ids:
-                self._delete_character_media(oc_id)
-        finally:
-            conn.close()
+        for oc_id in self._run_write_tx(_apply):
+            self._delete_character_media(oc_id)

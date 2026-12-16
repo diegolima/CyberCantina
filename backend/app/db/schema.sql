@@ -347,6 +347,8 @@ CREATE TABLE IF NOT EXISTS campaigns (
     active_leaf_turn_id TEXT NULL,
     prompt_preset_id TEXT NULL REFERENCES prompt_presets(id) ON DELETE SET NULL,
     world_settings_json TEXT NOT NULL DEFAULT '{"describe_on_first_visit": true, "unlock_lore": false, "auto_spawn_props_on_search_crit": false, "auto_extract_party_routines": false, "auto_extract_appointments": false}',
+    pov_replay_mode TEXT NOT NULL DEFAULT 'cut',
+    pov_cut_anchor_turn_id TEXT NULL,
     created_at TEXT NOT NULL
 );
 
@@ -513,8 +515,30 @@ CREATE TABLE IF NOT EXISTS character_states (
     discovered_state_json TEXT NOT NULL DEFAULT '{}',
     actor_disclosures_json TEXT NOT NULL DEFAULT '{}',
     actor_disclosure_provenance_json TEXT NOT NULL DEFAULT '{}',
+    autonomy_stance TEXT NOT NULL DEFAULT 'autonomous',
+    handover_seeded_at_turn_id TEXT NULL,
+    paused_transit_from_location_id TEXT NULL,
     PRIMARY KEY (turn_id, character_id)
 );
+
+CREATE TABLE IF NOT EXISTS pov_handover_cache (
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL REFERENCES turn_nodes(id) ON DELETE CASCADE,
+    outgoing_actor_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    mood_label TEXT NOT NULL DEFAULT 'Composed',
+    valence REAL NOT NULL DEFAULT 0.0,
+    arousal REAL NOT NULL DEFAULT 0.4,
+    bonds_json TEXT NOT NULL DEFAULT '{}',
+    relationship_notes_json TEXT NOT NULL DEFAULT '{}',
+    active_want TEXT NOT NULL DEFAULT '',
+    active_plan TEXT NOT NULL DEFAULT '',
+    source_hash TEXT NOT NULL,
+    model_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, turn_id, outgoing_actor_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_pov_handover_cache_turn ON pov_handover_cache(turn_id);
 
 CREATE TABLE IF NOT EXISTS persona_turn_states (
     turn_id TEXT PRIMARY KEY REFERENCES turn_nodes(id) ON DELETE CASCADE,

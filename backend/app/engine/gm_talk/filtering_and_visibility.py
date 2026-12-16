@@ -216,9 +216,11 @@ def _compute_branch_visibility(bundle: CampaignStateBundle) -> _BranchVisibility
     )
     leaf_turn = bundle.active_branch_turns[-1] if getattr(bundle, "active_branch_turns", None) else None
     pov_actor_id = resolve_turn_pov_actor_id(
-        getattr(leaf_turn, "pov_actor_id", None) if leaf_turn is not None else None,
+        getattr(bundle.campaign, "active_pov_actor_id", None),
         persona_character_id=persona_char_id,
-        fallback_active_pov_actor_id=getattr(bundle.campaign, "active_pov_actor_id", None),
+        fallback_active_pov_actor_id=(
+            getattr(leaf_turn, "pov_actor_id", None) if leaf_turn is not None else None
+        ),
     )
     cont_by_id = {c.id: c for c in (getattr(bundle, "containers", None) or ())}
     active_ancestors = _container_ancestors(bundle.active_location.container_id, cont_by_id)

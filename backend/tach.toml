@@ -524,6 +524,16 @@ depends_on = [
 ]
 
 [[modules]]
+path = "app.engine.pov_handover"
+depends_on = [
+    "app.config",
+    "app.engine.context",
+    "app.engine.llm_client",
+    "app.engine.mentions",
+    "app.schemas",
+]
+
+[[modules]]
 path = "app.engine.workspace_gm"
 depends_on = [
     "app.config",
@@ -600,6 +610,7 @@ depends_on = [
     "app.engine.phase4_clerk",
     "app.engine.phase4_prose",
     "app.engine.phase5_clerk",
+    "app.engine.pov_handover",
     "app.engine.prop_spawn",
     "app.engine.routine_extractor",
     "app.engine.spatial_access",

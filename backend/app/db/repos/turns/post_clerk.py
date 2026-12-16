@@ -343,9 +343,10 @@ class TurnsPostClerkMixin:
                 affective_state_json, physical_stance, physical_context,
                 arc_objective_json, movement_plan_json, join_meta_json,
                 bypass_blocked_links_json, discovered_state_json,
-                actor_disclosures_json, actor_disclosure_provenance_json
+                actor_disclosures_json, actor_disclosure_provenance_json,
+                autonomy_stance, handover_seeded_at_turn_id, paused_transit_from_location_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(turn_id, character_id) DO UPDATE SET
                 current_location_id = excluded.current_location_id,
                 mood_label = excluded.mood_label,
@@ -367,7 +368,10 @@ class TurnsPostClerkMixin:
                 bypass_blocked_links_json = excluded.bypass_blocked_links_json,
                 discovered_state_json = excluded.discovered_state_json,
                 actor_disclosures_json = excluded.actor_disclosures_json,
-                actor_disclosure_provenance_json = excluded.actor_disclosure_provenance_json
+                actor_disclosure_provenance_json = excluded.actor_disclosure_provenance_json,
+                autonomy_stance = excluded.autonomy_stance,
+                handover_seeded_at_turn_id = excluded.handover_seeded_at_turn_id,
+                paused_transit_from_location_id = excluded.paused_transit_from_location_id
             """,
             (
                 turn_id,
@@ -393,6 +397,9 @@ class TurnsPostClerkMixin:
                 st.discovered_state.model_dump_json(),
                 json.dumps(st.actor_disclosures),
                 _dump_provenance_json(st.actor_disclosure_provenance),
+                st.autonomy_stance,
+                st.handover_seeded_at_turn_id,
+                st.paused_transit_from_location_id,
             ),
         )
 

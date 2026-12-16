@@ -170,6 +170,8 @@ def resolve_character_travel_intent_enum(
 
     if is_narrator:
         return None
+    if getattr(character_state, "autonomy_stance", "autonomous") == "cautious":
+        return None
     stance = character_state.physical_stance if character_state is not None else "unspecified"
     if _is_character_excuse_suppressed_by_turn(
         character_id,

@@ -95,6 +95,12 @@
 | `GET` | `/api/campaigns/{campaign_id}/persona-state` | `app.routers.campaign_routes.crud_and_state.get_campaign_player_turn_state` | `Union` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/player-access` | `app.routers.campaign_routes.spatial_routes.update_campaign_player_access` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/player-physical-state-override` | `app.routers.campaign_routes.crud_and_state.override_campaign_player_physical_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `GET` | `/api/campaigns/{campaign_id}/pov/candidates` | `app.routers.campaign_routes.pov_routes.get_campaign_pov_candidates` | `PovCandidatesResponse` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/pov/handover-refine` | `app.routers.campaign_routes.pov_routes.refine_campaign_pov_handover` | `PovHandoverRefineResponse` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/pov/handover-synthesize` | `app.routers.campaign_routes.pov_routes.synthesize_campaign_pov_handover` | `PovHandoverSynthesizeResponse` | `frontend/src/api/campaigns.ts` |
+| `PUT` | `/api/campaigns/{campaign_id}/pov/persona-autonomous-profile` | `app.routers.campaign_routes.pov_routes.save_campaign_persona_autonomous_profile_endpoint` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/pov/persona-autonomous-profile/draft` | `app.routers.campaign_routes.pov_routes.draft_campaign_persona_autonomous_profile_endpoint` | `CampaignPersonaAutonomousProfileDraftResponse` | `frontend/src/api/campaigns.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/pov/switch` | `app.routers.campaign_routes.pov_routes.switch_campaign_pov_endpoint` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PUT` | `/api/campaigns/{campaign_id}/prompt-preset` | `app.routers.prompts.set_campaign_prompt_preset` | `CampaignRecord` | `frontend/src/api/prompts.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/transfer` | `app.routers.campaign_routes.spatial_routes.transfer_campaign_prop` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -306,6 +312,9 @@ erDiagram
     users ||--o{ media_assets : references
     turn_nodes ||--o{ persona_turn_states : references
     users ||--o{ personas : references
+    campaigns ||--o{ pov_handover_cache : references
+    characters ||--o{ pov_handover_cache : references
+    turn_nodes ||--o{ pov_handover_cache : references
     users ||--o{ prompt_presets : references
     users ||--o{ providers : references
     users ||--o{ staged_character_ownership : references
@@ -358,6 +367,7 @@ erDiagram
 | `campaign_lore_tombstones` | `campaigns`, `turn_nodes` |
 | `campaign_spatial_overrides` | `campaigns`, `turn_nodes` |
 | `character_states` | `characters`, `location_nodes`, `turn_nodes` |
+| `pov_handover_cache` | `campaigns`, `characters`, `turn_nodes` |
 | `persona_turn_states` | `turn_nodes` |
 | `episodic_chunks` | `campaigns`, `turn_nodes` |
 | `vector_entries` | — |
@@ -452,6 +462,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0013_neuromancer_npc_creation.py` | Add characters.origin_campaign_id and gm_chat_messages.character_proposals_json. |
 | `backend/app/db/migrations/versions/m0014_unified_actors_and_fog_of_war.py` | Add campaign_persona scope, actor POV columns, retirement flags, and fog-of-war state. |
 | `backend/app/db/migrations/versions/m0015_persona_autonomous_profile.py` | Add personas.autonomous_profile_json column for autonomous Persona handover profiles. |
+| `backend/app/db/migrations/versions/m0016_live_viewpoint_switching.py` | Add live POV switching, autonomy stance, paused transit anchor, and handover cache. |
 
 #### `app.db.repos`
 
@@ -492,6 +503,7 @@ erDiagram
 | `backend/app/db/repos/media_assets.py` | Unified media asset persistence, 1:1 linked-video lifecycle, hydration, and admin purge. |
 | `backend/app/db/repos/persona_helpers.py` | SQLite row hydration and media-reference helpers for personas. |
 | `backend/app/db/repos/personas.py` | Player personas and dynamic campaign persona turn state. |
+| `backend/app/db/repos/pov_switch_helpers.py` | Transactional helpers for live POV switching, handover cache, and autonomous persona updates. |
 | `backend/app/db/repos/schema_init.py` | SQLite DDL initialization and migration orchestrator. |
 | `backend/app/db/repos/spatial_access_helpers.py` | Branch-scoped spatial edge lock overrides and standing access SQLite helpers. |
 | `backend/app/db/repos/turns/__init__.py` | Turn repository mixins compatibility facade. |
@@ -831,6 +843,12 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/phase5_clerk.py` | Phase 5: Async Post-Turn Clerk & Character State Engine. |
 
+#### `app.engine.pov_handover`
+
+| File | Summary |
+| :--- | :--- |
+| `backend/app/engine/pov_handover.py` | CARE-v1 one-shot POV handover synthesis, stateless note refinement, and caching keys. |
+
 #### `app.engine.prop_spawn`
 
 | File | Summary |
@@ -991,6 +1009,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/guards.py` | Facade-safe campaign ownership checks, concurrency turn locks, and error curation. |
 | `backend/app/routers/campaign_routes/lazy_turns_routes.py` | Lazy turn loading, windowing, turn inspection detail, bond history, and chapter prose endpoints. |
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
+| `backend/app/routers/campaign_routes/pov_routes.py` | Live viewpoint switching, handover synthesis/refinement, and mid-campaign Persona profile routes. |
 | `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop diagnostics endpoint and router-layer summary/snooze helpers. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
@@ -1036,6 +1055,7 @@ erDiagram
 | `backend/app/schemas/party.py` | Leaf schemas for traveling parties, cognitive invite/travel intents, and party events. |
 | `backend/app/schemas/persona.py` | User persona, knowledge visibility, and dynamic state schemas. |
 | `backend/app/schemas/physical.py` | Leaf physical stance & motion continuity schemas, normalization, and staleness resolution. |
+| `backend/app/schemas/pov.py` | Leaf schemas for live viewpoint switching, handover synthesis cache, and autonomy stance. |
 | `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, Governance, and Documentation. |
 | `backend/app/schemas/prose_diagnostics.py` | Leaf Pydantic v2 schemas for clean-room campaign prose repetition diagnostics. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
@@ -1279,6 +1299,7 @@ erDiagram
 | `frontend/src/components/chat/TurnCard.tsx` |
 | `frontend/src/components/chat/TurnProseModelPill.tsx` |
 | `frontend/src/components/chat/TurnSwipeSwitcher.tsx` |
+| `frontend/src/components/chat/ViewpointSwitchDrawer.tsx` |
 | `frontend/src/components/chat/arrivalHelpers.ts` |
 | `frontend/src/components/chat/arrivalMediaHelpers.ts` |
 | `frontend/src/components/chat/chatHelpers.tsx` |
@@ -1298,6 +1319,10 @@ erDiagram
 | `frontend/src/components/chat/hooks/useProseVarietyAutoState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
 | `frontend/src/components/chat/hooks/useTurnSubmission.ts` |
+| `frontend/src/components/chat/hooks/useViewpointSwitchState.ts` |
+| `frontend/src/components/chat/pov/PovAutonomousQuickSetupCard.tsx` |
+| `frontend/src/components/chat/pov/PovCutFeedElements.tsx` |
+| `frontend/src/components/chat/pov/PovHandoverCard.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseAutoModeBar.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseGuidanceImpactPanel.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseTrendSparkline.tsx` |
@@ -1305,6 +1330,7 @@ erDiagram
 | `frontend/src/components/chat/proseDiagnosticsHelpers.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
+| `frontend/src/components/chat/stage/ChatFeedErrorBanner.tsx` |
 | `frontend/src/components/chat/stage/ChatStageHeader.tsx` |
 | `frontend/src/components/chat/stage/ChatTurnFeed.tsx` |
 | `frontend/src/components/chat/stage/chatStageHelpers.ts` |
@@ -1720,6 +1746,7 @@ erDiagram
 | `frontend/src/types/party.ts` |
 | `frontend/src/types/persona.ts` |
 | `frontend/src/types/physical.ts` |
+| `frontend/src/types/pov.ts` |
 | `frontend/src/types/prompts.ts` |
 | `frontend/src/types/proseDiagnostics.ts` |
 | `frontend/src/types/providers.ts` |
@@ -1772,6 +1799,7 @@ erDiagram
 | `frontend/src/utils/noteSearch.ts` |
 | `frontend/src/utils/partyCommand.ts` |
 | `frontend/src/utils/partyHelpers.ts` |
+| `frontend/src/utils/povFeedHelpers.ts` |
 | `frontend/src/utils/profilePreferences.ts` |
 | `frontend/src/utils/promptGovernance.ts` |
 | `frontend/src/utils/proseGuidance.ts` |

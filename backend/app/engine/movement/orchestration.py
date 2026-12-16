@@ -538,6 +538,31 @@ def _collect_unit_member_groups_and_waiting(
     return npc_party_member_ids, player_party_member_ids, relevant_keys, pre_waiting_targets
 
 
+def _collect_cautious_movement_skips(
+    parties: Sequence[PartyRecord],
+    character_states: Mapping[str, CharacterStateSnapshot],
+    *,
+    player_actor_id: str | None,
+    persona_character_id: str | None,
+) -> tuple[set[str], set[str]]:
+    cautious_chars = {
+        cid
+        for cid, snap in character_states.items()
+        if getattr(snap, "autonomy_stance", "autonomous") == "cautious"
+    }
+    cautious_parties = {
+        p.id
+        for p in parties
+        if not party_contains_controlled_actor(
+            p.member_ids,
+            active_pov_actor_id=player_actor_id,
+            persona_character_id=persona_character_id,
+        )
+        and p.leader_id in cautious_chars
+    }
+    return cautious_chars, cautious_parties
+
+
 def advance_all_offscreen_movements_with_appointments(
     *,
     parties: Sequence[PartyRecord],
@@ -564,6 +589,14 @@ def advance_all_offscreen_movements_with_appointments(
     """Two-pass off-screen movement & appointment lifecycle reconciliation."""
     valid_location_ids = {loc.id for loc in locations}
     location_names = {loc.id: loc.name for loc in locations}
+    cautious_char_ids, cautious_party_ids = _collect_cautious_movement_skips(
+        parties,
+        character_states,
+        player_actor_id=player_actor_id,
+        persona_character_id=persona_character_id,
+    )
+    eff_skip_party_ids = set(skip_party_ids) | cautious_party_ids
+    eff_skip_char_ids = set(skip_character_ids) | cautious_char_ids
     npc_party_member_ids, player_party_member_ids, relevant_keys, pre_waiting_targets = (
         _collect_unit_member_groups_and_waiting(
             parties, character_states, player_actor_id=player_actor_id, persona_character_id=persona_character_id
@@ -580,7 +613,7 @@ def advance_all_offscreen_movements_with_appointments(
         parties=parties, character_states=character_states, edges=edges,
         valid_location_ids=valid_location_ids, location_names=location_names,
         start_player_location_id=start_player_location_id, new_player_location_id=new_player_location_id,
-        elapsed_minutes=elapsed_minutes, skip_p_set=set(skip_party_ids),
+        elapsed_minutes=elapsed_minutes, skip_p_set=eff_skip_party_ids,
         delay_p_set=set(delay_check_party_ids), prev_world_timestamp=prev_world_timestamp,
         player_actor_id=player_actor_id, persona_character_id=persona_character_id,
         new_world_timestamp=new_world_timestamp, moved_char_locations=moved_char_locations,
@@ -603,7 +636,7 @@ def advance_all_offscreen_movements_with_appointments(
         npc_party_member_ids=npc_party_member_ids, player_party_member_ids=player_party_member_ids,
         edges=edges, valid_location_ids=valid_location_ids, location_names=location_names,
         start_player_location_id=start_player_location_id, new_player_location_id=new_player_location_id,
-        elapsed_minutes=elapsed_minutes, skip_c_set=set(skip_character_ids),
+        elapsed_minutes=elapsed_minutes, skip_c_set=eff_skip_char_ids,
         delay_c_set=set(delay_check_character_ids), prev_world_timestamp=prev_world_timestamp,
         new_world_timestamp=new_world_timestamp, updated_char_plans=updated_char_plans,
         moved_char_locations=moved_char_locations, all_events=all_events,

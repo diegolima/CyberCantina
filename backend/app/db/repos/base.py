@@ -171,6 +171,15 @@ class PersonaRemovalForbiddenError(DomainConflictError):
 
     default_detail = "Cannot remove or retire the campaign persona character."
 
+
+class PersonaAutonomousProfileIncompleteError(DomainConflictError):
+    """Raised when switching away from a Persona that lacks its minimum autonomous profile."""
+
+    default_detail = (
+        "Complete this Persona's Autonomous Profile (CARE mood baseline, Core Demeanor, and "
+        "at least one Communication Style) before handing control over to AI."
+    )
+
 def _dump_provenance_json(prov: dict[str, Any] | None) -> str:
     """Serialize persona knowledge provenance dict for SQLite persistence."""
     if not prov:

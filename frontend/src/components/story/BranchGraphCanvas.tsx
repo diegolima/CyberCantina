@@ -96,6 +96,8 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
       <BranchGraphSvgStage
         stageRef={g.stageRef}
         model={g.model}
+        campaign={bundle.campaign}
+        characterRecords={bundle.character_records}
         pan={g.pan}
         zoom={g.zoom}
         isPanning={g.isPanning}
@@ -120,6 +122,8 @@ export const BranchGraphCanvas: React.FC<BranchGraphCanvasProps> = ({
       {/* Screen-Space HTML Node Detail & Action Bar (outside <svg>) */}
       <BranchGraphDetailBar
         selectedNode={g.selectedNode}
+        campaign={bundle.campaign}
+        characterRecords={bundle.character_records}
         selectedEpisodeGroup={selectedEpisodeGroup}
         selectedEpisodeVariantInfo={selectedEpisodeVariantInfo}
         isMutatingLocked={isMutatingLocked}

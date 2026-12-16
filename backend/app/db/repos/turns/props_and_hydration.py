@@ -135,6 +135,11 @@ def _row_to_character_snapshot(
         ),
         persona_character_id,
     )
+    raw_stance = (
+        pcs["autonomy_stance"]
+        if "autonomy_stance" in pcs_keys and pcs["autonomy_stance"] in ("autonomous", "cautious")
+        else "autonomous"
+    )
     return CharacterStateSnapshot(
         turn_id=turn_id,
         character_id=character_id,
@@ -163,6 +168,17 @@ def _row_to_character_snapshot(
         ),
         physical_context=sanitize_physical_context(
             pcs["physical_context"] if "physical_context" in pcs_keys else ""
+        ),
+        autonomy_stance=raw_stance,
+        handover_seeded_at_turn_id=(
+            pcs["handover_seeded_at_turn_id"]
+            if "handover_seeded_at_turn_id" in pcs_keys and pcs["handover_seeded_at_turn_id"]
+            else None
+        ),
+        paused_transit_from_location_id=(
+            pcs["paused_transit_from_location_id"]
+            if "paused_transit_from_location_id" in pcs_keys and pcs["paused_transit_from_location_id"]
+            else None
         ),
         arc_objective=_parse_arc_objective_json(pcs["arc_objective_json"] if "arc_objective_json" in pcs_keys else None),
         movement_plan=_parse_movement_plan_json(pcs["movement_plan_json"] if "movement_plan_json" in pcs_keys else None),

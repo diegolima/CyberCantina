@@ -543,10 +543,25 @@ class TurnsSubtreeDeleteMixin:
                             (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
                             persona_character_id,
                             active_pov_actor_id
-                        )
+                        ),
+                        pov_cut_anchor_turn_id = CASE
+                            WHEN pov_cut_anchor_turn_id = ? THEN NULL
+                            ELSE pov_cut_anchor_turn_id
+                        END
                     WHERE id = ?
                     """,
-                    (surviving_id, surviving_id, campaign_id),
+                    (surviving_id, surviving_id, fresh_leaf_id, campaign_id),
+                )
+            elif plan.deleted_set:
+                del_list = sorted(plan.deleted_set)
+                placeholders = ",".join("?" for _ in del_list)
+                conn.execute(
+                    f"""
+                    UPDATE campaigns
+                    SET pov_cut_anchor_turn_id = NULL
+                    WHERE id = ? AND pov_cut_anchor_turn_id IN ({placeholders})
+                    """,
+                    [campaign_id, *del_list],
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(

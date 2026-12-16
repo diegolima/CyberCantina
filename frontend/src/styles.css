@@ -20,6 +20,7 @@
 @import "./styles/05f-workspace-gm-proposals.css" layer(features);
 @import "./styles/05g-gm-chapter-proposals.css" layer(features);
 @import "./styles/05h-gm-character-proposals.css" layer(features);
+@import "./styles/05i-viewpoint-switch-drawer.css" layer(features);
 @import "./styles/06a-inspector-panel-and-lore.css" layer(features);
 @import "./styles/06b-map-links-stance-and-schedule.css" layer(features);
 @import "./styles/07a-modals-forms-and-auth.css" layer(features);

@@ -1,4 +1,6 @@
 import React from "react";
+import type { CampaignRecord, CharacterRecord } from "../../../types";
+import { resolvePovActorBadge } from "../../../utils/povFeedHelpers";
 import {
   buildBranchEdgePath,
   computeBranchEdgeLabelPoint,
@@ -14,6 +16,8 @@ import type { BranchDeleteHighlightSets } from "./branchGraphDeleteHelpers";
 export interface BranchGraphSvgStageProps {
   stageRef: React.RefObject<HTMLDivElement>;
   model: BranchGraphModel;
+  campaign?: CampaignRecord;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
   pan: { x: number; y: number };
   zoom: number;
   isPanning: boolean;
@@ -38,6 +42,8 @@ export interface BranchGraphSvgStageProps {
 export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
   stageRef,
   model,
+  campaign,
+  characterRecords,
   pan,
   zoom,
   isPanning,
@@ -418,10 +424,16 @@ export const BranchGraphSvgStage: React.FC<BranchGraphSvgStageProps> = ({
               );
             }
 
+            const povBadge = resolvePovActorBadge({
+              povActorId: node.turn.pov_actor_id,
+              campaign,
+              characterRecords,
+            });
             return (
               <BranchGraphTurnNode
                 key={node.id}
                 node={node}
+                povBadge={povBadge}
                 isSelected={isSelected}
                 isDeleteHighlighted={isDeleteHighlighted}
                 isInExpandedEpisode={isInExpandedEpisode}

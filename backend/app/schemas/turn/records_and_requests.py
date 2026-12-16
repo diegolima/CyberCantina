@@ -16,6 +16,7 @@ from app.schemas.character import (
 )
 from app.schemas.party import PartyActionSpec
 from app.schemas.persona import PersonaRecord, PersonaTurnStateSnapshot
+from app.schemas.pov import PovReplayMode
 from app.schemas.prose_diagnostics import (
     AppliedProseHintRecord,
     ProseVarietySummary,
@@ -118,6 +119,8 @@ class CampaignRecord(BaseModel):
     active_leaf_turn_id: str | None = None
     prompt_preset_id: str | None = None
     world_settings: CampaignWorldSettings = Field(default_factory=CampaignWorldSettings)
+    pov_replay_mode: PovReplayMode = "cut"
+    pov_cut_anchor_turn_id: str | None = None
     created_at: str
 
 

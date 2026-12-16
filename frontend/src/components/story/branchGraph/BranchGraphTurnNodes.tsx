@@ -1,10 +1,12 @@
 import React from "react";
 import type { BranchGraphNode } from "../branchGraphLayout";
+import type { PovActorBadgeMeta } from "../../../utils/povFeedHelpers";
 import { getTurnWorldTimestamp } from "../../../utils/turnTree";
 import { clampLines, truncateInline } from "./branchGraphTextHelpers";
 
 export interface BranchGraphTurnNodeProps {
   node: BranchGraphNode;
+  povBadge?: PovActorBadgeMeta | null;
   isSelected: boolean;
   isDeleteHighlighted?: boolean;
   isInExpandedEpisode: boolean;
@@ -18,6 +20,7 @@ export interface BranchGraphTurnNodeProps {
 
 export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
   node,
+  povBadge = null,
   isSelected,
   isDeleteHighlighted = false,
   isInExpandedEpisode,
@@ -37,6 +40,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
         data-graph-interactive="true"
         data-graph-node-id={node.id}
         data-graph-node-kind="waypoint"
+        data-pov-actor-id={povBadge?.actorId}
         data-delete-highlighted={isDeleteHighlighted ? "true" : undefined}
         transform={`translate(${node.x}, ${topY})`}
         style={{ cursor: "pointer" }}
@@ -60,6 +64,8 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
           fill={
             isDeleteHighlighted
               ? "#fb7185"
+              : povBadge
+              ? povBadge.color
               : node.isActiveBranch
               ? "#34d399"
               : "#94a3b8"
@@ -105,6 +111,7 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
       data-graph-interactive="true"
       data-graph-node-id={node.id}
       data-graph-node-kind={node.kind}
+      data-pov-actor-id={povBadge?.actorId}
       data-bookmarked={node.isBookmarked ? "true" : undefined}
       data-in-expanded-episode={isInExpandedEpisode ? "true" : undefined}
       data-delete-highlighted={isDeleteHighlighted ? "true" : undefined}
@@ -233,6 +240,50 @@ export const BranchGraphTurnNode: React.FC<BranchGraphTurnNodeProps> = ({
           {line}
         </text>
       ))}
+
+      {/* POV Actor Accent Strip & Compact Bottom-Left POV Pill */}
+      {povBadge && (
+        <>
+          <rect
+            x={1}
+            y={8}
+            width={3}
+            height={node.height - 16}
+            rx={1.5}
+            fill={povBadge.color}
+            opacity={0.85}
+          />
+          {(() => {
+            const povLabel = truncateInline(povBadge.label, 14);
+            const pillW = Math.min(node.width - (swipeCount > 0 ? 96 : 24), povLabel.length * 5.6 + 14);
+            return (
+              <g transform={`translate(10, ${node.height - 12})`}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={pillW}
+                  height={16}
+                  rx={8}
+                  fill="rgba(15, 23, 42, 0.94)"
+                  stroke={povBadge.borderColor}
+                  strokeWidth={0.9}
+                />
+                <circle cx={8} cy={8} r={2.8} fill={povBadge.color} />
+                <text
+                  x={14}
+                  y={10.8}
+                  fill={povBadge.color}
+                  fontSize="8.8"
+                  fontWeight="600"
+                >
+                  {povLabel}
+                </text>
+                <title>{`POV: ${povBadge.label}`}</title>
+              </g>
+            );
+          })()}
+        </>
+      )}
 
       {/* Separate Clickable "+N swipes" Pill (bottom-right corner) */}
       {swipeCount > 0 && (

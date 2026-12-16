@@ -148,9 +148,17 @@ class TurnsBundlesMixin:
             except KeyError:
                 pass
 
-        persona_turn_state = self.get_campaign_persona_turn_state(leaf_turn.id, campaign_id=campaign_id)
+        use_legacy_pts = (
+            not active_pov_id
+            or (campaign.persona_character_id and active_pov_id == campaign.persona_character_id)
+        )
+        persona_turn_state = (
+            self.get_campaign_persona_turn_state(leaf_turn.id, campaign_id=campaign_id)
+            if use_legacy_pts
+            else None
+        )
         if persona_turn_state is None:
-            fallback_pov_id = campaign.persona_character_id or active_pov_id
+            fallback_pov_id = active_pov_id or campaign.persona_character_id
             persona_state = (
                 leaf_turn.character_states.get(fallback_pov_id)
                 if fallback_pov_id

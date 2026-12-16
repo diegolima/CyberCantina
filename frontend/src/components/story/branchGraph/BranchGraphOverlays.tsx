@@ -27,6 +27,8 @@ import {
   type EpisodeGroupMeta,
   type EpisodeSummaryVariant,
 } from "../branchGraphLayout";
+import type { CampaignRecord, CharacterRecord } from "../../../types";
+import { resolvePovActorBadge } from "../../../utils/povFeedHelpers";
 import { formatEpisodeRange, truncateInline } from "./branchGraphTextHelpers";
 import { isDeletableBranchGraphNode } from "./branchGraphDeleteHelpers";
 import {
@@ -164,6 +166,8 @@ export const BranchGraphToolbar: React.FC<BranchGraphToolbarProps> = ({
 
 export interface BranchGraphDetailBarProps {
   selectedNode: BranchGraphNode | null;
+  campaign?: CampaignRecord;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
   selectedEpisodeGroup: EpisodeGroupMeta | null;
   selectedEpisodeVariantInfo: { index: number; variant: EpisodeSummaryVariant } | null;
   isMutatingLocked: boolean;
@@ -182,6 +186,8 @@ export interface BranchGraphDetailBarProps {
 
 export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
   selectedNode,
+  campaign,
+  characterRecords,
   selectedEpisodeGroup,
   selectedEpisodeVariantInfo,
   isMutatingLocked,
@@ -385,6 +391,26 @@ export const BranchGraphDetailBar: React.FC<BranchGraphDetailBarProps> = ({
               Summary: {selectedNode.episodicChunkLabel}
             </span>
           )}
+          {(() => {
+            const povBadge = resolvePovActorBadge({
+              povActorId: selectedNode.turn.pov_actor_id,
+              campaign,
+              characterRecords,
+            });
+            if (!povBadge) return null;
+            return (
+              <span
+                className="ui-pill ui-pill--xs"
+                style={{
+                  color: povBadge.color,
+                  background: povBadge.bgColor,
+                  borderColor: povBadge.borderColor,
+                }}
+              >
+                POV: {povBadge.label}
+              </span>
+            );
+          })()}
           {selectedNode.isBookmarked && (
             <span className="ui-pill ui-pill--xs ui-pill--purple">
               <Bookmark size={10} fill="currentColor" />

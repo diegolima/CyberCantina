@@ -498,10 +498,14 @@ class TurnsEpisodesRollbackMixin:
                             (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
                             persona_character_id,
                             active_pov_actor_id
-                        )
+                        ),
+                        pov_cut_anchor_turn_id = CASE
+                            WHEN pov_cut_anchor_turn_id = ? THEN NULL
+                            ELSE pov_cut_anchor_turn_id
+                        END
                     WHERE id = ?
                     """,
-                    (parent_id, parent_id, campaign_id),
+                    (parent_id, parent_id, leaf_turn.id, campaign_id),
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(
@@ -529,20 +533,27 @@ class TurnsEpisodesRollbackMixin:
         turn = self.get_turn_node(turn_id)
         if turn.campaign_id != campaign_id:
             raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
+        branch_ids = [t.id for t in self.get_branch_turn_chain(turn_id, campaign_id=campaign_id)]
         conn = self._connect()
         try:
+            anchor_clause = (
+                f"CASE WHEN pov_cut_anchor_turn_id IN ({','.join('?' for _ in branch_ids)}) THEN pov_cut_anchor_turn_id ELSE NULL END"
+                if branch_ids
+                else "NULL"
+            )
             conn.execute(
-                """
+                f"""
                 UPDATE campaigns
                 SET active_leaf_turn_id = ?,
                     active_pov_actor_id = COALESCE(
                         (SELECT pov_actor_id FROM turn_nodes WHERE id = ?),
                         persona_character_id,
                         active_pov_actor_id
-                    )
+                    ),
+                    pov_cut_anchor_turn_id = {anchor_clause}
                 WHERE id = ?
                 """,
-                (turn_id, turn_id, campaign_id),
+                (turn_id, turn_id, *branch_ids, campaign_id),
             )
             conn.commit()
         finally:

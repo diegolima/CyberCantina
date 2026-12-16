@@ -152,6 +152,12 @@ def _insert_character_and_persona_states(
         mapped_loc = id_remap.get(str(cs.get("current_location_id") or ""))
         if not mapped_tid or not mapped_cid or not mapped_loc:
             continue
+        raw_stance = str(cs.get("autonomy_stance") or "autonomous").strip().lower()
+        stance = raw_stance if raw_stance in ("autonomous", "cautious") else "autonomous"
+        raw_handover_tid = str(cs.get("handover_seeded_at_turn_id") or "").strip()
+        mapped_handover_tid = id_remap.get(raw_handover_tid) if raw_handover_tid else None
+        raw_paused_from = str(cs.get("paused_transit_from_location_id") or "").strip()
+        mapped_paused_from = id_remap.get(raw_paused_from) if raw_paused_from else None
         conn.execute(
             """
             INSERT INTO character_states (
@@ -162,9 +168,10 @@ def _insert_character_and_persona_states(
                 affective_state_json, physical_stance, physical_context,
                 arc_objective_json, movement_plan_json, join_meta_json,
                 bypass_blocked_links_json, discovered_state_json,
-                actor_disclosures_json, actor_disclosure_provenance_json
+                actor_disclosures_json, actor_disclosure_provenance_json,
+                autonomy_stance, handover_seeded_at_turn_id, paused_transit_from_location_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 mapped_tid,
@@ -192,6 +199,9 @@ def _insert_character_and_persona_states(
                 _remap_actor_disclosure_provenance_json(
                     cs.get("actor_disclosure_provenance_json"), id_remap
                 ),
+                stance,
+                mapped_handover_tid,
+                mapped_paused_from,
             ),
         )
 

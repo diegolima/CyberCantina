@@ -1238,6 +1238,64 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "memory-context-health",
     ],
   },
+  {
+    id: "viewpoint-switching",
+    subcategoryId: "directing",
+    title: "Live Viewpoint Switching & Handover",
+    shortTitle: "Viewpoint Switch",
+    keywords: [
+      "pov",
+      "viewpoint",
+      "switch",
+      "handover",
+      "autonomous",
+      "cautious",
+      "hold position",
+      "pov cut",
+      "offscreen",
+      "digest",
+    ],
+    inOneLine:
+      "Switch your active protagonist anytime across enrolled campaign cast members via the Switch Viewpoint drawer, with cached CARE handover synthesis, Hold Position / Cautious stance, and POV Cut feed isolation.",
+    scales: [
+      {
+        label: "Autonomous Handover",
+        rangeOrTag: "Full NPC Parity",
+        meaning:
+          "The outgoing character keeps participating normally under AI control—joining scenes, traveling routes, and reacting via CARE.",
+        accent: "emerald",
+      },
+      {
+        label: "Hold Position / Cautious",
+        rangeOrTag: "autonomy_stance = cautious",
+        meaning:
+          "Keeps the handed-over character anchored in place and avoids drastic unilateral moves while you play another actor.",
+        accent: "amber",
+      },
+      {
+        label: "POV Cut & Offscreen Digests",
+        rangeOrTag: "Player Mode · Spoiler-Safe",
+        meaning:
+          "Collapses earlier witnessed turns into a [Viewed as Original POV] archive and replaces unwitnessed spans with deterministic location and travel digests.",
+        accent: "cyan",
+      },
+    ],
+    howItChanges: [
+      "Click the active POV switcher in the campaign header to open the slide-up Viewpoint Switch drawer without polluting GM Talk history.",
+      "If switching away from a Player Persona that lacks a minimum Autonomous Profile (Core Demeanor, Communication Style, CARE Baseline Psyche), an inline quick-setup card with 1-Click AI Draft and optional master save unlocks handover right in place.",
+      "Review or refine the target-independent handover mood, bonds, want, and plan—or choose Skip / Keep Baseline—then pick Hold Position / Cautious and POV Cut before confirming.",
+      "Switching mid-journey pauses the newly controlled actor's autonomous MovementPlan (anchoring mid-leg travel at their current location) and adopts any NPC party they belong to as your active controlled party.",
+    ],
+    effectOnPlay: [
+      "Map, World Codex, and Chat immediately switch to the new POV actor's Fog-of-War, disclosures, and relationships; Branch Graph badges every turn by its POV actor, and GM Mode unlocks canonical unwitnessed turns.",
+    ],
+    relatedTopicIds: [
+      "care-overview",
+      "directing-knowledge-gossip",
+      "spatial-parties",
+      "timelines-branching",
+    ],
+  },
 
   // =========================================================================
   // 4. Parties, Map & Travel

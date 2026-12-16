@@ -217,6 +217,19 @@ def render_prior_cues_section(prior_cues: Sequence[PriorCognitionCue] | None) ->
     )
 
 
+def render_cautious_autonomy_guardrail(previous_state: CharacterStateSnapshot | None) -> str:
+    """Return guardrail directive when a handed-over actor runs in cautious hold-position stance."""
+    if getattr(previous_state, "autonomy_stance", "autonomous") != "cautious":
+        return ""
+    return (
+        "\n<autonomy_guardrail>\n"
+        "You are in Hold Position / Cautious autonomy stance (former POV protagonist): "
+        "respond in character while staying put at your current location, avoiding unilateral departures, "
+        "reckless escalations, or major life-altering promises.\n"
+        "</autonomy_guardrail>"
+    )
+
+
 def has_other_character_whispers(
     decomp: DecomposedUserMessage | None,
     character_id: str,

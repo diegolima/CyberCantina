@@ -166,6 +166,7 @@ export type MechanicsTopicId =
   | "directing-knowledge-gossip"
   | "directing-prose-samplers"
   | "directing-prose-diagnostics"
+  | "viewpoint-switching"
   | "spatial-parties"
   | "spatial-hierarchy-portals"
   | "spatial-links-travel"

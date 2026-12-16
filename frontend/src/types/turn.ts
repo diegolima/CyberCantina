@@ -15,6 +15,7 @@ export type {
   FastTravelSummary,
 } from "./fastTravel";
 import type { CampaignChapterRecord } from "./chapter";
+import type { PovReplayMode } from "./pov";
 import type {
   CharacterJoinEntryMode,
   CharacterObjective,
@@ -656,6 +657,8 @@ export interface CampaignRecord {
   persona_id?: string | null;
   persona_character_id?: string | null;
   active_pov_actor_id?: string | null;
+  pov_replay_mode?: PovReplayMode;
+  pov_cut_anchor_turn_id?: string | null;
   persona_snapshot?: PersonaRecord | null;
 }
 
