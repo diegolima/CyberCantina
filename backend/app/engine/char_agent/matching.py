@@ -5,6 +5,11 @@ from __future__ import annotations
 import logging
 import re
 
+from app.engine.affective_engine import (
+    canonicalize_relational_events,
+    canonicalize_relational_target_token,
+)
+from app.schemas.affective import RelationalEventSpec
 from app.schemas.character import (
     CharacterRecord,
     CharacterStateSnapshot,
@@ -303,10 +308,15 @@ def normalize_stance_updates(
     if not raw_stances:
         return {}
     chars = known_characters or []
-    normalized: dict[str, str] = {}
     eff_primary = (primary_target_id or "").strip() or "user"
-    p_low = persona_name.strip().lower() if (persona_name and persona_name.strip()) else ""
-    p_first = p_low.split()[0] if p_low else ""
+    allowed_target_ids: set[str] = {eff_primary} | {c.id for c in chars if c.id != self_id}
+    character_name_map: dict[str, str] = {c.id: c.name for c in chars if c.id != self_id}
+    character_aliases_map: dict[str, list[str]] = {
+        c.id: list(c.address_aliases)
+        for c in chars
+        if c.id != self_id and getattr(c, "address_aliases", None)
+    }
+    normalized: dict[str, str] = {}
 
     for raw_target, raw_note in raw_stances.items():
         target_clean = raw_target.strip()
@@ -314,53 +324,53 @@ def normalize_stance_updates(
         if not target_clean or not note_clean:
             continue
 
-        t_low = target_clean.lower()
-        if t_low in _NARRATOR_ALIASES:
-            continue
-        if t_low == self_id.lower() or (self_name and t_low == self_name.strip().lower()):
-            continue
-
-        canonical_key: str | None = None
-        if (
-            t_low in _USER_ALIASES
-            or t_low.startswith("player ")
-            or t_low.startswith("user ")
-        ):
-            canonical_key = eff_primary if eff_primary != self_id else None
-        else:
-            for ch in chars:
-                if ch.id == eff_primary:
-                    continue
-                if ch.id.lower() == t_low or ch.name.strip().lower() == t_low:
-                    canonical_key = ch.id
-                    break
-            if canonical_key is None:
-                target_tokens = set(re.findall(r"[a-z0-9]+", t_low))
-                matches = [
-                    ch
-                    for ch in chars
-                    if ch.id != eff_primary
-                    and ch.name.strip()
-                    and len(ch.name.split()[0]) >= 3
-                    and (
-                        ch.name.split()[0].lower() == t_low
-                        or ch.name.split()[0].lower() in target_tokens
-                    )
-                ]
-                if len(matches) == 1:
-                    canonical_key = matches[0].id
-            if canonical_key is None and (
-                (p_low and t_low == p_low) or (len(p_first) >= 3 and t_low == p_first)
-            ):
-                canonical_key = eff_primary if eff_primary != self_id else None
-
-        if canonical_key is None:
-            continue
-
-        if canonical_key != self_id:
+        canonical_key = canonicalize_relational_target_token(
+            target_clean,
+            self_id=self_id,
+            self_name=self_name,
+            persona_name=persona_name,
+            allowed_target_ids=allowed_target_ids,
+            character_name_map=character_name_map,
+            character_aliases_map=character_aliases_map,
+            primary_target_id=eff_primary,
+        )
+        if canonical_key is not None and canonical_key != self_id:
             normalized[canonical_key] = note_clean
 
     return normalized
+
+
+def normalize_relational_event_targets(
+    raw_events: Sequence[RelationalEventSpec],
+    *,
+    self_id: str,
+    self_name: str = "",
+    persona_name: str | None = None,
+    known_characters: Sequence[CharacterRecord] | None = None,
+    primary_target_id: str | None = None,
+) -> list[RelationalEventSpec]:
+    """Canonicalize RelationalEventSpec targets against known participants and user/persona aliases."""
+    if not raw_events:
+        return []
+    chars = list(known_characters or ())
+    eff_primary = (primary_target_id or "").strip() or "user"
+    allowed_target_ids: set[str] = {eff_primary} | {c.id for c in chars if c.id != self_id}
+    character_name_map: dict[str, str] = {c.id: c.name for c in chars if c.id != self_id}
+    character_aliases_map: dict[str, list[str]] = {
+        c.id: list(c.address_aliases)
+        for c in chars
+        if c.id != self_id and getattr(c, "address_aliases", None)
+    }
+    return canonicalize_relational_events(
+        raw_events,
+        self_id=self_id,
+        self_name=self_name,
+        persona_name=persona_name,
+        allowed_target_ids=allowed_target_ids,
+        character_name_map=character_name_map,
+        character_aliases_map=character_aliases_map,
+        primary_target_id=eff_primary,
+    )
 
 
 def format_relationship_notes_for_prompt(

@@ -24,6 +24,7 @@ from app.engine.char_agent.matching import (
     match_best_item_instance,
     normalize_mood_label,
     _clamp_sentence,
+    normalize_relational_event_targets,
     normalize_stance_updates,
     format_relationship_notes_for_prompt,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "match_best_item_instance",
     "normalize_mood_label",
     "_clamp_sentence",
+    "normalize_relational_event_targets",
     "normalize_stance_updates",
     "format_relationship_notes_for_prompt",
     "enforce_permanent_item_locks",

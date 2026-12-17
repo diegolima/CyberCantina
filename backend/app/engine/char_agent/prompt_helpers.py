@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from app.engine.char_agent.inventory import resolve_roll_for_character
 from app.engine.char_agent.matching import (
     normalize_mood_label,
+    normalize_relational_event_targets,
     normalize_stance_updates,
 )
 from app.engine.parties import find_member_party
@@ -249,6 +250,14 @@ def finalize_character_agent_delta(
         delta.physical_context = prev_state.physical_context
     delta.stance_updates = normalize_stance_updates(
         delta.stance_updates,
+        self_id=character.id,
+        self_name=character.name,
+        persona_name=persona_name,
+        known_characters=list(all_participants),
+        primary_target_id=primary_target_id,
+    )
+    delta.relational_events = normalize_relational_event_targets(
+        delta.relational_events,
         self_id=character.id,
         self_name=character.name,
         persona_name=persona_name,

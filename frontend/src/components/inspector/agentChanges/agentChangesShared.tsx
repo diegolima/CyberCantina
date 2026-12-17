@@ -134,3 +134,120 @@ export function renderPhysicalTransitionContent(
     </div>
   );
 }
+
+/** Return true if `a` and `b` differ by at most 1 edit (insert, delete, substitute, or transpose). */
+export function editDistanceLeOne(a: string, b: string): boolean {
+  if (a === b) return true;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  if (la === lb) {
+    const diffs: number[] = [];
+    for (let i = 0; i < la; i++) {
+      if (a[i] !== b[i]) {
+        diffs.push(i);
+        if (diffs.length > 2) return false;
+      }
+    }
+    if (diffs.length === 1) return true;
+    if (diffs.length === 2) {
+      const [i, j] = diffs;
+      return j === i + 1 && a[i] === b[j] && a[j] === b[i];
+    }
+    return false;
+  }
+  const shorter = la < lb ? a : b;
+  const longer = la < lb ? b : a;
+  let i = 0;
+  let j = 0;
+  let skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+    } else if (!skipped) {
+      skipped = true;
+      j++;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Resolve a relational event or stance target token (character ID, truncated `char_*` ID,
+ * or `"user"`/`"player"`) into a human-readable display name using live + turn-snapshotted maps.
+ */
+export function resolveAgentTargetDisplayName(
+  rawTarget: string,
+  bundle: CampaignStateBundle,
+  turn?: TurnNodeRecord | null
+): string {
+  const trimmed = (rawTarget || "").trim();
+  if (!trimmed) return "";
+  const tLow = trimmed.toLowerCase();
+  if (tLow === "user" || tLow === "player") {
+    return "Player (You)";
+  }
+
+  const nameById: Record<string, string> = {};
+  for (const [cid, cname] of Object.entries(turn?.cognition_character_names ?? {})) {
+    if (cname && cname.trim()) nameById[cid] = cname.trim();
+  }
+  for (const [cid, cname] of Object.entries(turn?.post_turn?.character_names ?? {})) {
+    if (cname && cname.trim()) nameById[cid] = cname.trim();
+  }
+  for (const [cid, rec] of Object.entries(bundle.character_records ?? {})) {
+    if (rec?.name && rec.name.trim()) nameById[cid] = rec.name.trim();
+  }
+  const personaCharId = bundle.campaign.persona_character_id;
+  const personaName = bundle.campaign.persona_snapshot?.name?.trim();
+  if (personaCharId && personaName && !nameById[personaCharId]) {
+    nameById[personaCharId] = personaName;
+  }
+
+  const effPovId =
+    turn?.pov_actor_id ||
+    bundle.campaign.active_pov_actor_id ||
+    personaCharId ||
+    null;
+  const formatResolved = (id: string, name: string): string =>
+    effPovId && personaCharId && id === effPovId && id === personaCharId
+      ? `${name} (You)`
+      : name;
+
+  if (Object.prototype.hasOwnProperty.call(nameById, trimmed)) {
+    return formatResolved(trimmed, nameById[trimmed]);
+  }
+
+  const entries = Object.entries(nameById);
+  for (const [cid, cname] of entries) {
+    if (cid.toLowerCase() === tLow) {
+      return formatResolved(cid, cname);
+    }
+  }
+
+  if (tLow.startsWith("char_") && tLow.length >= 9 && /^[a-z0-9_]+$/.test(tLow)) {
+    const charEntries = entries.filter(
+      ([cid]) => cid.length >= 9 && cid.toLowerCase().startsWith("char_")
+    );
+    const prefixMatches = charEntries.filter(([cid]) => {
+      const cLow = cid.toLowerCase();
+      return cLow.startsWith(tLow) || tLow.startsWith(cLow);
+    });
+    if (prefixMatches.length === 1) {
+      return formatResolved(prefixMatches[0][0], prefixMatches[0][1]);
+    }
+    if (prefixMatches.length === 0 && tLow.length >= 10) {
+      const fuzzyMatches = charEntries.filter(([cid]) =>
+        editDistanceLeOne(tLow, cid.toLowerCase())
+      );
+      if (fuzzyMatches.length === 1) {
+        return formatResolved(fuzzyMatches[0][0], fuzzyMatches[0][1]);
+      }
+    }
+  }
+
+  return trimmed;
+}

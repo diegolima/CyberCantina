@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 from app.config import AgentDispatchMode, ModelProfile
 from app.db.repository import CantinaRepository
+from app.engine.affective_engine import canonicalize_relational_events
 from app.engine.appointment_extractor import extract_and_apply_dialogue_appointments
 from app.engine.character_agent import run_character_post_turn_agent
 from app.engine.clerk.episodic import summarize_turn_chunk_structured
@@ -307,6 +308,7 @@ class ClerkTurnContext:
     needs_chunk_summary: bool = False
     chunk_slice: list[TurnNodeRecord] = field(default_factory=list)
     char_name_map: dict[str, str] = field(default_factory=dict)
+    char_aliases_map: dict[str, list[str]] = field(default_factory=dict)
     char_deltas: dict[str, CharacterAgentDelta] = field(default_factory=dict)
     summary_output: EpisodicChunkLLMOutput | None = None
     world_delta: WorldPostTurnDelta = None  # type: ignore[assignment]
@@ -375,3 +377,41 @@ class ClerkTurnContext:
         """Emit a Phase 4/5 progress event when an `on_progress` hook is registered."""
         if self.on_progress is not None:
             await self.on_progress(event)
+
+    def populate_character_lookup_maps(self, eff_pov: str | None) -> None:
+        """Populate canonical ID -> display name and address alias lookup maps."""
+        self.char_name_map = {c.id: c.name for c in self.known_participants}
+        if self.character is not None:
+            self.char_name_map[self.character.id] = self.character.name
+        if eff_pov and self.eff_persona_name and eff_pov not in self.char_name_map:
+            self.char_name_map[eff_pov] = self.eff_persona_name
+        self.char_aliases_map = {
+            c.id: list(c.address_aliases)
+            for c in self.known_participants
+            if c.address_aliases
+        }
+
+
+def canonicalize_clerk_char_relational_events(
+    ctx: ClerkTurnContext,
+    ch: CharacterRecord,
+    delta: CharacterAgentDelta,
+    *,
+    allowed_target_ids: set[str],
+    primary_target_id: str,
+) -> CharacterAgentDelta:
+    """Canonicalize `delta.relational_events` targets and sync `ctx.char_deltas[ch.id]`."""
+    canon_events = canonicalize_relational_events(
+        delta.relational_events,
+        self_id=ch.id,
+        self_name=ch.name,
+        persona_name=ctx.eff_persona_name,
+        allowed_target_ids=allowed_target_ids,
+        character_name_map=ctx.char_name_map,
+        character_aliases_map=ctx.char_aliases_map,
+        primary_target_id=primary_target_id,
+    )
+    if canon_events != list(delta.relational_events):
+        delta = delta.model_copy(update={"relational_events": canon_events})
+        ctx.char_deltas[ch.id] = delta
+    return delta

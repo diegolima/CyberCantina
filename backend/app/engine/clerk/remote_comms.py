@@ -16,7 +16,10 @@ from app.engine.character_agent import (
     run_remote_character_post_turn_agent,
 )
 from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
-from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.context import (
+    ClerkTurnContext,
+    canonicalize_clerk_char_relational_events,
+)
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.objectives import (
     is_character_objective_disrupted,
@@ -222,6 +225,7 @@ def _apply_uncovered_remote_whisper_fallback(
             persona_name=ctx.eff_persona_name,
             allowed_target_ids={eff_primary},
             character_name_map=ctx.char_name_map,
+            character_aliases_map=ctx.char_aliases_map,
             primary_target_id=eff_primary,
         )
         rem_snap = rem_prev.model_copy(
@@ -294,6 +298,9 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
             ctx.remote_comms_recaps[ch.id] = cleaned_obj_delta.remote_comms_recap
 
         eff_primary = ctx.effective_pov_actor_id() or "user"
+        cleaned_obj_delta = canonicalize_clerk_char_relational_events(
+            ctx, ch, cleaned_obj_delta, allowed_target_ids={eff_primary}, primary_target_id=eff_primary
+        )
         allowed_targets = {eff_primary, *(p.id for p in ctx.known_participants if p.id != ch.id)}
         user_updates: dict[str, str] = {}
         for k, v in cleaned_obj_delta.stance_updates.items():
@@ -346,6 +353,7 @@ def reconcile_remote_comms_characters(ctx: ClerkTurnContext) -> None:
             persona_name=ctx.eff_persona_name,
             allowed_target_ids={eff_primary},
             character_name_map=ctx.char_name_map,
+            character_aliases_map=ctx.char_aliases_map,
             primary_target_id=eff_primary,
         )
         base_snap = CharacterStateSnapshot(

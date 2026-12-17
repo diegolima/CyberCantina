@@ -19,8 +19,11 @@ from app.engine.character_agent import (
     apply_character_inventory_delta,
     detect_inventory_disputes,
     normalize_mood_label,
+    normalize_relational_event_targets,
     normalize_stance_updates,
 )
+from app.engine.char_agent.prompt_helpers import finalize_character_agent_delta
+from app.schemas.affective import RelationalEventSpec
 from app.engine.llm_client import llm_client
 from app.engine.phase2_context import assemble_four_zone_messages
 from app.engine.phase4_clerk import run_phase4_post_turn_clerk
@@ -1830,5 +1833,85 @@ async def test_stance_updates_strict_allowlist_salvage_and_self_healing_carry_fo
     assert "Hallucinated Ghost" not in rel_notes
     assert updated_turn.character_state.care_state is not None
     assert set(updated_turn.character_state.care_state.relations.keys()) == {persona_cid}
+
+
+def test_finalize_character_agent_delta_canonicalizes_relational_events_and_aliases(
+    empty_repo: CantinaRepository,
+) -> None:
+    """finalize_character_agent_delta canonicalizes truncated IDs, names, and world_bundled aliases."""
+    scenario = seed_minimal_scenario(empty_repo, character_name="Lilly Shepherd")
+    lilly = scenario.character
+    bundle = empty_repo.get_campaign_state_bundle(scenario.campaign.id)
+    prev_st = bundle.character_states[lilly.id]
+
+    veronika = CharacterRecord(
+        id="char_ab35d366b3",
+        world_id=scenario.world.id,
+        name="Veronika Teesh",
+        tagline="Dean of Students",
+        physical_appearance="Tailored slate suit.",
+        core_persona="Clinical and exact.",
+        baseline_psyche=lilly.baseline_psyche,
+        character_scope="world_bundled",
+        address_aliases=["Vera", "Dean"],
+        created_at="2026-12-11T00:00:00Z",
+    )
+    morrison = CharacterRecord(
+        id="char_64b5e1e73d",
+        world_id=scenario.world.id,
+        name="Arthur Morrison",
+        tagline="Department Chair",
+        physical_appearance="Tweed jacket.",
+        core_persona="Stern academic.",
+        baseline_psyche=lilly.baseline_psyche,
+        character_scope="world_bundled",
+        address_aliases=["Professor Morrison"],
+        created_at="2026-12-11T00:00:00Z",
+    )
+
+    norm_stances = normalize_stance_updates(
+        {
+            "Vera": "Watchful around her.",
+            "char_64b5e1e73": "Respects his standards.",
+            "Lilly": "Ignored self.",
+            "__narrator__": "Ignored narrator.",
+        },
+        self_id=lilly.id,
+        self_name=lilly.name,
+        persona_name="Jake",
+        known_characters=[lilly, veronika, morrison],
+    )
+    assert set(norm_stances.keys()) == {veronika.id, morrison.id}
+
+    raw_delta = CharacterAgentDelta(
+        mood_label="Brittle professional mask",
+        relational_events=[
+            RelationalEventSpec(target="char_ab35d366b", respect_shift="mild_pos", note="Dean observed."),
+            RelationalEventSpec(target="Professor Morrison", trust_shift="mild_pos", note="Steady guidance."),
+            RelationalEventSpec(target="Lilly Shepherd", note="Self should drop."),
+            RelationalEventSpec(target="Unknown Bystander", note="Unknown should drop."),
+            RelationalEventSpec(target="user", warmth_shift="mild_pos", note="Shared glance."),
+        ],
+    )
+    finalized = finalize_character_agent_delta(
+        raw_delta,
+        character=lilly,
+        prev_state=prev_st,
+        persona_name="Jake",
+        all_participants=[lilly, veronika, morrison],
+    )
+    assert [ev.target for ev in finalized.relational_events] == [
+        veronika.id,
+        morrison.id,
+        "user",
+    ]
+    direct_norm = normalize_relational_event_targets(
+        [RelationalEventSpec(target="Veronika Teesh", note="Full name.")],
+        self_id=lilly.id,
+        self_name=lilly.name,
+        persona_name="Jake",
+        known_characters=[lilly, veronika],
+    )
+    assert [ev.target for ev in direct_norm] == [veronika.id]
 
 

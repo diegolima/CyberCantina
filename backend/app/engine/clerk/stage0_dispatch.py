@@ -519,11 +519,7 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
         if ctx.needs_chunk_summary
         else []
     )
-    ctx.char_name_map = {c.id: c.name for c in ctx.known_participants}
-    if ctx.character is not None:
-        ctx.char_name_map[ctx.character.id] = ctx.character.name
-    if eff_pov and ctx.eff_persona_name and eff_pov not in ctx.char_name_map:
-        ctx.char_name_map[eff_pov] = ctx.eff_persona_name
+    ctx.populate_character_lookup_maps(eff_pov)
 
 
 async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:

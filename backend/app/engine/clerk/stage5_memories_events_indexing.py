@@ -422,6 +422,18 @@ async def persist_and_index_turn_post_clerk(
     world_delta = ctx.world_delta
     moved_or_traveled = ctx.min_travel_minutes > 0 or ctx.moved_neighbor is not None
 
+    post_turn_char_names = {
+        ch.id: ch.name
+        for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
+    }
+    for c_delta in ctx.char_deltas.values():
+        for ev in c_delta.relational_events:
+            if ev.target in ctx.char_name_map and ev.target not in post_turn_char_names:
+                post_turn_char_names[ev.target] = ctx.char_name_map[ev.target]
+        for target_key in c_delta.stance_updates:
+            if target_key in ctx.char_name_map and target_key not in post_turn_char_names:
+                post_turn_char_names[target_key] = ctx.char_name_map[target_key]
+
     composite_post_turn = PostTurnStateDelta(
         elapsed_minutes=(ctx.turn_elapsed if moved_or_traveled else world_delta.elapsed_minutes),
         new_world_timestamp=(
@@ -452,9 +464,7 @@ async def persist_and_index_turn_post_clerk(
         character_memories=all_extracted_memories,
         character_deltas=ctx.char_deltas,
         arbitration_notes=ctx.arbitration_notes,
-        character_names={
-            ch.id: ch.name for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
-        },
+        character_names=post_turn_char_names,
         remote_comms_recaps={**ctx.remote_comms_recaps, **ctx.threshold_recaps},
         arbitration_rulings=ctx.arbitration_rulings,
         compacted_character_ids=compacted_char_ids,

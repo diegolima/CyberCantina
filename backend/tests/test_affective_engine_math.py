@@ -8,8 +8,10 @@ import pytest
 
 from app.engine.affective_engine import (
     MechanicalTurnSignals,
+    _canonicalize_target_token,
     apply_co_present_witness_coupling,
     apply_gottman_relational_event,
+    canonicalize_relational_target_token,
     compute_provisional_cognition_preview,
     derive_active_emotion,
     describe_outward_demeanor,
@@ -878,4 +880,143 @@ def test_composure_equilibrium_steadying_and_short_rest_under_threat():
     )
     pinned = project_care_to_minute(crit_state, target_elapsed_minutes=2, psyche=psyche)
     assert pinned.composure == pytest.approx(0.10, abs=1e-4)
+
+
+def test_canonicalize_target_token_recovers_truncated_ids_and_world_bundled_aliases():
+    """Truncated/1-edit char_* IDs, world_bundled address_aliases, and surnames resolve unambiguously."""
+    veronika_id = "char_ab35d366b3"
+    morrison_id = "char_64b5e1e73d"
+    lilly_id = "char_d76e1cc20e"
+    allowed = {"user", veronika_id, morrison_id}
+    name_map = {
+        veronika_id: "Veronika Teesh",
+        morrison_id: "Arthur Morrison",
+        lilly_id: "Lilly Shepherd",
+    }
+    aliases_map = {
+        veronika_id: ["Vera", "The Dean"],
+        morrison_id: ["Professor Morrison", "Arthur"],
+    }
+
+    # Truncated 1-char-missing ID & 1-char substitution/transposition typo recover cleanly
+    assert (
+        _canonicalize_target_token(
+            "char_ab35d366b",
+            self_id=lilly_id,
+            self_name="Lilly Shepherd",
+            persona_name="Jake",
+            allowed_target_ids=allowed,
+            character_name_map=name_map,
+            character_aliases_map=aliases_map,
+        )
+        == veronika_id
+    )
+    assert (
+        canonicalize_relational_target_token(
+            "char_ab35d366a3",
+            self_id=lilly_id,
+            self_name="Lilly Shepherd",
+            persona_name="Jake",
+            allowed_target_ids=allowed,
+            character_name_map=name_map,
+            character_aliases_map=aliases_map,
+        )
+        == veronika_id
+    )
+    assert (
+        canonicalize_relational_target_token(
+            "char_ab35d36b63",
+            self_id=lilly_id,
+            self_name="Lilly Shepherd",
+            persona_name="Jake",
+            allowed_target_ids=allowed,
+            character_name_map=name_map,
+            character_aliases_map=aliases_map,
+        )
+        == veronika_id
+    )
+
+    # Ambiguous char_* prefix must return None rather than guessing
+    ambiguous_allowed = {"user", "char_ab35d366b3", "char_ab35d366b9"}
+    assert (
+        canonicalize_relational_target_token(
+            "char_ab35d366b",
+            self_id=lilly_id,
+            self_name="Lilly Shepherd",
+            persona_name="Jake",
+            allowed_target_ids=ambiguous_allowed,
+            character_name_map=name_map,
+        )
+        is None
+    )
+
+    # World-bundled address_aliases, surnames, and title+surname resolve while blocking self & snake_case
+    for token, expected in [
+        ("Vera", veronika_id),
+        ("Dean", veronika_id),
+        ("the dean", veronika_id),
+        ("Teesh", veronika_id),
+        ("Dean Teesh", veronika_id),
+        ("Professor Morrison", morrison_id),
+        ("Prof. Morrison", morrison_id),
+    ]:
+        assert (
+            canonicalize_relational_target_token(
+                token,
+                self_id=lilly_id,
+                self_name="Lilly Shepherd",
+                persona_name="Jake",
+                allowed_target_ids=allowed,
+                character_name_map=name_map,
+                character_aliases_map=aliases_map,
+            )
+            == expected
+        )
+
+    assert (
+        canonicalize_relational_target_token(
+            "Lilly Shepherd",
+            self_id=lilly_id,
+            self_name="Lilly Shepherd",
+            persona_name="Jake",
+            allowed_target_ids=allowed | {lilly_id},
+            character_name_map=name_map,
+            character_aliases_map=aliases_map,
+        )
+        is None
+    )
+
+    # resolve_post_turn_care_state updates the CARE RelationalEdge for a truncated world_bundled ID
+    psyche = _make_psyche("balanced")
+    prior = seed_initial_care_state(psyche)
+    post, _ = resolve_post_turn_care_state(
+        prior,
+        psyche=psyche,
+        delta=CharacterAgentDelta(
+            mood_label="Wary respect",
+            affect_tone="guarded",
+            affect_intensity="moderate",
+            relational_events=[
+                RelationalEventSpec(
+                    target="char_ab35d366b",
+                    respect_shift="mild_pos",
+                    note="The Dean's clinical observation lingered.",
+                )
+            ],
+        ),
+        cognition_impulse=None,
+        signals=MechanicalTurnSignals(),
+        turn_elapsed_minutes=2,
+        target_elapsed_minutes=10,
+        self_id=lilly_id,
+        self_name="Lilly Shepherd",
+        persona_name="Jake",
+        allowed_target_ids=allowed,
+        character_name_map=name_map,
+        character_aliases_map=aliases_map,
+    )
+    assert "char_ab35d366b" not in post.relations
+    assert veronika_id in post.relations
+    assert post.relations[veronika_id].respect > 0.0
+    assert post.relations[veronika_id].episodic_note == "The Dean's clinical observation lingered."
 

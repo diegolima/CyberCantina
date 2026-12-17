@@ -19,7 +19,10 @@ from app.engine.character_agent import (
     run_remote_character_post_turn_agent,
 )
 from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
-from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.context import (
+    ClerkTurnContext,
+    canonicalize_clerk_char_relational_events,
+)
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.objectives import (
     is_character_objective_disrupted,
@@ -407,6 +410,9 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
             ctx.threshold_recaps[ch.id] = cleaned_delta.remote_comms_recap
 
         eff_primary = ctx.effective_pov_actor_id() or "user"
+        cleaned_delta = canonicalize_clerk_char_relational_events(
+            ctx, ch, cleaned_delta, allowed_target_ids={eff_primary}, primary_target_id=eff_primary
+        )
         allowed_targets = {eff_primary, *(p.id for p in ctx.known_participants if p.id != ch.id)}
         user_up: dict[str, str] = {}
         for k, v in cleaned_delta.stance_updates.items():
@@ -443,7 +449,7 @@ def reconcile_threshold_characters(ctx: ClerkTurnContext) -> None:
             target_elapsed_minutes=ctx.new_campaign_elapsed,
             self_id=ch.id, self_name=ch.name, persona_name=ctx.eff_persona_name,
             allowed_target_ids={eff_primary}, character_name_map=ctx.char_name_map,
-            primary_target_id=eff_primary,
+            character_aliases_map=ctx.char_aliases_map, primary_target_id=eff_primary,
         )
         new_want = cleaned_delta.updated_want or (
             char_cog.want if (char_cog and char_cog.want and not char_cog.skipped) else prev_st.active_want

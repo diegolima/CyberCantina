@@ -52,68 +52,17 @@ from app.engine.affective.models import (
     THREAT_TO_TAU,
     WITNESS_ALLY_MU,
     WITNESS_MORAL_MU,
-    _NARRATOR_ALIASES,
-    _USER_ALIASES,
     _clamp,
     _mechanical_roll_impulse,
     _resting_pad_baseline,
     _tilde_to_arousal,
     build_stranger_edge,
 )
+from app.engine.affective.target_resolution import _canonicalize_target_token
 
 # ---------------------------------------------------------------------------
 # Relational Event Normalization & Epistemic Clamping
 # ---------------------------------------------------------------------------
-
-
-def _canonicalize_target_token(
-    raw_target: str,
-    *,
-    self_id: str,
-    self_name: str,
-    persona_name: str | None,
-    allowed_target_ids: set[str],
-    character_name_map: Mapping[str, str] | None = None,
-    primary_target_id: str | None = None,
-) -> str | None:
-    cleaned = re.sub(r"\s+", " ", (raw_target or "").strip().lstrip("@"))
-    if not cleaned:
-        return None
-    low = cleaned.lower()
-
-    if low in _NARRATOR_ALIASES:
-        return None
-    if low == self_id.lower() or (self_name and low == self_name.strip().lower()):
-        return None
-
-    eff_primary = (primary_target_id or "").strip() or "user"
-    resolved_user = eff_primary if eff_primary in allowed_target_ids else ("user" if "user" in allowed_target_ids else None)
-    if low in _USER_ALIASES:
-        return resolved_user
-
-    # Exact or case-insensitive character_id match
-    for aid in allowed_target_ids:
-        if aid != "user" and low == aid.lower():
-            return aid
-
-    # Display name match against character_name_map (prioritized before persona_name fallback)
-    if character_name_map:
-        for cid, cname in character_name_map.items():
-            if cid not in allowed_target_ids:
-                continue
-            cname_low = cname.strip().lower()
-            c_first = cname_low.split()[0] if cname_low.split() else ""
-            if low == cname_low or (len(c_first) >= 3 and low == c_first):
-                if cid != self_id:
-                    return cid
-
-    if persona_name and persona_name.strip():
-        p_clean = persona_name.strip().lower()
-        p_first = p_clean.split()[0] if p_clean.split() else ""
-        if low == p_clean or (len(p_first) >= 3 and low == p_first):
-            return resolved_user
-
-    return None
 
 
 def _synthesize_event_from_legacy_stance(target_id: str, stance_text: str) -> RelationalEventSpec:
@@ -170,6 +119,7 @@ def normalize_relational_events(
     allowed_target_ids: set[str],
     visibility_ceiling: Mapping[str, VisibilityScope],
     character_name_map: Mapping[str, str] | None = None,
+    character_aliases_map: Mapping[str, Sequence[str]] | None = None,
     primary_target_id: str | None = None,
 ) -> list[tuple[RelationalEventSpec, VisibilityScope]]:
     """Canonicalize Persona name -> primary_target_id, strip self/__narrator__/absent targets, clamp visibility."""
@@ -180,7 +130,7 @@ def normalize_relational_events(
             ev.target,
             self_id=self_id, self_name=self_name, persona_name=persona_name,
             allowed_target_ids=allowed_target_ids, character_name_map=character_name_map,
-            primary_target_id=primary_target_id,
+            character_aliases_map=character_aliases_map, primary_target_id=primary_target_id,
         )
         if canon is None:
             continue
@@ -192,7 +142,7 @@ def normalize_relational_events(
             raw_key,
             self_id=self_id, self_name=self_name, persona_name=persona_name,
             allowed_target_ids=allowed_target_ids, character_name_map=character_name_map,
-            primary_target_id=primary_target_id,
+            character_aliases_map=character_aliases_map, primary_target_id=primary_target_id,
         )
         if canon is None:
             continue
@@ -719,7 +669,7 @@ def resolve_post_turn_care_state(
     self_name: str,
     persona_name: str | None,
     allowed_target_ids: set[str],
-    character_name_map: Mapping[str, str] | None = None,
+    character_name_map: Mapping[str, str] | None = None, character_aliases_map: Mapping[str, Sequence[str]] | None = None,
     primary_target_id: str | None = None,
 ) -> tuple[AffectiveCareState, list[ResolvedWitnessEvent]]:
     """Full Phase 5 update: OU step + Composure + Kalman + Gottman + Worldview memory nudges."""
@@ -834,7 +784,7 @@ def resolve_post_turn_care_state(
         raw_events, delta.stance_updates, self_id=self_id, self_name=self_name,
         persona_name=persona_name, allowed_target_ids=allowed_target_ids,
         visibility_ceiling=vis_ceiling, character_name_map=character_name_map,
-        primary_target_id=eff_primary,
+        character_aliases_map=character_aliases_map, primary_target_id=eff_primary,
     )
     candidate_targets = list(dict.fromkeys(spec.target for spec, _scope in normalized))
     single_target_id = candidate_targets[0] if len(candidate_targets) == 1 else None

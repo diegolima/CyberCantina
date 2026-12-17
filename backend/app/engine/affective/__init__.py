@@ -83,8 +83,12 @@ from app.engine.affective.dynamics import (
     apply_gottman_relational_event,
     compute_provisional_cognition_preview,
 )
-from app.engine.affective.post_turn import (
+from app.engine.affective.target_resolution import (
     _canonicalize_target_token,
+    canonicalize_relational_events,
+    canonicalize_relational_target_token,
+)
+from app.engine.affective.post_turn import (
     _synthesize_event_from_legacy_stance,
     normalize_relational_events,
     _apply_worldview_memory_shifts,
@@ -166,6 +170,8 @@ __all__ = [
     "apply_gottman_relational_event",
     "compute_provisional_cognition_preview",
     "_canonicalize_target_token",
+    "canonicalize_relational_events",
+    "canonicalize_relational_target_token",
     "_synthesize_event_from_legacy_stance",
     "normalize_relational_events",
     "_apply_worldview_memory_shifts",

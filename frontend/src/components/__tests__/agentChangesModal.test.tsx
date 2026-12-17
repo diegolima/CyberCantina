@@ -7,7 +7,10 @@ import type {
   TurnNodeRecord,
 } from "../../types";
 import { AgentChangesModal } from "../inspector/AgentChangesModal";
-import { AgentModalCard } from "../inspector/agentChanges/agentChangesShared";
+import {
+  AgentModalCard,
+  resolveAgentTargetDisplayName,
+} from "../inspector/agentChanges/agentChangesShared";
 
 function makeBundleAndTurn(): { bundle: CampaignStateBundle; turn1: TurnNodeRecord } {
   const char: CharacterRecord = {
@@ -264,5 +267,124 @@ describe("AgentChangesModal scroll & collapsible card contract", () => {
       "utf8"
     );
     expect(mobileCss).toContain(".modal-panel.agent-changes-modal-panel");
+  });
+
+  it("resolves world_bundled exact IDs, historical truncated char_* IDs, snapshotted names, and POV labels", () => {
+    const { bundle, turn1 } = makeBundleAndTurn();
+    const veronika: CharacterRecord = {
+      ...bundle.character_records!.char_1,
+      id: "char_ab35d366b3",
+      name: "Veronika Teesh",
+      character_scope: "world_bundled",
+      address_aliases: ["Vera"],
+    };
+    const persona: CharacterRecord = {
+      ...bundle.character_records!.char_1,
+      id: "char_bca7a6a260",
+      name: "Jake",
+      character_scope: "campaign_persona",
+    };
+
+    const richBundle: CampaignStateBundle = {
+      ...bundle,
+      campaign: {
+        ...bundle.campaign,
+        persona_character_id: persona.id,
+        active_pov_actor_id: persona.id,
+      },
+      character_records: {
+        ...bundle.character_records,
+        [veronika.id]: veronika,
+        [persona.id]: persona,
+      },
+    };
+    const turnWithEvents: TurnNodeRecord = {
+      ...turn1,
+      post_turn: {
+        ...turn1.post_turn!,
+        character_deltas: {
+          char_1: {
+            ...turn1.post_turn!.character_deltas!.char_1,
+            relational_events: [
+              {
+                target: "user",
+                warmth_shift: "none",
+                note: "Shared glance.",
+              },
+              {
+                target: "char_ab35d366b",
+                warmth_shift: "none",
+                note: "The Dean's clinical observation.",
+              },
+              {
+                target: "char_retired999",
+                respect_shift: "mild_pos",
+                note: "Former archivist.",
+              },
+            ],
+            stance_updates: {
+              [persona.id]: "Trusts his candor.",
+            },
+          },
+        },
+        character_names: {
+          char_1: "Mira Vance",
+          char_retired999: "Archivist Solen",
+        },
+      },
+    };
+    richBundle.all_turn_nodes = [turnWithEvents];
+    richBundle.active_branch_turns = [turnWithEvents];
+
+    const html = renderToStaticMarkup(
+      <AgentChangesModal
+        target={{ turnId: turnWithEvents.id, agentKey: "char_1" }}
+        bundle={richBundle}
+        onClose={() => {}}
+      />
+    );
+    expect(html).toContain("Player (You)");
+    expect(html).toContain("Veronika Teesh");
+    expect(html).not.toContain("char_ab35d366b");
+    expect(html).toContain("Archivist Solen");
+    expect(html).toContain("Jake (You)");
+
+    // Exact world_bundled ID and snapshotted-only truncated ID both resolve
+    expect(resolveAgentTargetDisplayName("char_ab35d366b3", richBundle, turnWithEvents)).toBe(
+      "Veronika Teesh"
+    );
+    const snapOnlyBundle: CampaignStateBundle = {
+      ...richBundle,
+      character_records: { char_1: bundle.character_records!.char_1 },
+    };
+    const snapOnlyTurn: TurnNodeRecord = {
+      ...turnWithEvents,
+      post_turn: {
+        ...turnWithEvents.post_turn!,
+        character_names: {
+          char_1: "Mira Vance",
+          char_ab35d366b3: "Veronika Teesh",
+        },
+      },
+    };
+    expect(resolveAgentTargetDisplayName("char_ab35d366b", snapOnlyBundle, snapOnlyTurn)).toBe(
+      "Veronika Teesh"
+    );
+
+    // Ambiguous truncated prefix must NOT falsely match either character
+    const ambiguousBundle: CampaignStateBundle = {
+      ...richBundle,
+      character_records: {
+        ...richBundle.character_records,
+        char_ab35d366b9: {
+          ...veronika,
+          id: "char_ab35d366b9",
+          name: "Other Teesh",
+        },
+      },
+    };
+    expect(resolveAgentTargetDisplayName("char_ab35d366b", ambiguousBundle, turnWithEvents)).toBe(
+      "char_ab35d366b"
+    );
   });
 });

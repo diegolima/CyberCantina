@@ -6,8 +6,9 @@ import type {
   ExtractedCharacterMemory,
   LocationNode,
   RelationalEventSpec,
+  TurnNodeRecord,
 } from "../../../types";
-import { AgentModalCard } from "./agentChangesShared";
+import { AgentModalCard, resolveAgentTargetDisplayName } from "./agentChangesShared";
 
 export interface CharacterStanceEntry {
   targetKey: string;
@@ -19,6 +20,7 @@ export interface CharacterInventoryAndMemoryCardsProps {
   charId: string;
   charName: string;
   bundle: CampaignStateBundle;
+  turn?: TurnNodeRecord | null;
   stanceEntries: CharacterStanceEntry[];
   relationalEvents: RelationalEventSpec[];
   eqItems: string[];
@@ -40,6 +42,7 @@ export const CharacterInventoryAndMemoryCards: React.FC<
   charId,
   charName,
   bundle,
+  turn,
   stanceEntries,
   relationalEvents,
   eqItems,
@@ -67,11 +70,7 @@ export const CharacterInventoryAndMemoryCards: React.FC<
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {relationalEvents.map((ev, idx) => {
-            const tLow = (ev.target || "").toLowerCase();
-            const evLabel =
-              tLow === "user" || tLow === "player"
-                ? "Player (You)"
-                : bundle.character_records?.[ev.target]?.name || ev.target;
+            const evLabel = resolveAgentTargetDisplayName(ev.target || "", bundle, turn);
             const shiftBadges: string[] = [];
             if (ev.warmth_shift && ev.warmth_shift !== "none")
               shiftBadges.push(`Warmth: ${ev.warmth_shift}`);

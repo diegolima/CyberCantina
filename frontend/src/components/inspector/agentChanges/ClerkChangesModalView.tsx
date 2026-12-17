@@ -26,6 +26,7 @@ import { formatDistanceCompact } from "../../../utils/spatialDistance";
 import {
   AgentModalCard,
   renderPhysicalTransitionContent,
+  resolveAgentTargetDisplayName,
   type AgentChangesViewCommonProps,
 } from "./agentChangesShared";
 
@@ -607,7 +608,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
                   <div style={{ color: "var(--accent-cyan)" }}>
                     Traveled with you:{" "}
                     {partyDelta.followed_player_ids
-                      .map((id) => bundle.character_records?.[id]?.name || id)
+                      .map((id) => resolveAgentTargetDisplayName(id, bundle, turn))
                       .join(", ")}
                   </div>
                 )}
@@ -615,7 +616,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
                   <div style={{ color: "var(--text-secondary)" }}>
                     Remained behind:{" "}
                     {partyDelta.stayed_behind_ids
-                      .map((id) => bundle.character_records?.[id]?.name || id)
+                      .map((id) => resolveAgentTargetDisplayName(id, bundle, turn))
                       .join(", ")}
                   </div>
                 )}

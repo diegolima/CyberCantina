@@ -10,6 +10,7 @@ import type {
 import {
   AgentModalCard,
   renderPhysicalTransitionContent,
+  resolveAgentTargetDisplayName,
   type AgentChangesViewCommonProps,
 } from "./agentChangesShared";
 import { CharacterInventoryAndMemoryCards } from "./CharacterInventoryAndMemoryCards";
@@ -59,16 +60,11 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
     (prevCharState ? Number((prevCharState.arousal + arDelta).toFixed(2)) : null);
 
   // Stances resolved
-  const stanceEntries = Object.entries(delta?.stance_updates || {}).map(([rawTarget, note]) => {
-    let targetLabel = rawTarget;
-    if (rawTarget.toLowerCase() === "user" || rawTarget.toLowerCase() === "player") {
-      targetLabel = "Player (You)";
-    } else {
-      const match = bundle.character_records?.[rawTarget];
-      if (match) targetLabel = match.name;
-    }
-    return { targetKey: rawTarget, targetLabel, note };
-  });
+  const stanceEntries = Object.entries(delta?.stance_updates || {}).map(([rawTarget, note]) => ({
+    targetKey: rawTarget,
+    targetLabel: resolveAgentTargetDisplayName(rawTarget, bundle, turn),
+    note,
+  }));
 
   // Inventory 4 buckets
   const eqItems = delta?.items_equipped || [];
@@ -503,6 +499,7 @@ export const CharacterChangesModalView: React.FC<AgentChangesViewCommonProps> = 
             charId={charId}
             charName={charName}
             bundle={bundle}
+            turn={turn}
             stanceEntries={stanceEntries}
             relationalEvents={relationalEvents}
             eqItems={eqItems}

@@ -27,6 +27,7 @@ from app.schemas.character import (
     CharacterRecord,
     CharacterWizardDraft,
     CognitionBlock,
+    WorldCastCreatePayload,
 )
 from app.schemas.persona import PersonaRecord
 from app.schemas.turn import (
@@ -627,3 +628,118 @@ async def test_clock_typo_rejection_and_narrator_sleep_composure_recovery(
     # Immutable CharacterRecord seed in SQLite was NEVER mutated during campaign play
     char_after_play = empty_repo.get_character(char_before_play.id)
     assert char_after_play.baseline_psyche.model_dump() == psyche_seed_before
+
+
+@pytest.mark.asyncio
+async def test_phase5_clerk_resolves_truncated_world_bundled_relational_targets(
+    empty_repo: CantinaRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Phase 5 persists canonical full IDs, updates CARE edges, and records character_names for world_bundled targets."""
+    scenario = seed_minimal_scenario(empty_repo, character_name="Lilly Shepherd", with_shards=True)
+    lilly = scenario.character
+    world_id = scenario.world.id
+    start_loc = scenario.locations[0]
+
+    veronika = empty_repo.create_world_bundled_character(
+        world_id,
+        WorldCastCreatePayload(
+            name="Veronika Teesh",
+            tagline="Dean of Students",
+            core_persona="Clinical observer.",
+            address_aliases=["Vera", "The Dean"],
+            default_starting_location_id=start_loc.id,
+        ),
+        owner_id=scenario.user.id,
+    )
+    camp = empty_repo.create_campaign(
+        name="Academy",
+        world_id=world_id,
+        character_id=lilly.id,
+        owner_id=scenario.user.id,
+    )
+    bundle0 = empty_repo.get_campaign_state_bundle(camp.id)
+    root_turn = bundle0.active_branch_turns[-1]
+
+    # Ensure truncated ID has at least 9 chars and differs by dropping final character
+    truncated_veronika_id = veronika.id[:-1]
+    assert len(truncated_veronika_id) >= 9
+
+    turn1 = empty_repo.save_turn_node(
+        turn_id="turn_wb_trunc",
+        campaign_id=camp.id,
+        parent_turn_id=root_turn.id,
+        depth_index=1,
+        user_message="@Lilly Shepherd @Veronika Teesh Let's keep this brief.",
+        actor_id=lilly.id,
+        raw_prose="*Lilly keeps her eyes on the catalog ledger while Veronika watches silently.*",
+        cognition=CognitionBlock(feeling="Guarded", feeling_tone="guarded", feeling_intensity="moderate"),
+        pre_turn=PreTurnAnalysis(spatial_intent="stay"),
+        world_snapshot=bundle0.current_world_snapshot.model_copy(update={"turn_id": "turn_wb_trunc"}),
+        character_state=bundle0.character_states[lilly.id].model_copy(update={"turn_id": "turn_wb_trunc"}),
+        extra_character_states=[
+            bundle0.character_states[veronika.id].model_copy(update={"turn_id": "turn_wb_trunc"}),
+        ],
+        recalled_items=[],
+    )
+
+    async def mock_llm(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=3, transition_type="stay")
+        if response_model is CharacterAgentDelta:
+            prompt = messages[-1]["content"]
+            if f"- Name: {lilly.name} (id='{lilly.id}')" in prompt:
+                return CharacterAgentDelta(
+                    mood_label="Brittle professional mask",
+                    affect_tone="guarded",
+                    affect_intensity="moderate",
+                    relational_events=[
+                        RelationalEventSpec(
+                            target=truncated_veronika_id,
+                            respect_shift="mild_pos",
+                            note="The Dean's clinical observation felt like a cold assessment.",
+                        )
+                    ],
+                )
+            return CharacterAgentDelta(
+                mood_label="Composed distant authority",
+                affect_tone="content",
+                affect_intensity="calm",
+                relational_events=[
+                    RelationalEventSpec(
+                        target="Lilly Shepherd",
+                        respect_shift="mild_pos",
+                        note="Shepherd kept her composure.",
+                    )
+                ],
+            )
+        raise AssertionError(response_model)
+
+    monkeypatch.setattr(llm_client, "complete_structured", mock_llm)
+    updated_turn, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world_id,
+        character=lilly,
+        completed_turn=turn1,
+        active_location=start_loc,
+        neighbors=bundle0.neighbor_locations,
+        present_characters=[lilly, veronika],
+        all_participants=[lilly, veronika],
+    )
+
+    assert updated_turn.post_turn is not None
+    lilly_delta = updated_turn.post_turn.character_deltas[lilly.id]
+    veronika_delta = updated_turn.post_turn.character_deltas[veronika.id]
+    assert [ev.target for ev in lilly_delta.relational_events] == [veronika.id]
+    assert [ev.target for ev in veronika_delta.relational_events] == [lilly.id]
+    assert updated_turn.post_turn.character_names.get(veronika.id) == "Veronika Teesh"
+    assert updated_turn.post_turn.character_names.get(lilly.id) == "Lilly Shepherd"
+
+    bundle1 = empty_repo.get_campaign_state_bundle(camp.id)
+    lilly_care = bundle1.character_states[lilly.id].care_state
+    assert lilly_care is not None
+    assert truncated_veronika_id not in lilly_care.relations
+    assert veronika.id in lilly_care.relations
+    assert lilly_care.relations[veronika.id].respect > 0.0
+    assert "cold assessment" in lilly_care.relations[veronika.id].episodic_note

@@ -560,6 +560,7 @@ erDiagram
 | `backend/app/engine/affective/lexical.py` | Lexical rendering (zero-raw-float PAD/CARE/edge descriptions for Zone 4). |
 | `backend/app/engine/affective/models.py` | Mathematical constants, dataclasses, and low-level CARE helpers. |
 | `backend/app/engine/affective/post_turn.py` | Post-turn CARE appraisal, salience clamping, and witness coupling. |
+| `backend/app/engine/affective/target_resolution.py` | Relational target token canonicalization for CARE events and stance updates. |
 
 #### `app.engine.affective_engine`
 

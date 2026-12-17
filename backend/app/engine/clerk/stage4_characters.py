@@ -17,7 +17,10 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
 )
 from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
-from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.context import (
+    ClerkTurnContext,
+    canonicalize_clerk_char_relational_events,
+)
 from app.engine.clerk.item_transfers import (
     apply_npc_validated_transfers,
     materialize_location_drops_and_unclaimed_props,
@@ -289,6 +292,10 @@ def _reconcile_single_scene_character(
     )
 
     eff_primary = _eff_primary_id(ctx)
+    rel_allowed_targets = {eff_primary} | (scene_ids - {ch.id})
+    c_delta = canonicalize_clerk_char_relational_events(
+        ctx, ch, c_delta, allowed_target_ids=rel_allowed_targets, primary_target_id=eff_primary
+    )
     vis_ceiling: dict[str, VisibilityScope] = {
         tid: "public_room" for tid in (scene_ids | {eff_primary}) if tid != ch.id
     }
@@ -336,8 +343,9 @@ def _reconcile_single_scene_character(
         self_id=ch.id,
         self_name=ch.name,
         persona_name=ctx.eff_persona_name,
-        allowed_target_ids={eff_primary} | (scene_ids - {ch.id}),
+        allowed_target_ids=rel_allowed_targets,
         character_name_map=ctx.char_name_map,
+        character_aliases_map=ctx.char_aliases_map,
         primary_target_id=eff_primary,
     )
     return base_snap, post_care, char_loc_id, witness_evs
