@@ -1,4 +1,9 @@
-import type { CharacterStateSnapshot, TurnNodeRecord } from "../../../types";
+import type {
+  CharacterRecord,
+  CharacterStateSnapshot,
+  PersonaRecord,
+  TurnNodeRecord,
+} from "../../../types";
 import { isSyntheticWaypointTurn } from "../../../utils/fastTravelHelpers";
 
 export type RelationalMetricKey =
@@ -188,4 +193,75 @@ export function formatMetricValue(
     return `${Math.round(value * 100)}%`;
   }
   return value >= 0 ? `+${value.toFixed(2)}` : value.toFixed(2);
+}
+
+export interface ResolveCodexRelationTargetLabelParams {
+  target: string;
+  characterNameMap?: Readonly<Record<string, string>>;
+  characterRecords?: Readonly<Record<string, CharacterRecord>>;
+  personaCharacterId?: string | null;
+  activePovActorId?: string | null;
+  personaSnapshot?: PersonaRecord | null;
+  activeBranchTurns?: readonly TurnNodeRecord[];
+  includeYouSuffix?: boolean;
+}
+
+/**
+ * Resolve a Layer 4 dyadic bond or legacy relationship key into a display label,
+ * checking persona/POV identity, characterNameMap, characterRecords, and turn snapshots.
+ */
+export function resolveCodexRelationTargetLabel(
+  params: ResolveCodexRelationTargetLabelParams
+): string {
+  const {
+    target,
+    characterNameMap,
+    characterRecords,
+    personaCharacterId = null,
+    activePovActorId = null,
+    personaSnapshot = null,
+    activeBranchTurns = [],
+    includeYouSuffix = true,
+  } = params;
+  const trimmed = (target || "").trim();
+  if (!trimmed) return "";
+  const low = trimmed.toLowerCase();
+  if (low === "user" || low === "player") {
+    return includeYouSuffix ? "Player (You)" : "Player";
+  }
+
+  const effPovId = activePovActorId || personaCharacterId || null;
+  let baseName = "";
+
+  if (personaCharacterId && trimmed === personaCharacterId) {
+    baseName =
+      personaSnapshot?.name?.trim() ||
+      characterRecords?.[trimmed]?.name?.trim() ||
+      characterNameMap?.[trimmed]?.trim() ||
+      "Player";
+  } else {
+    baseName =
+      characterNameMap?.[trimmed]?.trim() ||
+      characterRecords?.[trimmed]?.name?.trim() ||
+      "";
+  }
+
+  if (!baseName && activeBranchTurns.length > 0) {
+    for (let i = activeBranchTurns.length - 1; i >= 0; i--) {
+      const t = activeBranchTurns[i];
+      const snapName =
+        t.post_turn?.character_names?.[trimmed]?.trim() ||
+        t.cognition_character_names?.[trimmed]?.trim();
+      if (snapName) {
+        baseName = snapName;
+        break;
+      }
+    }
+  }
+
+  if (!baseName) return trimmed;
+  if (includeYouSuffix && effPovId && trimmed === effPovId) {
+    return `${baseName} (You)`;
+  }
+  return baseName;
 }

@@ -61,6 +61,9 @@ export function useWorldInspectorState({
   onSaveCampaignWorldLore,
   onCommitDraft,
   campaignCharacters = [],
+  characterRecords,
+  activePersona = null,
+  personaCharacterId = null,
   initialCodexFocus = null,
   onDirtyChange,
 }: WorldInspectorModalProps) {
@@ -248,10 +251,22 @@ export function useWorldInspectorState({
     setActiveTab("codex");
   };
 
-  const characterNameMap = useMemo(
-    () => Object.fromEntries(campaignCharacters.map((c) => [c.record.id, c.record.name])),
-    [campaignCharacters]
-  );
+  const characterNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const [cid, rec] of Object.entries(characterRecords ?? {})) {
+      const n = rec?.name?.trim();
+      if (n) map[cid] = n;
+    }
+    for (const entry of campaignCharacters) {
+      const n = entry.record.name?.trim();
+      if (n) map[entry.record.id] = n;
+    }
+    const pName = activePersona?.name?.trim();
+    if (personaCharacterId && pName && !map[personaCharacterId]) {
+      map[personaCharacterId] = pName;
+    }
+    return map;
+  }, [characterRecords, campaignCharacters, activePersona?.name, personaCharacterId]);
   const [externalMapFocus, setExternalMapFocus] =
     useState<MapExternalFocusRequest | null>(null);
 

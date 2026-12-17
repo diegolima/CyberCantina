@@ -4,9 +4,11 @@ import type {
   AffectiveCareState,
   CharacterRecord,
   CharacterStateSnapshot,
+  PersonaRecord,
   RelationalEdge,
   TurnNodeRecord,
 } from "../../types";
+import { WorldCodexTab } from "../world/WorldCodexTab";
 import { CampaignCharacterStateTab } from "../world/codexCharacter/CampaignCharacterStateTab";
 import { RelationalBondChart } from "../world/codexCharacter/RelationalBondChart";
 import {
@@ -16,6 +18,7 @@ import {
   extractBondHistorySeries,
   formatMetricValue,
   mapValueToChartY,
+  resolveCodexRelationTargetLabel,
   sliceBondHistoryWindow,
 } from "../world/codexCharacter/relationalHistory";
 
@@ -362,5 +365,180 @@ describe("Dyadic Relational Bond History & Chart (v0.39.1)", () => {
     expect(html).toContain("Relational history with Player (You)");
     expect(html).toContain("<polyline");
     expect(html).toContain("Shared lantern duty.");
+  });
+
+  it("resolves unified-actor persona ID, world_bundled characterRecords, historical turn names, and POV handover labels in Layer 4 bonds", () => {
+    const personaId = "char_bca7a6a260";
+    const veronikaId = "char_ab35d366b3";
+    const retiredId = "char_retired01";
+    const persona: PersonaRecord = {
+      id: "per_jake",
+      owner_id: "user_1",
+      name: "Jake",
+      age_is_secret: false,
+      physical_appearance: "",
+      persona_bio: "",
+      tags: [],
+      equipped: [],
+      inventory: [],
+      lore_entries: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    const veronika: CharacterRecord = {
+      ...CHAR_ARIA,
+      id: veronikaId,
+      name: "Veronika Teesh",
+      character_scope: "world_bundled",
+    };
+    const t0 = makeTurn({
+      id: "t_0",
+      depthIndex: 0,
+      primaryRelations: {
+        [personaId]: makeEdge(personaId, { warmth: 0.25, episodic_note: "Accepted her terms." }),
+        [veronikaId]: makeEdge(veronikaId, { respect: 0.1, episodic_note: "Clinical observer." }),
+        [retiredId]: makeEdge(retiredId, { trust: 0.15, episodic_note: "Former archivist." }),
+      },
+    });
+    const t1: TurnNodeRecord = {
+      ...makeTurn({
+        id: "t_1",
+        depthIndex: 1,
+        primaryRelations: {
+          [personaId]: makeEdge(personaId, { warmth: 0.32, episodic_note: "Trusts him." }),
+          [veronikaId]: makeEdge(veronikaId, { respect: 0.2, episodic_note: "Dean Teesh watched." }),
+          [retiredId]: makeEdge(retiredId, { trust: 0.15, episodic_note: "Former archivist." }),
+        },
+      }),
+      post_turn: {
+        elapsed_minutes: 5,
+        transition_type: "stay",
+        target_location_id: "loc_1",
+        scene_flags_updated: [],
+        character_names: {
+          [CHAR_ARIA.id]: CHAR_ARIA.name,
+          [retiredId]: "Archivist Solen",
+        },
+      },
+    };
+
+    // Omitting personaId, veronikaId, and retiredId from characterNameMap simulates useWorldInspectorState before fix
+    const html = renderToStaticMarkup(
+      <CampaignCharacterStateTab
+        character={CHAR_ARIA}
+        state={t1.character_state!}
+        isPresent={true}
+        characterNameMap={{ [CHAR_ARIA.id]: CHAR_ARIA.name }}
+        characterRecords={{ [CHAR_ARIA.id]: CHAR_ARIA, [veronikaId]: veronika }}
+        personaCharacterId={personaId}
+        activePovActorId={personaId}
+        personaSnapshot={persona}
+        activeBranchTurns={[t0, t1]}
+        initialExpandedBondTargets={[personaId]}
+        isActive={true}
+      />
+    );
+    expect(html).toContain("Jake (You)");
+    expect(html).toContain("Relational history with Jake (You)");
+    expect(html).toContain("Veronika Teesh");
+    expect(html).toContain("Archivist Solen");
+    expect(html).not.toContain(personaId);
+    expect(html).not.toContain(veronikaId);
+    expect(html).not.toContain(retiredId);
+
+    // POV handover: activePovActorId switches to Veronika -> Veronika gets (You), Jake drops (You)
+    const handoverHtml = renderToStaticMarkup(
+      <CampaignCharacterStateTab
+        character={CHAR_ARIA}
+        state={t1.character_state!}
+        isPresent={true}
+        characterNameMap={{}}
+        characterRecords={{ [CHAR_ARIA.id]: CHAR_ARIA, [veronikaId]: veronika }}
+        personaCharacterId={personaId}
+        activePovActorId={veronikaId}
+        personaSnapshot={persona}
+        activeBranchTurns={[t0, t1]}
+        isActive={true}
+      />
+    );
+    expect(handoverHtml).toContain("Veronika Teesh (You)");
+    expect(handoverHtml).toContain(">Jake<");
+    expect(handoverHtml).not.toContain("Jake (You)");
+
+    // Legacy relationship_notes fallback preserves non-"(You)" formatting
+    expect(
+      resolveCodexRelationTargetLabel({
+        target: "user",
+        includeYouSuffix: false,
+      })
+    ).toBe("Player");
+    expect(
+      resolveCodexRelationTargetLabel({
+        target: retiredId,
+        activeBranchTurns: [
+          {
+            ...t0,
+            cognition_character_names: { [retiredId]: "Cognition Solen" },
+          },
+        ],
+      })
+    ).toBe("Cognition Solen");
+
+    // WorldCodexTab merges characterRecords & activePersona into resolvedCharacterNameMap even with empty campaignCharacters
+    const codexHtml = renderToStaticMarkup(
+      <WorldCodexTab
+        worldId="w1"
+        isActive={true}
+        isCampaignMode={true}
+        loreNodes={[]}
+        pendingWorldLoreTagDrafts={{}}
+        containers={[]}
+        locations={[
+          {
+            id: "loc_1",
+            world_id: "w1",
+            name: "Library",
+            summary: "Stacks",
+            description: "Stacks.",
+            environmental_tags: [],
+            is_starting_location: true,
+            props: [],
+            lore_nodes: [],
+          },
+        ]}
+        activePersona={persona}
+        personaCharacterId={personaId}
+        activePovActorId={personaId}
+        characterRecords={{ [CHAR_ARIA.id]: CHAR_ARIA, [veronikaId]: veronika }}
+        campaignCharacters={[
+          {
+            record: CHAR_ARIA,
+            state: t1.character_state!,
+            isPrimary: true,
+            isPresent: true,
+            isInTransit: false,
+            elsewhereLocationName: "",
+            partyRole: null,
+            partyName: null,
+            isMetOrPromoted: true,
+          },
+        ]}
+        activeBranchTurns={[t0, t1]}
+        externalFocusRequest={{
+          kind: "character",
+          characterId: CHAR_ARIA.id,
+          initialSubtab: "current",
+          nonce: 1,
+        }}
+        onUpdateLoreNodes={() => {}}
+        onUpdatePendingTagDrafts={() => {}}
+        onMarkDirty={() => {}}
+        onOpenOnMap={() => {}}
+      />
+    );
+    expect(codexHtml).toContain("Jake (You)");
+    expect(codexHtml).toContain("Veronika Teesh");
+    expect(codexHtml).not.toContain(personaId);
+    expect(codexHtml).not.toContain(veronikaId);
   });
 });

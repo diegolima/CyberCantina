@@ -160,6 +160,7 @@ export function useWorldCodexData({
     activeParties,
     activePovActorId,
     personaCharacterId,
+    characterRecords,
     characterNameMap,
     activeBranchTurns = [],
     campaignPrimaryCharacterId,
@@ -478,11 +479,31 @@ export function useWorldCodexData({
   ]);
 
   const resolvedCharacterNameMap = useMemo(() => {
-    if (characterNameMap && Object.keys(characterNameMap).length > 0) {
-      return characterNameMap;
+    const map: Record<string, string> = {};
+    for (const [cid, rec] of Object.entries(characterRecords ?? {})) {
+      const n = rec?.name?.trim();
+      if (n) map[cid] = n;
     }
-    return Object.fromEntries(campaignCharacters.map((c) => [c.record.id, c.record.name]));
-  }, [characterNameMap, campaignCharacters]);
+    for (const entry of campaignCharacters) {
+      const n = entry.record.name?.trim();
+      if (n) map[entry.record.id] = n;
+    }
+    const pName = activePersona?.name?.trim();
+    if (personaCharacterId && pName && !map[personaCharacterId]) {
+      map[personaCharacterId] = pName;
+    }
+    for (const [cid, cname] of Object.entries(characterNameMap ?? {})) {
+      const n = cname?.trim();
+      if (n) map[cid] = n;
+    }
+    return map;
+  }, [
+    characterRecords,
+    campaignCharacters,
+    activePersona?.name,
+    personaCharacterId,
+    characterNameMap,
+  ]);
 
   const activeMechanicsArticle = useMemo(() => {
     if (activeSection !== "mechanics") return undefined;

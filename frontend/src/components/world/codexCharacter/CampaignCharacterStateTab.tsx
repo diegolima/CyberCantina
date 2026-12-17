@@ -15,6 +15,7 @@ import { ActorDisclosuresCard } from "./ActorDisclosuresCard";
 import { CampaignCharacterRelocateRow } from "./CampaignCharacterRelocateRow";
 import { CharacterLocationPill } from "./CharacterLocationPill";
 import { RelationalBondChart } from "./RelationalBondChart";
+import { resolveCodexRelationTargetLabel } from "./relationalHistory";
 import { useLazyBondHistory } from "./useLazyBondHistory";
 
 export interface CampaignCharacterStateTabProps {
@@ -803,10 +804,10 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
         {care && Object.keys(care.relations || {}).length > 0 ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {Object.entries(care.relations).map(([target, edge]) => {
-              const displayTarget =
-                target === "user"
-                  ? "Player (You)"
-                  : characterNameMap[target] || target;
+              const displayTarget = resolveCodexRelationTargetLabel({
+                target, characterNameMap, characterRecords, personaCharacterId,
+                activePovActorId, personaSnapshot, activeBranchTurns, includeYouSuffix: true,
+              });
               const renderMiniAxis = (label: string, val: number) => {
                 const pct = Math.round(((val + 1) / 2) * 100);
                 return (
@@ -937,12 +938,10 @@ export const CampaignCharacterStateTab: React.FC<CampaignCharacterStateTabProps>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {relationships.map(([target, note]) => {
-              const displayTarget =
-                target === "user" || target === "player"
-                  ? "Player"
-                  : personaCharacterId && target === personaCharacterId
-                  ? personaSnapshot?.name || characterNameMap[target] || "Player"
-                  : characterNameMap[target] || target;
+              const displayTarget = resolveCodexRelationTargetLabel({
+                target, characterNameMap, characterRecords, personaCharacterId,
+                activePovActorId, personaSnapshot, activeBranchTurns, includeYouSuffix: false,
+              });
               return (
                 <div
                   key={target}
