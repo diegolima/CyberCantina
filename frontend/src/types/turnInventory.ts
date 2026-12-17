@@ -23,3 +23,21 @@ export interface DroppedItemPropRecord {
   location_id: string;
   location_name: string;
 }
+
+export interface ArbitrationRulingRecord {
+  item_name: string;
+  reason: "multi_claim" | "unrelinquished_transfer";
+  claimant_ids: string[];
+  prior_holder_id?: string | null;
+  winner_id: string;
+  winner_label: string;
+  rationale: string;
+}
+
+export interface PlayerInventoryDeltaFields {
+  player_items_equipped?: string[];
+  player_items_unequipped?: string[];
+  player_items_obtained?: string[];
+  player_items_removed?: string[];
+  player_items_consumed?: string[];
+}

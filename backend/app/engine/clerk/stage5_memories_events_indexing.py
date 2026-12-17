@@ -16,7 +16,7 @@ from app.engine.clerk.memories import (
     apply_extracted_character_memories,
     compact_character_memories,
 )
-from app.engine.clerk.spatial_access_mutations import settle_player_post_turn_state
+from app.engine.clerk.player_inventory import settle_player_post_turn_state
 from app.engine.movement import get_in_transit_character_ids
 from app.engine.world_clock import extract_world_date_label
 from app.schemas.character import CharacterJoinMetadata, CharacterRecord, MemoryShard
@@ -384,6 +384,21 @@ async def _index_turn_vectors_and_chunks(
         )
 
 
+def _collect_post_turn_char_names(ctx: ClerkTurnContext) -> dict[str, str]:
+    names = {
+        ch.id: ch.name
+        for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
+    }
+    for c_delta in ctx.char_deltas.values():
+        for ev in c_delta.relational_events:
+            if ev.target in ctx.char_name_map and ev.target not in names:
+                names[ev.target] = ctx.char_name_map[ev.target]
+        for target_key in c_delta.stance_updates:
+            if target_key in ctx.char_name_map and target_key not in names:
+                names[target_key] = ctx.char_name_map[target_key]
+    return names
+
+
 async def persist_and_index_turn_post_clerk(
     ctx: ClerkTurnContext,
 ) -> tuple[TurnNodeRecord, list[EpisodicChunkRecord]]:
@@ -421,18 +436,7 @@ async def persist_and_index_turn_post_clerk(
     ) = _update_player_post_turn_state(ctx)
     world_delta = ctx.world_delta
     moved_or_traveled = ctx.min_travel_minutes > 0 or ctx.moved_neighbor is not None
-
-    post_turn_char_names = {
-        ch.id: ch.name
-        for ch in [*ctx.scene_characters, *ctx.remote_comms_characters, *ctx.threshold_characters]
-    }
-    for c_delta in ctx.char_deltas.values():
-        for ev in c_delta.relational_events:
-            if ev.target in ctx.char_name_map and ev.target not in post_turn_char_names:
-                post_turn_char_names[ev.target] = ctx.char_name_map[ev.target]
-        for target_key in c_delta.stance_updates:
-            if target_key in ctx.char_name_map and target_key not in post_turn_char_names:
-                post_turn_char_names[target_key] = ctx.char_name_map[target_key]
+    post_turn_char_names = _collect_post_turn_char_names(ctx)
 
     composite_post_turn = PostTurnStateDelta(
         elapsed_minutes=(ctx.turn_elapsed if moved_or_traveled else world_delta.elapsed_minutes),
@@ -475,6 +479,11 @@ async def persist_and_index_turn_post_clerk(
         claimed_props=ctx.validated_claimed_props,
         item_transfers=ctx.validated_item_transfers,
         dropped_item_props=ctx.dropped_item_props,
+        player_items_equipped=ctx.player_items_equipped,
+        player_items_unequipped=ctx.player_items_unequipped,
+        player_items_obtained=ctx.player_items_obtained,
+        player_items_removed=ctx.player_items_removed,
+        player_items_consumed=ctx.player_items_consumed,
         spatial_access_changes=ctx.spatial_access_changes,
         major_event=persisted_major_event,
         player_physical_stance=resolved_player_stance,
@@ -524,6 +533,7 @@ async def persist_and_index_turn_post_clerk(
         updated_persona_turn_state=ctx.current_player_state if is_persona_pov else None,
         claimed_player_items=claimed_player_items if is_persona_pov else None,
         removed_player_item_ids=removed_player_item_ids if is_persona_pov else None,
+        player_inventory_delta=ctx.player_inventory_delta,
         appointment_history_rows=ctx.appointment_history_rows or None,
     )
 

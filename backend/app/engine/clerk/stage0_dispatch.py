@@ -18,10 +18,7 @@ from app.engine.clerk.context import (
     should_fast_path_passive_bystander,
 )
 from app.engine.clerk.heuristics import heuristic_world_post_turn_delta
-from app.engine.clerk.item_transfers import (
-    build_previous_turn_disambiguation_block,
-    build_transferable_items_prompt_block,
-)
+from app.engine.clerk.inventory_clerk import resolve_inventory_clerk_step2
 from app.engine.clerk.memories import _extract_heuristic_character_memories
 from app.engine.clerk.remote_comms import (
     hydrate_remote_comms_context,
@@ -218,22 +215,6 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
     ctx.visible_room_props = visible_props
     ctx.visible_prop_by_id = {p.id: p for p in visible_props}
 
-    visible_props_block = ""
-    if visible_props:
-        prop_lines = "\n".join(
-            f"- id='{p.id}': {p.name}" + (f" — {p.note[:160]}" if p.note else "")
-            for p in visible_props
-        )
-        eff_pov = ctx.effective_pov_actor_id()
-        holder_options = [f"'{eff_pov or 'player'}' ({ctx.eff_persona_name or 'Player'})"] + [
-            f"'{c.id}' ({c.name})" for c in ctx.scene_characters
-        ]
-        visible_props_block = (
-            f"\nVisible Portable Props at Current Location:\n{prop_lines}\n"
-            f"Valid Prop Holder IDs: {', '.join(holder_options)}\n"
-            "Emit claimed_props ONLY if the narrative prose clearly depicts the player or a co-present NPC picking up, pocketing, or taking one of these props.\n"
-        )
-
     ws_dispatch = ctx.completed_turn.world_snapshot
     p_items, p_bypass, e_items, e_bypass = resolve_player_access_inputs(
         ctx.current_player_state,
@@ -313,16 +294,7 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
             f"Locked Elapsed Time (deterministic /wait): {int(locked_wait)} minutes"
             f"{end_clock_note}. Do NOT alter elapsed time; evaluate only scene_flags and notable_event_summary.\n"
         )
-    transferable_items_block = build_transferable_items_prompt_block(
-        persona_name=ctx.eff_persona_name, current_player_state=ctx.current_player_state,
-        persona_snapshot=ctx.persona_snapshot if ctx.is_persona_pov() else None,
-        scene_characters=ctx.scene_characters, prev_states_by_char=ctx.prev_states_by_char,
-        dormant_bundled_character_ids=ctx.dormant_bundled_character_ids,
-        is_narrator_turn=ctx.is_narrator_turn,
-        is_describe_turn=ctx.completed_turn.user_message.strip().lower().startswith("[describe"),
-    )
     spatial_access_candidates_block = build_spatial_access_candidates_prompt_block(ctx, visible_props=visible_props)
-    prev_turn_block = build_previous_turn_disambiguation_block(ctx.prior_branch_turns)
     threshold_visitors_block = build_clerk_threshold_visitors_block(ctx)
     ctx.world_system_prompt = render_template(
         ctx.post_turn_prompt_template or get_default_prompt("clerk_post_turn_system"),
@@ -341,11 +313,8 @@ def _build_world_clerk_prompts(ctx: ClerkTurnContext) -> None:
         f"{other_known_block}"
         f"{pre_spatial_line}"
         f"{candidate_secrets_block}"
-        f"{visible_props_block}"
-        f"{transferable_items_block}"
         f"{spatial_access_candidates_block}"
-        f"{threshold_visitors_block}"
-        f"{prev_turn_block}\n"
+        f"{threshold_visitors_block}\n"
         f"User Message: {ctx.completed_turn.user_message}\n"
         f"{speaker_label} Response:\n{ctx.completed_turn.raw_prose}"
     )
@@ -391,6 +360,10 @@ async def prepare_clerk_context(ctx: ClerkTurnContext) -> None:
     ctx.clerk_prof = ctx.profile or settings.clerk_profile
     ctx.eff_dispatch = ctx.dispatch_mode or settings.agent_dispatch_mode
     if hasattr(ctx.repo, "get_system_prompt_override"):
+        if ctx.inventory_prompt_template is None:
+            inv_ov = ctx.repo.get_system_prompt_override("clerk_inventory_system")
+            if inv_ov is not None:
+                ctx.inventory_prompt_template = inv_ov.template
         if ctx.memory_compaction_prompt_template is None:
             mc_ov = ctx.repo.get_system_prompt_override("clerk_memory_compaction_system")
             if mc_ov is not None:
@@ -590,6 +563,7 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
         )
     if used_live_llm:
         w_delta = await resolve_spatial_improvisation_step2(ctx, w_delta)
+    ctx.world_delta_used_live_llm = used_live_llm
     await ctx.emit_progress(
         Phase4ProgressEvent(
             event="phase4_agent_complete",
@@ -775,6 +749,7 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
                 )
                 for cid, c_delta in woken:
                     ctx.char_deltas[cid] = c_delta
+        await resolve_inventory_clerk_step2(ctx, used_live_llm=ctx.world_delta_used_live_llm)
         return
 
     # Sequential dispatch: strictly 1 LLM request in-flight at a time for single-GPU local servers.
@@ -793,3 +768,4 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
     await run_threshold_agents_sequential(ctx)
     if ctx.needs_chunk_summary:
         ctx.summary_output = await _summarize_coro()
+    await resolve_inventory_clerk_step2(ctx, used_live_llm=ctx.world_delta_used_live_llm)

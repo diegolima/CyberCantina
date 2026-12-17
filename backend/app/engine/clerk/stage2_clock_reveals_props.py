@@ -7,6 +7,7 @@ from app.db.repos.arrival_descriptions import build_first_visit_arrival_bundle
 from app.engine.character_agent import item_names_match_word_bounded
 from app.engine.clerk.context import ClerkTurnContext
 from app.engine.clerk.gossip import merge_scene_flags
+from app.engine.clerk.inventory_reconcile import reconcile_inventory_clerk_into_context
 from app.engine.clerk.item_transfers import reconcile_validated_item_transfers
 from app.engine.world_clock import (
     advance_world_timestamp,
@@ -293,8 +294,19 @@ def resolve_clock_reveals_and_props(ctx: ClerkTurnContext) -> None:
     merged_revealed_lore_ids, merged_revealed_edge_ids = _reconcile_secret_and_edge_reveals(
         ctx
     )
-    merged_claimed_prop_ids = _reconcile_claimed_props(ctx)
-    reconcile_validated_item_transfers(ctx)
+    if ctx.inventory_clerk_ran:
+        reconcile_inventory_clerk_into_context(ctx)
+        merged_claimed_prop_ids = list(
+            dict.fromkeys(
+                [
+                    *(ctx.completed_turn.world_snapshot.claimed_prop_ids or []),
+                    *(c.prop_id for c in ctx.validated_claimed_props),
+                ]
+            )
+        )
+    else:
+        merged_claimed_prop_ids = _reconcile_claimed_props(ctx)
+        reconcile_validated_item_transfers(ctx)
 
     snap = ctx.completed_turn.world_snapshot
     prior_edge_block_overrides = (

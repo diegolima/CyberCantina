@@ -17,6 +17,7 @@ from app.engine.character_agent import (
     resolve_roll_for_character,
 )
 from app.engine.clerk.actor_disclosures import snapshot_preservation_fields
+from app.engine.clerk.inventory_reconcile import apply_npc_inventory_clerk_ops
 from app.engine.clerk.context import (
     ClerkTurnContext,
     canonicalize_clerk_char_relational_events,
@@ -187,24 +188,29 @@ def _prepare_single_char_snapshot(
         for k, v in {**prev_rel, **upd_rel}.items()
         if k in allowed_rel_targets
     }
-    new_equipped, new_inventory = apply_character_inventory_delta(
-        existing_equipped=prev_st.equipped,
-        existing_inventory=prev_st.inventory,
-        delta=c_delta,
-        donor_pool=donor_pool,
-        recipient_id=ch.id,
-    )
-    new_equipped, new_inventory = apply_npc_validated_transfers(
-        ctx, ch.id, new_equipped, new_inventory
-    )
-    for claimed_prop in ctx.claimed_props_by_holder.get(ch.id, ()):
-        claimed_item = claimed_prop.to_item_instance()
-        claimed_key = normalize_item_key(claimed_item.name)
-        if all(
-            it.id != claimed_item.id and normalize_item_key(it.name) != claimed_key
-            for it in new_inventory
-        ):
-            new_inventory.append(claimed_item)
+    if ctx.inventory_clerk_ran:
+        new_equipped, new_inventory = apply_npc_inventory_clerk_ops(
+            ctx, ch.id, prev_st.equipped, prev_st.inventory
+        )
+    else:
+        new_equipped, new_inventory = apply_character_inventory_delta(
+            existing_equipped=prev_st.equipped,
+            existing_inventory=prev_st.inventory,
+            delta=c_delta,
+            donor_pool=donor_pool,
+            recipient_id=ch.id,
+        )
+        new_equipped, new_inventory = apply_npc_validated_transfers(
+            ctx, ch.id, new_equipped, new_inventory
+        )
+        for claimed_prop in ctx.claimed_props_by_holder.get(ch.id, ()):
+            claimed_item = claimed_prop.to_item_instance()
+            claimed_key = normalize_item_key(claimed_item.name)
+            if all(
+                it.id != claimed_item.id and normalize_item_key(it.name) != claimed_key
+                for it in new_inventory
+            ):
+                new_inventory.append(claimed_item)
 
     prev_care_for_idle = ensure_snapshot_care_state(
         prev_st,
@@ -308,13 +314,16 @@ def _reconcile_single_scene_character(
         ):
             vis_ceiling[eff_primary] = "local_whisper"
 
-    seized_from_me = tuple(
-        r.winner_id
-        for r in ctx.arbitration_rulings
-        if r.reason == "unrelinquished_transfer"
-        and r.prior_holder_id == ch.id
-        and r.winner_id not in ("none", ch.id)
-    )
+    if ctx.inventory_clerk_ran:
+        seized_from_me = tuple(ctx.seized_from_me_by_holder.get(ch.id, ()))
+    else:
+        seized_from_me = tuple(
+            r.winner_id
+            for r in ctx.arbitration_rulings
+            if r.reason == "unrelinquished_transfer"
+            and r.prior_holder_id == ch.id
+            and r.winner_id not in ("none", ch.id)
+        )
     signals = MechanicalTurnSignals(
         roll_outcome=char_roll.outcome_tier if char_roll else None,
         roll_check_role=char_roll.check_role if char_roll else None,
@@ -360,10 +369,14 @@ def reconcile_character_states_with_care(ctx: ClerkTurnContext) -> None:
         _reconcile_narrator_characters(ctx)
         return
 
-    donor_pool = collect_relinquished_item_instances(
-        scene_characters=ctx.scene_characters,
-        prev_states_by_char=ctx.prev_states_by_char,
-        character_deltas=ctx.char_deltas,
+    donor_pool = (
+        []
+        if ctx.inventory_clerk_ran
+        else collect_relinquished_item_instances(
+            scene_characters=ctx.scene_characters,
+            prev_states_by_char=ctx.prev_states_by_char,
+            character_deltas=ctx.char_deltas,
+        )
     )
     base_snaps_by_char: dict[str, CharacterStateSnapshot] = {}
     post_care_by_char: dict[str, AffectiveCareState] = {}

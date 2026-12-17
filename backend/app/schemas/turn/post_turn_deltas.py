@@ -541,6 +541,26 @@ class PostTurnStateDelta(BaseModel):
         default_factory=list,
         description="Visible room props spawned from holder drops or unclaimed NPC item removals in Phase 5.",
     )
+    player_items_equipped: list[str] = Field(
+        default_factory=list,
+        description="Item names newly equipped/worn by the player POV this turn.",
+    )
+    player_items_unequipped: list[str] = Field(
+        default_factory=list,
+        description="Item names stowed/unequipped by the player POV this turn.",
+    )
+    player_items_obtained: list[str] = Field(
+        default_factory=list,
+        description="Item names newly obtained/received by the player POV this turn.",
+    )
+    player_items_removed: list[str] = Field(
+        default_factory=list,
+        description="Item names dropped or handed away by the player POV this turn.",
+    )
+    player_items_consumed: list[str] = Field(
+        default_factory=list,
+        description="Item names consumed or destroyed by the player POV this turn.",
+    )
     spatial_access_changes: list[ResolvedSpatialAccessMutation] = Field(
         default_factory=list,
         description="Validated spatial access, lock override, clearance, and item-key bindings applied in Phase 5.",
@@ -597,6 +617,26 @@ _REMOTE_AGENT_EXCLUDED_FIELDS: tuple[str, ...] = (
     "physical_stance",
     "physical_context",
 )
+
+
+_LOCAL_AGENT_INVENTORY_FIELDS: tuple[str, ...] = (
+    "items_equipped",
+    "items_unequipped",
+    "items_obtained",
+    "items_removed",
+    "items_consumed",
+)
+
+
+def build_local_character_agent_json_schema() -> dict[str, Any]:
+    """Return CharacterAgentDelta JSON Schema without inventory fields (owned by Inventory Clerk)."""
+    schema = CharacterAgentDelta.model_json_schema()
+    props = schema.get("properties")
+    if isinstance(props, dict):
+        for key in _LOCAL_AGENT_INVENTORY_FIELDS:
+            props.pop(key, None)
+        schema["required"] = list(props.keys())
+    return schema
 
 
 def build_remote_character_agent_json_schema() -> dict[str, Any]:

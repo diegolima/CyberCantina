@@ -42,6 +42,9 @@ from app.schemas.turn.post_turn_world import (
     DroppedItemPropRecord,
     ImprovisedLocationSpec,
     ImprovisedLinkSpec,
+    InventoryClerkDelta,
+    InventoryOpKind,
+    InventoryOperationSpec,
     ExtractedCharacterMemory,
     ItemTransferSpec,
     MajorEventSpec,
@@ -52,6 +55,7 @@ from app.schemas.turn.post_turn_world import (
     SpatialAccessMutationSpec,
     WorldPostTurnDelta,
     LocationDisambiguationResult,
+    PlayerInventoryDelta,
     build_primary_world_clerk_json_schema,
 )
 from app.schemas.turn.post_turn_deltas import (
@@ -65,6 +69,7 @@ from app.schemas.turn.post_turn_deltas import (
     InventoryArbitrationResult,
     FastTravelSummary,
     PostTurnStateDelta,
+    build_local_character_agent_json_schema,
     build_remote_character_agent_json_schema,
 )
 from app.schemas.turn.progress_and_episodes import (
@@ -147,6 +152,9 @@ __all__ = [
     "FirstVisitMediaItem",
     "ImprovisedLocationSpec",
     "ImprovisedLinkSpec",
+    "InventoryOpKind",
+    "InventoryOperationSpec",
+    "InventoryClerkDelta",
     "ExtractedCharacterMemory",
     "ItemTransferSpec",
     "ResolvedItemTransfer",
@@ -158,6 +166,7 @@ __all__ = [
     "MajorEventRecord",
     "WorldPostTurnDelta",
     "LocationDisambiguationResult",
+    "PlayerInventoryDelta",
     "build_primary_world_clerk_json_schema",
     "CharacterLocationTransition",
     "ObjectiveAction",
@@ -169,6 +178,7 @@ __all__ = [
     "InventoryArbitrationResult",
     "FastTravelSummary",
     "PostTurnStateDelta",
+    "build_local_character_agent_json_schema",
     "build_remote_character_agent_json_schema",
     "CharacterSpotlightRole",
     "Phase3RosterEntry",

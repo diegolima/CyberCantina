@@ -196,7 +196,9 @@ def test_schema_field_order_primary_pruning_and_required_enforcement() -> None:
     assert "improvised_location" not in primary_schema.get("required", [])
     assert "ImprovisedLocationSpec" not in primary_schema.get("$defs", {})
     assert "MajorEventSpec" in primary_schema.get("$defs", {})
-    assert "PropClaim" in primary_schema.get("$defs", {})
+    assert "PropClaim" not in primary_schema.get("$defs", {})
+    assert "ItemTransferSpec" not in primary_schema.get("$defs", {})
+    assert "items_changed" in primary_schema.get("required", [])
 
     imp_schema = ImprovisedLocationSpec.model_json_schema()
     assert set(imp_schema["required"]) == set(imp_schema["properties"].keys())

@@ -37,10 +37,12 @@ from app.prompts.metadata import (  # noqa: F401
 )
 from app.prompts.system_defaults import (
     DEFAULT_APPOINTMENT_EXTRACTOR_SYSTEM,
+    DEFAULT_CLERK_INVENTORY_SYSTEM,
     DEFAULT_MOVEMENT_PLAN_SUGGEST_SYSTEM,
     DEFAULT_PROP_SPAWN_SYSTEM,
     DEFAULT_ROUTINE_EXTRACTOR_SYSTEM,
     PROMPT_KEY_APPOINTMENT_EXTRACTOR,
+    PROMPT_KEY_CLERK_INVENTORY,
     PROMPT_KEY_CLERK_MEMORY_COMPACTION,
     PROMPT_KEY_MOVEMENT_PLAN_SUGGEST,
     PROMPT_KEY_PROP_SPAWN,
@@ -270,13 +272,7 @@ DEFAULT_CLERK_POST_TURN_SYSTEM = (
     "Do NOT record one-off micro-actions, character gestures, banter, dice outcomes, or private character emotions.\n"
     "- scene_flags_removed (list of strings, default []): Actively review Current Scene Flags and list any flags that are no longer true, have concluded, or have been resolved.\n"
     "- revealed_secret_lore_ids (list of strings, default []): Review Candidate Unrevealed Secrets (if provided). Include a secret's exact ID ONLY if the substance of that secret was actually disclosed to, discovered by, or witnessed by the player in the public turn prose. NEVER include a secret merely because an NPC hinted vaguely or thought about it privately.\n"
-    "- claimed_props (list of {prop_id, holder_id}, default []): When Visible Portable Props at Current Location are listed, include ONLY props explicitly picked up, pocketed, or taken by 'player' or a co-present character_id.\n"
-    "- item_transfers (list of {item_id, from_holder_id, to_holder_id}, default []): When Transferable Held Items are listed, track tracked-item custody changes using exact item_id values:\n"
-    "  * Valid from_holder_id: 'player' or an active co-present character_id currently holding that item_id.\n"
-    "  * Valid to_holder_id: 'player', an active co-present character_id, or 'location' (dropping or setting the item down in the room).\n"
-    "  * Emit immediately on an uncontested voluntary offer or handoff (e.g. an NPC extending or holding out an item for the player to take—if the player refuses on the next turn, emit the reverse transfer then).\n"
-    "  * Do NOT emit on explicit same-turn refusals, conditional future promises ('if you do X, I will give you Y'), brief show-and-pocket inspections, or failed grab/theft d20 rolls.\n"
-    "  * Use read-only <previous_turn_context> (when provided) strictly to disambiguate pronouns or short references like 'the key' or 'I push it back'; NEVER re-emit prior-turn moves, flags, or transfers.\n"
+    "- items_changed (boolean, default false): Set true if ANY held item, worn/equipped gear, or visible room object changed hands, was offered/handed over, picked up, dropped, put on/drawn, stowed/taken off, consumed/destroyed, or newly acquired by the player or a co-present character in the prose this turn (triggers the dedicated Step-2 Inventory Clerk); false on pure-dialogue or item-unchanged turns.\n"
     "- spatial_access_mutations (list of {kind, from_location_id, to_location_id, bidirectional, actor_id, item_id, reason}, default []): When Spatial Access Candidates are shown or an adjacent blocked link's state clearly changed this turn (even when transition_type='stay'):\n"
     "  * 'world_unblocked' / 'world_relocked': door/gate physically left unlocked/propped open for anyone, or re-locked/re-sealed (world-wide state).\n"
     "  * 'bind_item_key': prose proved an existing held or just-claimed tracked key/keycard/pass (exact item_id) unlocks a specific link (set bidirectional=true unless clearly one-way).\n"
@@ -359,12 +355,6 @@ DEFAULT_CHARACTER_POST_TURN_SYSTEM = (
     "  * 'abandon': The Arc Objective was dropped or rendered impossible (clears to None; never invent filler quests during downtime).\n"
     "- objective_summary (string or null): Concise 1-sentence Arc Objective ONLY when objective_action is 'set' or 'refine'; else null.\n"
     "- objective_deadline_cue (string or null): Optional short in-world time/condition anchor (e.g. 'at daybreak', 'before the next Surge') when setting/refining; else null.\n"
-    "- items_equipped (list of strings, default []): Clothing, armor, or weapons {character_name} newly put on, drew, or wielded this turn.\n"
-    "- items_unequipped (list of strings, default []): Equipped items {character_name} holstered, stowed, or tucked back into carried inventory (not dropped).\n"
-    "- items_obtained (list of strings, default []): Objects {character_name} newly picked up, received, or pocketed into carried inventory. "
-    "Claim an item ONLY if the prose clearly establishes {character_name} took physical possession of it (ignore background props).\n"
-    "- items_removed (list of strings, default []): Items from Equipped or Carried Inventory that {character_name} dropped, set down, discarded, or handed over to someone else.\n"
-    "- items_consumed (list of strings, default []): Items from Equipped or Carried Inventory that {character_name} ate, drank, burned, expended, or destroyed (do NOT list consumed items in items_removed).\n"
     "- location_transition ('stay_here' | 'follow_player' | 'move_to_neighbor'):\n"
     "  * 'stay_here': {character_name} remained in the starting location (default for bystanders, or if the player left without them).\n"
     "  * 'follow_player': {character_name} explicitly moved together with, led, guided, or escorted the player into the new location in the Narrative Prose.\n"
@@ -786,6 +776,7 @@ FACTORY_DEFAULT_PROMPTS: dict[str, str] = {
     PROMPT_KEY_CLERK_SUMMARY: DEFAULT_CLERK_EPISODIC_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_BOOKMARK_SUMMARY: DEFAULT_CLERK_TURN_BOOKMARK_SUMMARY_SYSTEM,
     PROMPT_KEY_CLERK_POST_TURN: DEFAULT_CLERK_POST_TURN_SYSTEM,
+    PROMPT_KEY_CLERK_INVENTORY: DEFAULT_CLERK_INVENTORY_SYSTEM,
     PROMPT_KEY_CLERK_IMPROVISE_LOCATION: DEFAULT_CLERK_IMPROVISE_LOCATION_SYSTEM,
     PROMPT_KEY_CLERK_MEMORY_COMPACTION: DEFAULT_CLERK_MEMORY_COMPACTION_SYSTEM,
     PROMPT_KEY_PROP_SPAWN: DEFAULT_PROP_SPAWN_SYSTEM,

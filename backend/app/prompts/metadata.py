@@ -6,6 +6,7 @@ from typing import Any
 
 from app.prompts.system_defaults import (
     PROMPT_KEY_APPOINTMENT_EXTRACTOR,
+    PROMPT_KEY_CLERK_INVENTORY,
     PROMPT_KEY_CLERK_MEMORY_COMPACTION,
     PROMPT_KEY_MOVEMENT_PLAN_SUGGEST,
     PROMPT_KEY_PROP_SPAWN,
@@ -58,6 +59,7 @@ PRESET_PROMPT_KEYS: list[str] = [
 SYSTEM_PROMPT_KEYS: list[str] = [
     PROMPT_KEY_CLERK_PRE_TURN,
     PROMPT_KEY_CLERK_POST_TURN,
+    PROMPT_KEY_CLERK_INVENTORY,
     PROMPT_KEY_CHARACTER_POST_TURN,
     PROMPT_KEY_CLERK_ARBITRATION,
     PROMPT_KEY_ROUTING_CLASSIFIER,
@@ -319,13 +321,25 @@ SYSTEM_PROMPTS_METADATA: list[dict[str, Any]] = [
         "required_tags": ["WorldPostTurnDelta"],
     },
     {
+        "key": PROMPT_KEY_CLERK_INVENTORY,
+        "scope": "system",
+        "category": "simulation",
+        "title": "Post-Turn Inventory Clerk (Step 2)",
+        "description": (
+            "Single-owner Step-2 clerk handling all tracked item transfers, prop claims, room drops, "
+            "equip/unequip, consumption, and improvised item acquisitions for both the player and co-present NPCs."
+        ),
+        "available_variables": [],
+        "required_tags": ["InventoryClerkDelta"],
+    },
+    {
         "key": PROMPT_KEY_CHARACTER_POST_TURN,
         "scope": "system",
         "category": "simulation",
         "title": "Post-Turn Character State Agent",
         "description": (
             "Updates an individual present character's 2-4 word mood, valence/arousal drift, "
-            "directed stances toward the player and co-present NPCs, equipped/carried inventory, "
+            "directed stances toward the player and co-present NPCs, "
             "independent room movement, and personal memories."
         ),
         "available_variables": [
@@ -338,10 +352,10 @@ SYSTEM_PROMPTS_METADATA: list[dict[str, Any]] = [
         "key": PROMPT_KEY_CLERK_ARBITRATION,
         "scope": "system",
         "category": "simulation",
-        "title": "Clerk Inventory Dispute Arbitrator",
+        "title": "Clerk Inventory Dispute Arbitrator (Legacy)",
         "description": (
-            "Referees contested item claims when two Character State Agents claim the same item "
-            "or claim an item held by another character without relinquishment."
+            "Legacy/historical referee for contested item claims from pre-unified turns; "
+            "live turns are handled directly by the Step-2 Inventory Clerk."
         ),
         "available_variables": [],
         "required_tags": ["InventoryArbitrationResult"],

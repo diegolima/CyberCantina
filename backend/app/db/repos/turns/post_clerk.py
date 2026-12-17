@@ -23,6 +23,7 @@ from app.db.repos.fog_of_war import sync_post_clerk_pov_discoveries_conn
 from app.db.repos.turns.props_and_hydration import _merge_spawned_props
 from app.schemas.character import (
     CharacterStateSnapshot,
+    ItemInstance,
     coerce_item_list,
     dump_items_json,
     normalize_item_key,
@@ -33,7 +34,13 @@ from app.schemas.spatial_links import (
     _dedupe_schema_link_overrides,
     coerce_edge_block_overrides,
 )
-from app.schemas.turn import PostTurnStateDelta, SpawnedLocationProp, TurnNodeRecord, WorldStateSnapshot
+from app.schemas.turn import (
+    PlayerInventoryDelta,
+    PostTurnStateDelta,
+    SpawnedLocationProp,
+    TurnNodeRecord,
+    WorldStateSnapshot,
+)
 
 
 class TurnsPostClerkMixin:
@@ -239,6 +246,85 @@ class TurnsPostClerkMixin:
         return _overlay(clerk_equipped), _overlay(clerk_inventory)
 
     @staticmethod
+    def _apply_live_player_item_delta(
+        clerk_equipped: Sequence[PersonaItemInstance | ItemInstance],
+        clerk_inventory: Sequence[PersonaItemInstance | ItemInstance],
+        live_equipped: Sequence[PersonaItemInstance | ItemInstance],
+        live_inventory: Sequence[PersonaItemInstance | ItemInstance],
+        *,
+        delta: PlayerInventoryDelta,
+    ) -> tuple[list[PersonaItemInstance], list[PersonaItemInstance]]:
+        """Apply exact turn item deltas onto live POV items while preserving manual edits and link bindings."""
+        def _to_persona_inst(raw_item: PersonaItemInstance | ItemInstance) -> PersonaItemInstance:
+            if isinstance(raw_item, PersonaItemInstance):
+                return raw_item
+            return PersonaItemInstance.model_validate(raw_item.model_dump())
+
+        clerk_by_id: dict[str, PersonaItemInstance] = {}
+        clerk_by_key: dict[str, PersonaItemInstance] = {}
+        for raw_ci in [*clerk_equipped, *clerk_inventory]:
+            ci = _to_persona_inst(raw_ci)
+            clerk_by_id[ci.id] = ci
+            ck = normalize_item_key(ci.name)
+            if ck and ck not in clerk_by_key:
+                clerk_by_key[ck] = ci
+
+        def _with_clerk_links(it: PersonaItemInstance) -> PersonaItemInstance:
+            cm = clerk_by_id.get(it.id) or clerk_by_key.get(normalize_item_key(it.name))
+            if cm is None or not cm.unlocks_links:
+                return it
+            merged_links = _dedupe_schema_link_overrides(
+                [*it.unlocks_links, *cm.unlocks_links]
+            )[:32]
+            return it.model_copy(update={"unlocks_links": merged_links})
+
+        rem_ids = set(delta.removed_item_ids or ())
+        merged_eq = [
+            _with_clerk_links(_to_persona_inst(it))
+            for it in live_equipped
+            if "permanent" in it.flags or it.id not in rem_ids
+        ]
+        merged_inv = [
+            _with_clerk_links(_to_persona_inst(it))
+            for it in live_inventory
+            if "permanent" in it.flags or it.id not in rem_ids
+        ]
+        present_ids = {it.id for it in [*merged_eq, *merged_inv]}
+        present_keys = {normalize_item_key(it.name) for it in [*merged_eq, *merged_inv]}
+
+        for added in delta.added_items:
+            ak = normalize_item_key(added.name)
+            if added.id not in present_ids and ak not in present_keys:
+                merged_inv.append(_with_clerk_links(added))
+                present_ids.add(added.id)
+                present_keys.add(ak)
+        for acq_eq in delta.acquired_equipped_items:
+            ak = normalize_item_key(acq_eq.name)
+            if acq_eq.id not in present_ids and ak not in present_keys:
+                merged_eq.append(_with_clerk_links(acq_eq))
+                present_ids.add(acq_eq.id)
+                present_keys.add(ak)
+
+        equip_ids = set(delta.equipped_item_ids or ())
+        unequip_ids = set(delta.unequipped_item_ids or ())
+        if not equip_ids and not unequip_ids:
+            return merged_eq, merged_inv
+
+        final_eq: list[PersonaItemInstance] = []
+        final_inv: list[PersonaItemInstance] = []
+        for it in merged_eq:
+            if it.id in unequip_ids and it.id not in equip_ids:
+                final_inv.append(it)
+            else:
+                final_eq.append(it)
+        for it in merged_inv:
+            if it.id in equip_ids:
+                final_eq.append(it)
+            else:
+                final_inv.append(it)
+        return final_eq, final_inv
+
+    @staticmethod
     def _sync_post_clerk_pov_location_and_persona_conn(
         conn: sqlite3.Connection,
         *,
@@ -292,12 +378,16 @@ class TurnsPostClerkMixin:
                 ),
             )
 
-    @staticmethod
+    @classmethod
     def _upsert_single_post_clerk_character_state_conn(
+        cls,
         conn: sqlite3.Connection,
         *,
         turn_id: str,
         st: CharacterStateSnapshot,
+        is_active_pov: bool = False,
+        player_inventory_delta: PlayerInventoryDelta | None = None,
+        clerk_player_state: PersonaTurnStateSnapshot | None = None,
     ) -> None:
         live_row = conn.execute(
             "SELECT equipped_json, inventory_json, affective_state_json, join_meta_json FROM character_states WHERE turn_id = ? AND character_id = ?",
@@ -308,9 +398,22 @@ class TurnsPostClerkMixin:
         if live_row:
             live_eq = coerce_item_list(json.loads(live_row["equipped_json"] or "[]"), default_is_secret=False)
             live_inv = coerce_item_list(json.loads(live_row["inventory_json"] or "[]"), default_is_secret=True)
-            merged_eq, merged_inv = _merge_live_clerk_state_items(
-                st.equipped, st.inventory, live_eq, live_inv
-            )
+            if is_active_pov and player_inventory_delta is not None:
+                ref_eq = clerk_player_state.equipped if clerk_player_state is not None else st.equipped
+                ref_inv = clerk_player_state.inventory if clerk_player_state is not None else st.inventory
+                p_eq, p_inv = cls._apply_live_player_item_delta(
+                    ref_eq,
+                    ref_inv,
+                    live_eq,
+                    live_inv,
+                    delta=player_inventory_delta,
+                )
+                merged_eq = [ItemInstance.model_validate(it.model_dump()) for it in p_eq]
+                merged_inv = [ItemInstance.model_validate(it.model_dump()) for it in p_inv]
+            else:
+                merged_eq, merged_inv = _merge_live_clerk_state_items(
+                    st.equipped, st.inventory, live_eq, live_inv
+                )
             if eff_care is None and "affective_state_json" in live_row.keys():
                 eff_care = _parse_care_state_json(live_row["affective_state_json"])
             if eff_join_meta is None and "join_meta_json" in live_row.keys():
@@ -401,6 +504,7 @@ class TurnsPostClerkMixin:
         updated_persona_turn_state: PersonaTurnStateSnapshot | None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
         removed_player_item_ids: set[str] | None = None,
+        player_inventory_delta: PlayerInventoryDelta | None = None,
     ) -> tuple[str | None, dict[str, CharacterStateSnapshot]]:
         """Upsert updated persona_turn_states and live-merged character_states rows."""
         camp_row = conn.execute(
@@ -425,6 +529,13 @@ class TurnsPostClerkMixin:
         )
         is_persona_pov = not turn_pov_id or turn_pov_id == persona_char_id
 
+        eff_delta = player_inventory_delta
+        if eff_delta is None and (claimed_player_items is not None or removed_player_item_ids is not None):
+            eff_delta = PlayerInventoryDelta(
+                added_items=list(claimed_player_items or ()),
+                removed_item_ids=set(removed_player_item_ids or ()),
+            )
+
         merged_p_eq: list[PersonaItemInstance] = []
         merged_p_inv: list[PersonaItemInstance] = []
         if updated_persona_turn_state is not None:
@@ -438,7 +549,23 @@ class TurnsPostClerkMixin:
                     "SELECT equipped_json, inventory_json FROM character_states WHERE turn_id = ? AND character_id = ?",
                     (turn_id, turn_pov_id),
                 ).fetchone()
-            if live_row:
+            if live_row and eff_delta is not None:
+                live_eq = [
+                    PersonaItemInstance.model_validate(it)
+                    for it in json.loads(live_row["equipped_json"] or "[]")
+                ]
+                live_inv = [
+                    PersonaItemInstance.model_validate(it)
+                    for it in json.loads(live_row["inventory_json"] or "[]")
+                ]
+                merged_p_eq, merged_p_inv = cls._apply_live_player_item_delta(
+                    list(updated_persona_turn_state.equipped),
+                    list(updated_persona_turn_state.inventory),
+                    live_eq,
+                    live_inv,
+                    delta=eff_delta,
+                )
+            elif live_row:
                 live_eq = [
                     PersonaItemInstance.model_validate(it)
                     for it in json.loads(live_row["equipped_json"] or "[]")
@@ -504,7 +631,12 @@ class TurnsPostClerkMixin:
         )
         for st in clerk_states:
             cls._upsert_single_post_clerk_character_state_conn(
-                conn, turn_id=turn_id, st=st
+                conn,
+                turn_id=turn_id,
+                st=st,
+                is_active_pov=(turn_pov_id is not None and st.character_id == turn_pov_id),
+                player_inventory_delta=eff_delta,
+                clerk_player_state=updated_persona_turn_state,
             )
         return turn_pov_id, clerk_by_cid
 
@@ -519,6 +651,7 @@ class TurnsPostClerkMixin:
         updated_persona_turn_state: PersonaTurnStateSnapshot | None = None,
         claimed_player_items: list[PersonaItemInstance] | None = None,
         removed_player_item_ids: set[str] | None = None,
+        player_inventory_delta: PlayerInventoryDelta | None = None,
         appointment_history_rows: Sequence[Mapping[str, Any]] | None = None,
     ) -> TurnNodeRecord:
         """Commit Phase 4 Post-Turn Clerk mutations (clock advance, spatial move, affect notes)."""
@@ -548,6 +681,7 @@ class TurnsPostClerkMixin:
                 updated_persona_turn_state=updated_persona_turn_state,
                 claimed_player_items=claimed_player_items,
                 removed_player_item_ids=removed_player_item_ids,
+                player_inventory_delta=player_inventory_delta,
             )
             sync_post_clerk_pov_discoveries_conn(
                 conn,

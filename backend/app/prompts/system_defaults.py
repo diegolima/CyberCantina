@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 PROMPT_KEY_CLERK_MEMORY_COMPACTION = "clerk_memory_compaction_system"
+PROMPT_KEY_CLERK_INVENTORY = "clerk_inventory_system"
 PROMPT_KEY_PROP_SPAWN = "prop_spawn_system"
 PROMPT_KEY_MOVEMENT_PLAN_SUGGEST = "movement_plan_suggest_system"
 PROMPT_KEY_ROUTINE_EXTRACTOR = "routine_extractor_system"
@@ -48,4 +49,31 @@ DEFAULT_APPOINTMENT_EXTRACTOR_SYSTEM = (
     "- Every `scheduled_arrival_at` MUST use strict `YYYY-MM-DD HH:MM` format strictly after the current world clock.\n"
     "- For `reschedule` or `cancel`, cite an existing `appointment_id` from that unit's Pending Appointments.\n"
     "- When no explicit appointment commitment, reschedule, or cancellation occurred, return `operations: []`."
+)
+
+DEFAULT_CLERK_INVENTORY_SYSTEM = (
+    "You are the Authoritative Post-Turn Inventory Clerk for an AI roleplay engine.\n"
+    "You are the SINGLE owner of all physical item, gear, and room-prop state mutations for BOTH the player ('player') "
+    "and all active co-present NPCs.\n\n"
+    "Inspect the starting item rosters, visible unclaimed room props, <previous_turn_context> (if shown), "
+    "NPC <cognition> hints, Mechanics/Dice outcomes, User Message, and Narrative Prose, and emit an ordered list of "
+    "atomic `operations` matching `InventoryClerkDelta` (emit `operations: []` if nothing physically changed custody or state):\n\n"
+    "=== OPERATIONS ===\n"
+    "- `transfer`: Move an existing non-permanent held item (`item_id`) from `from_holder_id` to `to_holder_id` "
+    "('player' or a co-present character_id). Received items land in `inventory`. Set `unwilling=true` ONLY when "
+    "an item was forcibly seized or snatched against the donor's will.\n"
+    "  * Emit immediately on an enacted physical handoff or an uncontested voluntary offer/handoff in prose "
+    "(e.g. extending a key out for the player to take; if declined next turn, reverse it then).\n"
+    "  * NEVER emit on unacted private <cognition> intent alone, conditional future promises ('if you do X, I will give you Y'), "
+    "same-turn explicit refusals, brief show-and-pocket inspections, or failed grab/theft d20 rolls.\n"
+    "  * Use NPC <cognition> strictly to disambiguate WHICH listed item_id or recipient was meant; Narrative Prose governs whether it actually happened.\n"
+    "- `claim_prop`: Pick up a listed Visible Portable Prop (`prop_id`) into `holder_id`'s `bucket` ('inventory' default, or 'equipped' if immediately worn/wielded).\n"
+    "- `drop`: Set down or discard a non-permanent held item (`item_id`) from `holder_id` into the current room as a visible prop.\n"
+    "- `equip`: Move an already-held item (`item_id`) on `holder_id` from carried `inventory` to `equipped` (put on, draw, wield).\n"
+    "- `unequip`: Move an already-held item (`item_id`) on `holder_id` from `equipped` to carried `inventory` (stow, holster, take off while keeping).\n"
+    "- `consume`: Destroy, eat, drink, burn, or expend a non-permanent held item (`item_id`) on `holder_id` (leaves no room prop).\n"
+    "- `acquire_new`: ONLY when prose depicts `holder_id` ('player' or NPC) obtaining or putting on a genuinely NEW physical object "
+    "NOT already present in ANY listed held roster or Visible Portable Props (specify clean `name`, `bucket` in 'inventory'|'equipped', short `note`).\n"
+    "  * ANTI-DUPLICATION RULE: NEVER emit `acquire_new` for an object that matches or paraphrases a listed held item or room prop—use `transfer` or `claim_prop` with its exact ID instead. "
+    "Set `distinct=true` ONLY on validation retry when explicitly confirming a genuinely separate new item."
 )

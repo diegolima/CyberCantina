@@ -206,6 +206,62 @@ def item_names_match_word_bounded(a_raw: str | ItemInstance, b_raw: str | ItemIn
     return False
 
 
+_NEAR_DUP_DESCRIPTOR_ADJECTIVES: frozenset[str] = _GENERIC_ITEM_ADJECTIVES | {
+    "ornate",
+    "tarnished",
+    "rusted",
+    "rusty",
+    "battered",
+    "cracked",
+    "chipped",
+    "broken",
+    "faded",
+    "weathered",
+    "polished",
+    "dull",
+    "scratched",
+    "dusty",
+    "spare",
+    "extra",
+    "tiny",
+    "shiny",
+    "simple",
+    "plain",
+    "fancy",
+}
+
+
+def items_near_duplicate(a_raw: str | ItemInstance, b_raw: str | ItemInstance) -> bool:
+    """Return True when two item names refer to the same or paraphrased object (e.g. adjective swaps)."""
+    if item_names_match_word_bounded(a_raw, b_raw):
+        return True
+    a_tokens = _significant_item_tokens(normalize_inventory_item(a_raw))
+    b_tokens = _significant_item_tokens(normalize_inventory_item(b_raw))
+    if not a_tokens or not b_tokens:
+        return False
+
+    a_core = [t for t in a_tokens if t not in _NEAR_DUP_DESCRIPTOR_ADJECTIVES]
+    b_core = [t for t in b_tokens if t not in _NEAR_DUP_DESCRIPTOR_ADJECTIVES]
+    if not a_core or not b_core:
+        return False
+
+    a_set = set(a_core)
+    b_set = set(b_core)
+    if a_set == b_set:
+        return True
+
+    head_a = a_core[-1]
+    head_b = b_core[-1]
+    if head_a != head_b or len(head_a) < 3:
+        return False
+    if a_set <= b_set or b_set <= a_set:
+        return True
+    union = a_set | b_set
+    if not union:
+        return False
+    return (len(a_set & b_set) / len(union)) >= 0.5
+
+
 def matches_inventory_query(existing_item: str | ItemInstance, queries: set[str]) -> bool:
     """Return True if existing_item matches any query by exact normalized name or whole-word token subset."""
     if not queries:

@@ -24,6 +24,7 @@ from app.prompts import (
     PRESET_PROMPT_KEYS,
     PROMPT_KEY_ACTOR_ZONE1,
     PROMPT_KEY_CHARACTER_COGNITION,
+    PROMPT_KEY_CLERK_INVENTORY,
     PROMPT_KEY_CLERK_MEMORY_COMPACTION,
     PROMPT_KEY_CLERK_POST_TURN,
     PROMPT_KEY_CLERK_SUMMARY,
@@ -51,15 +52,15 @@ from tests.factories import seed_character, seed_world
 
 
 def test_authoritative_prompt_partition_and_expected_variables() -> None:
-    """Verify exact 15 preset + 14 system = 29 prompt partition with unique keys."""
+    """Verify exact 15 preset + 15 system = 30 prompt partition with unique keys."""
     assert len(PRESET_PROMPT_KEYS) == 15
-    assert len(SYSTEM_PROMPT_KEYS) == 14
-    assert len(ALL_PROMPT_KEYS) == 29
+    assert len(SYSTEM_PROMPT_KEYS) == 15
+    assert len(ALL_PROMPT_KEYS) == 30
     assert set(PRESET_PROMPT_KEYS).isdisjoint(set(SYSTEM_PROMPT_KEYS))
     assert set(FACTORY_DEFAULT_PROMPTS.keys()) == set(ALL_PROMPT_KEYS)
     assert len(PRESET_PROMPTS_METADATA) == 15
-    assert len(SYSTEM_PROMPTS_METADATA) == 14
-    assert len(PROMPTS_METADATA) == 29
+    assert len(SYSTEM_PROMPTS_METADATA) == 15
+    assert len(PROMPTS_METADATA) == 30
     assert {m["key"] for m in PRESET_PROMPTS_METADATA} == set(PRESET_PROMPT_KEYS)
     assert {m["key"] for m in SYSTEM_PROMPTS_METADATA} == set(SYSTEM_PROMPT_KEYS)
 
@@ -722,6 +723,20 @@ async def test_clerk_prepare_context_fallback_and_narrow_routine_extractor_guard
 
     repo.upsert_system_prompt_override(PROMPT_KEY_CLERK_MEMORY_COMPACTION, "SYS COMPACT OVERRIDE")
     repo.upsert_system_prompt_override(PROMPT_KEY_ROUTINE_EXTRACTOR, "SYS ROUTINE OVERRIDE")
+    repo.upsert_system_prompt_override(PROMPT_KEY_CLERK_INVENTORY, "SYS INVENTORY OVERRIDE")
+
+    from app.routers.campaign_routes.turn_exec.phase5_dispatch import _attach_optional_prompt_kwargs
+
+    def _stub_phase5(*, inventory_prompt_template: str | None = None, **_kw: Any) -> None:
+        return None
+
+    attached: dict[str, Any] = {"world_id": bundle.world.id}
+    _attach_optional_prompt_kwargs(
+        _stub_phase5,
+        attached,
+        {PROMPT_KEY_CLERK_INVENTORY: "ATTACHED INV"},
+    )
+    assert attached["inventory_prompt_template"] == "ATTACHED INV"
 
     turns = repo.list_campaign_turn_nodes(bundle.campaign.id)
     assert turns
@@ -741,6 +756,7 @@ async def test_clerk_prepare_context_fallback_and_narrow_routine_extractor_guard
     await prepare_clerk_context(ctx)
     assert ctx.memory_compaction_prompt_template == "SYS COMPACT OVERRIDE"
     assert ctx.routine_extractor_prompt_template == "SYS ROUTINE OVERRIDE"
+    assert ctx.inventory_prompt_template == "SYS INVENTORY OVERRIDE"
 
     # Narrow monkeypatched extract_fn (no prompt_template param or **kwargs) must not raise TypeError
     called: list[str] = []

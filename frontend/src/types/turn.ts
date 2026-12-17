@@ -49,14 +49,18 @@ import type {
 import type { CampaignRoutingMode, TurnRoutingDecision } from "./routing";
 import type { TurnTelemetry } from "./telemetry";
 import type {
+  ArbitrationRulingRecord,
   DroppedItemPropRecord,
   ItemTransferRecord,
   ItemTransferSpec,
+  PlayerInventoryDeltaFields,
 } from "./turnInventory";
 export type {
+  ArbitrationRulingRecord,
   DroppedItemPropRecord,
   ItemTransferRecord,
   ItemTransferSpec,
+  PlayerInventoryDeltaFields,
 } from "./turnInventory";
 import type {
   CompassDirection,
@@ -283,22 +287,13 @@ export interface WorldPostTurnDelta {
   scene_flags_removed: string[];
   claimed_props?: PropClaim[];
   item_transfers?: ItemTransferSpec[];
+  items_changed?: boolean;
   admit_waiting_character_ids?: string[];
   player_physical_stance?: PhysicalStance;
   player_physical_context?: string;
 }
 
-export interface ArbitrationRulingRecord {
-  item_name: string;
-  reason: "multi_claim" | "unrelinquished_transfer";
-  claimant_ids: string[];
-  prior_holder_id?: string | null;
-  winner_id: string;
-  winner_label: string;
-  rationale: string;
-}
-
-export interface PostTurnStateDelta {
+export interface PostTurnStateDelta extends PlayerInventoryDeltaFields {
   elapsed_minutes: number;
   new_world_timestamp?: string | null;
   entered_location_name?: string | null;

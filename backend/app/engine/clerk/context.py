@@ -43,11 +43,13 @@ from app.schemas.turn import (
     DroppedItemPropRecord,
     EpisodicChunkLLMOutput,
     EpisodicChunkRecord,
+    InventoryOperationSpec,
     ObjectiveTransitionRecord,
     PersonaGossipEvent,
     Phase4ProgressCallback,
     Phase4ProgressEvent,
     Phase5ProgressCallback,
+    PlayerInventoryDelta,
     PropClaim,
     ResolvedItemTransfer,
     ResolvedSpatialAccessMutation,
@@ -236,6 +238,7 @@ class ClerkTurnContext:
     improvise_location_prompt_template: str | None = None
     character_post_turn_prompt_template: str | None = None
     arbitration_prompt_template: str | None = None
+    inventory_prompt_template: str | None = None
     summary_prompt_template: str | None = None
     memory_compaction_prompt_template: str | None = None
     routine_extractor_prompt_template: str | None = None
@@ -332,6 +335,27 @@ class ClerkTurnContext:
     newly_revealed_ids: list[str] = field(default_factory=list)
     validated_claimed_props: list[PropClaim] = field(default_factory=list)
     claimed_props_by_holder: dict[str, list[LocationProp]] = field(default_factory=dict)
+    world_delta_used_live_llm: bool = False
+    inventory_clerk_ran: bool = False
+    inventory_clerk_ops: list[InventoryOperationSpec] = field(default_factory=list)
+    seized_from_me_by_holder: dict[str, list[str]] = field(default_factory=dict)
+    player_consumed_item_ids: set[str] = field(default_factory=set)
+    player_claimed_prop_equipped_ids: set[str] = field(default_factory=set)
+    npc_claimed_prop_equipped_ids: dict[str, set[str]] = field(default_factory=dict)
+    player_acquired_inventory_items: list[PersonaItemInstance] = field(default_factory=list)
+    player_acquired_equipped_items: list[PersonaItemInstance] = field(default_factory=list)
+    player_equip_item_ids: set[str] = field(default_factory=set)
+    player_unequip_item_ids: set[str] = field(default_factory=set)
+    player_items_equipped: list[str] = field(default_factory=list)
+    player_items_unequipped: list[str] = field(default_factory=list)
+    player_items_obtained: list[str] = field(default_factory=list)
+    player_items_removed: list[str] = field(default_factory=list)
+    player_items_consumed: list[str] = field(default_factory=list)
+    npc_consumed_ids_by_char: dict[str, set[str]] = field(default_factory=dict)
+    npc_acquired_inventory_by_char: dict[str, list[ItemInstance]] = field(default_factory=dict)
+    npc_acquired_equipped_by_char: dict[str, list[ItemInstance]] = field(default_factory=dict)
+    npc_equip_ids_by_char: dict[str, set[str]] = field(default_factory=dict)
+    npc_unequip_ids_by_char: dict[str, set[str]] = field(default_factory=dict)
     validated_item_transfers: list[ResolvedItemTransfer] = field(default_factory=list)
     transferred_out_ids_by_holder: dict[str, set[str]] = field(default_factory=dict)
     transferred_in_items_by_holder: dict[str, list[ItemInstance | PersonaItemInstance]] = field(default_factory=dict)
@@ -367,6 +391,7 @@ class ClerkTurnContext:
     resolved_player_context: str = ""
     claimed_player_items: list[PersonaItemInstance] = field(default_factory=list)
     removed_player_item_ids: set[str] | None = None
+    player_inventory_delta: PlayerInventoryDelta | None = None
     spatial_access_changes: list[ResolvedSpatialAccessMutation] = field(default_factory=list)
     objective_transitions: dict[str, ObjectiveTransitionRecord] = field(default_factory=dict)
     verified_gossip: list[PersonaGossipEvent] = field(default_factory=list)

@@ -636,10 +636,14 @@ erDiagram
 | `backend/app/engine/clerk/gossip.py` | Scene-flag merging, prose-verified persona gossip exchange, and persona unlock tracking. |
 | `backend/app/engine/clerk/heuristics.py` | Offline heuristic post-turn world and spatial/inventory delta extraction. |
 | `backend/app/engine/clerk/inventory.py` | Inventory item normalization, removal matching, merging, and heuristic item deltas. |
+| `backend/app/engine/clerk/inventory_clerk.py` | Conditional Step-2 structured Inventory Clerk (single owner of item mutations). |
+| `backend/app/engine/clerk/inventory_custody.py` | Custody table collection and holder/item normalization for Step-2 Inventory Clerk. |
+| `backend/app/engine/clerk/inventory_reconcile.py` | Single-owner Step-2 Inventory Clerk virtual custody simulation and reconciliation. |
 | `backend/app/engine/clerk/item_transfers.py` | Phase 5 post-turn tracked item transfers, validation, and room-prop drop spawning. |
 | `backend/app/engine/clerk/memories.py` | Heuristic character memory extraction, deduplication, resolution, and compaction. |
 | `backend/app/engine/clerk/objectives.py` | Post-turn character Arc Objective transition guardrails. |
 | `backend/app/engine/clerk/pipeline.py` | Phase 5 async post-turn clerk orchestrator and passive bystander fast-pathing. |
+| `backend/app/engine/clerk/player_inventory.py` | Stage 4A.5 player / active-POV custody hydration and post-turn state settlement. |
 | `backend/app/engine/clerk/remote_comms.py` | Phase 5 clerk helpers for dispatching and reconciling remote_comms participants. |
 | `backend/app/engine/clerk/spatial_access_mutations.py` | Stage 4A.5 player custody settlement, Clerk candidate context, and spatial access mutations. |
 | `backend/app/engine/clerk/spatial_improviser.py` | Phase 5 Stage 0 Step 2: conditional location hydration and mismatch disambiguation. |
@@ -1378,6 +1382,7 @@ erDiagram
 | `frontend/src/components/inspector/agentChanges/CharacterChangesModalView.tsx` |
 | `frontend/src/components/inspector/agentChanges/CharacterInventoryAndMemoryCards.tsx` |
 | `frontend/src/components/inspector/agentChanges/ClerkChangesModalView.tsx` |
+| `frontend/src/components/inspector/agentChanges/ClerkInventoryChangesSection.tsx` |
 | `frontend/src/components/inspector/agentChanges/agentChangesShared.tsx` |
 | `frontend/src/components/inspector/miniMapClusters.ts` |
 | `frontend/src/components/inspector/miniMapGeometry.ts` |

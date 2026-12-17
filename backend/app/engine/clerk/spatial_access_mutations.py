@@ -8,6 +8,10 @@ import logging
 from typing import Any
 
 from app.engine.clerk.context import ClerkTurnContext
+from app.engine.clerk.player_inventory import (  # noqa: F401
+    _hydrate_pov_player_state,
+    settle_player_post_turn_state,
+)
 from app.engine.spatial_access import (
     format_exit_access_tag,
     resolve_actor_edge_access,
@@ -17,16 +21,9 @@ from app.engine.spatial_access import (
 from app.schemas.character import (
     CharacterStateSnapshot,
     ItemInstance,
-    normalize_item_key,
 )
 from app.schemas.party import MovementPlan
-from app.schemas.persona import PersonaItemInstance, PersonaTurnStateSnapshot
-from app.schemas.physical import (
-    is_physical_state_established,
-    normalize_physical_stance,
-    resolve_post_turn_physical_state,
-    sanitize_physical_context,
-)
+from app.schemas.persona import PersonaItemInstance
 from app.schemas.spatial_links import (
     MovementLinkOverride,
     _dedupe_schema_link_overrides,
@@ -180,168 +177,6 @@ def build_spatial_access_candidates_prompt_block(
         + f"\nValid Access Actor IDs: {', '.join(actor_ids)}"
         + items_line
         + "\n"
-    )
-
-
-def _hydrate_pov_player_state(
-    ctx: ClerkTurnContext,
-    resolved_player_stance: str,
-    resolved_player_context: str,
-) -> None:
-    if ctx.current_player_state is None and ctx.prior_branch_turns and ctx.is_persona_pov():
-        get_pts = getattr(ctx.repo, "get_campaign_persona_turn_state", None)
-        if callable(get_pts):
-            prior_state = get_pts(ctx.prior_branch_turns[-1].id)
-            if isinstance(prior_state, PersonaTurnStateSnapshot):
-                ctx.current_player_state = prior_state
-
-    if ctx.current_player_state is not None:
-        ctx.current_player_state = ctx.current_player_state.model_copy(
-            update={
-                "turn_id": ctx.completed_turn.id,
-                "physical_stance": resolved_player_stance,
-                "physical_context": resolved_player_context,
-                "player_bypass_blocked_links": _dedupe_schema_link_overrides(
-                    list(ctx.current_player_state.player_bypass_blocked_links)
-                ),
-            }
-        )
-        return
-
-    eff_pov = ctx.effective_pov_actor_id()
-    pov_prev_st = ctx.prev_states_by_char.get(eff_pov) or (ctx.prior_branch_turns[-1].character_states.get(eff_pov) if ctx.prior_branch_turns else None) if eff_pov else None
-    pov_char = next((c for c in ctx.known_participants if c.id == eff_pov), None) if eff_pov else None
-    if pov_char is None and eff_pov and ctx.character is not None and ctx.character.id == eff_pov:
-        pov_char = ctx.character
-    if pov_char is None and eff_pov and callable(get_char_fn := getattr(ctx.repo, "get_character", None)):
-        try:
-            pov_char = get_char_fn(eff_pov, campaign_id=ctx.campaign_id, valid_turn_ids=ctx.valid_turn_ids)
-        except Exception:
-            pov_char = None
-    if (not ctx.is_persona_pov() or ctx.persona_snapshot is None) and (pov_prev_st is not None or pov_char is not None):
-        src_eq = pov_prev_st.equipped if pov_prev_st is not None else (pov_char.equipped if pov_char else [])
-        src_inv = pov_prev_st.inventory if pov_prev_st is not None else (pov_char.inventory if pov_char else [])
-        src_bypass = list(pov_prev_st.bypass_blocked_links) if pov_prev_st is not None else []
-        ctx.current_player_state = PersonaTurnStateSnapshot(
-            turn_id=ctx.completed_turn.id,
-            equipped=[PersonaItemInstance.model_validate(it.model_dump()) for it in src_eq],
-            inventory=[PersonaItemInstance.model_validate(it.model_dump()) for it in src_inv],
-            physical_stance=resolved_player_stance,
-            physical_context=resolved_player_context,
-            player_bypass_blocked_links=src_bypass,
-        )
-    else:
-        ctx.current_player_state = PersonaTurnStateSnapshot(
-            turn_id=ctx.completed_turn.id,
-            equipped=list(ctx.persona_snapshot.equipped) if ctx.persona_snapshot else [],
-            inventory=list(ctx.persona_snapshot.inventory) if ctx.persona_snapshot else [],
-            physical_stance=resolved_player_stance,
-            physical_context=resolved_player_context,
-            player_bypass_blocked_links=[],
-        )
-
-
-def settle_player_post_turn_state(
-    ctx: ClerkTurnContext,
-) -> tuple[str, str, list[PersonaItemInstance], set[str] | None]:
-    """Settle player physical stance, custody transfers, and claimed prop `unlocks_links`."""
-    if ctx.player_state_settled:
-        return (
-            ctx.resolved_player_stance,
-            ctx.resolved_player_context,
-            ctx.claimed_player_items,
-            ctx.removed_player_item_ids,
-        )
-
-    if ctx.is_static_describe:
-        resolved_player_stance = ctx.prev_player_stance
-        resolved_player_context = ctx.prev_player_context
-        player_reset_reason = None
-    else:
-        raw_player_stance = normalize_physical_stance(ctx.world_delta.player_physical_stance)
-        raw_player_ctx = sanitize_physical_context(ctx.world_delta.player_physical_context)
-        if (
-            raw_player_stance == "unspecified"
-            and not raw_player_ctx
-            and is_physical_state_established(ctx.prev_player_stance, ctx.prev_player_context)
-        ):
-            raw_player_stance = ctx.prev_player_stance
-            raw_player_ctx = ctx.prev_player_context
-        resolved_player_stance, resolved_player_context, player_reset_reason = (
-            resolve_post_turn_physical_state(
-                ctx.prev_player_stance,
-                ctx.prev_player_context,
-                raw_player_stance,
-                raw_player_ctx,
-                location_changed=ctx.location_changed,
-                time_elapsed_minutes=ctx.turn_elapsed,
-            )
-        )
-    if player_reset_reason is not None:
-        ctx.physical_reset_reasons[ctx.effective_pov_actor_id() or "user"] = player_reset_reason
-
-    _hydrate_pov_player_state(ctx, resolved_player_stance, resolved_player_context)
-
-    added_player_items: list[PersonaItemInstance] = []
-    removed_player_item_ids: set[str] = set()
-    if not ctx.is_narrator_turn and not ctx.is_static_describe:
-        out_ids = ctx.transferred_out_ids_by_holder.get("player", set())
-        if out_ids:
-            removed_player_item_ids = set(out_ids)
-            next_eq = [
-                it
-                for it in ctx.current_player_state.equipped
-                if "permanent" in it.flags or it.id not in out_ids
-            ]
-            next_inv = [
-                it
-                for it in ctx.current_player_state.inventory
-                if "permanent" in it.flags or it.id not in out_ids
-            ]
-            ctx.current_player_state = ctx.current_player_state.model_copy(
-                update={"equipped": next_eq, "inventory": next_inv}
-            )
-
-        for raw_transferred in ctx.transferred_in_items_by_holder.get("player", []):
-            if isinstance(raw_transferred, PersonaItemInstance):
-                added_player_items.append(raw_transferred)
-
-    for claimed_prop in ctx.claimed_props_by_holder.get("player", []):
-        added_player_items.append(
-            PersonaItemInstance(
-                id=claimed_prop.id, name=claimed_prop.name, note=claimed_prop.note,
-                directives=getattr(claimed_prop, "directives", "") or "",
-                flags=list(claimed_prop.flags),
-                lore_id=claimed_prop.lore_id,
-                is_secret=False,
-                trigger_keywords=[claimed_prop.name.lower()],
-                unlocks_links=[ov.model_copy() for ov in claimed_prop.unlocks_links],
-            )
-        )
-
-    if added_player_items:
-        next_player_inv = list(ctx.current_player_state.inventory)
-        for added_inst in added_player_items:
-            added_key = normalize_item_key(added_inst.name)
-            if all(
-                it.id != added_inst.id and normalize_item_key(it.name) != added_key
-                for it in [*ctx.current_player_state.equipped, *next_player_inv]
-            ):
-                next_player_inv.append(added_inst)
-        ctx.current_player_state = ctx.current_player_state.model_copy(
-            update={"inventory": next_player_inv}
-        )
-
-    ctx.player_state_settled = True
-    ctx.resolved_player_stance = resolved_player_stance
-    ctx.resolved_player_context = resolved_player_context
-    ctx.claimed_player_items = added_player_items
-    ctx.removed_player_item_ids = removed_player_item_ids or None
-    return (
-        resolved_player_stance,
-        resolved_player_context,
-        added_player_items,
-        ctx.removed_player_item_ids,
     )
 
 

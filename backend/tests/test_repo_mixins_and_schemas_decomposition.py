@@ -70,7 +70,7 @@ def test_schema_subpackages_preserve_all_exports_and_transitive_reexports() -> N
 
     assert len(set(char_mod.__all__)) == 69  # 62 + 5 world-bundled + 2 unified-actors contracts
     assert len(set(world_mod.__all__)) == 118  # 117 + CampaignSaveWorldBranchLockChange
-    assert len(set(turn_mod.__all__)) == 97  # 93 defined + 4 transitive (incl. fast-travel, item-transfer & spatial-access contracts)
+    assert len(set(turn_mod.__all__)) == 102  # 93 defined + 4 transitive + 5 unified-inventory-clerk contracts
 
     for mod in (char_mod, world_mod, turn_mod):
         for sym in mod.__all__:

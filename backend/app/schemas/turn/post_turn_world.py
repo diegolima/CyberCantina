@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.schemas.affective import MAX_TURN_ELAPSED_MINUTES_SANITY
 from app.schemas.json_schema import require_schema_properties
+from app.schemas.persona import PersonaItemInstance
 from app.schemas.physical import (
     PhysicalStance,
     normalize_physical_stance,
@@ -404,6 +405,90 @@ class DroppedItemPropRecord(BaseModel):
     location_name: str
 
 
+class PlayerInventoryDelta(BaseModel):
+    """Structured turn-scoped item delta for delta-based live-merge POV persistence."""
+
+    added_items: list[PersonaItemInstance] = Field(default_factory=list)
+    removed_item_ids: set[str] = Field(default_factory=set)
+    equipped_item_ids: set[str] = Field(default_factory=set)
+    unequipped_item_ids: set[str] = Field(default_factory=set)
+    acquired_equipped_items: list[PersonaItemInstance] = Field(default_factory=list)
+
+
+InventoryOpKind = Literal[
+    "transfer",
+    "claim_prop",
+    "drop",
+    "equip",
+    "unequip",
+    "consume",
+    "acquire_new",
+]
+
+
+class InventoryOperationSpec(BaseModel):
+    """Single atomic inventory operation emitted by the Step-2 Inventory Clerk."""
+
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
+
+    op: InventoryOpKind = Field(
+        description=(
+            "Operation kind: 'transfer', 'claim_prop', 'drop', 'equip', 'unequip', 'consume', or 'acquire_new'."
+        )
+    )
+    holder_id: str | None = Field(
+        default=None,
+        description="Actor ID ('player' or co-present character_id) for claim_prop/drop/equip/unequip/consume/acquire_new; null for transfer.",
+    )
+    from_holder_id: str | None = Field(
+        default=None,
+        description="Donor ID ('player' or co-present character_id) for transfer; null otherwise.",
+    )
+    to_holder_id: str | None = Field(
+        default=None,
+        description="Recipient ID ('player' or co-present character_id) for transfer; null otherwise.",
+    )
+    item_id: str | None = Field(
+        default=None,
+        description="Exact held item_id for transfer/drop/equip/unequip/consume; null for claim_prop/acquire_new.",
+    )
+    prop_id: str | None = Field(
+        default=None,
+        description="Exact unclaimed room prop_id for claim_prop; null otherwise.",
+    )
+    name: str | None = Field(
+        default=None,
+        description="Short clean object name ONLY for acquire_new; null otherwise.",
+    )
+    bucket: Literal["inventory", "equipped"] = Field(
+        default="inventory",
+        description="Target bucket ('inventory' or 'equipped') for acquire_new and claim_prop.",
+    )
+    note: str = Field(
+        default="",
+        description="Optional brief 1-sentence item note ONLY for acquire_new; empty string otherwise.",
+    )
+    unwilling: bool = Field(
+        default=False,
+        description="True ONLY on transfer when an item was forcibly seized or snatched against the donor's will.",
+    )
+    distinct: bool = Field(
+        default=False,
+        description="Set true ONLY on retry confirmation when acquire_new is genuinely distinct from a similarly named scene item.",
+    )
+
+
+class InventoryClerkDelta(BaseModel):
+    """Structured output produced by the conditional Step-2 Inventory Clerk."""
+
+    model_config = ConfigDict(json_schema_extra=require_schema_properties())
+
+    operations: list[InventoryOperationSpec] = Field(
+        default_factory=list,
+        description="Ordered list of atomic inventory mutations that actually occurred in prose this turn; [] if none.",
+    )
+
+
 SpatialAccessMutationKind = Literal[
     "world_unblocked",
     "world_relocked",
@@ -519,8 +604,16 @@ class WorldPostTurnDelta(BaseModel):
     item_transfers: list[ItemTransferSpec] = Field(
         default_factory=list,
         description=(
-            "Validated tracked-item transfers between 'player' and co-present NPCs, or drops to 'location'. "
+            "Legacy/offline tracked-item transfers between 'player' and co-present NPCs, or drops to 'location'. "
             "Empty list if no held item changed custody."
+        ),
+    )
+    items_changed: bool = Field(
+        default=False,
+        description=(
+            "True if ANY held item, worn/equipped gear, or visible room object changed custody, was picked up, "
+            "dropped, put on/drawn, stowed/taken off, consumed/destroyed, or newly acquired by the player or a "
+            "co-present character in the narrative prose this turn; false on pure-dialogue or unchanged turns."
         ),
     )
     spatial_access_mutations: list[SpatialAccessMutationSpec] = Field(
@@ -637,17 +730,20 @@ class LocationDisambiguationResult(BaseModel):
 
 
 def build_primary_world_clerk_json_schema() -> dict[str, Any]:
-    """Return WorldPostTurnDelta JSON Schema without the 11-field improvised_location object."""
+    """Return WorldPostTurnDelta JSON Schema without Step-2 improvised_location or item lists."""
     schema = WorldPostTurnDelta.model_json_schema()
+    excluded = ("improvised_location", "item_transfers", "claimed_props")
     props = schema.get("properties")
     if isinstance(props, dict):
-        props.pop("improvised_location", None)
+        for key in excluded:
+            props.pop(key, None)
     req = schema.get("required")
     if isinstance(req, list):
-        schema["required"] = [k for k in req if k != "improvised_location"]
+        schema["required"] = [k for k in req if k not in excluded]
     defs = schema.get("$defs")
     if isinstance(defs, dict):
-        defs.pop("ImprovisedLocationSpec", None)
+        for def_name in ("ImprovisedLocationSpec", "ItemTransferSpec", "PropClaim"):
+            defs.pop(def_name, None)
         if not defs:
             schema.pop("$defs", None)
     return schema

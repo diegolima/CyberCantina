@@ -519,14 +519,15 @@ def build_player_state_fallback(
         existing = repo.get_campaign_persona_turn_state(turn_id)
         if existing is not None:
             return existing
+    eff_pov = pov_actor_id or persona_character_id
     pov_state = (
-        parent_turn.character_states.get(pov_actor_id)
-        if parent_turn is not None and pov_actor_id
+        parent_turn.character_states.get(eff_pov)
+        if parent_turn is not None and eff_pov
         else None
     )
     use_pov_char = bool(
-        (persona_snapshot is None or is_non_persona_pov)
-        and (pov_state is not None or pov_actor_record is not None)
+        pov_state is not None
+        or ((persona_snapshot is None or is_non_persona_pov) and pov_actor_record is not None)
     )
     if use_pov_char:
         eq_src = (

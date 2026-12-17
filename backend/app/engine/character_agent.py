@@ -53,6 +53,8 @@ from app.engine.char_agent.matching import (  # noqa: F401
     clean_equipped_display_label,
     _significant_item_tokens,
     item_names_match_word_bounded,
+    items_near_duplicate,
+    extract_scoped_heuristic_consumed_items,
     matches_inventory_query,
     match_best_item_instance,
     normalize_mood_label,

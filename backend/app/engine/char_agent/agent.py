@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 
 from app.config import (
@@ -49,6 +50,7 @@ from app.schemas.turn import (
     CharacterAgentDelta,
     ExtractedCharacterMemory,
     TurnNodeRecord,
+    build_local_character_agent_json_schema,
 )
 from app.schemas.world import (
     LocationNode,
@@ -664,6 +666,19 @@ async def run_character_post_turn_agent(
     )
 
     try:
+        agent_kwargs: dict[str, object] = {
+            "profile": clerk_prof,
+            "temperature": 0.25,
+        }
+        try:
+            sig = inspect.signature(llm_client.complete_structured)
+            has_varkw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+            if has_varkw or "json_schema" in sig.parameters:
+                agent_kwargs["json_schema"] = build_local_character_agent_json_schema()
+        except (TypeError, ValueError):
+            pass
         with telemetry_phase_scope("phase5_clerk", f"Character Agent: {character.name}"):
             delta = await llm_client.complete_structured(
                 [
@@ -671,8 +686,7 @@ async def run_character_post_turn_agent(
                     {"role": "user", "content": user_prompt},
                 ],
                 CharacterAgentDelta,
-                profile=clerk_prof,
-                temperature=0.25,
+                **agent_kwargs,
             )
     except ContentFilterBlockedError:
         raise

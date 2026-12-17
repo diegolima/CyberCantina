@@ -181,7 +181,7 @@ describe("ClerkChangesModalView item transfers & room drops", () => {
       />
     );
 
-    expect(html).toContain("Item Transfers &amp; Room Drops");
+    expect(html).toContain("Inventory, Transfers &amp; Room Props");
     expect(html).toContain("Keys to Staff Apartment 01");
     expect(html).toContain("Veronika");
     expect(html).toContain("Jake");
@@ -190,6 +190,91 @@ describe("ClerkChangesModalView item transfers & room drops", () => {
     expect(html).toContain("Woolen Shawl");
     expect(html).not.toContain("Dropped by Jake in Great Hall");
     expect(html).not.toContain("environment composition and world clock maintained steady state");
+
+    // Verify resolved claimed_props and deduplicated symmetric player item deltas
+    const playerDeltaTurn: TurnNodeRecord = {
+      ...turn,
+      world_snapshot: {
+        ...SNAP,
+        spawned_props: [
+          {
+            id: "prop_spawn_lantern",
+            name: "Brass Storm Lantern",
+            note: "Still warm.",
+            flags: [],
+            location_id: HALL.id,
+            is_hidden: false,
+          },
+        ],
+      },
+      post_turn: {
+        elapsed_minutes: 0,
+        transition_type: "stay",
+        scene_flags_updated: [],
+        scene_flags_removed: [],
+        character_deltas: {},
+        arbitration_notes: [],
+        item_transfers: [
+          {
+            item_id: "tpl_inv_apt01",
+            item_name: "Keys to Staff Apartment 01",
+            from_holder_id: "char_veronika",
+            from_holder_name: "Veronika",
+            to_holder_id: "player",
+            to_holder_name: "Jake",
+          },
+        ],
+        claimed_props: [
+          { prop_id: "prop_spawn_lantern", holder_id: "player" },
+          { prop_id: "prop_unknown_id", holder_id: VERONIKA.id },
+        ],
+        player_items_equipped: ["Service Pistol"],
+        player_items_unequipped: ["Travel Cloak"],
+        player_items_obtained: [
+          "Keys to Staff Apartment 01",
+          "Brass Storm Lantern",
+          "Silver Pocket Watch",
+        ],
+        player_items_consumed: ["Spiced Tea Tonic"],
+        player_items_removed: ["Cracked Vial"],
+      },
+    };
+    const deltaHtml = renderToStaticMarkup(
+      <ClerkChangesModalView
+        target={{ turnId: turn.id, agentKey: "clerk" }}
+        bundle={{
+          ...bundle,
+          active_location: {
+            ...HALL,
+            props: [{ id: "prop_room_key", name: "Master Key", note: "", flags: [], is_hidden: false }],
+          },
+        }}
+        turn={playerDeltaTurn}
+        parentTurn={null}
+        isReconciled={true}
+        progressAgent={undefined}
+        dialogRef={{ current: null }}
+        titleId="clerk-title-delta"
+        onClose={() => {}}
+      />
+    );
+    expect(deltaHtml).toContain("Room Prop Claimed by Player (You)");
+    expect(deltaHtml).toContain("Brass Storm Lantern");
+    expect(deltaHtml).toContain("Room Prop Claimed by Veronika");
+    expect(deltaHtml).toContain("prop_unknown_id");
+    expect(deltaHtml).toContain("Player Equipped");
+    expect(deltaHtml).toContain("Service Pistol");
+    expect(deltaHtml).toContain("Player Unequipped");
+    expect(deltaHtml).toContain("Travel Cloak");
+    expect(deltaHtml).toContain("Player Obtained");
+    expect(deltaHtml).toContain("Silver Pocket Watch");
+    expect(deltaHtml).toContain("Player Consumed");
+    expect(deltaHtml).toContain("Spiced Tea Tonic");
+    expect(deltaHtml).toContain("Player Removed");
+    expect(deltaHtml).toContain("Cracked Vial");
+    expect(deltaHtml).not.toContain("environment composition and world clock maintained steady state");
+    expect(deltaHtml).not.toContain(">Keys to Staff Apartment 01,");
+    expect(deltaHtml).not.toContain("Brass Storm Lantern, Silver Pocket Watch");
 
     // Verify zero-elapsed turn pill still counts item_transfers, dropped_item_props, and items_consumed
     const pillTurn: TurnNodeRecord = {
@@ -258,6 +343,6 @@ describe("ClerkChangesModalView item transfers & room drops", () => {
       />
     );
     expect(provisionalHtml).not.toContain("raw_secret_item_id");
-    expect(provisionalHtml).not.toContain("Item Transfers &amp; Room Drops");
+    expect(provisionalHtml).not.toContain("Inventory, Transfers &amp; Room Props");
   });
 });

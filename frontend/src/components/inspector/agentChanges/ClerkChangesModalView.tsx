@@ -9,7 +9,6 @@ import {
   Globe,
   Link2,
   MapPin,
-  Package,
   RefreshCw,
   Sparkles,
   Users,
@@ -23,6 +22,10 @@ import type {
 } from "../../../types";
 import { computeNonSecretReachableLocationIds } from "../../../utils/movementHelpers";
 import { formatDistanceCompact } from "../../../utils/spatialDistance";
+import {
+  ClerkInventoryChangesSection,
+  hasClerkInventoryChanges,
+} from "./ClerkInventoryChangesSection";
 import {
   AgentModalCard,
   renderPhysicalTransitionContent,
@@ -91,16 +94,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
 
   const arbitrationRulings = postTurn?.arbitration_rulings ?? [];
   const arbitrationNotes = postTurn?.arbitration_notes ?? [];
-  const itemTransfers = postTurn?.item_transfers ?? [];
-  const droppedItemProps = postTurn?.dropped_item_props ?? [];
-  const transferredPropIds = new Set(
-    itemTransfers
-      .map((t) => t.spawned_prop_id)
-      .filter((id): id is string => Boolean(id))
-  );
-  const extraDroppedProps = droppedItemProps.filter(
-    (d) => !transferredPropIds.has(d.prop_id)
-  );
+  const hasInventoryChanges = hasClerkInventoryChanges(postTurn);
   const partyDelta = postTurn?.party_event_delta ?? null;
   const hasPartyDelta = Boolean(
     partyDelta &&
@@ -138,8 +132,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
     flagsAdded.length > 0 ||
     flagsRemoved.length > 0 ||
     Boolean(notableSummary) ||
-    itemTransfers.length > 0 ||
-    extraDroppedProps.length > 0 ||
+    hasInventoryChanges ||
     arbitrationRulings.length > 0 ||
     arbitrationNotes.length > 0 ||
     hasPartyDelta ||
@@ -477,60 +470,8 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
             )}
           </AgentModalCard>
 
-          {/* Item Transfers & Room Drops */}
-          {(itemTransfers.length > 0 || extraDroppedProps.length > 0) && (
-            <AgentModalCard
-              icon={<Package size={13} color="var(--accent-teal)" />}
-              title="Item Transfers & Room Drops"
-              bodyStyle={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.78rem" }}
-            >
-              {itemTransfers.map((tr, idx) => (
-                <div
-                  key={`${tr.item_id}-${tr.from_holder_id}-${tr.to_holder_id}-${idx}`}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    padding: "6px 9px",
-                    borderRadius: 6,
-                    background: "var(--bg-card)",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <span style={{ color: "var(--text-secondary)" }}>{tr.from_holder_name}</span>
-                    <ArrowRight size={12} color="var(--accent-teal)" />
-                    <span style={{ color: "var(--text-secondary)" }}>
-                      {tr.to_holder_name}
-                      {tr.to_holder_id === "location" ? " (dropped)" : ""}
-                    </span>
-                  </span>
-                  <strong style={{ color: "var(--text-primary)" }}>{tr.item_name}</strong>
-                </div>
-              ))}
-              {extraDroppedProps.map((dp) => (
-                <div
-                  key={dp.prop_id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    padding: "6px 9px",
-                    borderRadius: 6,
-                    background: "var(--bg-card)",
-                    border: "1px solid var(--border-subtle)",
-                  }}
-                >
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    Dropped by {dp.from_character_name} in {dp.location_name}
-                  </span>
-                  <strong style={{ color: "var(--text-primary)" }}>{dp.item_name}</strong>
-                </div>
-              ))}
-            </AgentModalCard>
-          )}
+          {/* Inventory, Transfers, Claimed Props & Drops */}
+          <ClerkInventoryChangesSection bundle={bundle} turn={turn} postTurn={postTurn} />
 
           {/* Clerk Arbitration Decisions */}
           {(arbitrationRulings.length > 0 || arbitrationNotes.length > 0) && (

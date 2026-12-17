@@ -30,6 +30,8 @@ from app.schemas.persona import PersonaCreatePayload, PersonaItemInstance
 from app.schemas.turn import (
     CharacterAgentDelta,
     DiceRollResult,
+    InventoryClerkDelta,
+    InventoryOperationSpec,
     ItemTransferSpec,
     PostTurnStateDelta,
     PreTurnAnalysis,
@@ -37,6 +39,7 @@ from app.schemas.turn import (
     TurnNodeRecord,
     WorldPostTurnDelta,
     WorldStateSnapshot,
+    build_local_character_agent_json_schema,
     build_primary_world_clerk_json_schema,
     build_remote_character_agent_json_schema,
 )
@@ -268,12 +271,22 @@ def _make_turn(
 
 def test_schema_required_keys_and_remote_exclusion() -> None:
     primary_schema = build_primary_world_clerk_json_schema()
-    assert "item_transfers" in primary_schema["required"]
-    spec_def = primary_schema["$defs"]["ItemTransferSpec"]
-    assert set(spec_def["required"]) == {"item_id", "from_holder_id", "to_holder_id"}
+    assert "items_changed" in primary_schema["required"]
+    assert "item_transfers" not in primary_schema["properties"]
+    assert "claimed_props" not in primary_schema["properties"]
+
+    inv_schema = InventoryClerkDelta.model_json_schema()
+    op_spec = inv_schema["$defs"]["InventoryOperationSpec"]
+    assert "op" in op_spec["required"]
+    assert "holder_id" in op_spec["required"]
 
     char_schema = CharacterAgentDelta.model_json_schema()
     assert "items_consumed" in char_schema["required"]
+
+    local_schema = build_local_character_agent_json_schema()
+    for omitted in ("items_equipped", "items_unequipped", "items_obtained", "items_removed", "items_consumed"):
+        assert omitted not in local_schema["properties"]
+        assert omitted not in local_schema["required"]
 
     remote_schema = build_remote_character_agent_json_schema()
     assert "items_consumed" not in remote_schema["properties"]
@@ -369,22 +382,21 @@ async def test_npc_to_player_offer_handoff_and_cross_turn_return_skipping_arriva
 
     async def llm_offer(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
         if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=2, items_changed=True)
+        if response_model is InventoryClerkDelta:
             captured_prompts.append(messages[1]["content"])
-            return WorldPostTurnDelta(
-                elapsed_minutes=2,
-                item_transfers=[
-                    ItemTransferSpec(
-                        item_id="tpl_inv_apt01",
+            return InventoryClerkDelta(
+                operations=[
+                    InventoryOperationSpec(
+                        op="transfer",
                         from_holder_id=veronika.id,
                         to_holder_id="player",
+                        item_id="tpl_inv_apt01",
                     )
-                ],
+                ]
             )
         if response_model is CharacterAgentDelta:
-            return CharacterAgentDelta(
-                mood_label="Composed",
-                items_removed=["Keys to Staff Apartment 01"],
-            )
+            return CharacterAgentDelta(mood_label="Composed")
         raise AssertionError(response_model)
 
     monkeypatch.setattr(llm_client, "complete_structured", llm_offer)
@@ -401,7 +413,8 @@ async def test_npc_to_player_offer_handoff_and_cross_turn_return_skipping_arriva
         current_player_state=player_state_0,
     )
     assert "tpl_inv_apt01" in captured_prompts[0]
-    assert "item_office_key" not in captured_prompts[0]  # permanent item excluded from prompt roster
+    assert "item_office_key" in captured_prompts[0]
+    assert "[permanent]" in captured_prompts[0]
     assert updated_t1.post_turn is not None
     assert len(updated_t1.post_turn.item_transfers) == 1
     assert updated_t1.post_turn.item_transfers[0].item_name == "Keys to Staff Apartment 01"
@@ -443,22 +456,21 @@ async def test_npc_to_player_offer_handoff_and_cross_turn_return_skipping_arriva
 
     async def llm_return(messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
         if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=1, items_changed=True)
+        if response_model is InventoryClerkDelta:
             captured_t2_prompts.append(messages[1]["content"])
-            return WorldPostTurnDelta(
-                elapsed_minutes=1,
-                item_transfers=[
-                    ItemTransferSpec(
-                        item_id="tpl_inv_apt01",
+            return InventoryClerkDelta(
+                operations=[
+                    InventoryOperationSpec(
+                        op="transfer",
                         from_holder_id="player",
                         to_holder_id=veronika.id,
+                        item_id="tpl_inv_apt01",
                     )
-                ],
+                ]
             )
         if response_model is CharacterAgentDelta:
-            return CharacterAgentDelta(
-                mood_label="Composed",
-                items_obtained=["Keys to Staff Apartment 01"],
-            )
+            return CharacterAgentDelta(mood_label="Composed")
         raise AssertionError(response_model)
 
     monkeypatch.setattr(llm_client, "complete_structured", llm_return)
@@ -709,12 +721,15 @@ async def test_solo_player_drop_unclaimed_npc_drop_consumed_and_redrop_collision
 
     async def llm_npc_drop_consume(_messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
         if response_model is WorldPostTurnDelta:
-            return WorldPostTurnDelta(elapsed_minutes=2)
-        return CharacterAgentDelta(
-            mood_label="Calm",
-            items_removed=["Woolen Shawl"],
-            items_consumed=["Spiced Tea Flask"],
-        )
+            return WorldPostTurnDelta(elapsed_minutes=2, items_changed=True)
+        if response_model is InventoryClerkDelta:
+            return InventoryClerkDelta(
+                operations=[
+                    InventoryOperationSpec(op="drop", holder_id=veronika.id, item_id="item_shawl"),
+                    InventoryOperationSpec(op="consume", holder_id=veronika.id, item_id="item_tea_flask"),
+                ]
+            )
+        return CharacterAgentDelta(mood_label="Calm")
 
     monkeypatch.setattr(llm_client, "complete_structured", llm_npc_drop_consume)
     updated_npc_drop, _ = await run_phase5_post_turn_clerk(
@@ -962,7 +977,9 @@ async def test_heuristic_fallback_only_runs_on_llm_error_never_overrides_empty_l
     # 1. Valid LLM response returning [] must NOT be overridden by regex heuristics
     async def llm_empty(_messages: list[dict[str, str]], response_model: type[Any], **_: Any) -> Any:
         if response_model is WorldPostTurnDelta:
-            return WorldPostTurnDelta(elapsed_minutes=1, item_transfers=[])
+            return WorldPostTurnDelta(elapsed_minutes=1, items_changed=False)
+        if response_model is InventoryClerkDelta:
+            return InventoryClerkDelta(operations=[])
         return CharacterAgentDelta(mood_label="Guarded")
 
     monkeypatch.setattr(llm_client, "complete_structured", llm_empty)
