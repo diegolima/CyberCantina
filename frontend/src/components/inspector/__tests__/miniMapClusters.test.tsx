@@ -140,7 +140,7 @@ describe("Inspector Minimap Cluster Nodes", () => {
     expect(nGroup?.anyCrossesContainer).toBe(false);
   });
 
-  it("renders cluster SVG node, merged stationary/transit presence, hover highlight on 9th exit, and preview card even with showExits=false", () => {
+  it("renders cluster SVG node, merged stationary/transit presence, hover highlight on 9th exit, and preview card with keyboard support", () => {
     const presence: VisibleMapPresenceModel = {
       playerReachableIds: null,
       visibleEdges: [],
@@ -208,8 +208,6 @@ describe("Inspector Minimap Cluster Nodes", () => {
         miniDynamicPortalIds={new Set()}
         containerMap={contMap}
         activeBreadcrumbChain={[contInside]}
-        showExits={false}
-        setShowExits={() => {}}
         isOverriding={false}
         onOverrideLocation={async () => {}}
         handleOverrideClick={async () => {}}
@@ -222,11 +220,14 @@ describe("Inspector Minimap Cluster Nodes", () => {
     expect(html).toContain('data-minimap-cluster="SW"');
     expect(html).toContain("3 locations");
     expect(html).toContain("SW · 10m–45m");
-    expect(html).toContain("Exits (9)");
+    expect(html).toContain('title="Adjacent Map (9 exits)"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('role="button"');
+    expect(html).not.toContain("exits-toggle");
     expect(html).toContain('data-minimap-occupants="cluster:SW"');
     expect(html).toContain('data-minimap-transit="cluster:SW"');
     expect(html).toContain("minimap-hover-highlight-ring");
-    // Preview card renders all 3 SW destinations even when showExits={false}
+    // Preview card renders all 3 SW destinations directly on cluster selection
     expect(html).toContain('data-minimap-cluster-preview="SW"');
     expect(html).toContain("[SW] · 3 Exits");
     expect(html).toContain("Hedge Alley");
@@ -312,8 +313,6 @@ describe("Inspector Minimap Cluster Nodes", () => {
         miniDynamicPortalIds={new Set()}
         containerMap={contMap}
         activeBreadcrumbChain={[contInside]}
-        showExits={false}
-        setShowExits={() => {}}
         isOverriding={false}
         handleOverrideClick={async () => {}}
         handleOpenFullMap={() => {}}
@@ -357,8 +356,6 @@ describe("Inspector Minimap Cluster Nodes", () => {
         miniDynamicPortalIds={new Set()}
         containerMap={contMap}
         activeBreadcrumbChain={[contInside]}
-        showExits={false}
-        setShowExits={() => {}}
         isOverriding={false}
         handleOverrideClick={async () => {}}
         handleOpenFullMap={() => {}}
@@ -388,8 +385,6 @@ describe("Inspector Minimap Cluster Nodes", () => {
         miniDynamicPortalIds={new Set()}
         containerMap={contMap}
         activeBreadcrumbChain={[contInside]}
-        showExits={false}
-        setShowExits={() => {}}
         isOverriding={false}
         handleOverrideClick={async () => {}}
         handleOpenFullMap={() => {}}

@@ -9,6 +9,7 @@ import { useOptionalNavigationHistory } from "../providers/NavigationHistoryCont
 import { ThemePaneBackdrop } from "./shared/ThemePaneBackdrop";
 import {
   CampaignStateBundle,
+  CampaignTurnSendOptions,
   CharacterRecord,
   CharacterStateSnapshot,
   CompassDirection,
@@ -44,10 +45,10 @@ import { canUndoLeafAddedCharacter } from "../utils/midCampaignCharacter";
 import { getEntityPrimaryImage } from "../utils/entityImages";
 import {
   InspectorSection,
-  usePersistentState,
 } from "./inspector/InspectorPrimitives";
 import { CharacterRow } from "./inspector/CharacterRow";
 import { InspectorLocationCard } from "./inspector/InspectorLocationCard";
+import { useInspectorMapMovement } from "./inspector/useInspectorMapMovement";
 import {
   buildAllImmediateNeighbors,
   buildMiniMapSlotGroups,
@@ -142,6 +143,9 @@ interface LiveInspectorProps {
   dismissFullMapNonce?: number;
   defaultElsewhereOpen?: boolean;
   isMutatingLocked?: boolean;
+  isTurnBusy?: boolean;
+  isEditingTurn?: boolean;
+  onSendTurn?: (opts: CampaignTurnSendOptions) => Promise<unknown> | void;
   onUpdateEdgeBranchLock?: (
     edgeId: string,
     payload: EdgeBranchLockUpdatePayload
@@ -167,19 +171,12 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   onToggleCampaignEdgeReveal,
   onSaveCampaignLocationProps,
   onToggleCampaignPropReveal,
-  onTransferCampaignProp,
-  onOpenWorldSheet,
-  onOpenCharacterInCodex,
-  onOpenPersonaInCodex,
-  onOpenAddCharacterModal,
-  onRemoveLeafAddedCharacter,
-  onOpenMechanicsHelp,
-  onSaveWorldToLibrary,
-  dismissFullMapNonce = 0,
-  defaultElsewhereOpen = false,
-  isMutatingLocked = false,
-  onUpdateEdgeBranchLock,
-  onKnockExit,
+  onTransferCampaignProp, onOpenWorldSheet, onOpenCharacterInCodex,
+  onOpenPersonaInCodex, onOpenAddCharacterModal, onRemoveLeafAddedCharacter,
+  onOpenMechanicsHelp, onSaveWorldToLibrary,
+  dismissFullMapNonce = 0, defaultElsewhereOpen = false,
+  isMutatingLocked = false, isTurnBusy = false, isEditingTurn = false,
+  onSendTurn, onUpdateEdgeBranchLock, onKnockExit,
 }) => {
   const activeLoc = bundle.active_location;
   const [miniMapSelection, setMiniMapSelection] =
@@ -210,7 +207,6 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
   const hadFullMapGuardRef = useRef(false);
   const [isOverriding, setIsOverriding] = useState(false);
   const [hoveredCharacterId, setHoveredCharacterId] = useState<string | null>(null);
-  const [showExits, setShowExits] = usePersistentState<boolean>("map.exits", false);
 
   const forceCloseFullMap = () => {
     const afterClose = pendingFullMapAfterCloseRef.current;
@@ -461,12 +457,18 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
     [hoveredCharacterId, activeLoc.id, immediateNeighbors, mapPresence]
   );
 
-  const coLocatedPartyNpcs = useMemo(() => {
-    return getCoLocatedPlayerPartyNpcs(activeParties, activeLoc.id, bundle.campaign).map((cid) => ({
-      id: cid,
-      name: bundle.character_records?.[cid]?.name || cid,
-    }));
-  }, [activeParties, activeLoc.id, bundle.character_records, bundle.campaign]);
+  const coLocatedPartyNpcIds = useMemo(
+    () => getCoLocatedPlayerPartyNpcs(activeParties, activeLoc.id, bundle.campaign),
+    [activeParties, activeLoc.id, bundle.campaign]
+  );
+  const coLocatedPartyNpcs = useMemo(
+    () => coLocatedPartyNpcIds.map((cid) => ({ id: cid, name: bundle.character_records?.[cid]?.name || cid })),
+    [coLocatedPartyNpcIds, bundle.character_records]
+  );
+  const mapMove = useInspectorMapMovement({
+    bundle, world, coLocatedPartyNpcIds, isTurnBusy, isEditingTurn, onSendTurn,
+    fullMapDirty, requestFullMapClose, forceCloseFullMap, pendingFullMapAfterCloseRef,
+  });
 
   const handleOverrideClick = async (
     targetLocId: string,
@@ -611,9 +613,8 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
         miniDynamicPortalIds={miniDynamicPortalIds}
         containerMap={containerMap}
         activeBreadcrumbChain={activeBreadcrumbChain}
-        showExits={showExits}
-        setShowExits={setShowExits}
         isOverriding={isOverriding}
+        mapMove={mapMove}
         coLocatedPartyNpcs={coLocatedPartyNpcs}
         onOverrideLocation={onOverrideLocation}
         handleOverrideClick={handleOverrideClick}
@@ -671,6 +672,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
                 onRequestClose={requestPlainFullMapClose}
                 onOverrideLocation={handleOverrideClick}
                 coLocatedPartyNpcs={coLocatedPartyNpcs}
+                mapMove={mapMove}
                 isOverriding={isOverriding}
                 onSaveCampaignLocationLore={onSaveCampaignLocationLore}
                 onSaveCampaignContainerLore={onSaveCampaignContainerLore}
@@ -765,8 +767,7 @@ export const LiveInspector: React.FC<LiveInspectorProps> = ({
           stance={bundle.current_persona_turn_state?.physical_stance}
           context={bundle.current_persona_turn_state?.physical_context}
           isMutatingLocked={isMutatingLocked}
-          onSave={onOverridePlayerPhysicalState}
-          onOpenMechanicsHelp={onOpenMechanicsHelp}
+          onSave={onOverridePlayerPhysicalState} onOpenMechanicsHelp={onOpenMechanicsHelp}
         />
         {presentRows.map((row) => renderCharacterCard(row, false))}
         {presentRows.length === 0 && (

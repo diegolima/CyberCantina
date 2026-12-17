@@ -24,6 +24,7 @@ import type {
   ProjectedMapPresenceModel,
   VisibleMapPresenceModel,
 } from "../../../utils/mapPresence";
+import type { MapMoveController } from "../../../utils/mapMovementResolver";
 import type { CampaignSpatialAccessContext } from "../../../utils/spatialAccessHelpers";
 import {
   CONTAINER_DEPTH_LABELS,
@@ -132,6 +133,7 @@ export interface TopologyDetailsRegionProps {
   mapPresence?: VisibleMapPresenceModel;
   projectedPresence?: ProjectedMapPresenceModel;
   spatialAccessContext?: CampaignSpatialAccessContext | null;
+  mapMove?: MapMoveController;
 }
 
 export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
@@ -212,6 +214,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
   mapPresence,
   projectedPresence,
   spatialAccessContext = null,
+  mapMove,
 }) => {
   const selectedExternalPortals = useMemo(() => {
     if (!selectedLocation) return [];
@@ -388,6 +391,7 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
               mapPresence={mapPresence}
               projectedPresence={projectedPresence}
               spatialAccessContext={spatialAccessContext}
+              mapMove={mapMove}
             />
           ) : null;
 
@@ -409,6 +413,11 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
                   selectedEdgePair.primary.to_location_id
                 }`
               : selectedLocation?.name ?? "";
+            const isSelectedLocSavedInDb = Boolean(
+              selectedLocation &&
+                baselineLocationIds.has(selectedLocation.id) &&
+                !selectedLocation.id.startsWith("new_")
+            );
             const peekBadge = selectedContainer
               ? `L${selectedContainer.depth}`
               : selectedGhost
@@ -499,19 +508,36 @@ export const TopologyDetailsRegion: React.FC<TopologyDetailsRegionProps> = ({
                         !selectedGhost &&
                         mode === "campaign" &&
                         selectedLocation.id !== activeLoc?.id &&
-                        onOverrideLocation && (
-                          <div className="map-mobile-peek-override">
-                            <LocationOverrideButton
-                              targetLocationId={selectedLocation.id}
-                              targetLocationName={selectedLocation.name}
-                              coLocatedPartyNpcs={coLocatedPartyNpcs}
-                              disabled={isOverriding}
-                              isPending={isOverriding}
-                              compact
-                              onOverride={onOverrideLocation}
-                            />
-                          </div>
-                        )}
+                        isSelectedLocSavedInDb &&
+                        (onOverrideLocation || mapMove) && (() => {
+                          const moveAction =
+                            mapMove?.resolveAction(selectedLocation.id) ?? null;
+                          return (
+                            <div className="map-mobile-peek-override">
+                              <LocationOverrideButton
+                                targetLocationId={selectedLocation.id}
+                                targetLocationName={selectedLocation.name}
+                                coLocatedPartyNpcs={coLocatedPartyNpcs}
+                                disabled={
+                                  isOverriding ||
+                                  effectiveMutatingLocked ||
+                                  !onOverrideLocation
+                                }
+                                isPending={isOverriding}
+                                inline
+                                menuPlacement="up"
+                                onOverride={onOverrideLocation ?? (() => {})}
+                                moveAction={moveAction}
+                                onExecuteMove={() =>
+                                  mapMove?.executeMove(selectedLocation.id, {
+                                    fromFullMap: true,
+                                  })
+                                }
+                                isMoveBusy={mapMove?.isMoveBusy}
+                              />
+                            </div>
+                          );
+                        })()}
                       <button
                         type="button"
                         className="btn map-mobile-peek-btn"

@@ -83,22 +83,6 @@
   transition: width 0.3s ease;
 }
 
-.exit-pill {
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  cursor: pointer;
-  transition: border-color 0.15s ease;
-}
-
-.exit-pill:hover {
-  border-color: var(--accent-cyan);
-}
-
 /* Inspector: collapsible sections */
 .inspector-collapsible {
   padding: 0;

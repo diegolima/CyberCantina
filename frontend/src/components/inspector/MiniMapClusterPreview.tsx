@@ -1,6 +1,12 @@
 import React from "react";
-import { Compass, DoorOpen, Lock, Maximize2 } from "lucide-react";
-import type { LocationNode, LocationOverrideOptions } from "../../types";
+import { Compass, DoorClosed, DoorOpen, Lock, Maximize2 } from "lucide-react";
+import type {
+  CampaignStateBundle,
+  LocationNode,
+  LocationOverrideOptions,
+} from "../../types";
+import { isNeighborVisibleAndBlocked } from "../../utils/knockSlashHelpers";
+import type { MapMoveController } from "../../utils/mapMovementResolver";
 import type { VisibleMapPresenceModel } from "../../utils/mapPresence";
 import {
   formatDistanceCompact,
@@ -15,9 +21,11 @@ import type { MiniMapOpenIntent } from "./miniMapGeometry";
 export interface MiniMapClusterPreviewProps {
   group: MiniMapSlotGroup;
   activeLoc: LocationNode;
+  bundle?: CampaignStateBundle;
   miniDynamicPortalIds: Set<string>;
   coLocatedPartyNpcs: Array<{ id: string; name: string }>;
   isOverriding: boolean;
+  mapMove?: MapMoveController;
   onOverrideLocation?: (
     locationId: string,
     options?: LocationOverrideOptions
@@ -29,6 +37,7 @@ export interface MiniMapClusterPreviewProps {
   onSelectLocation: (locId: string) => void;
   handleOpenFullMap: (intent?: MiniMapOpenIntent) => void;
   mapPresence?: VisibleMapPresenceModel;
+  onKnockExit?: (locationName: string, locationId: string) => void;
 }
 
 /**
@@ -39,14 +48,17 @@ export interface MiniMapClusterPreviewProps {
 export const MiniMapClusterPreview: React.FC<MiniMapClusterPreviewProps> = ({
   group,
   activeLoc,
+  bundle,
   miniDynamicPortalIds,
   coLocatedPartyNpcs,
   isOverriding,
+  mapMove,
   onOverrideLocation,
   handleOverrideClick,
   onSelectLocation,
   handleOpenFullMap,
   mapPresence,
+  onKnockExit,
 }) => (
   <div
     className="minimap-cluster-preview"
@@ -137,17 +149,56 @@ export const MiniMapClusterPreview: React.FC<MiniMapClusterPreviewProps> = ({
                   </span>
                 )}
               </span>
-              {onOverrideLocation && (
-                <div onClick={(e) => e.stopPropagation()}>
-                  <LocationOverrideButton
-                    targetLocationId={nb.destination.id}
-                    targetLocationName={nb.destination.name}
-                    coLocatedPartyNpcs={coLocatedPartyNpcs}
-                    disabled={isOverriding}
-                    isPending={isOverriding}
-                    compact
-                    onOverride={handleOverrideClick}
-                  />
+              {(onOverrideLocation || mapMove || (bundle && onKnockExit)) && (
+                <div
+                  className="inspector-preview-actions"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {bundle &&
+                    onKnockExit &&
+                    !isOverriding &&
+                    isNeighborVisibleAndBlocked(nb, bundle) && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost inspector-preview-knock-btn"
+                        onClick={() =>
+                          onKnockExit(nb.destination.name, nb.destination.id)
+                        }
+                        title={`Knock on ${nb.destination.name}`}
+                        aria-label={`Knock on ${nb.destination.name}`}
+                        style={{
+                          fontSize: "0.66rem",
+                          padding: "2px 6px",
+                          color: "var(--accent-amber)",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 3,
+                        }}
+                      >
+                        <DoorClosed size={11} /> Knock
+                      </button>
+                    )}
+                  {(onOverrideLocation || mapMove) && (() => {
+                    const moveAction =
+                      mapMove?.resolveAction(nb.destination.id) ?? null;
+                    return (
+                      <LocationOverrideButton
+                        targetLocationId={nb.destination.id}
+                        targetLocationName={nb.destination.name}
+                        coLocatedPartyNpcs={coLocatedPartyNpcs}
+                        disabled={isOverriding || !onOverrideLocation}
+                        isPending={isOverriding}
+                        compact
+                        inline
+                        onOverride={handleOverrideClick}
+                        moveAction={moveAction}
+                        onExecuteMove={() =>
+                          mapMove?.executeMove(nb.destination.id)
+                        }
+                        isMoveBusy={mapMove?.isMoveBusy}
+                      />
+                    );
+                  })()}
                 </div>
               )}
             </div>

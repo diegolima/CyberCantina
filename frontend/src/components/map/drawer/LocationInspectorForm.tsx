@@ -29,6 +29,7 @@ import {
 import { MapEntityImageSection } from "./MapEntityImageSection";
 import { MapIconPicker } from "./MapIconPickerPopover";
 import { MapOccupantsSection } from "./MapOccupantsSection";
+import type { MapMoveController } from "../../../utils/mapMovementResolver";
 import type { MapOccupantItem } from "../../../utils/mapPresence";
 
 export interface LocationInspectorFormProps {
@@ -62,6 +63,7 @@ export interface LocationInspectorFormProps {
     locationId: string,
     options?: LocationOverrideOptions
   ) => Promise<void> | void;
+  mapMove?: MapMoveController;
   onOpenIconBrowser?: (req: {
     targetKind: "location" | "container";
     targetId: string;
@@ -109,6 +111,7 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
   onPatchLocation,
   onResetCoordinates,
   onOverrideLocation,
+  mapMove,
   onOpenIconBrowser,
   onOpenLightbox,
   occupants = [],
@@ -233,17 +236,25 @@ export const LocationInspectorForm: React.FC<LocationInspectorFormProps> = ({
         </button>
       </div>
 
-      {mode === "campaign" && !isAnchor && onOverrideLocation && isLocationSavedInDb && (
-        <LocationOverrideButton
-          targetLocationId={selectedLocation.id}
-          targetLocationName={selectedLocation.name}
-          coLocatedPartyNpcs={coLocatedPartyNpcs}
-          disabled={isOverriding || isMutatingLocked}
-          isPending={isOverriding}
-          compact
-          onOverride={onOverrideLocation}
-        />
-      )}
+      {mode === "campaign" && !isAnchor && (onOverrideLocation || mapMove) && isLocationSavedInDb && (() => {
+        const moveAction = mapMove?.resolveAction(selectedLocation.id) ?? null;
+        return (
+          <LocationOverrideButton
+            targetLocationId={selectedLocation.id}
+            targetLocationName={selectedLocation.name}
+            coLocatedPartyNpcs={coLocatedPartyNpcs}
+            disabled={isOverriding || isMutatingLocked || !onOverrideLocation}
+            isPending={isOverriding}
+            compact={!moveAction}
+            onOverride={onOverrideLocation ?? (() => {})}
+            moveAction={moveAction}
+            onExecuteMove={() =>
+              mapMove?.executeMove(selectedLocation.id, { fromFullMap: true })
+            }
+            isMoveBusy={mapMove?.isMoveBusy}
+          />
+        );
+      })()}
 
       {mode === "campaign" && <MapOccupantsSection occupants={occupants} />}
 

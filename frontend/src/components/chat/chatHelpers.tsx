@@ -107,6 +107,7 @@ export interface ChatStageProps {
   onPatchCampaignWorldSettings?: (
     patch: CampaignWorldSettingsPatch
   ) => Promise<void> | void;
+  onEditingTurnChange?: (isEditing: boolean) => void;
 }
 
 export function normalizeCampaignStreamError(

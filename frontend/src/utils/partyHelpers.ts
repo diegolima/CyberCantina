@@ -60,9 +60,16 @@ export function getCoLocatedPlayerPartyNpcs(
 
 export function formatQuickExitMessage(
   nb: Pick<NeighborLocationView, "direction_label" | "destination">,
-  hasCoLocatedParty: boolean
+  hasCoLocatedParty: boolean,
+  towardDestinationName?: string | null
 ): string {
   const dir = nb.direction_label.toLowerCase();
+  const toward = towardDestinationName?.trim();
+  if (toward && toward !== nb.destination.name) {
+    return hasCoLocatedParty
+      ? `Let's head through the ${dir} into ${nb.destination.name}, making our way toward ${toward}.`
+      : `I head through the ${dir} into ${nb.destination.name}, making my way toward ${toward}.`;
+  }
   return hasCoLocatedParty
     ? `Let's head through the ${dir} into ${nb.destination.name}.`
     : `I head through the ${dir} into ${nb.destination.name}.`;

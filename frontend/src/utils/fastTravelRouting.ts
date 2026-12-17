@@ -48,7 +48,7 @@ const EMPTY_REACHABILITY: FastTravelReachabilityMap = {
   dimmedContainerIds: new Set(),
 };
 
-function computeEdgeRoutingWeight(edge: LocationEdge): number {
+export function computeEdgeRoutingWeight(edge: LocationEdge): number {
   const dist = clampEdgeDistanceMeters(edge.distance_meters);
   const speed = clampEdgeSpeedModifier(edge.speed_modifier ?? 1.0);
   const dur = Math.max(
@@ -59,7 +59,7 @@ function computeEdgeRoutingWeight(edge: LocationEdge): number {
   return dur * (1.0 + 0.15 * obsCount);
 }
 
-function compareStringTuples(a: readonly string[], b: readonly string[]): number {
+export function compareStringTuples(a: readonly string[], b: readonly string[]): number {
   const minLen = Math.min(a.length, b.length);
   for (let i = 0; i < minLen; i++) {
     if (a[i] < b[i]) return -1;
@@ -105,7 +105,7 @@ function isReachableByBfs(
   return seen;
 }
 
-interface HeapItem {
+export interface HeapItem {
   weight: number;
   hops: number;
   edgeIds: string[];
@@ -114,7 +114,7 @@ interface HeapItem {
   nodeId: string;
 }
 
-function compareHeapItems(a: HeapItem, b: HeapItem): number {
+export function compareHeapItems(a: HeapItem, b: HeapItem): number {
   const diff = Math.round(a.weight * 1e9) - Math.round(b.weight * 1e9);
   if (diff !== 0) return diff;
   if (a.hops !== b.hops) return a.hops - b.hops;

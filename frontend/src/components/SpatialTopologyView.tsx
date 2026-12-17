@@ -16,6 +16,7 @@ import type {
   PartyRecord,
   WorldMediaItem,
 } from "../types";
+import type { MapMoveController } from "../utils/mapMovementResolver";
 import type { CampaignSpatialAccessContext } from "../utils/spatialAccessHelpers";
 import type { WorldPromptContext } from "./map/MapDetailsDrawer";
 import type { PropTransferTarget } from "./map/MapPropsSection";
@@ -154,10 +155,7 @@ export interface SpatialTopologyViewProps {
     propId: string,
     revealed: boolean
   ) => Promise<void> | void;
-  onTransferProp?: (
-    propId: string,
-    holderId: string
-  ) => Promise<void> | void;
+  onTransferProp?: (propId: string, holderId: string) => Promise<void> | void;
   isMutatingLocked?: boolean;
   initialContainerFocus?: "active" | "root";
   externalFocusRequest?: MapExternalFocusRequest | null;
@@ -172,6 +170,7 @@ export interface SpatialTopologyViewProps {
   onSaveWorldToLibrary?: () => void;
   isSaveWorldLocked?: boolean;
   spatialAccessContext?: CampaignSpatialAccessContext | null;
+  mapMove?: MapMoveController;
 }
 
 const EMPTY_CONTAINERS: LocationContainer[] = [];
@@ -792,7 +791,7 @@ export const SpatialTopologyView: React.FC<SpatialTopologyViewProps> = (props) =
           handleMoveOutToParent={actions.handleMoveOutToParent}
           onOpenMechanicsHelp={props.onOpenMechanicsHelp}
           mapPresence={proj.mapPresence} projectedPresence={proj.projectedPresence}
-          spatialAccessContext={props.spatialAccessContext}
+          spatialAccessContext={props.spatialAccessContext} mapMove={props.mapMove}
         />
       </div>
     </div>

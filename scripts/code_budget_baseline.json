@@ -36,7 +36,6 @@
     "frontend/src/components/auth/ProfilePreferencesTab.tsx": 950,
     "frontend/src/components/character/CharacterInspectorModal.tsx": 924,
     "frontend/src/components/chat/ContextHealthModal.tsx": 940,
-    "frontend/src/components/inspector/InspectorLocationCard.tsx": 829,
     "frontend/src/components/map/MapLinkInspectorSection.tsx": 1188,
     "frontend/src/components/map/topologyProjection.ts": 1762,
     "frontend/src/components/providers/ProviderEditor.tsx": 988,

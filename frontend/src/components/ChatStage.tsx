@@ -88,6 +88,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   routingConfig = null,
   onUpdateCampaignRoutingMode,
   onPatchCampaignWorldSettings,
+  onEditingTurnChange,
 }) => {
   const isBusy = isStreaming || isPhase4Running;
   const [nextTurnRouteOverride, setNextTurnRouteOverride] = useState<string | null>(null);
@@ -120,6 +121,9 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const [diceMode, setDiceMode] = useState<DiceMode>("auto");
   const [diceOverride, setDiceOverride] = useState<string>("");
   const [editingTurn, setEditingTurn] = useState<TurnNodeRecord | null>(null);
+  useEffect(() => {
+    onEditingTurnChange?.(Boolean(editingTurn));
+  }, [editingTurn, onEditingTurnChange]);
   const stashedDraftRef = useRef<StashedComposerDraft | null>(null);
   const inputTextRef = useRef(inputText);
   inputTextRef.current = inputText;

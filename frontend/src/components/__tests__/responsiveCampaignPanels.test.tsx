@@ -305,7 +305,7 @@ describe("Responsive campaign panels", () => {
     expect(openInspectorStageHtml).toContain("stage-clock-cluster");
   });
 
-  it("renders LiveInspector collapse controls, Exits (N), and aria-hidden state cleanly", () => {
+  it("renders LiveInspector collapse controls without duplicate Exits list and handles aria-hidden state cleanly", () => {
     const { world, character, bundle } = makeFixtures();
     const noop = vi.fn();
 
@@ -323,7 +323,7 @@ describe("Responsive campaign panels", () => {
     expect(hiddenHtml).toContain('aria-hidden="true"');
     expect(hiddenHtml).toContain('aria-label="Collapse inspector"');
     expect(hiddenHtml).toContain("World Sheet");
-    expect(hiddenHtml).toContain("Exits (0)");
+    expect(hiddenHtml).not.toContain("exits-toggle");
     expect(hiddenHtml).not.toContain("composer-exits-count");
 
     const overlayHtml = renderToStaticMarkup(

@@ -1381,6 +1381,7 @@ erDiagram
 | `frontend/src/components/inspector/agentChanges/agentChangesShared.tsx` |
 | `frontend/src/components/inspector/miniMapClusters.ts` |
 | `frontend/src/components/inspector/miniMapGeometry.ts` |
+| `frontend/src/components/inspector/useInspectorMapMovement.ts` |
 
 #### `components/map`
 
@@ -1813,6 +1814,7 @@ erDiagram
 | `frontend/src/utils/keyboard.ts` |
 | `frontend/src/utils/knockSlashHelpers.ts` |
 | `frontend/src/utils/locationGrouping.ts` |
+| `frontend/src/utils/mapMovementResolver.ts` |
 | `frontend/src/utils/mapPresence.ts` |
 | `frontend/src/utils/mapPresenceProjection.ts` |
 | `frontend/src/utils/markdownEditor.ts` |

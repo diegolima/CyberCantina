@@ -66,6 +66,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
   onDrillIntoContainer,
   coLocatedPartyNpcs = [],
   onOverrideLocation,
+  mapMove,
   isOverriding = false,
   onSaveCampaignLocationLore,
   onSaveCampaignContainerLore,
@@ -359,6 +360,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
         onPatchLocation={onPatchLocation}
         onResetCoordinates={onResetCoordinates}
         onOverrideLocation={onOverrideLocation}
+        mapMove={mapMove}
         onOpenIconBrowser={onOpenIconBrowser}
         onOpenLightbox={setLightboxImage}
         occupants={locationOccupants}

@@ -409,8 +409,6 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
           miniDynamicPortalIds={new Set()}
           containerMap={new Map()}
           activeBreadcrumbChain={[]}
-          showExits={true}
-          setShowExits={vi.fn()}
           isOverriding={false}
           handleOverrideClick={vi.fn(async () => {})}
           handleOpenFullMap={vi.fn()}
@@ -458,8 +456,6 @@ describe("threshold interactions UI, composer proximity mentions & codex sync", 
         miniDynamicPortalIds={new Set()}
         containerMap={new Map()}
         activeBreadcrumbChain={[]}
-        showExits={true}
-        setShowExits={vi.fn()}
         isOverriding={true}
         handleOverrideClick={vi.fn(async () => {})}
         handleOpenFullMap={vi.fn()}

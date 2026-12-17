@@ -1,9 +1,10 @@
 import React, { useId, useRef, useState } from "react";
 import {
-  CheckCircle2, ChevronDown, ChevronRight, Compass, DoorClosed, DoorOpen,
+  CheckCircle2, Compass, DoorClosed, DoorOpen,
   Globe, Lock, Maximize2, PanelRightClose, X,
 } from "lucide-react";
 import type { RightPanelMode } from "../../utils/campaignLayout";
+import type { MapMoveController } from "../../utils/mapMovementResolver";
 import type {
   CampaignStateBundle,
   CompassDirection,
@@ -82,9 +83,8 @@ export interface InspectorLocationCardProps {
   miniDynamicPortalIds: Set<string>;
   containerMap: Map<string, LocationContainer>;
   activeBreadcrumbChain: LocationContainer[];
-  showExits: boolean;
-  setShowExits: React.Dispatch<React.SetStateAction<boolean>>;
   isOverriding: boolean;
+  mapMove?: MapMoveController;
   coLocatedPartyNpcs?: Array<{ id: string; name: string }>;
   onOverrideLocation?: (
     locationId: string,
@@ -108,8 +108,8 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
   bundle, activeLoc, pendingLocationOverrideId, selectedLocId, setSelectedLocId,
   selectedLocation, selectedNeighbor, immediateNeighbors, miniMapSlots,
   selectedClusterSlot, onSelectClusterSlot, miniMapCenter, miniMapCoords,
-  miniDynamicPortalIds, containerMap, activeBreadcrumbChain, showExits, setShowExits,
-  isOverriding, coLocatedPartyNpcs = [], onOverrideLocation, handleOverrideClick,
+  miniDynamicPortalIds, containerMap, activeBreadcrumbChain,
+  isOverriding, mapMove, coLocatedPartyNpcs = [], onOverrideLocation, handleOverrideClick,
   handleOpenFullMap, onOpenWorldSheet, panelId, mode = "expanded", onClose,
   mapPresence, hoverHighlight = null, onKnockExit,
 }) => {
@@ -206,6 +206,21 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
         touchGestureRef.current,
         e.pointerId
       );
+    },
+  });
+
+  const makeKeyboardSelectProps = (
+    label: string,
+    onSelect: () => void
+  ) => ({
+    tabIndex: 0,
+    role: "button" as const,
+    "aria-label": label,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onSelect();
+      }
     },
   });
 
@@ -506,6 +521,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                 key={activeLoc.id}
                 style={{ cursor: "pointer" }}
                 onClick={() => selectLocationId(activeLoc.id)}
+                {...makeKeyboardSelectProps(`Select current location ${activeLoc.name}`, () => selectLocationId(activeLoc.id))}
                 onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: activeLoc.id })}
                 {...makeTouchHandlers(`location:${activeLoc.id}`, { kind: "location", id: activeLoc.id }, true)}
               >
@@ -538,6 +554,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                   data-cluster-count={count}
                   style={{ cursor: "pointer", opacity: group.allUnvisited && !isSelected ? 0.8 : 1 }}
                   onClick={() => selectClusterSlot(group.slot)}
+                  {...makeKeyboardSelectProps(`${group.slot}: ${count} locations`, () => selectClusterSlot(group.slot))}
                   onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: activeLoc.id })}
                   {...makeTouchHandlers(`cluster:${group.slot}`, { kind: "location", id: activeLoc.id }, true)}
                 >
@@ -575,6 +592,7 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                 key={loc.id}
                 style={{ cursor: "pointer", opacity: isUnvisited && !isSelected ? 0.78 : 1 }}
                 onClick={() => selectLocationId(loc.id)}
+                {...makeKeyboardSelectProps(`Select ${loc.name}`, () => selectLocationId(loc.id))}
                 onDoubleClick={(e) => handleElementDoubleClick(e, { kind: "location", id: loc.id })}
                 {...makeTouchHandlers(`location:${loc.id}`, { kind: "location", id: loc.id }, true)}
               >
@@ -658,14 +676,17 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
             <MiniMapClusterPreview
               group={selectedClusterGroup}
               activeLoc={activeLoc}
+              bundle={bundle}
               miniDynamicPortalIds={miniDynamicPortalIds}
               coLocatedPartyNpcs={coLocatedPartyNpcs}
               isOverriding={isOverriding}
+              mapMove={mapMove}
               onOverrideLocation={onOverrideLocation}
               handleOverrideClick={handleOverrideClick}
               onSelectLocation={(id) => selectLocationId(id)}
               handleOpenFullMap={handleOpenFullMap}
               mapPresence={mapPresence}
+              onKnockExit={onKnockExit}
             />
           ) : (
             <>
@@ -711,17 +732,24 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
                       Current
                     </span>
                   ) : (
-                    onOverrideLocation && (
-                      <LocationOverrideButton
-                        targetLocationId={selectedLocation.id}
-                        targetLocationName={selectedLocation.name}
-                        coLocatedPartyNpcs={coLocatedPartyNpcs}
-                        disabled={isOverriding}
-                        isPending={isOverriding}
-                        compact
-                        onOverride={handleOverrideClick}
-                      />
-                    )
+                    (onOverrideLocation || mapMove) && (() => {
+                      const moveAction = mapMove?.resolveAction(selectedLocation.id) ?? null;
+                      return (
+                        <LocationOverrideButton
+                          targetLocationId={selectedLocation.id}
+                          targetLocationName={selectedLocation.name}
+                          coLocatedPartyNpcs={coLocatedPartyNpcs}
+                          disabled={isOverriding || !onOverrideLocation}
+                          isPending={isOverriding}
+                          compact={!moveAction}
+                          inline
+                          onOverride={handleOverrideClick}
+                          moveAction={moveAction}
+                          onExecuteMove={() => mapMove?.executeMove(selectedLocation.id)}
+                          isMoveBusy={mapMove?.isMoveBusy}
+                        />
+                      );
+                    })()
                   )}
                   <button
                     type="button"
@@ -760,70 +788,6 @@ export const InspectorLocationCard: React.FC<InspectorLocationCardProps> = ({
             </>
           )}
         </div>
-
-        <button
-          type="button"
-          className="exits-toggle"
-          aria-expanded={showExits}
-          onClick={() => setShowExits((v) => !v)}
-        >
-          {showExits ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          Exits ({immediateNeighbors.length})
-        </button>
-        {showExits && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
-            {immediateNeighbors.map((nb) => (
-              <div
-                key={nb.edge_id}
-                className="exit-pill"
-                style={{
-                  cursor: "pointer",
-                  borderColor:
-                    !selectedClusterGroup && selectedLocId === nb.destination.id
-                      ? "var(--accent-cyan)"
-                      : undefined,
-                }}
-                onClick={() => selectLocationId(nb.destination.id)}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    fontSize: "0.78rem",
-                    fontWeight: 600,
-                    color: "#22d3ee",
-                  }}
-                >
-                  <span>
-                    [{nb.slot}] → {nb.destination.name}
-                  </span>
-                  <span style={{ color: "var(--text-muted)", fontSize: "0.72rem" }}>
-                    {formatDistanceCompact(nb.distance_meters)} (
-                    {formatExitTravelPhrase(
-                      nb.distance_meters,
-                      nb.speed_modifier,
-                      nb.travel_mode
-                    )}
-                    )
-                  </span>
-                </div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-secondary)" }}>
-                  Via: {nb.direction_label}{" "}
-                  {nb.is_blocked && (
-                    <span style={{ color: "var(--accent-rose)" }}>
-                      <Lock size={10} style={{ display: "inline" }} /> Blocked
-                    </span>
-                  )}
-                  {(nb.obstacles?.length ?? 0) > 0 && (
-                    <span style={{ color: "var(--accent-amber)", marginLeft: 4 }}>
-                      · {nb.obstacles.join(", ")}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
   );
 };

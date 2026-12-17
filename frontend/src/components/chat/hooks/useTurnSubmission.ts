@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type React from "react";
 import type {
   ActiveSlashCommand,
@@ -25,10 +25,13 @@ import {
   type BlockedKnockTarget,
 } from "../../../utils/knockSlashHelpers";
 import {
+  buildQuickExitTurnPayload,
+  buildTravelToTurnPayload,
   hasFastMoveClientBypass,
   isExitFastTravelCueEligible,
   loadFastMoveExitsPreference,
   saveFastMoveExitsPreference,
+  subscribeFastMoveExitsPreference,
 } from "../../../utils/fastTravelHelpers";
 import { parseChoiceSlashCommand } from "../../../utils/choiceCommand";
 import {
@@ -37,7 +40,6 @@ import {
 } from "../../../utils/mentions";
 import { cloneProseGuidanceEntries } from "../../../utils/proseGuidance";
 import { isPartySlashCommand } from "../../../utils/partyCommand";
-import { formatQuickExitMessage } from "../../../utils/partyHelpers";
 import {
   resolveSlashCommandToken,
   validateSlashCommandInput,
@@ -177,6 +179,7 @@ export function useTurnSubmission({
   const [fastMoveEnabled, setFastMoveEnabled] = useState<boolean>(() =>
     loadFastMoveExitsPreference()
   );
+  useEffect(() => subscribeFastMoveExitsPreference(setFastMoveEnabled), []);
   const toggleFastMove = () => {
     setFastMoveEnabled((prev) => {
       const next = !prev;
@@ -229,7 +232,6 @@ export function useTurnSubmission({
       bundle?.visible_locations.find((l) => l.id === targetLocationId)?.name ||
       travelWorld?.locations.find((l) => l.id === targetLocationId)?.name ||
       "destination";
-    const prefix = coLocatedPartyNpcs.length > 0 ? "We" : "I";
     setActivePopover("none");
     setMentionPickerOpen(false);
     setSlashPickerDismissed(false);
@@ -243,11 +245,13 @@ export function useTurnSubmission({
     }
     setSubmitSlashError(null);
     resetMagicWand();
-    void onSendTurn({
-      userMessage: `${prefix} head toward ${destName}.`,
-      fastTravelTargetLocationId: targetLocationId,
-      diceMode: "disabled",
-    });
+    void onSendTurn(
+      buildTravelToTurnPayload({
+        targetLocationId,
+        destinationName: destName,
+        hasCoLocatedParty: coLocatedPartyNpcs.length > 0,
+      })
+    );
   };
 
   const fastMove: FastMoveComposerProps = {
@@ -420,18 +424,13 @@ export function useTurnSubmission({
         : null;
 
     sendTurnWithRouting({
-      userMessage: formatQuickExitMessage(nb, coLocatedPartyNpcs.length > 0),
-      diceMode:
-        diceMode === "forced"
-          ? "forced"
-          : nb.is_blocked || (nb.obstacles?.length ?? 0) > 0
-            ? "auto"
-            : "disabled",
-      manualDiceOverride:
-        diceMode === "forced" && forcedVal && !isNaN(forcedVal)
-          ? forcedVal
-          : null,
-      ...(canFastTravel ? { fastTravelEdgeId: nb.edge_id } : {}),
+      ...buildQuickExitTurnPayload({
+        nb,
+        hasCoLocatedParty: coLocatedPartyNpcs.length > 0,
+        canFastTravel,
+        diceMode,
+        manualDiceOverride: forcedVal,
+      }),
       ...guidanceFields,
     });
   };

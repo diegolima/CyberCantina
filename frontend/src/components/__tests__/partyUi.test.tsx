@@ -300,7 +300,7 @@ describe("Parties UI components (SSR markup)", () => {
     expect(noPartiesHtml).not.toContain("Move Party");
   });
 
-  it("renders LocationOverrideButton as single button when alone and split button with party", () => {
+  it("renders LocationOverrideButton in legacy override-only mode and new split move+override mode", () => {
     const solo = renderToStaticMarkup(
       <LocationOverrideButton
         targetLocationId={LOC_CATWALK.id}
@@ -322,6 +322,26 @@ describe("Parties UI components (SSR markup)", () => {
     );
     expect(withParty).toContain("Move Party Here");
     expect(withParty).toContain('aria-label="Override movement options"');
+
+    const splitSolo = renderToStaticMarkup(
+      <LocationOverrideButton
+        targetLocationId={LOC_CATWALK.id}
+        targetLocationName={LOC_CATWALK.name}
+        coLocatedPartyNpcs={[]}
+        onOverride={() => {}}
+        moveAction={{
+          kind: "adjacent",
+          canExecute: true,
+          label: "Go Here",
+          compactLabel: "Go",
+          icon: "move",
+          tooltip: "Go to Catwalk",
+        }}
+        onExecuteMove={() => {}}
+      />
+    );
+    expect(splitSolo).toContain("Go Here");
+    expect(splitSolo).toContain('aria-label="Override (Teleport) options"');
   });
 
   it("renders compact CharacterRow cards with party pills, presence, composure, and Codex link", () => {

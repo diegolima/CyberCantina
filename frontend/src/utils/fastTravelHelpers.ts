@@ -1,6 +1,7 @@
 import type {
   CampaignChapterRecord,
   CampaignStateBundle,
+  CampaignTurnSendOptions,
   DiceMode,
   NeighborLocationView,
   TurnNodeRecord,
@@ -11,6 +12,7 @@ import {
   resolveActivePovActorId,
   resolveActorBypassBlockedLinks,
 } from "./actorIdentity";
+import { formatQuickExitMessage } from "./partyHelpers";
 import { resolvePlayerMapEdgeAccess } from "./spatialAccessHelpers";
 
 export const FAST_MOVE_EXITS_STORAGE_KEY = "cybercantina.fastMoveExits";
@@ -48,13 +50,89 @@ export function loadFastMoveExitsPreference(): boolean {
   }
 }
 
+const fastMovePreferenceListeners = new Set<(enabled: boolean) => void>();
+
+/** Subscribe to Fast Move Exits toggle updates across sibling panes and tabs. */
+export function subscribeFastMoveExitsPreference(
+  listener: (enabled: boolean) => void
+): () => void {
+  fastMovePreferenceListeners.add(listener);
+  if (typeof window === "undefined") {
+    return () => {
+      fastMovePreferenceListeners.delete(listener);
+    };
+  }
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === FAST_MOVE_EXITS_STORAGE_KEY) {
+      listener(loadFastMoveExitsPreference());
+    }
+  };
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    fastMovePreferenceListeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
 export function saveFastMoveExitsPreference(enabled: boolean): void {
   try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.setItem(FAST_MOVE_EXITS_STORAGE_KEY, enabled ? "true" : "false");
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(FAST_MOVE_EXITS_STORAGE_KEY, enabled ? "true" : "false");
+    }
   } catch {
     // Ignore storage failures in private browsing or restricted contexts
   }
+  for (const listener of fastMovePreferenceListeners) {
+    listener(enabled);
+  }
+}
+
+/** Build a canonical quick-exit turn payload shared by Composer Exits and Map Move buttons. */
+export function buildQuickExitTurnPayload(params: {
+  nb: NeighborLocationView;
+  hasCoLocatedParty: boolean;
+  canFastTravel: boolean;
+  diceMode?: DiceMode;
+  manualDiceOverride?: number | null;
+  towardDestinationName?: string | null;
+}): CampaignTurnSendOptions {
+  const {
+    nb,
+    hasCoLocatedParty,
+    canFastTravel,
+    diceMode = "disabled",
+    manualDiceOverride = null,
+    towardDestinationName = null,
+  } = params;
+  const resolvedDiceMode: DiceMode =
+    diceMode === "forced"
+      ? "forced"
+      : nb.is_blocked || (nb.obstacles?.length ?? 0) > 0
+        ? "auto"
+        : "disabled";
+  return {
+    userMessage: formatQuickExitMessage(nb, hasCoLocatedParty, towardDestinationName),
+    diceMode: resolvedDiceMode,
+    manualDiceOverride:
+      diceMode === "forced" && manualDiceOverride !== null && !Number.isNaN(manualDiceOverride)
+        ? manualDiceOverride
+        : null,
+    ...(canFastTravel ? { fastTravelEdgeId: nb.edge_id } : {}),
+  };
+}
+
+/** Build a canonical multi-hop fast-travel turn payload shared by Composer and Full Map. */
+export function buildTravelToTurnPayload(params: {
+  targetLocationId: string;
+  destinationName: string;
+  hasCoLocatedParty: boolean;
+}): CampaignTurnSendOptions {
+  const prefix = params.hasCoLocatedParty ? "We" : "I";
+  return {
+    userMessage: `${prefix} head toward ${params.destinationName}.`,
+    fastTravelTargetLocationId: params.targetLocationId,
+    diceMode: "disabled",
+  };
 }
 
 export function isOriginClearForFastTravelCue(

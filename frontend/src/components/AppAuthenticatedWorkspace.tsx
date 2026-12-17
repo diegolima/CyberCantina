@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { api } from "../api";
 import type { useAppAuthAndBootstrap } from "../hooks/useAppAuthAndBootstrap";
 import type { UseCampaignLazyTurnsResult } from "../hooks/useCampaignLazyTurns";
@@ -83,6 +83,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
   const allowUserProviders = Boolean(
     auth.profileModels?.allow_user_providers ?? auth.appSettings?.allow_user_providers
   );
+  const [isEditingTurn, setIsEditingTurn] = useState(false);
 
   const handleOpenProviders = useCallback(() => {
     if (currentUser.role === "admin") {
@@ -398,6 +399,7 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           routingConfig={auth.profileModels?.effective_model_routing ?? null}
           onUpdateCampaignRoutingMode={turnActions.handleUpdateCampaignRoutingMode}
           onPatchCampaignWorldSettings={turnActions.handleUpdateCampaignWorldSettings}
+          onEditingTurnChange={setIsEditingTurn}
         />
       ) : (
         <HomeScreen
@@ -554,6 +556,13 @@ export const AppAuthenticatedWorkspace: React.FC<AppAuthenticatedWorkspaceProps>
           onSaveWorldToLibrary={() => shellModals.setIsSaveWorldModalOpen(true)}
           dismissFullMapNonce={shellModals.dismissFullMapNonce}
           isMutatingLocked={isCampaignMutatingLocked}
+          isTurnBusy={
+            isCampaignMutatingLocked ||
+            turnActions.isStreaming ||
+            turnActions.isPhase4Running
+          }
+          isEditingTurn={isEditingTurn}
+          onSendTurn={turnActions.handleSendTurn}
           onUpdateEdgeBranchLock={spatialAccessActions.handleUpdateEdgeBranchLock}
           onKnockExit={
             isCampaignMutatingLocked || turnActions.isStreaming

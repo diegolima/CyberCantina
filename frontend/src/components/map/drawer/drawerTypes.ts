@@ -25,6 +25,7 @@ import type {
   ProjectedMapPresenceModel,
   VisibleMapPresenceModel,
 } from "../../../utils/mapPresence";
+import type { MapMoveController } from "../../../utils/mapMovementResolver";
 import type { CampaignSpatialAccessContext } from "../../../utils/spatialAccessHelpers";
 
 export type { WorldPromptContext };
@@ -97,6 +98,7 @@ export interface MapDetailsDrawerProps {
     locationId: string,
     options?: LocationOverrideOptions
   ) => Promise<void> | void;
+  mapMove?: MapMoveController;
   isOverriding?: boolean;
   onSaveCampaignLocationLore?: (
     locationId: string,
