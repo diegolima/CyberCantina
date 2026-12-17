@@ -1,8 +1,8 @@
 ---
 feature: unified-inventory-clerk
-target_version: TBD
+target_version: 0.142.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-17
 ---
 
@@ -109,7 +109,7 @@ last_updated: 2026-12-17
   - `npm --prefix frontend run lint && (cd frontend && npx tsc --typeRoots ./node_modules/@types --noEmit) && npm --prefix frontend run mechanics:check && npm --prefix frontend run arch:check && npm --prefix frontend run css:audit && npm --prefix frontend run build && npm --prefix frontend test`
   - `backend/.venv/bin/python scripts/check_code_budgets.py --check`
   - `backend/.venv/bin/python scripts/generate_arch_docs.py && backend/.venv/bin/python scripts/generate_arch_docs.py --check`
-- [ ] **Planned `../cybercantina-wiki` Updates (applied & committed at merge time per `AGENTS.md`):**
+- [x] **Planned `../cybercantina-wiki` Updates (applied & committed at merge time per `AGENTS.md`):**
   - `../cybercantina-wiki/Playing-Directing-and-Mechanics.md`: document symmetric player & NPC item automation (`equip`, `unequip`, `consume`, `acquire_new`, `transfer`, `claim_prop`, `drop`), uncontested offer rules, and `"permanent"` custody locks.
   - `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md`: document the Clerk Changes modal displaying unified item transfers, room drops, prop claims, and player inventory changes.
   - `../cybercantina-wiki/Prompt-Customization-and-Presets.md`: document the new `clerk_inventory_system` Admin System Prompt and note `clerk_arbitration_system` as legacy/historical.

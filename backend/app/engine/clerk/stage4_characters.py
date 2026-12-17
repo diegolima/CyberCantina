@@ -315,7 +315,10 @@ def _reconcile_single_scene_character(
             vis_ceiling[eff_primary] = "local_whisper"
 
     if ctx.inventory_clerk_ran:
-        seized_from_me = tuple(ctx.seized_from_me_by_holder.get(ch.id, ()))
+        seized_from_me = tuple(
+            eff_primary if w == "player" else w
+            for w in ctx.seized_from_me_by_holder.get(ch.id, ())
+        )
     else:
         seized_from_me = tuple(
             r.winner_id

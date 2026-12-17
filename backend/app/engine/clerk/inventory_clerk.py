@@ -11,6 +11,7 @@ from typing import Any
 
 from app.config import settings
 from app.engine.character_agent import (
+    _GENERIC_ITEM_ADJECTIVES,
     _extract_scoped_heuristic_inventory,
     clean_equipped_display_label,
     extract_scoped_heuristic_consumed_items,
@@ -120,17 +121,18 @@ def _has_grab_or_theft_roll(ctx: ClerkTurnContext) -> bool:
 
 
 def _tracked_item_tokens(ctx: ClerkTurnContext, custody: CustodyState) -> set[str]:
+    excluded = _STOP_ITEM_TOKENS | _GENERIC_ITEM_ADJECTIVES
     tokens: set[str] = set()
     for items_map in custody.holder_items.values():
         for item, _ in items_map.values():
             norm = normalize_item_key(item.name)
             for tok in norm.split():
-                if len(tok) >= 3 and tok not in _STOP_ITEM_TOKENS:
+                if len(tok) >= 3 and tok not in excluded:
                     tokens.add(tok)
     for prop in ctx.visible_room_props:
         norm = normalize_item_key(prop.name)
         for tok in norm.split():
-            if len(tok) >= 3 and tok not in _STOP_ITEM_TOKENS:
+            if len(tok) >= 3 and tok not in excluded:
                 tokens.add(tok)
     return tokens
 
@@ -197,15 +199,25 @@ def build_inventory_clerk_json_schema(ctx: ClerkTurnContext) -> dict[str, Any]:
             for it, _ in custody.holder_items.get(holder_id, {}).values()
         )
     )
+    non_perm_item_ids: list[str] = list(
+        dict.fromkeys(
+            it.id
+            for holder_id in valid_holders
+            for it, _ in custody.holder_items.get(holder_id, {}).values()
+            if "permanent" not in it.flags
+        )
+    )
     prop_ids: list[str] = list(dict.fromkeys(p.id for p in ctx.visible_room_props if p.id))
 
     allowed_ops: list[InventoryOpKind] = []
-    if len(valid_holders) >= 2 and held_item_ids:
+    if len(valid_holders) >= 2 and non_perm_item_ids:
         allowed_ops.append("transfer")
     if prop_ids and valid_holders:
         allowed_ops.append("claim_prop")
+    if non_perm_item_ids and valid_holders:
+        allowed_ops.extend(["drop", "consume"])
     if held_item_ids and valid_holders:
-        allowed_ops.extend(["drop", "equip", "unequip", "consume"])
+        allowed_ops.extend(["equip", "unequip"])
     allowed_ops.append("acquire_new")
 
     schema = copy.deepcopy(prepare_structured_json_schema(InventoryClerkDelta))

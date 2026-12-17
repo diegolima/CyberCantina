@@ -1,8 +1,8 @@
 ---
 feature: unified-inventory-clerk
-target_version: TBD
+target_version: 0.142.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-17
 ---
 

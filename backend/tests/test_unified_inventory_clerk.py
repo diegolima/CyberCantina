@@ -184,6 +184,7 @@ def _save_turn(
     present_chars: list[Any],
     pre_turn: PreTurnAnalysis | None = None,
     cognitions: dict[str, CognitionBlock] | None = None,
+    pov_actor_id: str | None = None,
 ) -> TurnNodeRecord:
     tid = f"t_{uuid.uuid4().hex[:8]}"
     parent_states = parent_turn.character_states or {}
@@ -230,6 +231,7 @@ def _save_turn(
         world_snapshot=snap,
         character_state=primary,
         extra_character_states=extras,
+        pov_actor_id=pov_actor_id,
         recalled_items=[],
     )
 
@@ -293,6 +295,40 @@ def test_dynamic_schema_boundaries_and_near_duplicate_matcher(empty_repo: Cantin
             assert op_props["item_id"] == {"type": "null", "description": op_props["item_id"]["description"]}
             assert op_props["prop_id"] == {"type": "null", "description": op_props["prop_id"]["description"]}
             assert "transfer" not in op_props["op"]["enum"]
+
+    # Permanent-only items: equip/unequip/acquire_new stay enabled, while transfer/drop/consume are omitted
+    perm_vera_st = root_turn.character_states[vera.id].model_copy(
+        update={
+            "equipped": [ItemInstance(id="it_implant", name="Neural Rig", flags=["permanent"])],
+            "inventory": [],
+        }
+    )
+    perm_p_st = empty_repo.get_campaign_persona_turn_state(root_turn.id).model_copy(
+        update={
+            "equipped": [],
+            "inventory": [PersonaItemInstance(id="p_badge", name="Inspector Badge", flags=["permanent"], is_secret=False)],
+        }
+    )
+    perm_ctx = ClerkTurnContext(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=root_turn,
+        active_location=dock,
+        neighbors=[],
+        present_characters=[vera],
+        all_participants=[vera],
+        persona_snapshot=persona,
+        current_player_state=perm_p_st,
+    )
+    perm_ctx.scene_characters = [vera]
+    perm_ctx.prev_states_by_char = {vera.id: perm_vera_st}
+    perm_schema = build_inventory_clerk_json_schema(perm_ctx)
+    _assert_no_empty_enums(perm_schema)
+    perm_ops = set(perm_schema["properties"]["operations"]["items"]["properties"]["op"]["enum"])
+    assert {"equip", "unequip", "acquire_new"}.issubset(perm_ops)
+    assert not (perm_ops & {"transfer", "drop", "consume"})
 
 
 @pytest.mark.asyncio
@@ -634,8 +670,50 @@ async def test_solo_compound_ops_permanent_guards_and_bind_item_key(
     assert "Stimulant Vial" in res1.post_turn.player_items_consumed
     assert "Credit Stick" in res1.post_turn.player_items_removed
     assert any("Permanent lock" in note for note in res1.post_turn.arbitration_notes)
-    # unwilling=True lowered Vera's CARE warmth/trust compared to baseline
-    assert res1.character_states[vera.id].care_state is not None
+    # 3b. Safety-net negative idiom: generic adjective 'Small' in 'Small Iron Key' + 'give me a small smile' must NOT trigger
+    idiom_turn = _save_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=res1,
+        depth=3,
+        actor_id=vera.id,
+        user_message="Please give me a small smile and take a deep breath.",
+        raw_prose="Vera gives a small smile.",
+        location_id=dock.id,
+        present_chars=[vera],
+    )
+    idiom_p = p1.model_copy(
+        update={
+            "inventory": [
+                PersonaItemInstance(id="p_small_key", name="Small Iron Key", note="Key.", flags=[], is_secret=False)
+            ]
+        }
+    )
+    idiom_ctx = ClerkTurnContext(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=idiom_turn,
+        active_location=dock,
+        neighbors=[],
+        present_characters=[vera],
+        all_participants=[vera],
+        persona_snapshot=persona,
+        current_player_state=idiom_p,
+    )
+    idiom_ctx.world_delta = WorldPostTurnDelta(elapsed_minutes=1, items_changed=False)
+    assert should_run_inventory_clerk(idiom_ctx) is False
+
+    # unwilling=True generated strong distrust & grievance toward active POV in Vera's CARE state
+    vera_care = res1.character_states[vera.id].care_state
+    assert vera_care is not None
+    camp_rec = empty_repo.get_campaign(camp.id)
+    assert camp_rec is not None
+    pov_key = camp_rec.persona_character_id or "user"
+    assert pov_key in vera_care.relations
+    assert vera_care.relations[pov_key].grievance >= 0.30
+    assert vera_care.relations[pov_key].trust < -0.10
     # p_credstick dropped -> spawned room prop
     assert any(p.name == "Credit Stick" for p in resolve_effective_location_props(dock, res1.world_snapshot))
 
@@ -1026,3 +1104,230 @@ async def test_failed_grab_roll_and_offline_fallback_on_step2_error(
         claimed_props=[PropClaim(prop_id="p1", holder_id="player")],
     )
     assert should_run_inventory_clerk(ctx_guard) is False
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_collision_block_order_independent_id_fail_closed_and_cast_pov(
+    empty_repo: CantinaRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, world, dock, vault, vera, extras, persona, camp, root_turn = _seed_scene(
+        empty_repo, with_second_npc=True
+    )
+    cole = extras[0]
+    p0 = empty_repo.get_campaign_persona_turn_state(root_turn.id)
+
+    # 1. Persistent unconfirmed collision (distinct=False after retry) is blocked on commit
+    t_block = _save_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id=vera.id,
+        user_message="Hand me a vault keycard.",
+        raw_prose="You hold out a hand for a vault keycard.",
+        location_id=dock.id,
+        present_chars=[vera],
+    )
+    calls_dup = 0
+
+    async def llm_never_confirms(_m: Any, response_model: type[Any], **_: Any) -> Any:
+        nonlocal calls_dup
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=1, items_changed=True)
+        if response_model is InventoryClerkDelta:
+            calls_dup += 1
+            return InventoryClerkDelta(
+                operations=[
+                    InventoryOperationSpec(op="acquire_new", holder_id="player", name="Vault Keycard", distinct=False)
+                ]
+            )
+        return CharacterAgentDelta(mood_label="Steady")
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_never_confirms)
+    res_block, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=t_block,
+        active_location=dock,
+        neighbors=empty_repo.get_neighbor_locations(world.id, dock.id),
+        present_characters=[vera],
+        persona_snapshot=persona,
+        current_player_state=p0,
+    )
+    assert calls_dup == 2
+    p_block = empty_repo.get_campaign_persona_turn_state(res_block.id)
+    assert p_block is not None
+    assert not any("keycard" in it.name.lower() for it in [*p_block.equipped, *p_block.inventory])
+
+    # 2. Order-independent deterministic acquire_new ID across reordered operations on /retry-phase5
+    t_reorder = _save_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id=vera.id,
+        user_message="Pocket a datachip and inspect the badge.",
+        raw_prose="You pocket a silver datachip while holstering your coat.",
+        location_id=dock.id,
+        present_chars=[vera],
+    )
+    pass_idx = 0
+
+    async def llm_reordered(_m: Any, response_model: type[Any], **_: Any) -> Any:
+        nonlocal pass_idx
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=1, items_changed=True)
+        if response_model is InventoryClerkDelta:
+            pass_idx += 1
+            ops = [
+                InventoryOperationSpec(op="unequip", holder_id="player", item_id="p_coat"),
+                InventoryOperationSpec(op="acquire_new", holder_id="player", name="Silver Datachip"),
+            ]
+            if pass_idx > 1:
+                ops = list(reversed(ops))
+            return InventoryClerkDelta(operations=ops)
+        return CharacterAgentDelta(mood_label="Steady")
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_reordered)
+    res_o1, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=t_reorder,
+        active_location=dock,
+        neighbors=empty_repo.get_neighbor_locations(world.id, dock.id),
+        present_characters=[vera],
+        persona_snapshot=persona,
+        current_player_state=p0,
+    )
+    p_o1 = empty_repo.get_campaign_persona_turn_state(res_o1.id)
+    assert p_o1 is not None
+    chip_o1 = next(it for it in p_o1.inventory if it.name == "Silver Datachip")
+    assert len(chip_o1.id) == 15  # 'item_' + 10 hex chars
+    res_o2, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=t_reorder,
+        active_location=dock,
+        neighbors=empty_repo.get_neighbor_locations(world.id, dock.id),
+        present_characters=[vera],
+        persona_snapshot=persona,
+        current_player_state=p0,
+    )
+    p_o2 = empty_repo.get_campaign_persona_turn_state(res_o2.id)
+    assert p_o2 is not None
+    chips_o2 = [it for it in p_o2.inventory if it.name == "Silver Datachip"]
+    assert [it.id for it in chips_o2] == [chip_o1.id]
+
+    # 3. Step-2 error with allow_offline_fallback=False emits curated phase4_agent_error & re-raises
+    monkeypatch.setattr(settings, "allow_offline_fallback", False)
+    seen_events: list[Any] = []
+
+    async def _cap_ev(ev: Any) -> None:
+        seen_events.append(ev)
+
+    async def llm_err_strict(_m: Any, response_model: type[Any], **_: Any) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(elapsed_minutes=1, items_changed=True)
+        if response_model is InventoryClerkDelta:
+            raise RuntimeError("secret upstream trace token")
+        return CharacterAgentDelta(mood_label="Steady")
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_err_strict)
+    with pytest.raises(RuntimeError, match="secret upstream trace token"):
+        await run_phase5_post_turn_clerk(
+            repo=empty_repo,
+            campaign_id=camp.id,
+            world_id=world.id,
+            character=vera,
+            completed_turn=t_reorder,
+            active_location=dock,
+            neighbors=empty_repo.get_neighbor_locations(world.id, dock.id),
+            present_characters=[vera],
+            persona_snapshot=persona,
+            current_player_state=p0,
+            on_progress=_cap_ev,
+        )
+    err_evs = [ev for ev in seen_events if getattr(ev, "event", "") == "phase4_agent_error"]
+    assert len(err_evs) == 1
+    assert err_evs[0].agent_key == "clerk"
+    assert err_evs[0].error == "Inventory clerk failed."
+
+    # 4. Cast-POV (is_persona_pov=False) live-merge preserves concurrent manual UI item alongside delta
+    cast_pov = cole
+    t_cast = _save_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=root_turn,
+        depth=1,
+        actor_id=vera.id,
+        user_message="Vera gives me the keycard while my wrench binds the hatch.",
+        raw_prose="Vera hands Cole the Brass Vault Keycard.",
+        location_id=dock.id,
+        present_chars=[vera, cast_pov],
+        pov_actor_id=cast_pov.id,
+    )
+    with empty_repo._connect() as conn:
+        live_cast_inv = [
+            it.model_dump()
+            for it in [
+                *cast_pov.inventory,
+                ItemInstance(id="it_cast_manual", name="Manual Cast Pocketbook", note="Live edit", flags=[]),
+            ]
+        ]
+        import json as _json
+
+        conn.execute(
+            "UPDATE character_states SET inventory_json = ? WHERE turn_id = ? AND character_id = ?",
+            (_json.dumps(live_cast_inv), t_cast.id, cast_pov.id),
+        )
+
+    async def llm_cast(_m: Any, response_model: type[Any], **_: Any) -> Any:
+        if response_model is WorldPostTurnDelta:
+            return WorldPostTurnDelta(
+                elapsed_minutes=1,
+                items_changed=True,
+                spatial_access_mutations=[
+                    SpatialAccessMutationSpec(
+                        kind="bind_item_key",
+                        from_location_id=dock.id,
+                        to_location_id=vault.id,
+                        bidirectional=True,
+                        actor_id="player",
+                        item_id="it_apt_key",
+                    )
+                ],
+            )
+        if response_model is InventoryClerkDelta:
+            return InventoryClerkDelta(
+                operations=[
+                    InventoryOperationSpec(op="transfer", from_holder_id=vera.id, to_holder_id="player", item_id="it_apt_key"),
+                    InventoryOperationSpec(op="consume", holder_id="player", item_id="it_wrench"),
+                ]
+            )
+        return CharacterAgentDelta(mood_label="Focused")
+
+    monkeypatch.setattr(llm_client, "complete_structured", llm_cast)
+    res_cast, _ = await run_phase5_post_turn_clerk(
+        repo=empty_repo,
+        campaign_id=camp.id,
+        world_id=world.id,
+        character=vera,
+        completed_turn=t_cast,
+        active_location=dock,
+        neighbors=empty_repo.get_neighbor_locations(world.id, dock.id),
+        present_characters=[vera, cast_pov],
+        persona_snapshot=persona,
+        pov_actor_id=cast_pov.id,
+    )
+    reloaded_cast = empty_repo.get_turn_node(res_cast.id)
+    assert reloaded_cast is not None
+    cast_inv = {it.id: it for it in reloaded_cast.character_states[cast_pov.id].inventory}
+    assert "it_cast_manual" in cast_inv  # concurrent live edit preserved!
+    assert "it_apt_key" in cast_inv and cast_inv["it_apt_key"].unlocks_links  # transferred + bound!
+    assert "it_wrench" not in cast_inv  # consumed!

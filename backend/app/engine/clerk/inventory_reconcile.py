@@ -112,9 +112,9 @@ def _has_contested_grab_success(ctx: ClerkTurnContext, *, from_id: str, to_id: s
     return False
 
 
-def _deterministic_new_item_id(turn_id: str, holder_id: str, item_name: str, seq_idx: int) -> str:
+def _deterministic_new_item_id(turn_id: str, holder_id: str, item_name: str) -> str:
     norm = normalize_item_key(item_name) or "item"
-    digest = hashlib.sha256(f"{turn_id}:{holder_id}:{norm}:{seq_idx}".encode()).hexdigest()[:12]
+    digest = hashlib.sha256(f"{turn_id}:{holder_id}:{norm}".encode()).hexdigest()[:10]
     return f"item_{digest}"
 
 
@@ -400,7 +400,6 @@ def _step_acquire_new(
     custody: CustodyState,
     acc: _SimAccumulator,
     op: InventoryOperationSpec,
-    seq_idx: int,
     *,
     commit: bool,
     issues: InventoryPreviewIssues,
@@ -417,6 +416,8 @@ def _step_acquire_new(
     if not op.distinct:
         for other_h, items_map in custody.holder_items.items():
             for existing_it, _ in items_map.values():
+                if other_h != holder and "permanent" in existing_it.flags:
+                    continue
                 if items_near_duplicate(clean_name, existing_it.name):
                     issues.collision_notes.append(
                         f"acquire_new '{clean_name}' for '{holder}' closely matches held item '{existing_it.name}' "
@@ -443,7 +444,7 @@ def _step_acquire_new(
                     )
                     return
 
-    det_id = _deterministic_new_item_id(ctx.completed_turn.id, holder, clean_name, seq_idx)
+    det_id = _deterministic_new_item_id(ctx.completed_turn.id, holder, clean_name)
     bucket: Literal["equipped", "inventory"] = "equipped" if op.bucket == "equipped" else "inventory"
     note_str = " ".join((op.note or "").strip().split())[:240]
     whispers_map = getattr(ctx.decomposed_msg, "whispers_by_character_id", None) or {}
@@ -511,7 +512,7 @@ def _simulate_inventory_ops(
     )
     issues = InventoryPreviewIssues()
 
-    for idx, op in enumerate(ops):
+    for op in ops:
         if op.op == "transfer":
             _step_transfer(ctx, custody, acc, op, commit=commit, issues=issues)
         elif op.op == "claim_prop":
@@ -521,7 +522,7 @@ def _simulate_inventory_ops(
         elif op.op in ("equip", "unequip"):
             _step_equip_or_unequip(ctx, custody, acc, op, commit=commit, issues=issues)
         elif op.op == "acquire_new":
-            _step_acquire_new(ctx, custody, acc, op, idx, commit=commit, issues=issues)
+            _step_acquire_new(ctx, custody, acc, op, commit=commit, issues=issues)
 
     if not commit and issues.invalid_reasons:
         for reason in issues.invalid_reasons:

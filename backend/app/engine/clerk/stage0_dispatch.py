@@ -564,16 +564,6 @@ async def _compute_world_delta(ctx: ClerkTurnContext) -> WorldPostTurnDelta:
     if used_live_llm:
         w_delta = await resolve_spatial_improvisation_step2(ctx, w_delta)
     ctx.world_delta_used_live_llm = used_live_llm
-    await ctx.emit_progress(
-        Phase4ProgressEvent(
-            event="phase4_agent_complete",
-            turn_id=ctx.completed_turn.id,
-            agent_key="clerk",
-            kind="world_clerk",
-            label="clerk",
-            world_delta=w_delta,
-        )
-    )
     return w_delta
 
 
@@ -682,6 +672,33 @@ async def _run_single_char_agent(
         raise
 
 
+async def _finalize_clerk_inventory_and_emit(ctx: ClerkTurnContext) -> None:
+    try:
+        await resolve_inventory_clerk_step2(ctx, used_live_llm=ctx.world_delta_used_live_llm)
+    except Exception:
+        await ctx.emit_progress(
+            Phase4ProgressEvent(
+                event="phase4_agent_error",
+                turn_id=ctx.completed_turn.id,
+                agent_key="clerk",
+                kind="world_clerk",
+                label="clerk",
+                error="Inventory clerk failed.",
+            )
+        )
+        raise
+    await ctx.emit_progress(
+        Phase4ProgressEvent(
+            event="phase4_agent_complete",
+            turn_id=ctx.completed_turn.id,
+            agent_key="clerk",
+            kind="world_clerk",
+            label="clerk",
+            world_delta=ctx.world_delta,
+        )
+    )
+
+
 async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
     """Execute World Clerk, per-character agents, and chunk summarization per dispatch mode."""
     summarize_fn = resolve_summarize_chunk_structured_fn()
@@ -749,7 +766,7 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
                 )
                 for cid, c_delta in woken:
                     ctx.char_deltas[cid] = c_delta
-        await resolve_inventory_clerk_step2(ctx, used_live_llm=ctx.world_delta_used_live_llm)
+        await _finalize_clerk_inventory_and_emit(ctx)
         return
 
     # Sequential dispatch: strictly 1 LLM request in-flight at a time for single-GPU local servers.
@@ -768,4 +785,4 @@ async def dispatch_clerk_and_character_agents(ctx: ClerkTurnContext) -> None:
     await run_threshold_agents_sequential(ctx)
     if ctx.needs_chunk_summary:
         ctx.summary_output = await _summarize_coro()
-    await resolve_inventory_clerk_step2(ctx, used_live_llm=ctx.world_delta_used_live_llm)
+    await _finalize_clerk_inventory_and_emit(ctx)
