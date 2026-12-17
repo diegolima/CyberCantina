@@ -1,15 +1,15 @@
 ---
 feature: map-move-split-button
-target_version: TBD
+target_version: 0.141.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-17
 ---
 
 # Feature Requirements Document (FRD)
 ## Map Movement Split Button & Right-Pane Exits Consolidation
 
-**Status:** Under Review (`TBD`)  
+**Status:** Completed (`0.141.0`)  
 **Scope:**
 - **Frontend Utils & Helpers:** `frontend/src/utils/mapMovementResolver.ts`, `frontend/src/utils/fastTravelRouting.ts`, `frontend/src/utils/fastTravelHelpers.ts`, `frontend/src/utils/partyHelpers.ts`
 - **Frontend Components:** `frontend/src/components/inspector/LocationOverrideButton.tsx`, `frontend/src/components/inspector/useInspectorMapMovement.ts`, `frontend/src/components/inspector/InspectorLocationCard.tsx`, `frontend/src/components/inspector/MiniMapClusterPreview.tsx`, `frontend/src/components/LiveInspector.tsx`, `frontend/src/components/SpatialTopologyView.tsx`, `frontend/src/components/map/view/TopologyDetailsRegion.tsx`, `frontend/src/components/map/MapDetailsDrawer.tsx`, `frontend/src/components/map/drawer/LocationInspectorForm.tsx`, `frontend/src/components/map/drawer/drawerTypes.ts`, `frontend/src/components/ChatStage.tsx`, `frontend/src/components/AppAuthenticatedWorkspace.tsx`, `frontend/src/components/chat/hooks/useTurnSubmission.ts`

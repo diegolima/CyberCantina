@@ -18,7 +18,80 @@ import {
 import {
   resolveMapMoveAction,
   type MapMoveController,
+  type ResolvedMapMoveAction,
 } from "../../utils/mapMovementResolver";
+
+export interface DispatchResolvedMapMoveParams {
+  targetLocationId: string;
+  coLocatedPartyNpcIds: readonly string[];
+  isMoveBusy: boolean;
+  onSendTurn?: (opts: CampaignTurnSendOptions) => Promise<unknown> | void;
+  resolveAction: (targetLocationId: string) => ResolvedMapMoveAction | null;
+  fromFullMap?: boolean;
+  fullMapDirty: boolean;
+  forceCloseFullMap: () => void;
+  requestFullMapClose: () => void;
+  pendingFullMapAfterCloseRef: React.MutableRefObject<(() => void) | null>;
+}
+
+/**
+ * Dispatch a resolved map movement turn and handle Full Map auto-close / dirty-edit guard.
+ */
+export function dispatchResolvedMapMove({
+  targetLocationId,
+  coLocatedPartyNpcIds,
+  isMoveBusy,
+  onSendTurn,
+  resolveAction,
+  fromFullMap = false,
+  fullMapDirty,
+  forceCloseFullMap,
+  requestFullMapClose,
+  pendingFullMapAfterCloseRef,
+}: DispatchResolvedMapMoveParams): boolean {
+  if (isMoveBusy || !onSendTurn) return false;
+  const action = resolveAction(targetLocationId);
+  if (!action || !action.canExecute) return false;
+
+  const hasCoLocatedParty = coLocatedPartyNpcIds.length > 0;
+  let payload: CampaignTurnSendOptions | null = null;
+  if (action.kind === "distant_fast_travel" && action.fastTravelTargetId) {
+    payload = buildTravelToTurnPayload({
+      targetLocationId: action.fastTravelTargetId,
+      destinationName: action.fastTravelDestinationName || "destination",
+      hasCoLocatedParty,
+    });
+  } else if (
+    (action.kind === "adjacent" || action.kind === "distant_step") &&
+    action.neighbor
+  ) {
+    payload = buildQuickExitTurnPayload({
+      nb: action.neighbor,
+      hasCoLocatedParty,
+      canFastTravel: Boolean(action.canFastMove),
+      towardDestinationName: action.towardDestinationName ?? null,
+    });
+  }
+  if (!payload) return false;
+
+  const dispatchTurn = () => {
+    void onSendTurn(payload);
+  };
+
+  if (fromFullMap) {
+    if (!fullMapDirty) {
+      forceCloseFullMap();
+      dispatchTurn();
+      return true;
+    }
+    pendingFullMapAfterCloseRef.current = dispatchTurn;
+    requestFullMapClose();
+    return true;
+  }
+
+  dispatchTurn();
+  return true;
+}
 
 export interface UseInspectorMapMovementParams {
   bundle: CampaignStateBundle;
@@ -102,53 +175,24 @@ export function useInspectorMapMovement({
 
   const executeMove = useCallback(
     (targetLocationId: string, opts?: { fromFullMap?: boolean }) => {
-      if (isMoveBusy || !onSendTurn) return;
-      const action = resolveAction(targetLocationId);
-      if (!action || !action.canExecute) return;
-
-      const hasCoLocatedParty = coLocatedPartyNpcIds.length > 0;
-      let payload: CampaignTurnSendOptions | null = null;
-      if (action.kind === "distant_fast_travel" && action.fastTravelTargetId) {
-        payload = buildTravelToTurnPayload({
-          targetLocationId: action.fastTravelTargetId,
-          destinationName: action.fastTravelDestinationName || "destination",
-          hasCoLocatedParty,
-        });
-      } else if (
-        (action.kind === "adjacent" || action.kind === "distant_step") &&
-        action.neighbor
-      ) {
-        payload = buildQuickExitTurnPayload({
-          nb: action.neighbor,
-          hasCoLocatedParty,
-          canFastTravel: Boolean(action.canFastMove),
-          towardDestinationName: action.towardDestinationName ?? null,
-        });
-      }
-      if (!payload) return;
-
-      const dispatchTurn = () => {
-        void onSendTurn(payload);
-      };
-
-      if (opts?.fromFullMap) {
-        if (!fullMapDirty) {
-          forceCloseFullMap();
-          dispatchTurn();
-          return;
-        }
-        pendingFullMapAfterCloseRef.current = dispatchTurn;
-        requestFullMapClose();
-        return;
-      }
-
-      dispatchTurn();
+      dispatchResolvedMapMove({
+        targetLocationId,
+        coLocatedPartyNpcIds,
+        isMoveBusy,
+        onSendTurn,
+        resolveAction,
+        fromFullMap: Boolean(opts?.fromFullMap),
+        fullMapDirty,
+        forceCloseFullMap,
+        requestFullMapClose,
+        pendingFullMapAfterCloseRef,
+      });
     },
     [
+      coLocatedPartyNpcIds,
       isMoveBusy,
       onSendTurn,
       resolveAction,
-      coLocatedPartyNpcIds.length,
       fullMapDirty,
       forceCloseFullMap,
       pendingFullMapAfterCloseRef,

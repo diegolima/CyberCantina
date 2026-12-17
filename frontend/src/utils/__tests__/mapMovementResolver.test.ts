@@ -20,6 +20,7 @@ import {
   computeRelaxedRouteFirstHop,
   resolveMapMoveAction,
 } from "../mapMovementResolver";
+import { dispatchResolvedMapMove } from "../../components/inspector/useInspectorMapMovement";
 import { formatQuickExitMessage } from "../partyHelpers";
 
 function makeLoc(id: string, name: string, is_visited = true): LocationNode {
@@ -382,6 +383,42 @@ describe("mapMovementResolver & shared payload helpers", () => {
     });
     expect(editingBlocked?.canExecute).toBe(false);
     expect(editingBlocked?.tooltip).toBe("Unavailable while editing");
+
+    // GM Mode: unrevealed 1-hop secret shortcut A -> B falls through to 2-hop revealed corridor A -> C -> B
+    const locA = makeLoc("loc_a", "Hall A", true);
+    const locB = makeLoc("loc_b", "Vault B", true);
+    const locC = makeLoc("loc_c", "Corridor C", true);
+    const eAbSecret = makeEdge("e_ab_sec", "loc_a", "loc_b", { is_secret: true });
+    const eAc = makeEdge("e_ac", "loc_a", "loc_c", { direction_label: "east hall" });
+    const eCb = makeEdge("e_cb", "loc_c", "loc_b", { direction_label: "vault corridor" });
+    const altCorridor = makeFixture({
+      locations: [locA, locB, locC],
+      edges: [eAbSecret, eAc, eCb],
+      neighbors: [
+        makeNeighbor(eAbSecret, locB, "N"),
+        makeNeighbor(eAc, locC, "E"),
+      ],
+      visitedIds: ["loc_a", "loc_b", "loc_c"],
+      unlockLore: true,
+    });
+    const altReachability = computeFastTravelReachabilityMap({
+      bundle: altCorridor.bundle,
+      world: altCorridor.world,
+      coLocatedPartyNpcIds: [],
+    });
+    const altResolved = resolveMapMoveAction({
+      bundle: altCorridor.bundle,
+      world: altCorridor.world,
+      targetLocationId: "loc_b",
+      coLocatedPartyNpcIds: [],
+      fastMoveEnabled: true,
+      isEditingTurn: false,
+      travelUnavailableReason: null,
+      reachability: altReachability,
+    });
+    expect(altResolved?.kind).toBe("distant_fast_travel");
+    expect(altResolved?.canExecute).toBe(true);
+    expect(altResolved?.label).toBe("Travel Here");
   });
 
   it("runs distant Fast Travel even when Fast Move is OFF and falls back to Head Toward (via Next Hop) with relaxed visited pathing", () => {
@@ -552,5 +589,90 @@ describe("mapMovementResolver & shared payload helpers", () => {
     expect(spy).toHaveBeenNthCalledWith(1, false);
     expect(spy).toHaveBeenNthCalledWith(2, true);
     saveFastMoveExitsPreference(true);
+  });
+
+  it("handles Full Map dirty-edit guard, clean auto-close, distant_step payload, and isMoveBusy inside dispatchResolvedMapMove", () => {
+    const loc1 = makeLoc("loc_1", "Hop 1");
+    const e01 = makeEdge("e01", "loc_0", "loc_1", { direction_label: "archway" });
+    const nb01 = makeNeighbor(e01, loc1, "E");
+    const onSendTurn = vi.fn();
+    const forceCloseFullMap = vi.fn();
+    const requestFullMapClose = vi.fn();
+    const pendingRef: { current: (() => void) | null } = { current: null };
+
+    const distantStepAction = () => ({
+      kind: "distant_step" as const,
+      canExecute: true,
+      label: "Head Toward (via Hop 1)",
+      compactLabel: "Via Hop 1",
+      icon: "route" as const,
+      tooltip: "Step 1",
+      neighbor: nb01,
+      towardDestinationName: "Distant Vault",
+      canFastMove: false,
+    });
+
+    // 1) Busy guard does not dispatch or close
+    const busyDispatched = dispatchResolvedMapMove({
+      targetLocationId: "loc_2",
+      coLocatedPartyNpcIds: [],
+      isMoveBusy: true,
+      onSendTurn,
+      resolveAction: distantStepAction,
+      fromFullMap: true,
+      fullMapDirty: false,
+      forceCloseFullMap,
+      requestFullMapClose,
+      pendingFullMapAfterCloseRef: pendingRef,
+    });
+    expect(busyDispatched).toBe(false);
+    expect(onSendTurn).not.toHaveBeenCalled();
+    expect(forceCloseFullMap).not.toHaveBeenCalled();
+
+    // 2) Full Map clean close immediately closes and dispatches distant_step with towardDestinationName
+    const cleanDispatched = dispatchResolvedMapMove({
+      targetLocationId: "loc_2",
+      coLocatedPartyNpcIds: [],
+      isMoveBusy: false,
+      onSendTurn,
+      resolveAction: distantStepAction,
+      fromFullMap: true,
+      fullMapDirty: false,
+      forceCloseFullMap,
+      requestFullMapClose,
+      pendingFullMapAfterCloseRef: pendingRef,
+    });
+    expect(cleanDispatched).toBe(true);
+    expect(forceCloseFullMap).toHaveBeenCalledTimes(1);
+    expect(onSendTurn).toHaveBeenCalledWith({
+      userMessage: "I head through the archway into Hop 1, making my way toward Distant Vault.",
+      diceMode: "disabled",
+      manualDiceOverride: null,
+    });
+
+    // 3) Full Map dirty guard defers turn until confirmed via pendingFullMapAfterCloseRef
+    onSendTurn.mockClear();
+    const dirtyDispatched = dispatchResolvedMapMove({
+      targetLocationId: "loc_2",
+      coLocatedPartyNpcIds: ["npc_1"],
+      isMoveBusy: false,
+      onSendTurn,
+      resolveAction: distantStepAction,
+      fromFullMap: true,
+      fullMapDirty: true,
+      forceCloseFullMap,
+      requestFullMapClose,
+      pendingFullMapAfterCloseRef: pendingRef,
+    });
+    expect(dirtyDispatched).toBe(true);
+    expect(requestFullMapClose).toHaveBeenCalledTimes(1);
+    expect(onSendTurn).not.toHaveBeenCalled();
+    expect(pendingRef.current).toBeTypeOf("function");
+    pendingRef.current?.();
+    expect(onSendTurn).toHaveBeenCalledWith({
+      userMessage: "Let's head through the archway into Hop 1, making our way toward Distant Vault.",
+      diceMode: "disabled",
+      manualDiceOverride: null,
+    });
   });
 });

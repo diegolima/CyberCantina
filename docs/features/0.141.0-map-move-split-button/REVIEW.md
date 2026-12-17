@@ -1,15 +1,15 @@
 ---
 feature: map-move-split-button
-target_version: TBD
+target_version: 0.141.0
 document_type: review
-status: under_review
+status: completed
 last_updated: 2026-12-17
 ---
 
 # Pre-Implementation Architectural Review
 ## Map Movement Split Button & Right-Pane Exits Consolidation
 
-**Status:** Under Review (`TBD`)
+**Status:** Completed (`0.141.0`)
 
 ---
 

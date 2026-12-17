@@ -7,10 +7,14 @@ import type {
   WorldRecord,
 } from "../../../types";
 import type { MapMoveController, ResolvedMapMoveAction } from "../../../utils/mapMovementResolver";
-import { LocationOverrideButton } from "../LocationOverrideButton";
+import {
+  computePortalPosition,
+  LocationOverrideButton,
+} from "../LocationOverrideButton";
 import { InspectorLocationCard } from "../InspectorLocationCard";
 import { MiniMapClusterPreview } from "../MiniMapClusterPreview";
 import type { MiniMapSlotGroup } from "../miniMapClusters";
+import { LocationInspectorForm } from "../../map/drawer/LocationInspectorForm";
 import { TopologyDetailsRegion } from "../../map/view/TopologyDetailsRegion";
 import { projectTopologyForDepth } from "../../map/topologyProjection";
 
@@ -383,5 +387,115 @@ describe("LocationOverrideButton split move+override & map surface integration",
 
     const unsavedPeekHtml = renderPeek(LOC_NEW);
     expect(unsavedPeekHtml).not.toContain("map-mobile-peek-override");
+  });
+
+  it("computes upward/clamped portal coordinates and renders LocationInspectorForm split button strictly for saved non-anchor campaign locations", () => {
+    expect(
+      computePortalPosition(
+        { top: 700, bottom: 730, right: 380 },
+        "up",
+        { width: 390, height: 800 }
+      )
+    ).toEqual({ bottom: 104, right: 10 });
+
+    // Auto-flips upward near bottom of desktop viewport and clamps horizontally
+    expect(
+      computePortalPosition(
+        { top: 690, bottom: 720, right: 120 },
+        "down",
+        { width: 800, height: 768 }
+      )
+    ).toEqual({ bottom: 82, right: 564 });
+
+    const noopWand = {
+      isBusy: false,
+      error: null,
+      clearError: () => {},
+      trigger: async () => {},
+    } as unknown as Parameters<typeof LocationInspectorForm>[0]["summaryWand"];
+    const mapMove: MapMoveController = {
+      isMoveBusy: false,
+      executeMove: vi.fn(),
+      resolveAction: () => ({
+        kind: "distant_fast_travel",
+        canExecute: true,
+        label: "Travel Here",
+        compactLabel: "Travel",
+        etaLabel: "~4m · 2 hops",
+        icon: "zap",
+        tooltip: "Fast travel",
+      }),
+    };
+
+    const savedDrawerHtml = renderToStaticMarkup(
+      <LocationInspectorForm
+        mode="campaign"
+        unlockLore={false}
+        selectedLocation={LOC_NORTH}
+        containers={[]}
+        allLocations={[LOC_HUB, LOC_NORTH]}
+        allEdges={[]}
+        dynamicPortalIds={new Set()}
+        activeLocId={LOC_HUB.id}
+        consistencyReport={null}
+        coLocatedPartyNpcs={[]}
+        isMutatingLocked={false}
+        isLocStructuralLocked={false}
+        isLocNarrativeLocked={false}
+        isLocationSavedInDb
+        isSecretOnlyCharStart={false}
+        usedIconKeys={[]}
+        worldMedia={[]}
+        isOverriding={false}
+        summaryWand={noopWand}
+        descriptionWand={noopWand}
+        tagsWand={noopWand}
+        onClose={vi.fn()}
+        onPatchLocation={vi.fn()}
+        onResetCoordinates={vi.fn()}
+        onOverrideLocation={vi.fn()}
+        mapMove={mapMove}
+        onOpenLightbox={vi.fn()}
+        footer={null}
+      />
+    );
+    expect(savedDrawerHtml).toContain("Travel Here");
+    expect(savedDrawerHtml).toContain("~4m · 2 hops");
+    expect(savedDrawerHtml).toContain('aria-label="Override (Teleport) options"');
+
+    const unsavedDrawerHtml = renderToStaticMarkup(
+      <LocationInspectorForm
+        mode="campaign"
+        unlockLore={false}
+        selectedLocation={LOC_NEW}
+        containers={[]}
+        allLocations={[LOC_HUB, LOC_NEW]}
+        allEdges={[]}
+        dynamicPortalIds={new Set()}
+        activeLocId={LOC_HUB.id}
+        consistencyReport={null}
+        coLocatedPartyNpcs={[]}
+        isMutatingLocked={false}
+        isLocStructuralLocked={false}
+        isLocNarrativeLocked={false}
+        isLocationSavedInDb={false}
+        isSecretOnlyCharStart={false}
+        usedIconKeys={[]}
+        worldMedia={[]}
+        isOverriding={false}
+        summaryWand={noopWand}
+        descriptionWand={noopWand}
+        tagsWand={noopWand}
+        onClose={vi.fn()}
+        onPatchLocation={vi.fn()}
+        onResetCoordinates={vi.fn()}
+        onOverrideLocation={vi.fn()}
+        mapMove={mapMove}
+        onOpenLightbox={vi.fn()}
+        footer={null}
+      />
+    );
+    expect(unsavedDrawerHtml).not.toContain("Travel Here");
+    expect(unsavedDrawerHtml).not.toContain("Override (Teleport) options");
   });
 });

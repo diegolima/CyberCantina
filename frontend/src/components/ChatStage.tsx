@@ -123,6 +123,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const [editingTurn, setEditingTurn] = useState<TurnNodeRecord | null>(null);
   useEffect(() => {
     onEditingTurnChange?.(Boolean(editingTurn));
+    return () => onEditingTurnChange?.(false);
   }, [editingTurn, onEditingTurnChange]);
   const stashedDraftRef = useRef<StashedComposerDraft | null>(null);
   const inputTextRef = useRef(inputText);

@@ -43,12 +43,15 @@ interface PortalMenuPosition {
 
 const MENU_MIN_SPACE_PX = 210;
 
-function computePortalPosition(
-  rect: DOMRect,
-  placement: "down" | "up"
+export function computePortalPosition(
+  rect: Pick<DOMRect, "top" | "bottom" | "right">,
+  placement: "down" | "up",
+  viewport?: { width: number; height: number }
 ): PortalMenuPosition {
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+  const vw =
+    viewport?.width ?? (typeof window !== "undefined" ? window.innerWidth : 1024);
+  const vh =
+    viewport?.height ?? (typeof window !== "undefined" ? window.innerHeight : 768);
   const clampedRight = Math.max(8, Math.min(vw - rect.right, vw - 236));
   const openUp =
     placement === "up" ||
