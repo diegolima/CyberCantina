@@ -616,6 +616,10 @@
     padding: 8px 10px 0;
   }
 
+  .story-chapters-layout--editing {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+
   .story-chapters-sidebar {
     display: flex;
     flex-direction: row;

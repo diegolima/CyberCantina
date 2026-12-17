@@ -1038,5 +1038,85 @@ describe("v0.43.0 Mobile Campaign UX & Responsive Controls", () => {
     expect(storyHtml).toContain("story-chapters-panel--has-chapters");
     expect(storyHtml).toContain("story-chapter-reader-ask-btn");
     expect(storyHtml).toContain("story-chapters-mobile-bar");
+
+    // Negative header cases: inspector open hides subline; no onToggleInspector omits inspector button & interactive subline
+    const openInspectorStageHtml = renderToStaticMarkup(
+      <ChatStage
+        bundle={bundle}
+        world={WORLD_FIXTURE}
+        character={CHAR_MIRA}
+        isStreaming={false}
+        liveStream={null}
+        showSidebarToggle={true}
+        isSidebarOpen={false}
+        onToggleSidebar={vi.fn()}
+        isInspectorOpen={true}
+        onToggleInspector={vi.fn()}
+        onSendTurn={vi.fn()}
+        onCheckoutTurn={vi.fn()}
+      />
+    );
+    expect(openInspectorStageHtml).not.toContain("stage-header--with-subline");
+    expect(openInspectorStageHtml).not.toContain("stage-context-subline");
+
+    const noInspectorStageHtml = renderToStaticMarkup(
+      <ChatStage
+        bundle={bundle}
+        world={WORLD_FIXTURE}
+        character={CHAR_MIRA}
+        isStreaming={false}
+        liveStream={null}
+        isInspectorOpen={false}
+        onSendTurn={vi.fn()}
+        onCheckoutTurn={vi.fn()}
+      />
+    );
+    expect(noInspectorStageHtml).toContain("stage-header--no-inspector");
+    expect(noInspectorStageHtml).not.toContain("stage-inspector-toggle");
+    expect(noInspectorStageHtml).not.toContain("stage-context-subline--interactive");
+
+    // StoryModal status dots (generating, error, draft) + streaming disables mobile bar actions
+    const statusBundle: CampaignStateBundle = {
+      ...bundle,
+      chapters: [
+        { ...bundle.chapters![0], id: "chap-gen", chapter_number: 1, status: "generating" },
+        { ...bundle.chapters![0], id: "chap-err", chapter_number: 2, status: "error" },
+        { ...bundle.chapters![0], id: "chap-draft", chapter_number: 3, status: "draft" },
+      ],
+    };
+    const streamingStoryHtml = renderToStaticMarkup(
+      <StoryModal
+        isOpen={true}
+        initialTab="chapters"
+        initialChapterId="chap-gen"
+        pendingChapterStream={{
+          chapterId: "chap-gen",
+          povMode: "third_person",
+          lengthPreset: "standard",
+          steeringNote: "",
+          keepExistingTitle: false,
+          overwriteUserEdits: true,
+        }}
+        onClose={vi.fn()}
+        bundle={statusBundle}
+        onZoomToTurn={vi.fn()}
+        onSwitchTimeline={vi.fn()}
+        onBranchFromTurn={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+        onAskNeuromancerChapter={vi.fn()}
+      />
+    );
+    expect(streamingStoryHtml).toContain("story-chapter-nav-dot--generating");
+    expect(streamingStoryHtml).toContain("story-chapter-nav-dot--error");
+    expect(streamingStoryHtml).toContain("story-chapter-nav-dot--draft");
+    expect(streamingStoryHtml).toMatch(
+      /class="btn story-chapters-mobile-bar-btn" disabled=""[^>]*>.*Ask Neuromancer/
+    );
+    expect(streamingStoryHtml).toMatch(
+      /class="btn btn-amber story-chapters-mobile-bar-btn" disabled=""[^>]*>.*New Chapter/
+    );
+    expect(streamingStoryHtml).toMatch(
+      /class="btn story-chapters-mobile-bar-btn" disabled=""[^>]*>.*Export/
+    );
   });
 });

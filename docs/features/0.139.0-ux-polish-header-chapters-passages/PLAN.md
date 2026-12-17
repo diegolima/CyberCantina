@@ -1,8 +1,8 @@
 ---
 feature: ux-polish-header-chapters-passages
-target_version: TBD
+target_version: 0.139.0
 document_type: plan
-status: proposed
+status: completed
 last_updated: 2026-12-17
 ---
 

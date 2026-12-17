@@ -30,6 +30,8 @@ export const PassageOverrideChip: React.FC<PassageOverrideChipProps> = ({
   const chipRef = useRef<HTMLDivElement | null>(null);
   const checkboxRef = useRef<HTMLInputElement | null>(null);
 
+  const effectivePopoverOpen = popoverOpen && !isLocked;
+
   const { forward, reverse } = group;
   const fromName = locNameById[forward.from_location_id] || forward.from_location_id;
   const toName = locNameById[forward.to_location_id] || forward.to_location_id;
@@ -47,7 +49,7 @@ export const PassageOverrideChip: React.FC<PassageOverrideChipProps> = ({
   }, [isPartial]);
 
   useEffect(() => {
-    if (!popoverOpen) return;
+    if (!effectivePopoverOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
       if (
         chipRef.current &&
@@ -59,16 +61,18 @@ export const PassageOverrideChip: React.FC<PassageOverrideChipProps> = ({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         setPopoverOpen(false);
       }
     };
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [popoverOpen]);
+  }, [effectivePopoverOpen]);
 
   const handleTogglePopover = () => {
     if (isLocked) return;
@@ -134,7 +138,7 @@ export const PassageOverrideChip: React.FC<PassageOverrideChipProps> = ({
       className={`schedule-override-split-chip schedule-override-split-chip--${tone}${
         isChecked ? " is-checked" : isPartial ? " is-partial" : ""
       }${isLocked ? " is-disabled" : ""}${
-        popoverOpen ? " has-active-popover" : ""
+        effectivePopoverOpen ? " has-active-popover" : ""
       }`}
     >
       <label className="schedule-override-split-main">
@@ -156,16 +160,16 @@ export const PassageOverrideChip: React.FC<PassageOverrideChipProps> = ({
         type="button"
         className="schedule-override-split-expand"
         disabled={isLocked}
-        aria-expanded={popoverOpen}
+        aria-expanded={effectivePopoverOpen}
         aria-haspopup="dialog"
         aria-label={`Choose directions for ${fromName} and ${toName}`}
         title="Choose individual directions"
         onClick={handleTogglePopover}
       >
-        {popoverOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        {effectivePopoverOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
       </button>
 
-      {popoverOpen && (
+      {effectivePopoverOpen && (
         <div
           role="dialog"
           aria-label={`Directions for ${fromName} and ${toName}`}

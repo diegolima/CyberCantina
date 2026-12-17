@@ -918,5 +918,83 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
     expect(partialHtml).toContain("is-partial");
     expect(partialHtml).toContain('aria-checked="mixed"');
     expect(partialHtml).toContain("Central Hub → Skyline Dock");
+
+    // Reverse-only splitting & SSR state
+    const reverseOnly = togglePassageDirectionOverride(bothOn, HUB.id, DOCK.id, true);
+    expect(reverseOnly).toEqual([
+      { from_location_id: DOCK.id, to_location_id: HUB.id, bidirectional: false },
+    ]);
+    expect(getPassagePairSelectionState(reverseOnly, groups[0].forward, groups[0].reverse)).toBe(
+      "reverse_only"
+    );
+    const reversePartialHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={reciprocalEdges}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={reverseOnly}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(reversePartialHtml).toContain("is-partial");
+    expect(reversePartialHtml).toContain('aria-checked="mixed"');
+    expect(reversePartialHtml).toContain("Skyline Dock → Central Hub");
+
+    // One-way-only passage omits split chip & expand chevron, and toggles bidirectional: false
+    const oneWayOnlyEdges: LocationEdge[] = [
+      { ...EDGES[0], id: "e_oneway_blocked", from_location_id: HUB.id, to_location_id: DOCK.id, is_blocked: true },
+    ];
+    const oneWayToggled = togglePassagePairOverride([], oneWayOnlyEdges[0], null);
+    expect(oneWayToggled).toEqual([
+      { from_location_id: HUB.id, to_location_id: DOCK.id, bidirectional: false },
+    ]);
+    expect(togglePassagePairOverride(oneWayToggled, oneWayOnlyEdges[0], null)).toEqual([]);
+
+    const oneWayHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={oneWayOnlyEdges}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={false}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={oneWayToggled}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(oneWayHtml).not.toContain("schedule-override-split-chip");
+    expect(oneWayHtml).not.toContain("schedule-override-split-expand");
+    expect(oneWayHtml).toContain("Central Hub → Skyline Dock");
+
+    // Locked panel disables inputs and expand controls
+    const lockedHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={reciprocalEdges}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={bothOn}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
+        isLocked={true}
+        defaultExpanded={true}
+      />
+    );
+    expect(lockedHtml).toContain("is-disabled");
+    expect(lockedHtml).toContain('disabled=""');
   });
 });

@@ -1,15 +1,15 @@
 ---
 feature: ux-polish-header-chapters-passages
-target_version: TBD
+target_version: 0.139.0
 document_type: frd
-status: proposed
+status: completed
 last_updated: 2026-12-17
 ---
 
 # Feature Requirements Document (FRD)
 ## Mobile & Campaign UX Polish: Travel Passages, Unified Header & Chapters Modal
 
-**Status:** Proposed (`TBD`)  
+**Status:** Completed (`0.139.0`)  
 **Scope:**
 - **Frontend:**
   - `frontend/src/utils/scheduleHelpers.ts`, `frontend/src/components/party/{TravelSettingsPanel,ScheduleEditor}.tsx`, `frontend/src/components/party/travelPassageHelpers.ts` (new pure helper), `frontend/src/components/character/CharacterDefaultRoutineSection.tsx`
