@@ -574,7 +574,7 @@ def format_zone4_co_present_section(
     campaign_elapsed_minutes: int,
     narrative_voice: str | None,
     primary_target_id: str | None = None,
-    player_label: str | None = None,
+    player_label: str | None = None, include_item_directives: bool = True,
 ) -> str:
     """Format the Zone 4 <other_characters_in_room> section."""
     eff_primary = (primary_target_id or "").strip() or "user"
@@ -647,11 +647,7 @@ def format_zone4_co_present_section(
         phys_info = f" | Starting Physical State: {oc_phys}" if oc_phys else ""
         eq_info = f" | Equipped: {', '.join(oc_eq_names)}" if oc_eq_names else ""
         inv_info = f" | Carried: {', '.join(oc_inv_names)}" if oc_inv_names else ""
-        dir_info = format_zone4_inline_item_directives_suffix(
-            oc_state.equipped if oc_state is not None else oc.equipped,
-            oc_state.inventory if oc_state is not None else oc.inventory,
-            character_id=oc.id, primary_target_id=eff_primary,
-        )
+        dir_info = format_zone4_inline_item_directives_suffix(oc_state.equipped if oc_state is not None else oc.equipped, oc_state.inventory if oc_state is not None else oc.inventory, character_id=oc.id, primary_target_id=eff_primary) if include_item_directives else ""
         obj_info = (
             f" | Arc Objective: {oc_state.arc_objective.format_prompt_text()}"
             if (narrative_voice == "storyteller" and oc_state is not None and oc_state.arc_objective is not None)

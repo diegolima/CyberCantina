@@ -4,6 +4,7 @@ import type { LocationContainer, LocationEdge, LocationNode, MovementLinkOverrid
 import { MapPassagePickerModal } from "./map/MapPassagePickerModal";
 import {
   filterEligiblePassages,
+  filterVisiblePassageTopology,
   flipOverrideDirectionAt,
   formatEdgeEndpointLabel,
   groupCandidateEdgesByContainer,
@@ -11,7 +12,6 @@ import {
   isEdgeEffectivelyBlocked,
   isOverrideVisibleInTopology,
 } from "./map/passagePickerHelpers";
-import { buildRevealedEdgeSetAndPairs, isMovementEdgeRevealed } from "../utils/movementHelpers";
 
 export interface ItemUnlockLinksPickerProps {
   value: MovementLinkOverride[];
@@ -62,23 +62,40 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
     return map;
   }, [locations]);
 
-  const { visibleEdgeSet, revealedIds, revealedPairs } = useMemo(() => {
-    const { revealedIds: rIds, revealedPairs: rPairs } = buildRevealedEdgeSetAndPairs(
+  const {
+    visibleEdgeSet,
+    effectiveAllowedLocationIds,
+    revealedIds,
+    revealedPairs,
+  } = useMemo(() => {
+    const res = filterVisiblePassageTopology({
+      locations,
+      containers,
       edges,
-      revealedEdgeIds
-    );
-    const vis = edges.filter((edge) => {
-      if (unlockLore) return true;
-      const secretOk =
-        !edge.is_secret || isMovementEdgeRevealed(edge, rIds, rPairs);
-      const locOk =
-        !allowedLocationIds ||
-        (allowedLocationIds.has(edge.from_location_id) &&
-          allowedLocationIds.has(edge.to_location_id));
-      return secretOk && locOk;
+      unlockLore,
+      revealedEdgeIds,
+      visitedLocationIds,
+      playerLocationId,
+      allowedLocationIds,
     });
-    return { visibleEdgeSet: vis, revealedIds: rIds, revealedPairs: rPairs };
-  }, [edges, unlockLore, revealedEdgeIds, allowedLocationIds]);
+    return {
+      visibleEdgeSet: res.filteredEdges,
+      effectiveAllowedLocationIds: unlockLore
+        ? undefined
+        : new Set(res.filteredLocations.map((l) => l.id)),
+      revealedIds: res.revealedIds,
+      revealedPairs: res.revealedPairs,
+    };
+  }, [
+    locations,
+    containers,
+    edges,
+    unlockLore,
+    revealedEdgeIds,
+    visitedLocationIds,
+    playerLocationId,
+    allowedLocationIds,
+  ]);
 
   const hasReciprocalPair = (fromId: string, toId: string): boolean =>
     edges.some((e) => e.from_location_id === toId && e.to_location_id === fromId);
@@ -92,10 +109,10 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
           unlockLore,
           revealedIds,
           revealedPairs,
-          allowedLocationIds
+          effectiveAllowedLocationIds
         )
       ),
-    [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
+    [value, edges, unlockLore, revealedIds, revealedPairs, effectiveAllowedLocationIds]
   );
 
   const hiddenSecretOverrides = useMemo(
@@ -110,10 +127,10 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
                 unlockLore,
                 revealedIds,
                 revealedPairs,
-                allowedLocationIds
+                effectiveAllowedLocationIds
               )
           ),
-    [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
+    [value, edges, unlockLore, revealedIds, revealedPairs, effectiveAllowedLocationIds]
   );
 
   const { candidateEdges, blockedCandidateCount, openCandidateCount } = useMemo(() => {

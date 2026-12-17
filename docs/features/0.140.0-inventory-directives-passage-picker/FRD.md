@@ -1,15 +1,15 @@
 ---
 feature: inventory-directives-passage-picker
-target_version: TBD
+target_version: 0.140.0
 document_type: frd
-status: under_review
+status: completed
 last_updated: 2026-12-17
 ---
 
 # Feature Requirements Document (FRD)
 ## Inventory UX: `+Bind` Styling, Passage Map Picker & Item Directives
 
-**Status:** Under Review (`TBD`)
+**Status:** Completed (`0.140.0`)
 **Branch:** `feat/inventory-directives-passage-picker`
 **Scope:**
 - **Backend:** `backend/app/schemas/{character/items_and_markup,persona,world/entities,turn/pre_turn}.py`, `backend/app/db/schema.sql`, `backend/app/db/migrations/{legacy_columns,versions/m0019_item_directives}.py`, `backend/app/db/{seed,repos/base}.py`, `backend/app/db/repos/{campaign_map_update,worlds/*,turns/*,campaign_lore_items/*}.py`, `backend/app/services/zcc/{ingest_worlds,campaign_ingest_structure}.py`, `backend/app/routers/campaign_routes/{schemas_and_gate,crud_and_state,persona_routes,turn_exec/phase1_to_3}.py`, `backend/app/engine/{prop_spawn,phase2_context,clerk/item_transfers,clerk/spatial_access_mutations,cognition/*,context/*,workspace_gm/character_proposal_collections}.py`

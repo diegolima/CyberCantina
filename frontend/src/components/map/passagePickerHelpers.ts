@@ -247,6 +247,23 @@ export function filterEligiblePassages(args: {
   return showOpenEdges || blocked.length === 0 ? [...blocked, ...open] : blocked;
 }
 
+export function resolveInspectedPassages(args: {
+  baseEdges: readonly LocationEdge[];
+  eligibleEdgeIds: ReadonlySet<string>;
+  stagedVisible: readonly MovementLinkOverride[];
+  edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
+}): LocationEdge[] {
+  const { baseEdges, eligibleEdgeIds, stagedVisible, edgeBlockOverrides } = args;
+  const blocked: LocationEdge[] = [];
+  const open: LocationEdge[] = [];
+  for (const e of baseEdges) {
+    if (!eligibleEdgeIds.has(e.id) && !isEdgeCoveredByOverrides(e, stagedVisible)) continue;
+    if (isEdgeEffectivelyBlocked(e, edgeBlockOverrides)) blocked.push(e);
+    else open.push(e);
+  }
+  return [...blocked, ...open];
+}
+
 export function formatEdgeEndpointLabel(
   edge: LocationEdge,
   locNameById: Readonly<Record<string, string>>,

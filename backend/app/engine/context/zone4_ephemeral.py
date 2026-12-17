@@ -373,7 +373,7 @@ def build_zone4_ephemeral_tail_frame(
         campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
         narrative_voice=narrative_voice,
         primary_target_id=primary_target_id,
-        player_label=player_label,
+        player_label=player_label, include_item_directives=not is_narrator,
     )
 
     if is_narrator:
@@ -658,7 +658,7 @@ def build_zone4_ephemeral_tail_frame(
             world=world,
             campaign_elapsed_minutes=world_snapshot.campaign_elapsed_minutes,
             primary_target_id=primary_target_id,
-            player_label=player_label,
+            player_label=player_label, include_item_directives=not is_narrator,
         )
         if not is_narrator and remote_comms_characters
         else ""
@@ -753,7 +753,7 @@ def build_zone4_ephemeral_tail_frame(
         threshold_empty_room=threshold_empty_room, wait_interruption_notes=wait_interruption_notes,
         visitors_cue_override=threshold_visitors_cue, is_narrator=is_narrator,
         primary_target_id=primary_target_id, persona_character_id=persona_character_id,
-        player_label=player_label,
+        player_label=player_label, include_item_directives=not is_narrator,
     )
 
     return (

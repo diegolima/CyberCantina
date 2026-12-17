@@ -339,6 +339,7 @@ def _format_threshold_participant_entry(
     pre_turn: PreTurnAnalysis,
     player_label: str,
     primary_target_id: str | None = None,
+    include_item_directives: bool = True,
 ) -> tuple[str, bool]:
     eff_primary = (primary_target_id or "").strip() or "user"
     tc_loc_id = tc_state.current_location_id if tc_state is not None else (eff_target_id or active_location_id)
@@ -393,10 +394,11 @@ def _format_threshold_participant_entry(
 
     dir_block = (
         format_zone4_speaker_item_directives_block(
-            tc_state.equipped, tc_state.inventory,
+            tc_state.equipped if tc_state is not None else tc.equipped,
+            tc_state.inventory if tc_state is not None else tc.inventory,
             character_id=tc.id, primary_target_id=eff_primary, indent="      ",
         )
-        if tc_state is not None
+        if include_item_directives
         else ""
     )
     cap_label = "can_open_from_inside" if can_open else "locked_in_cannot_open"
@@ -474,6 +476,7 @@ def build_zone4_threshold_block(
     primary_target_id: str | None = None,
     persona_character_id: str | None = None,
     player_label: str | None = None,
+    include_item_directives: bool = True,
 ) -> str:
     """Render combined Zone 4 <threshold_visitors> and active <threshold_contact> blocks."""
     visitors_block = (
@@ -545,6 +548,7 @@ def build_zone4_threshold_block(
             pre_turn=pre_turn,
             player_label=eff_player_label,
             primary_target_id=primary_target_id,
+            include_item_directives=include_item_directives and not is_narrator,
         )
         capability_by_id[tc.id] = can_open
         entries.append(entry)

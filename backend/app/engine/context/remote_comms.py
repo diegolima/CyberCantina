@@ -358,6 +358,7 @@ def build_zone4_remote_comms_block(
     campaign_elapsed_minutes: int,
     primary_target_id: str | None = None,
     player_label: str | None = None,
+    include_item_directives: bool = True,
 ) -> str:
     """Render compact Zone 4 <remote_comms_participants> cards preserving Zone 1 KV cache."""
     if not remote_characters:
@@ -433,10 +434,11 @@ def build_zone4_remote_comms_block(
 
         dir_block = (
             format_zone4_speaker_item_directives_block(
-                rc_state.equipped, rc_state.inventory,
+                rc_state.equipped if rc_state is not None else rc.equipped,
+                rc_state.inventory if rc_state is not None else rc.inventory,
                 character_id=rc.id, primary_target_id=eff_primary, indent="      ",
             )
-            if rc_state is not None
+            if include_item_directives
             else ""
         )
         entries.append(

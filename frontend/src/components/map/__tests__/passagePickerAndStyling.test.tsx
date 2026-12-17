@@ -10,6 +10,7 @@ import {
   flipOverrideDirectionAt,
   groupCandidateEdgesByContainer,
   isOverrideVisibleInTopology,
+  resolveInspectedPassages,
   resolveMatchedEdgeIdsForOverrides,
   toggleEdgeInOverrides,
 } from "../passagePickerHelpers";
@@ -55,6 +56,15 @@ const LOCS: LocationNode[] = [
     environmental_tags: [],
     is_starting_location: false,
   },
+  {
+    id: "loc_sanctum",
+    world_id: "w1",
+    name: "Inner Sanctum",
+    summary: "Secret wing",
+    description: "Forbidden chamber",
+    environmental_tags: [],
+    is_starting_location: false,
+  },
 ];
 
 const EDGE_BLOCKED: LocationEdge = {
@@ -94,6 +104,19 @@ const EDGE_SECRET: LocationEdge = {
   obstacles: [],
   is_blocked: true,
   is_secret: true,
+};
+
+const EDGE_SECRET_WING: LocationEdge = {
+  id: "e_crypt_sanctum",
+  world_id: "w1",
+  from_location_id: "loc_crypt",
+  to_location_id: "loc_sanctum",
+  direction_label: "East",
+  distance_meters: 15,
+  speed_modifier: 1.0,
+  obstacles: [],
+  is_blocked: true,
+  is_secret: false,
 };
 
 describe("Passage Map Picker, Container Grouping & +Bind/BranchAccess Styling", () => {
@@ -216,5 +239,65 @@ describe("Passage Map Picker, Container Grouping & +Bind/BranchAccess Styling", 
     expect(html).toContain("Outer Gate ↔ Vault Hall");
     expect(html).not.toContain("Hidden Crypt");
     expect(html).toContain("Apply Bindings (1)");
+  });
+
+  it("masks non-secret edges behind unrevealed secret wings in both Picker and Modal and aligns inspector eligibility", () => {
+    const pickerSecretWingHtml = renderToStaticMarkup(
+      <ItemUnlockLinksPicker
+        value={[
+          { from_location_id: "loc_gate", to_location_id: "loc_vault", bidirectional: true },
+          { from_location_id: "loc_crypt", to_location_id: "loc_sanctum", bidirectional: false },
+        ]}
+        onChange={vi.fn()}
+        edges={[EDGE_BLOCKED, EDGE_REV, EDGE_SECRET, EDGE_SECRET_WING]}
+        locations={LOCS}
+        containers={CONTAINERS}
+        unlockLore={false}
+        revealedEdgeIds={[]}
+        visitedLocationIds={["loc_gate", "loc_vault"]}
+        playerLocationId="loc_gate"
+      />
+    );
+    expect(pickerSecretWingHtml).toContain("Outer Gate ↔ Vault Hall");
+    expect(pickerSecretWingHtml).not.toContain("Inner Sanctum");
+    expect(pickerSecretWingHtml).not.toContain("Hidden Crypt");
+
+    const modalSecretWingHtml = renderToStaticMarkup(
+      <MapPassagePickerModal
+        isOpen={true}
+        title="Unlocks Passages"
+        value={[
+          { from_location_id: "loc_gate", to_location_id: "loc_vault", bidirectional: true },
+          { from_location_id: "loc_crypt", to_location_id: "loc_sanctum", bidirectional: false },
+        ]}
+        edges={[EDGE_BLOCKED, EDGE_REV, EDGE_SECRET, EDGE_SECRET_WING]}
+        locations={LOCS}
+        containers={CONTAINERS}
+        unlockLore={false}
+        revealedEdgeIds={[]}
+        visitedLocationIds={["loc_gate", "loc_vault"]}
+        playerLocationId="loc_gate"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    expect(modalSecretWingHtml).toContain("Outer Gate ↔ Vault Hall");
+    expect(modalSecretWingHtml).not.toContain("Inner Sanctum");
+    expect(modalSecretWingHtml).toContain("Apply Bindings (1)");
+
+    const openUnbound: LocationEdge = { ...EDGE_BLOCKED, id: "e_open_unbound", is_blocked: false };
+    const openBound: LocationEdge = {
+      ...EDGE_REV,
+      id: "e_open_bound",
+      from_location_id: "loc_vault",
+      to_location_id: "loc_gate",
+      is_blocked: false,
+    };
+    const inspected = resolveInspectedPassages({
+      baseEdges: [openUnbound, openBound],
+      eligibleEdgeIds: new Set(["e_gate_vault"]),
+      stagedVisible: [{ from_location_id: "loc_vault", to_location_id: "loc_gate", bidirectional: false }],
+    });
+    expect(inspected.map((e) => e.id)).toEqual(["e_open_bound"]);
   });
 });

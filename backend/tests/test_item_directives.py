@@ -711,7 +711,7 @@ async def test_phase2_and_cognition_item_directives_injection(
     )
     assert "<item_directives>" not in z4_plain
 
-    # Narrator & Solo exclude directives
+    # Narrator & Solo exclude directives across speaker, co-present, remote comms, and threshold
     z4_narrator = build_zone4_ephemeral_tail_frame(
         user_message="Describe the hall.",
         character=npc_speaker,
@@ -721,11 +721,59 @@ async def test_phase2_and_cognition_item_directives_injection(
         neighbors=[],
         recalled_items=[],
         pre_turn=PreTurnAnalysis(),
+        present_characters=[npc_speaker, npc_copresent],
+        all_character_states={
+            npc_speaker.id: snap_speaker,
+            npc_copresent.id: snap_copresent,
+        },
+        remote_comms_characters=[npc_speaker],
+        threshold_characters=[npc_copresent],
         is_narrator=True,
         visible_location_props=loc.props,
     )
     assert "<item_directives>" not in z4_narrator
+    assert "Item Directives:" not in z4_narrator
     assert "Hide your left hand" not in z4_narrator
+    assert "Never let anyone inspect" not in z4_narrator
+
+    # Zone 4 possessed POV suppresses directives on the possessed actor only
+    z4_pov_speaker = build_zone4_ephemeral_tail_frame(
+        user_message="Look.",
+        character=npc_speaker,
+        world_snapshot=ws_snap,
+        character_state=snap_speaker,
+        active_location=loc,
+        neighbors=[],
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(),
+        present_characters=[npc_speaker, npc_copresent],
+        all_character_states={
+            npc_speaker.id: snap_speaker,
+            npc_copresent.id: snap_copresent,
+        },
+        primary_target_id=npc_speaker.id,
+    )
+    assert "Hide your left hand" not in z4_pov_speaker
+    assert "Item Directives: [Amber Vial]: Never let anyone inspect the vial." in z4_pov_speaker
+
+    z4_pov_copresent = build_zone4_ephemeral_tail_frame(
+        user_message="Look.",
+        character=npc_speaker,
+        world_snapshot=ws_snap,
+        character_state=snap_speaker,
+        active_location=loc,
+        neighbors=[],
+        recalled_items=[],
+        pre_turn=PreTurnAnalysis(),
+        present_characters=[npc_speaker, npc_copresent],
+        all_character_states={
+            npc_speaker.id: snap_speaker,
+            npc_copresent.id: snap_copresent,
+        },
+        primary_target_id=npc_copresent.id,
+    )
+    assert "[Signet Ring]: Hide your left hand if the Duke is mentioned." in z4_pov_copresent
+    assert "Never let anyone inspect" not in z4_pov_copresent
 
     z4_solo = build_zone4_ephemeral_tail_frame(
         user_message="Look around.",
@@ -743,7 +791,7 @@ async def test_phase2_and_cognition_item_directives_injection(
     assert "<item_directives>" not in z4_solo
     assert "PLAYER_HELD_DIRECTIVE_MUST_STAY_DORMANT" not in z4_solo
 
-    # 5. Zone 4 Remote Comms & Threshold participant blocks inject directives
+    # 5. Zone 4 Remote Comms & Threshold participant blocks inject directives (including empty-state library fallback & POV suppression)
     z4_remote = build_zone4_remote_comms_block(
         remote_characters=[npc_speaker],
         all_character_states={npc_speaker.id: snap_speaker},
@@ -757,6 +805,32 @@ async def test_phase2_and_cognition_item_directives_injection(
     )
     assert "<item_directives>" in z4_remote
     assert "[Signet Ring]: Hide your left hand if the Duke is mentioned." in z4_remote
+
+    z4_remote_fallback = build_zone4_remote_comms_block(
+        remote_characters=[npc_speaker],
+        all_character_states={},
+        established_cognitions=None,
+        pre_turn=PreTurnAnalysis(),
+        persona_snapshot=persona,
+        active_parties=None,
+        world=world,
+        campaign_elapsed_minutes=0,
+        primary_target_id="persona_1",
+    )
+    assert "[Signet Ring]: Hide your left hand if the Duke is mentioned." in z4_remote_fallback
+
+    z4_remote_pov = build_zone4_remote_comms_block(
+        remote_characters=[npc_speaker],
+        all_character_states={npc_speaker.id: snap_speaker},
+        established_cognitions=None,
+        pre_turn=PreTurnAnalysis(),
+        persona_snapshot=persona,
+        active_parties=None,
+        world=world,
+        campaign_elapsed_minutes=0,
+        primary_target_id=npc_speaker.id,
+    )
+    assert "Hide your left hand" not in z4_remote_pov
 
     z4_thresh = build_zone4_threshold_block(
         world=world,
@@ -775,4 +849,38 @@ async def test_phase2_and_cognition_item_directives_injection(
     )
     assert "<item_directives>" in z4_thresh
     assert "[Amber Vial]: Never let anyone inspect the vial." in z4_thresh
+
+    z4_thresh_fallback = build_zone4_threshold_block(
+        world=world,
+        active_location=loc,
+        neighbors=[],
+        world_snapshot=ws_snap,
+        all_character_states={},
+        character_name_map={npc_copresent.id: npc_copresent.name},
+        active_parties=None,
+        persona_snapshot=persona,
+        pre_turn=PreTurnAnalysis(),
+        established_cognitions=None,
+        threshold_characters=[npc_copresent],
+        threshold_target_location_id=loc.id,
+        primary_target_id="persona_1",
+    )
+    assert "[Amber Vial]: Never let anyone inspect the vial." in z4_thresh_fallback
+
+    z4_thresh_pov = build_zone4_threshold_block(
+        world=world,
+        active_location=loc,
+        neighbors=[],
+        world_snapshot=ws_snap,
+        all_character_states={npc_copresent.id: snap_copresent},
+        character_name_map={npc_copresent.id: npc_copresent.name},
+        active_parties=None,
+        persona_snapshot=persona,
+        pre_turn=PreTurnAnalysis(),
+        established_cognitions=None,
+        threshold_characters=[npc_copresent],
+        threshold_target_location_id=loc.id,
+        primary_target_id=npc_copresent.id,
+    )
+    assert "Never let anyone inspect" not in z4_thresh_pov
 

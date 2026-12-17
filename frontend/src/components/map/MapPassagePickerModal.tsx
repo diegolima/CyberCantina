@@ -37,6 +37,7 @@ import {
   isEdgeCoveredByOverrides,
   isEdgeEffectivelyBlocked,
   isOverrideVisibleInTopology,
+  resolveInspectedPassages,
   resolveMatchedEdgeIdsForOverrides,
   toggleEdgeInOverrides,
 } from "./passagePickerHelpers";
@@ -116,6 +117,11 @@ export const MapPassagePickerModal: React.FC<MapPassagePickerModalProps> = ({
       ]
     );
 
+  const effectiveAllowedLocationIds = useMemo(
+    () => (unlockLore ? undefined : new Set(filteredLocations.map((l) => l.id))),
+    [unlockLore, filteredLocations]
+  );
+
   const visibleValue = useMemo(
     () =>
       value.filter((ov) =>
@@ -125,10 +131,10 @@ export const MapPassagePickerModal: React.FC<MapPassagePickerModalProps> = ({
           unlockLore,
           revealedIds,
           revealedPairs,
-          allowedLocationIds
+          effectiveAllowedLocationIds
         )
       ),
-    [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
+    [value, edges, unlockLore, revealedIds, revealedPairs, effectiveAllowedLocationIds]
   );
   const hiddenSecretOverrides = useMemo(
     () =>
@@ -142,10 +148,10 @@ export const MapPassagePickerModal: React.FC<MapPassagePickerModalProps> = ({
                 unlockLore,
                 revealedIds,
                 revealedPairs,
-                allowedLocationIds
+                effectiveAllowedLocationIds
               )
           ),
-    [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
+    [value, edges, unlockLore, revealedIds, revealedPairs, effectiveAllowedLocationIds]
   );
 
   const [stagedVisible, setStagedVisible] = useState<MovementLinkOverride[]>(visibleValue);
@@ -336,13 +342,13 @@ export const MapPassagePickerModal: React.FC<MapPassagePickerModalProps> = ({
         : inspectedTarget.edgeIds
             .map((id) => edgeById.get(id))
             .filter((e): e is LocationEdge => Boolean(e));
-    return filterEligiblePassages({
-      edges: base,
-      onlyBlockedOptions,
-      showOpenEdges,
+    return resolveInspectedPassages({
+      baseEdges: base,
+      eligibleEdgeIds,
+      stagedVisible,
       edgeBlockOverrides,
     });
-  }, [inspectedTarget, filteredEdges, edgeById, onlyBlockedOptions, showOpenEdges, edgeBlockOverrides]);
+  }, [inspectedTarget, filteredEdges, edgeById, eligibleEdgeIds, stagedVisible, edgeBlockOverrides]);
 
   const emptyOccupiedSlots = useMemo(() => new Map<string, Set<CompassDirection>>(), []);
 
