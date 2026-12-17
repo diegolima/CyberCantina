@@ -3,6 +3,7 @@ import { ArrowUpRight, Layers, MapPin, Pencil, Star, Trash2, X } from "lucide-re
 import type {
   CharacterRecord,
   CharacterStateSnapshot,
+  LocationContainer,
   LocationEdge,
   LocationLoreNodeDraft,
   LocationNode,
@@ -25,6 +26,7 @@ export interface LocationInspectorFooterSectionsProps {
   mode: "editor" | "campaign";
   selectedLocation: LocationNode;
   allLocations: LocationNode[];
+  allContainers?: readonly LocationContainer[];
   allEdges: LocationEdge[];
   externalPortals: ExternalPortalEntry[];
   parentContainerName: string | null;
@@ -73,6 +75,7 @@ export const LocationInspectorFooterSections: React.FC<
   mode,
   selectedLocation,
   allLocations,
+  allContainers = [],
   allEdges,
   externalPortals,
   parentContainerName,
@@ -215,6 +218,7 @@ export const LocationInspectorFooterSections: React.FC<
         savedInDb={isLocationSavedInDb}
         worldArtifactLore={worldArtifactLore}
         allLocations={allLocations}
+        allContainers={allContainers}
         allEdges={allEdges}
         unlockLore={unlockLore}
         revealedPropIds={revealedPropIds}

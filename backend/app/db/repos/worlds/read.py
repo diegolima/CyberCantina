@@ -373,6 +373,7 @@ class WorldsReadMixin:
             id=r["id"],
             name=r["name"],
             note=r["note"] or "",
+            directives=(r["directives"] or "") if "directives" in r.keys() else "",
             flags=flags if isinstance(flags, list) else [],
             lore_id=r["lore_id"] or None,
             unlocks_links=raw_links,

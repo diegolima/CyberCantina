@@ -122,6 +122,7 @@ export interface ItemInstance {
   id: string;
   name: string;
   note: string;
+  directives?: string;
   flags: ItemFlag[];
   lore_id?: string | null;
   unlocks_links?: MovementLinkOverride[];
@@ -139,6 +140,7 @@ export interface ItemEquipActionPayload {
   character_id?: string;
   new_name?: string | null;
   note?: string | null;
+  directives?: string | null;
   flags?: ItemFlag[] | null;
   lore_id?: string | null;
   unlocks_links?: MovementLinkOverride[] | null;
@@ -191,6 +193,7 @@ export function normalizeItemInstance(
     id: raw.id || `item_${fallbackIndex}_${(raw.name || "").toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
     name: (raw.name ?? "").trim(),
     note: raw.note ?? "",
+    ...(raw.directives !== undefined ? { directives: raw.directives } : {}),
     flags: cleanFlags,
     lore_id: raw.lore_id ?? null,
     ...(raw.unlocks_links ? { unlocks_links: raw.unlocks_links } : {}),

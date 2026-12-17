@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
-  ChevronDown,
-  ChevronRight,
   Eye,
   EyeOff,
   Package,
@@ -12,6 +10,7 @@ import {
 } from "lucide-react";
 import type {
   ItemFlag,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   LocationProp,
@@ -20,6 +19,7 @@ import type {
 } from "../../types";
 import { ItemUnlockLinksPicker } from "../ItemUnlockLinksPicker";
 import { MapPropCampaignForm } from "./MapPropCampaignForm";
+import { MapPropEditorCard } from "./MapPropEditorCard";
 
 export interface PropTransferTarget {
   id: string;
@@ -35,6 +35,7 @@ export interface MapPropsSectionProps {
   savedInDb: boolean;
   worldArtifactLore?: LoreNode[];
   allLocations?: LocationNode[];
+  allContainers?: readonly LocationContainer[];
   allEdges?: LocationEdge[];
   unlockLore?: boolean;
   revealedPropIds?: readonly string[];
@@ -70,13 +71,6 @@ function isPropRevealed(
   return revealedPropIds.includes(prop.id);
 }
 
-function toggleItemFlag(flags: ItemFlag[], flag: ItemFlag): ItemFlag[] {
-  if (flags.includes(flag)) {
-    return flags.filter((f) => f !== flag);
-  }
-  return [...flags, flag];
-}
-
 export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
   mode,
   isMutatingLocked,
@@ -86,6 +80,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
   savedInDb,
   worldArtifactLore = [],
   allLocations = [],
+  allContainers = [],
   allEdges = [],
   unlockLore = false,
   revealedPropIds = [],
@@ -134,6 +129,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
   >(null);
   const [campPropName, setCampPropName] = useState("");
   const [campPropNote, setCampPropNote] = useState("");
+  const [campPropDirectives, setCampPropDirectives] = useState("");
   const [campPropHidden, setCampPropHidden] = useState(false);
   const [campPropFlags, setCampPropFlags] = useState<ItemFlag[]>([]);
   const [campPropLoreId, setCampPropLoreId] = useState<string>("");
@@ -143,6 +139,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
 
   useEffect(() => {
     setCampFormMode(null);
+    setCampPropDirectives("");
     setCampPropError(null);
     setExpandedEditorPropId(null);
     setFocusPropId(null);
@@ -187,6 +184,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
         id: newId,
         name: "",
         note: "",
+        directives: "",
         flags: [],
         lore_id: null,
         is_hidden: false,
@@ -213,6 +211,12 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
       return;
     }
 
+    const trimmedDirectives = campPropDirectives.trim();
+    if (unlockLore && trimmedDirectives.length > 300) {
+      setCampPropError("NPC Handling Directives cannot exceed 300 characters.");
+      return;
+    }
+
     const baseList: LocationProp[] = propsList.map((p) => ({
       ...p,
       flags: [...(p.flags ?? [])],
@@ -222,6 +226,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
       baseList.push({
         name: trimmedName,
         note: campPropNote.trim(),
+        directives: unlockLore ? trimmedDirectives : "",
         flags: [...campPropFlags],
         lore_id: campPropLoreId || null,
         is_hidden: campPropHidden,
@@ -235,6 +240,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
         auto_spawned: existing?.auto_spawned,
         name: trimmedName,
         note: campPropNote.trim(),
+        directives: unlockLore ? trimmedDirectives : (existing?.directives ?? ""),
         flags: [...campPropFlags],
         lore_id: campPropLoreId || null,
         is_hidden: campPropHidden,
@@ -335,6 +341,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
               setCampFormMode({ mode: "add" });
               setCampPropName("");
               setCampPropNote("");
+              setCampPropDirectives("");
               setCampPropHidden(false);
               setCampPropFlags([]);
               setCampPropLoreId("");
@@ -373,6 +380,8 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
           onChangeName={setCampPropName}
           note={campPropNote}
           onChangeNote={setCampPropNote}
+          directives={campPropDirectives}
+          onChangeDirectives={setCampPropDirectives}
           isHidden={campPropHidden}
           onChangeHidden={setCampPropHidden}
           flags={campPropFlags}
@@ -383,6 +392,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
           onChangeUnlocksLinks={setCampPropUnlocksLinks}
           artifactOptions={artifactOptions}
           allLocations={allLocations}
+          allContainers={allContainers}
           allEdges={allEdges}
           revealedEdgeIds={revealedEdgeIds}
           unlockLore={unlockLore}
@@ -412,220 +422,28 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
           {propsList.map((prop, idx) => {
             const propKey = prop.id || `draft_prop_${idx}`;
             const isExpanded = expandedEditorPropId === propKey;
-            const flags = prop.flags ?? [];
             return (
-              <div
+              <MapPropEditorCard
                 key={propKey}
-                ref={(el) => {
+                prop={prop}
+                isExpanded={isExpanded}
+                isMutatingLocked={isMutatingLocked}
+                artifactOptions={artifactOptions}
+                allLocations={allLocations}
+                allContainers={allContainers}
+                allEdges={allEdges}
+                onToggleExpand={() =>
+                  setExpandedEditorPropId(isExpanded ? null : propKey)
+                }
+                onDelete={() => handleDeleteDraftProp(idx)}
+                onUpdate={(patch) => updateDraftPropAt(idx, patch)}
+                cardRef={(el) => {
                   propCardRefs.current[propKey] = el;
                 }}
-                style={{
-                  background: "var(--bg-panel)",
-                  border: "1px solid var(--border-subtle)",
-                  borderRadius: 6,
-                  padding: "6px 8px",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
+                nameInputRef={(el) => {
+                  propInputRefs.current[propKey] = el;
                 }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 6,
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedEditorPropId(isExpanded ? null : propKey)
-                    }
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "var(--text-primary)",
-                      fontSize: "0.74rem",
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 5,
-                      padding: 0,
-                      flexWrap: "wrap",
-                      textAlign: "left",
-                    }}
-                  >
-                    {isExpanded ? (
-                      <ChevronDown size={12} />
-                    ) : (
-                      <ChevronRight size={12} />
-                    )}
-                    <span>{prop.name.trim() || "Untitled Prop"}</span>
-                    {prop.is_hidden && (
-                      <span
-                        className="badge codex-badge--amber"
-                        style={{ fontSize: "0.6rem" }}
-                      >
-                        Hidden
-                      </span>
-                    )}
-                    {flags.includes("artifact") && (
-                      <span
-                        className="badge lore-cat-badge--artifact"
-                        style={{ fontSize: "0.6rem" }}
-                      >
-                        artifact
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="item-remove-btn"
-                    disabled={isMutatingLocked}
-                    onClick={() => handleDeleteDraftProp(idx)}
-                    title="Delete prop"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-
-                {isExpanded && (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 6,
-                    }}
-                  >
-                    <input
-                      ref={(el) => {
-                        propInputRefs.current[propKey] = el;
-                      }}
-                      className="field-input"
-                      placeholder="Prop name (required)"
-                      value={prop.name}
-                      disabled={isMutatingLocked}
-                      onChange={(e) =>
-                        updateDraftPropAt(idx, { name: e.target.value })
-                      }
-                    />
-                    <textarea
-                      className="field-textarea"
-                      rows={2}
-                      placeholder="Brief item description, clue, or usage hint..."
-                      value={prop.note}
-                      disabled={isMutatingLocked}
-                      onChange={(e) =>
-                        updateDraftPropAt(idx, { note: e.target.value })
-                      }
-                    />
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 10,
-                        fontSize: "0.72rem",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={Boolean(prop.is_hidden)}
-                          disabled={isMutatingLocked}
-                          onChange={(e) =>
-                            updateDraftPropAt(idx, {
-                              is_hidden: e.target.checked,
-                            })
-                          }
-                        />
-                        <span>Hidden</span>
-                      </label>
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={flags.includes("artifact")}
-                          disabled={isMutatingLocked}
-                          onChange={() =>
-                            updateDraftPropAt(idx, {
-                              flags: toggleItemFlag(flags, "artifact"),
-                            })
-                          }
-                        />
-                        <span>Artifact</span>
-                      </label>
-                      <label
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 4,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={flags.includes("permanent")}
-                          disabled={isMutatingLocked}
-                          onChange={() =>
-                            updateDraftPropAt(idx, {
-                              flags: toggleItemFlag(flags, "permanent"),
-                            })
-                          }
-                        />
-                        <span>Permanent</span>
-                      </label>
-                    </div>
-                    {artifactOptions.length > 0 && (
-                      <select
-                        className="field-select"
-                        value={prop.lore_id ?? ""}
-                        disabled={isMutatingLocked}
-                        onChange={(e) =>
-                          updateDraftPropAt(idx, {
-                            lore_id: e.target.value || null,
-                          })
-                        }
-                      >
-                        <option value="">No linked Codex artifact</option>
-                        {artifactOptions.map((art) => (
-                          <option key={art.id} value={art.id}>
-                            Artifact: {art.title}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    {allEdges.length > 0 && (
-                      <ItemUnlockLinksPicker
-                        value={prop.unlocks_links ?? []}
-                        onChange={(nextLinks) =>
-                          updateDraftPropAt(idx, { unlocks_links: nextLinks })
-                        }
-                        edges={allEdges}
-                        locations={allLocations}
-                        unlockLore={true}
-                        disabled={isMutatingLocked}
-                        compact
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
+              />
             );
           })}
         </div>
@@ -795,6 +613,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                           setCampFormMode({ mode: "edit", index: idx });
                           setCampPropName(prop.name);
                           setCampPropNote(prop.note || "");
+                          setCampPropDirectives(prop.directives || "");
                           setCampPropHidden(Boolean(prop.is_hidden));
                           setCampPropFlags([...(prop.flags ?? [])]);
                           setCampPropLoreId(prop.lore_id ?? "");
@@ -830,6 +649,18 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                   </div>
                 )}
 
+                {unlockLore && prop.directives && prop.directives.trim() && (
+                  <div
+                    style={{
+                      fontSize: "0.68rem",
+                      color: "var(--accent-violet)",
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    Directives: {prop.directives}
+                  </div>
+                )}
+
                 {linkedArtifactTitle && (
                   <div
                     style={{
@@ -847,6 +678,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
                     onChange={() => {}}
                     edges={allEdges}
                     locations={allLocations}
+                    containers={allContainers}
                     unlockLore={unlockLore}
                     revealedEdgeIds={[...revealedEdgeIds]}
                     disabled={true}

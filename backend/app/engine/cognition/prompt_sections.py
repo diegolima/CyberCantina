@@ -316,3 +316,41 @@ def build_prior_cognition_cue_from_result(
         observable_action_hint="Reacting quietly to the moment" if has_private_whisper else first_plan_action,
         travel_intent=getattr(cog, "travel_intent", "default"),
     )
+
+
+def render_known_player_facts_section(
+    *,
+    character_name: str,
+    known_persona: Any,
+    player_phys_text: str,
+) -> str:
+    """Render epistemically verified known player facts and gear without item directives."""
+    if known_persona is not None:
+        lines: list[str] = [f"Player Character ({known_persona.name}):"]
+        if known_persona.physical_appearance:
+            lines.append(f"- Appearance: {known_persona.physical_appearance}")
+        if player_phys_text:
+            lines.append(f"- Starting Physical State: {player_phys_text}")
+        if known_persona.revealed_age:
+            lines.append(f"- Known Age: {known_persona.revealed_age}")
+        if known_persona.visible_equipped:
+            eq_names = [f"{it.name}{' (' + it.note + ')' if it.note else ''}" for it in known_persona.visible_equipped]
+            lines.append(f"- Visible Garments/Gear: {', '.join(eq_names)}")
+        if known_persona.known_inventory:
+            inv_names = [f"{it.name}{' (' + it.note + ')' if it.note else ''}" for it in known_persona.known_inventory]
+            lines.append(f"- Known Carried Items: {', '.join(inv_names)}")
+        if known_persona.known_lore:
+            for lore_item in known_persona.known_lore:
+                lines.append(f"- Known Player Background: [{lore_item.title}] {lore_item.content}")
+        return (
+            f"Known Player Facts & Secrets (epistemically verified for {character_name}):\n"
+            + "\n".join(lines)
+            + "\n\n"
+        )
+    if player_phys_text:
+        return (
+            f"Known Player Facts & Secrets (epistemically verified for {character_name}):\n"
+            f"Player Character (Player):\n"
+            f"- Starting Physical State: {player_phys_text}\n\n"
+        )
+    return ""

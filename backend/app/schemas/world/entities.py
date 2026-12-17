@@ -364,6 +364,11 @@ class LocationProp(BaseModel):
         max_length=300,
         description="Brief item description, sensory clue, or usage hint.",
     )
+    directives: str = Field(
+        default="",
+        max_length=300,
+        description="Authorial NPC handling instructions activated when claimed by an NPC.",
+    )
     flags: list[ItemFlag] = Field(default_factory=list)
     lore_id: str | None = Field(
         default=None,
@@ -393,6 +398,8 @@ class LocationProp(BaseModel):
             clean_name = re.sub(r"\s+", " ", raw_name).strip()[:160]
             raw_note = sanitize_character_markup(str(data.get("note") or "").strip(), single_line=True)
             clean_note = re.sub(r"\s+", " ", raw_note).strip()[:300]
+            raw_directives = sanitize_character_markup(str(data.get("directives") or "").strip(), single_line=True)
+            clean_directives = re.sub(r"\s+", " ", raw_directives).strip()[:300]
             raw_id = str(data.get("id") or "").strip()
             raw_lore = str(data.get("lore_id") or "").strip() or None
             raw_flags_val = data.get("flags")
@@ -409,6 +416,7 @@ class LocationProp(BaseModel):
                 "id": raw_id,
                 "name": clean_name,
                 "note": clean_note,
+                "directives": clean_directives,
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
                 "is_hidden": bool(data.get("is_hidden", False)),
@@ -440,6 +448,7 @@ class LocationProp(BaseModel):
             id=self.id,
             name=self.name,
             note=self.note,
+            directives=self.directives,
             flags=list(self.flags),
             lore_id=self.lore_id,
             unlocks_links=[ov.model_copy() for ov in self.unlocks_links],

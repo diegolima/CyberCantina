@@ -7,6 +7,7 @@ import {
   FileText,
   Lock,
   Plus,
+  ScrollText,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -126,6 +127,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                     const isArt = hasItemFlag(item, "artifact");
                     const isSecret = Boolean(item.is_secret);
                     const hasNote = Boolean(item.note && item.note.trim());
+                    const hasDirectives = Boolean(item.directives && item.directives.trim());
                     return (
                       <div
                         key={rowKey}
@@ -173,6 +175,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                               {isPerm && <Lock size={10} color="#7dd3fc" />}
                               {isArt && <Sparkles size={10} color="#d8b4fe" />}
                               {hasNote && <FileText size={10} color="var(--accent-amber)" />}
+                              {hasDirectives && <ScrollText size={10} color="var(--accent-violet)" />}
                               <span>Lore &amp; Flags</span>
                               {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                             </button>
@@ -191,7 +194,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                             </button>
                           )}
                         </div>
-                        {(isPerm || isArt || isSecret || hasNote) && !isExpanded && (
+                        {(isPerm || isArt || isSecret || hasNote || hasDirectives) && !isExpanded && (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingLeft: 4 }}>
                             {isSecret && (
                               <span
@@ -219,6 +222,15 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 <FileText size={10} /> {item.note}
                               </span>
                             )}
+                            {hasDirectives && (
+                              <span
+                                className="item-flag-pill"
+                                style={{ color: "var(--accent-violet)", borderColor: "rgba(139, 92, 246, 0.35)" }}
+                                title={item.directives}
+                              >
+                                <ScrollText size={10} /> Directives
+                              </span>
+                            )}
                           </div>
                         )}
                         {isExpanded && !viewingHistory && (
@@ -244,6 +256,24 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 onChange={(e) => {
                                   const next = [...equipped];
                                   next[idx] = { ...next[idx], note: e.target.value };
+                                  setEquipped(next);
+                                  markDirty();
+                                }}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label>
+                                NPC Handling Directives ({(item.directives ?? "").length}/300)
+                              </label>
+                              <textarea
+                                className="field-textarea"
+                                rows={2}
+                                maxLength={300}
+                                placeholder="Optional instructions for how NPCs handle or react when holding this item..."
+                                value={item.directives ?? ""}
+                                onChange={(e) => {
+                                  const next = [...equipped];
+                                  next[idx] = { ...next[idx], directives: e.target.value };
                                   setEquipped(next);
                                   markDirty();
                                 }}
@@ -355,6 +385,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 }}
                                 edges={selectedWorld.edges}
                                 locations={selectedWorld.locations}
+                                containers={selectedWorld.containers}
                                 unlockLore={true}
                                 disabled={viewingHistory}
                                 compact
@@ -437,6 +468,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                     const isArt = hasItemFlag(item, "artifact");
                     const isSecret = Boolean(item.is_secret);
                     const hasNote = Boolean(item.note && item.note.trim());
+                    const hasDirectives = Boolean(item.directives && item.directives.trim());
                     return (
                       <div
                         key={rowKey}
@@ -484,6 +516,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                               {isPerm && <Lock size={10} color="#7dd3fc" />}
                               {isArt && <Sparkles size={10} color="#d8b4fe" />}
                               {hasNote && <FileText size={10} color="var(--accent-amber)" />}
+                              {hasDirectives && <ScrollText size={10} color="var(--accent-violet)" />}
                               <span>Lore &amp; Flags</span>
                               {isExpanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                             </button>
@@ -502,7 +535,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                             </button>
                           )}
                         </div>
-                        {(isPerm || isArt || isSecret || hasNote) && !isExpanded && (
+                        {(isPerm || isArt || isSecret || hasNote || hasDirectives) && !isExpanded && (
                           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", paddingLeft: 4 }}>
                             {isSecret && (
                               <span
@@ -530,6 +563,15 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 <FileText size={10} /> {item.note}
                               </span>
                             )}
+                            {hasDirectives && (
+                              <span
+                                className="item-flag-pill"
+                                style={{ color: "var(--accent-violet)", borderColor: "rgba(139, 92, 246, 0.35)" }}
+                                title={item.directives}
+                              >
+                                <ScrollText size={10} /> Directives
+                              </span>
+                            )}
                           </div>
                         )}
                         {isExpanded && !viewingHistory && (
@@ -555,6 +597,24 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 onChange={(e) => {
                                   const next = [...inventory];
                                   next[idx] = { ...next[idx], note: e.target.value };
+                                  setInventory(next);
+                                  markDirty();
+                                }}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label>
+                                NPC Handling Directives ({(item.directives ?? "").length}/300)
+                              </label>
+                              <textarea
+                                className="field-textarea"
+                                rows={2}
+                                maxLength={300}
+                                placeholder="Optional instructions for how NPCs handle or react when holding this item..."
+                                value={item.directives ?? ""}
+                                onChange={(e) => {
+                                  const next = [...inventory];
+                                  next[idx] = { ...next[idx], directives: e.target.value };
                                   setInventory(next);
                                   markDirty();
                                 }}
@@ -666,6 +726,7 @@ export const CharacterInventoryTab: React.FC<CharacterInventoryTabProps> = ({
                                 }}
                                 edges={selectedWorld.edges}
                                 locations={selectedWorld.locations}
+                                containers={selectedWorld.containers}
                                 unlockLore={true}
                                 disabled={viewingHistory}
                                 compact

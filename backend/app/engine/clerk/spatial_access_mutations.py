@@ -309,9 +309,8 @@ def settle_player_post_turn_state(
     for claimed_prop in ctx.claimed_props_by_holder.get("player", []):
         added_player_items.append(
             PersonaItemInstance(
-                id=claimed_prop.id,
-                name=claimed_prop.name,
-                note=claimed_prop.note,
+                id=claimed_prop.id, name=claimed_prop.name, note=claimed_prop.note,
+                directives=getattr(claimed_prop, "directives", "") or "",
                 flags=list(claimed_prop.flags),
                 lore_id=claimed_prop.lore_id,
                 is_secret=False,

@@ -9,6 +9,7 @@ export interface ItemEditDraft {
   expandedItemId: string;
   editItemName: string;
   editItemNote: string;
+  editItemDirectives: string;
   editIsPermanent: boolean;
   editIsArtifact: boolean;
   editLoreId: string;
@@ -24,6 +25,7 @@ export function buildItemEditDraft(
     expandedItemId: item.id,
     editItemName: item.name,
     editItemNote: item.note || "",
+    editItemDirectives: item.directives || "",
     editIsPermanent: hasItemFlag(item, "permanent"),
     editIsArtifact: isArtifact,
     editLoreId:
@@ -55,6 +57,8 @@ export function resolveInitialExpandedItemMatch(
 export function validateItemUpdateDraft(draft: {
   name: string;
   note: string;
+  directives?: string;
+  includeDirectives?: boolean;
   isPermanent: boolean;
   isArtifact: boolean;
   loreId: string;
@@ -62,13 +66,23 @@ export function validateItemUpdateDraft(draft: {
   | { ok: false; error: string }
   | {
       ok: true;
-      update: { new_name: string; note: string; flags: ItemFlag[]; lore_id: string | null };
+      update: {
+        new_name: string;
+        note: string;
+        directives?: string;
+        flags: ItemFlag[];
+        lore_id: string | null;
+      };
     } {
   const newName = draft.name.trim();
   if (!newName) return { ok: false, error: "Item name cannot be empty." };
   const trimmedNote = draft.note.trim();
   if (trimmedNote.length > 300) {
     return { ok: false, error: "Mini-lore note cannot exceed 300 characters." };
+  }
+  const trimmedDirectives = (draft.directives ?? "").trim();
+  if (draft.includeDirectives && trimmedDirectives.length > 300) {
+    return { ok: false, error: "NPC Handling Directives cannot exceed 300 characters." };
   }
   if (draft.isArtifact && !draft.loreId) {
     return {
@@ -84,6 +98,7 @@ export function validateItemUpdateDraft(draft: {
     update: {
       new_name: newName,
       note: trimmedNote,
+      ...(draft.includeDirectives ? { directives: trimmedDirectives } : {}),
       flags,
       lore_id: draft.isArtifact ? draft.loreId : null,
     },

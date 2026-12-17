@@ -770,9 +770,9 @@ def _populate_green_lie_world_rows(
                 """
                 INSERT INTO location_props (
                     id, world_id, location_id, campaign_id,
-                    name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
+                    name, note, directives, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     validated_prop.id,
@@ -780,6 +780,7 @@ def _populate_green_lie_world_rows(
                     new_loc_id,
                     validated_prop.name,
                     validated_prop.note,
+                    validated_prop.directives,
                     json.dumps(validated_prop.flags),
                     validated_prop.lore_id,
                     1 if validated_prop.is_hidden else 0,

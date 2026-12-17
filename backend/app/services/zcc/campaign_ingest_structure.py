@@ -12,7 +12,11 @@ from typing import Any
 from app.db.repos.character_clone_helpers import insert_character_row_conn
 from app.db.repository import CantinaRepository
 from app.schemas.auth import UserProfile
-from app.schemas.character import CharacterWizardDraft, dump_items_json
+from app.schemas.character import (
+    CharacterWizardDraft,
+    dump_items_json,
+    sanitize_character_markup,
+)
 from app.schemas.routing import TurnRoutingDecision
 from app.schemas.world import (
     extract_edge_consistency_fields,
@@ -599,13 +603,14 @@ def _insert_improvised_edges_and_props(
         conn.execute(
             """
             INSERT INTO location_props (
-                id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
+                id, world_id, location_id, campaign_id, name, note, directives, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_pid, new_world_id, mapped_loc_id, new_camp_id,
                 str(pr.get("name") or "Prop")[:160], str(pr.get("note") or "")[:300],
+                sanitize_character_markup(str(pr.get("directives") or ""), single_line=True)[:300],
                 str(pr.get("flags_json") or "[]"), mapped_lore,
                 1 if pr.get("is_hidden") else 0, int(pr.get("sort_order") or 0),
                 remapped_unlocks_json,

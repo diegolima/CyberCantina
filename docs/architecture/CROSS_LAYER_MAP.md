@@ -470,6 +470,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0016_live_viewpoint_switching.py` | Add live POV switching, autonomy stance, paused transit anchor, and handover cache. |
 | `backend/app/db/migrations/versions/m0017_turn_pov_views.py` | Add turn_pov_views prefix-invariant POV projection cache table. |
 | `backend/app/db/migrations/versions/m0018_pov_replay_mode_default.py` | Update default pov_replay_mode from 'cut' to 'replay' for campaigns without a cut anchor. |
+| `backend/app/db/migrations/versions/m0019_item_directives.py` | Add directives column to location_props table. |
 
 #### `app.db.repos`
 
@@ -675,6 +676,7 @@ erDiagram
 | :--- | :--- |
 | `backend/app/engine/context/__init__.py` | Phase 2 context scoping, Zone 1-4 prompt building, and turn bundle assembly. |
 | `backend/app/engine/context/assembler.py` | Phase 2 turn context resolver and 4-zone prompt message assembler. |
+| `backend/app/engine/context/item_directives.py` | Hold-only NPC item handling directives formatters for Phase 3 Cognition and Zone 4 Ephemeral. |
 | `backend/app/engine/context/item_lore.py` | Triggered NPC and player persona item mini-lore and linked World Artifact injection. |
 | `backend/app/engine/context/lore_scope.py` | Token budget estimation, actor context ceilings, working windows, container chains, and lore scoping. |
 | `backend/app/engine/context/prompt_blocks.py` | Extracted Zone 2/3/4 and container-chain prompt formatting helpers. |
@@ -1394,7 +1396,9 @@ erDiagram
 | `frontend/src/components/map/MapLoreFields.tsx` |
 | `frontend/src/components/map/MapLoreSection.tsx` |
 | `frontend/src/components/map/MapPaletteBar.tsx` |
+| `frontend/src/components/map/MapPassagePickerModal.tsx` |
 | `frontend/src/components/map/MapPropCampaignForm.tsx` |
+| `frontend/src/components/map/MapPropEditorCard.tsx` |
 | `frontend/src/components/map/MapPropsSection.tsx` |
 | `frontend/src/components/map/PortalPromotionModal.tsx` |
 | `frontend/src/components/map/SpatialTopologyCanvas.tsx` |
@@ -1439,6 +1443,7 @@ erDiagram
 | `frontend/src/components/map/mutations/useTopologyConnectionMutations.ts` |
 | `frontend/src/components/map/mutations/useTopologyEdgeMutations.ts` |
 | `frontend/src/components/map/mutations/useTopologyEntityMutations.ts` |
+| `frontend/src/components/map/passagePickerHelpers.ts` |
 | `frontend/src/components/map/spatialConsistency.ts` |
 | `frontend/src/components/map/topologyHitTest.ts` |
 | `frontend/src/components/map/topologyProjection.ts` |

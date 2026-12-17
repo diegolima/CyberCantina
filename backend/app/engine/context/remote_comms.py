@@ -12,6 +12,7 @@ from app.engine.affective_engine import (
     describe_trust_tier,
     ensure_snapshot_care_state,
 )
+from app.engine.context.item_directives import format_zone4_speaker_item_directives_block
 from app.engine.context.lore_scope import (
     did_character_witness_turn_physically,
     get_character_working_window,
@@ -430,11 +431,20 @@ def build_zone4_remote_comms_block(
                 f"      </remote_cognition>\n"
             )
 
+        dir_block = (
+            format_zone4_speaker_item_directives_block(
+                rc_state.equipped, rc_state.inventory,
+                character_id=rc.id, primary_target_id=eff_primary, indent="      ",
+            )
+            if rc_state is not None
+            else ""
+        )
         entries.append(
             f'    <remote_participant character="{rc.name}" character_id="{rc.id}" location="{loc_label}">\n'
             f"      Tagline: {rc.tagline}\n"
             f"{voice_line}"
             f"{care_line}"
+            f"{dir_block}"
             f"{cog_block}"
             f"    </remote_participant>"
         )

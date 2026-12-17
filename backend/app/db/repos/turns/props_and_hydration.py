@@ -212,6 +212,7 @@ def resolve_effective_location_props(
                 id=sp.id,
                 name=sp.name,
                 note=sp.note,
+                directives=getattr(sp, "directives", "") or "",
                 flags=list(sp.flags),
                 lore_id=sp.lore_id,
                 is_hidden=sp.is_hidden,

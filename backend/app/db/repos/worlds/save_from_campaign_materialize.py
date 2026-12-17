@@ -107,6 +107,7 @@ def _materialize_campaign_props_for_location(
             id=sp.id,
             name=sp.name,
             note=sp.note,
+            directives=getattr(sp, "directives", "") or "",
             flags=list(sp.flags),
             lore_id=sp.lore_id,
             is_hidden=bool(sp.is_hidden),
@@ -470,7 +471,7 @@ def compute_base_world_delta(
             (ov.from_location_id, ov.to_location_id, bool(ov.bidirectional))
             for ov in (getattr(p, "unlocks_links", None) or [])
         )
-        return (p.name, p.note, list(p.flags), p.lore_id, bool(p.is_hidden), links)
+        return (p.name, p.note, getattr(p, "directives", "") or "", list(p.flags), p.lore_id, bool(p.is_hidden), links)
 
     base_props_map = {
         p.id: _prop_signature(p)

@@ -31,6 +31,7 @@ from app.engine.phase2_context import (
     build_cognition_witnessed_synopsis_strip,
     describe_world_timestamp,
     format_arc_objective_prompt_line,
+    format_cognition_item_directives_block,
     get_immediate_level1_container,
     resolve_character_previous_state,
     select_active_container_lore_for_turn,
@@ -79,6 +80,7 @@ from app.engine.cognition.prompt_sections import (
     has_other_character_whispers,
     post_process_cognition_block,
     render_cautious_autonomy_guardrail,
+    render_known_player_facts_section,
     render_prior_cues_section,
     resolve_phase3_pov_context,
 )
@@ -322,35 +324,11 @@ async def run_character_cognition_agent(
         if current_player_state is not None
         else ""
     )
-    known_player_facts_section = ""
-    if known_persona is not None:
-        lines: list[str] = [f"Player Character ({known_persona.name}):"]
-        if known_persona.physical_appearance:
-            lines.append(f"- Appearance: {known_persona.physical_appearance}")
-        if player_phys_text:
-            lines.append(f"- Starting Physical State: {player_phys_text}")
-        if known_persona.revealed_age:
-            lines.append(f"- Known Age: {known_persona.revealed_age}")
-        if known_persona.visible_equipped:
-            eq_names = [f"{it.name}{' (' + it.note + ')' if it.note else ''}" for it in known_persona.visible_equipped]
-            lines.append(f"- Visible Garments/Gear: {', '.join(eq_names)}")
-        if known_persona.known_inventory:
-            inv_names = [f"{it.name}{' (' + it.note + ')' if it.note else ''}" for it in known_persona.known_inventory]
-            lines.append(f"- Known Carried Items: {', '.join(inv_names)}")
-        if known_persona.known_lore:
-            for l in known_persona.known_lore:
-                lines.append(f"- Known Player Background: [{l.title}] {l.content}")
-        known_player_facts_section = (
-            f"Known Player Facts & Secrets (epistemically verified for {character.name}):\n"
-            + "\n".join(lines)
-            + "\n\n"
-        )
-    elif player_phys_text:
-        known_player_facts_section = (
-            f"Known Player Facts & Secrets (epistemically verified for {character.name}):\n"
-            f"Player Character (Player):\n"
-            f"- Starting Physical State: {player_phys_text}\n\n"
-        )
+    known_player_facts_section = render_known_player_facts_section(
+        character_name=character.name,
+        known_persona=known_persona,
+        player_phys_text=player_phys_text,
+    )
 
     clean_prev_want = (
         _sanitize_cognition_text(previous_state.active_want, field_type="want")
@@ -435,6 +413,10 @@ async def run_character_cognition_agent(
     )
 
     subtext_line = "" if suppress_subtext else f"- Subtext Interpretation: {pre_turn.subtext_interpretation}\n"
+    item_directives_block = format_cognition_item_directives_block(
+        previous_state.equipped, previous_state.inventory,
+        character_id=character.id, primary_target_id=primary_target_id,
+    )
     user_prompt = (
         f"Character: {character.name} (id='{character.id}', Role in scene: {role})\n"
         f"- Tagline: {character.tagline}\n"
@@ -457,6 +439,7 @@ async def run_character_cognition_agent(
         f"{self_phys_line}"
         f"- [1] Equipped / In-Hand: {', '.join(format_item_names(previous_state.equipped)) or 'None'}\n"
         f"- [2] Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n"
+        f"{item_directives_block}"
         f"- [3] Scene Props & Fixtures ({active_location.name}): {', '.join(active_location.environmental_tags) or 'None'}\n\n"
         f"Environment Details ({active_location.name}):\n"
         f"{container_ambiance_section}"

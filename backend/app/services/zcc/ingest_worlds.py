@@ -21,6 +21,7 @@ from app.dependencies import (
     safe_resolve_asset_path,
 )
 from app.schemas.auth import UserProfile
+from app.schemas.character import sanitize_character_markup
 from app.schemas.import_export import ImportCommitRequest
 from app.schemas.world import (
     WorldGlobalRules,
@@ -464,9 +465,9 @@ def _insert_world_lore_props_and_edges(
             conn.execute(
                 """
                 INSERT INTO location_props (
-                    id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
+                    id, world_id, location_id, campaign_id, name, note, directives, flags_json, lore_id, is_hidden, sort_order, unlocks_links_json
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new_pid,
@@ -474,6 +475,7 @@ def _insert_world_lore_props_and_edges(
                     mapped_loc_id,
                     raw_pname,
                     str(prop.get("note") or "")[:300],
+                    sanitize_character_markup(str(prop.get("directives") or ""), single_line=True)[:300],
                     json.dumps(list(dict.fromkeys(raw_flags))),
                     mapped_lore_id,
                     1 if prop.get("is_hidden") else 0,

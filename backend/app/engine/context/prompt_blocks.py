@@ -12,6 +12,7 @@ from app.engine.affective_engine import (
     describe_trust_tier,
     ensure_snapshot_care_state,
 )
+from app.engine.context.item_directives import format_zone4_inline_item_directives_suffix
 from app.engine.mentions import (
     build_full_whisper_roster,
     decompose_user_message,
@@ -596,17 +597,13 @@ def format_zone4_co_present_section(
         speaker_stance = ""
         if oc_state is not None:
             oc_care = ensure_snapshot_care_state(
-                oc_state,
-                oc.baseline_psyche,
-                elapsed_minutes=campaign_elapsed_minutes,
-                primary_target_id=eff_primary,
+                oc_state, oc.baseline_psyche, elapsed_minutes=campaign_elapsed_minutes, primary_target_id=eff_primary,
             )
             oc_cog = (established_cognitions or {}).get(oc.id)
             if oc_cog is not None and not oc_cog.skipped:
                 oc_roll = pre_turn.character_rolls.get(oc.id)
                 oc_care = compute_provisional_cognition_preview(
-                    oc_care,
-                    oc_cog.to_feeling_impulse(),
+                    oc_care, oc_cog.to_feeling_impulse(),
                     roll_outcome=oc_roll.outcome_tier if oc_roll else None,
                     composure_resilience=oc.baseline_psyche.temperament.composure_resilience,
                 )
@@ -650,13 +647,18 @@ def format_zone4_co_present_section(
         phys_info = f" | Starting Physical State: {oc_phys}" if oc_phys else ""
         eq_info = f" | Equipped: {', '.join(oc_eq_names)}" if oc_eq_names else ""
         inv_info = f" | Carried: {', '.join(oc_inv_names)}" if oc_inv_names else ""
+        dir_info = format_zone4_inline_item_directives_suffix(
+            oc_state.equipped if oc_state is not None else oc.equipped,
+            oc_state.inventory if oc_state is not None else oc.inventory,
+            character_id=oc.id, primary_target_id=eff_primary,
+        )
         obj_info = (
             f" | Arc Objective: {oc_state.arc_objective.format_prompt_text()}"
             if (narrative_voice == "storyteller" and oc_state is not None and oc_state.arc_objective is not None)
             else ""
         )
         other_lines.append(
-            f"    - {oc.name} ({oc.tagline}){demeanor_info}{player_stance}{speaker_stance}{app_info}{phys_info}{eq_info}{inv_info}{obj_info}"
+            f"    - {oc.name} ({oc.tagline}){demeanor_info}{player_stance}{speaker_stance}{app_info}{phys_info}{eq_info}{inv_info}{dir_info}{obj_info}"
         )
     return (
         "\n  <other_characters_in_room>\n"

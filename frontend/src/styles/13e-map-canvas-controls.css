@@ -471,3 +471,46 @@
   line-height: 1.35;
   color: var(--text-muted);
 }
+
+/* Passage Map Picker Modal Inspector */
+.map-passage-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.map-passage-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.map-passage-inspector-empty {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.map-passage-inspector-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.map-passage-inspector-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.map-passage-tag {
+  font-size: 0.63rem;
+  opacity: 0.85;
+}

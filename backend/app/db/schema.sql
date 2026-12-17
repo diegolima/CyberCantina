@@ -207,6 +207,7 @@ CREATE TABLE IF NOT EXISTS location_props (
     campaign_id TEXT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
     name TEXT NOT NULL CHECK(length(trim(name)) >= 1),
     note TEXT NOT NULL DEFAULT '',
+    directives TEXT NOT NULL DEFAULT '',
     flags_json TEXT NOT NULL DEFAULT '[]',
     lore_id TEXT NULL,
     unlocks_links_json TEXT NOT NULL DEFAULT '[]',

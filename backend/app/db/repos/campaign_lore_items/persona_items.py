@@ -11,12 +11,14 @@ import uuid
 from app.db.repos.base import UNSET, _validate_world_artifact_lore_id
 from app.db.repos.spatial_access_helpers import (
     validate_campaign_spatial_link_overrides_conn,
+    walk_campaign_branch_turn_ids_conn,
 )
 from app.errors import DomainConflictError
 from app.schemas.character import (
     ItemFlag,
     VALID_ITEM_FLAGS,
     normalize_item_key,
+    sanitize_character_markup,
     strip_item_location_affixes,
 )
 from app.schemas.party import MovementLinkOverride
@@ -58,24 +60,6 @@ class CampaignPersonaItemsMixin:
                 ):
                     return idx
         return None
-
-    @staticmethod
-    def _persona_item_branch_turn_ids(
-        conn: sqlite3.Connection,
-        *,
-        campaign_id: str,
-        leaf_turn_id: str,
-    ) -> set[str]:
-        valid_turn_ids: set[str] = set()
-        cursor_tid: str | None = leaf_turn_id
-        while cursor_tid and cursor_tid not in valid_turn_ids:
-            valid_turn_ids.add(cursor_tid)
-            row = conn.execute(
-                "SELECT parent_turn_id FROM turn_nodes WHERE id = ? AND campaign_id = ?",
-                (cursor_tid, campaign_id),
-            ).fetchone()
-            cursor_tid = row["parent_turn_id"] if row else None
-        return valid_turn_ids
 
     @staticmethod
     def _persona_item_validate_branch_artifact(
@@ -276,6 +260,7 @@ class CampaignPersonaItemsMixin:
         target_key: str,
         new_name: str | None | Any,
         note: str | None | Any,
+        directives: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
         unlocks_links: list[MovementLinkOverride] | None | Any,
@@ -328,77 +313,73 @@ class CampaignPersonaItemsMixin:
                 target_key=target_key,
             )
         elif action == "add":
-            if not clean_target:
-                raise ValueError("Item name cannot be empty.")
-            next_note, next_flags, next_lore = cls._persona_item_resolve_metadata_conn(
+            cls._persona_item_add_conn(
                 conn,
-                campaign_id=campaign_id,
-                world_id=world_id,
-                valid_turn_ids=valid_turn_ids,
-                base_item=None,
-                note=note,
-                flags=flags,
-                lore_id=lore_id,
+                campaign_id=campaign_id, world_id=world_id, valid_turn_ids=valid_turn_ids,
+                equipped=equipped, inventory=inventory, target=target,
+                clean_target=clean_target, target_key=target_key, note=note,
+                directives=directives, flags=flags, lore_id=lore_id,
+                unlocks_links=validated_unlocks, is_secret=is_secret,
+                trigger_keywords=trigger_keywords,
             )
-            eff_secret = (
-                (target != "equipped") if (is_secret is UNSET or is_secret is None) else bool(is_secret)
-            )
-            eff_kws = (
-                [clean_target[:160].lower()]
-                if trigger_keywords is UNSET
-                else (
-                    cls._persona_item_normalize_keywords(
-                        trigger_keywords, fallback_name=clean_target[:160]
-                    )
-                    or [clean_target[:160].lower()]
-                )
-            )
-            next_links = [] if validated_unlocks is UNSET else list(validated_unlocks)
-            new_inst = PersonaItemInstance(
-                name=clean_target[:160],
-                note=next_note,
-                flags=next_flags,
-                lore_id=next_lore,
-                unlocks_links=next_links,
-                is_secret=eff_secret,
-                trigger_keywords=eff_kws,
-            )
-            taken_ids = {x.id for x in [*equipped, *inventory]}
-            if new_inst.id in taken_ids:
-                new_inst = new_inst.model_copy(
-                    update={"id": f"{new_inst.id}_{uuid.uuid4().hex[:6]}"}
-                )
-            dest = equipped if target == "equipped" else inventory
-            if any(normalize_item_key(it.name) == target_key for it in dest):
-                section = "Equipped" if target == "equipped" else "Carried"
-                raise DuplicatePersonaItemError(
-                    f"'{clean_target[:160]}' already exists in {section}."
-                )
-            dest.append(new_inst)
         elif action == "update":
             updated_pair = cls._persona_item_update_conn(
                 conn,
-                campaign_id=campaign_id,
-                world_id=world_id,
-                valid_turn_ids=valid_turn_ids,
-                equipped=equipped,
-                inventory=inventory,
-                target=target,
-                item=item,
-                clean_item_id=clean_item_id,
-                clean_target=clean_target,
-                raw_item_low=raw_item_low,
-                target_key=target_key,
-                new_name=new_name,
-                note=note,
-                flags=flags,
-                lore_id=lore_id,
-                unlocks_links=validated_unlocks,
-                is_secret=is_secret,
-                trigger_keywords=trigger_keywords,
+                campaign_id=campaign_id, world_id=world_id, valid_turn_ids=valid_turn_ids,
+                equipped=equipped, inventory=inventory, target=target, item=item,
+                clean_item_id=clean_item_id, clean_target=clean_target,
+                raw_item_low=raw_item_low, target_key=target_key,
+                new_name=new_name, note=note, directives=directives,
+                flags=flags, lore_id=lore_id, unlocks_links=validated_unlocks,
+                is_secret=is_secret, trigger_keywords=trigger_keywords,
             )
             parent_backfill_target = updated_pair
         return equipped, inventory, parent_backfill_target
+
+    @classmethod
+    def _persona_item_add_conn(
+        cls,
+        conn: sqlite3.Connection,
+        *,
+        campaign_id: str, world_id: str, valid_turn_ids: set[str],
+        equipped: list[PersonaItemInstance], inventory: list[PersonaItemInstance],
+        target: str | None, clean_target: str, target_key: str,
+        note: str | None | Any, directives: str | None | Any,
+        flags: list[ItemFlag] | None | Any, lore_id: str | None | Any,
+        unlocks_links: list[MovementLinkOverride] | Any,
+        is_secret: bool | None | Any, trigger_keywords: list[str] | None | Any,
+    ) -> None:
+        if not clean_target:
+            raise ValueError("Item name cannot be empty.")
+        next_note, next_flags, next_lore = cls._persona_item_resolve_metadata_conn(
+            conn, campaign_id=campaign_id, world_id=world_id,
+            valid_turn_ids=valid_turn_ids, base_item=None,
+            note=note, flags=flags, lore_id=lore_id,
+        )
+        eff_secret = (target != "equipped") if (is_secret is UNSET or is_secret is None) else bool(is_secret)
+        eff_kws = (
+            [clean_target[:160].lower()]
+            if trigger_keywords is UNSET
+            else (cls._persona_item_normalize_keywords(trigger_keywords, fallback_name=clean_target[:160]) or [clean_target[:160].lower()])
+        )
+        next_links = [] if unlocks_links is UNSET else list(unlocks_links)
+        next_directives = (
+            "" if directives is UNSET
+            else sanitize_character_markup(str(directives or "").strip(), single_line=True)[:300]
+        )
+        new_inst = PersonaItemInstance(
+            name=clean_target[:160], note=next_note, directives=next_directives,
+            flags=next_flags, lore_id=next_lore, unlocks_links=next_links,
+            is_secret=eff_secret, trigger_keywords=eff_kws,
+        )
+        taken_ids = {x.id for x in [*equipped, *inventory]}
+        if new_inst.id in taken_ids:
+            new_inst = new_inst.model_copy(update={"id": f"{new_inst.id}_{uuid.uuid4().hex[:6]}"})
+        dest = equipped if target == "equipped" else inventory
+        if any(normalize_item_key(it.name) == target_key for it in dest):
+            section = "Equipped" if target == "equipped" else "Carried"
+            raise DuplicatePersonaItemError(f"'{clean_target[:160]}' already exists in {section}.")
+        dest.append(new_inst)
 
     @classmethod
     def _persona_item_remove(
@@ -449,6 +430,7 @@ class CampaignPersonaItemsMixin:
         target_key: str,
         new_name: str | None | Any,
         note: str | None | Any,
+        directives: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
         unlocks_links: list[MovementLinkOverride] | None | Any,
@@ -521,10 +503,16 @@ class CampaignPersonaItemsMixin:
             if unlocks_links is UNSET
             else list(unlocks_links)
         )
+        next_directives = (
+            base_item.directives
+            if directives is UNSET
+            else sanitize_character_markup(str(directives or "").strip(), single_line=True)[:300]
+        )
         updated_item = base_item.model_copy(
             update={
                 "name": updated_label,
                 "note": next_note,
+                "directives": next_directives,
                 "flags": next_flags,
                 "lore_id": next_lore,
                 "unlocks_links": next_links,
@@ -547,6 +535,7 @@ class CampaignPersonaItemsMixin:
         orig_it, upd_it = parent_backfill_target
         if not (
             upd_it.note
+            or upd_it.directives
             or upd_it.flags
             or upd_it.lore_id
             or upd_it.unlocks_links
@@ -572,7 +561,7 @@ class CampaignPersonaItemsMixin:
         for p_bucket in (p_eq, p_inv):
             for i, p_it in enumerate(p_bucket):
                 if p_it.id == orig_it.id or normalize_item_key(p_it.name) == orig_key:
-                    if not p_it.note and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
+                    if not p_it.note and not p_it.directives and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
                         p_defaults = {
                             p_it.name.strip().lower(),
                             normalize_persona_item_key(p_it.name),
@@ -587,6 +576,7 @@ class CampaignPersonaItemsMixin:
                             update={
                                 "id": upd_it.id,
                                 "note": upd_it.note,
+                                "directives": upd_it.directives,
                                 "flags": list(upd_it.flags),
                                 "lore_id": upd_it.lore_id,
                                 "unlocks_links": [ov.model_copy() for ov in upd_it.unlocks_links],
@@ -654,6 +644,7 @@ class CampaignPersonaItemsMixin:
         target: str | None = None,
         new_name: str | None | Any = UNSET,
         note: str | None | Any = UNSET,
+        directives: str | None | Any = UNSET,
         flags: list[ItemFlag] | None | Any = UNSET,
         lore_id: str | None | Any = UNSET,
         unlocks_links: list[MovementLinkOverride] | None | Any = UNSET,
@@ -696,7 +687,7 @@ class CampaignPersonaItemsMixin:
             if not turn_row:
                 raise KeyError(f"Turn '{leaf_turn_id}' not found")
 
-            valid_turn_ids = self._persona_item_branch_turn_ids(
+            valid_turn_ids = walk_campaign_branch_turn_ids_conn(
                 conn, campaign_id=campaign_id, leaf_turn_id=leaf_turn_id
             )
             pts_row = conn.execute(
@@ -731,31 +722,16 @@ class CampaignPersonaItemsMixin:
                 )
                 pb_raw = "[]"
 
-            equipped, inventory, parent_backfill_target = (
-                self._persona_item_apply_action_conn(
-                    conn,
-                    campaign_id=campaign_id,
-                    world_id=campaign.world_id,
-                    leaf_turn_id=leaf_turn_id,
-                    unlock_lore=bool(campaign.world_settings.unlock_lore),
-                    valid_turn_ids=valid_turn_ids,
-                    equipped=equipped,
-                    inventory=inventory,
-                    action=action,
-                    target=target,
-                    item=item,
-                    clean_item_id=clean_item_id,
-                    clean_target=clean_target,
-                    raw_item_low=raw_item_low,
-                    target_key=target_key,
-                    new_name=new_name,
-                    note=note,
-                    flags=flags,
-                    lore_id=lore_id,
-                    unlocks_links=unlocks_links,
-                    is_secret=is_secret,
-                    trigger_keywords=trigger_keywords,
-                )
+            equipped, inventory, parent_backfill_target = self._persona_item_apply_action_conn(
+                conn,
+                campaign_id=campaign_id, world_id=campaign.world_id, leaf_turn_id=leaf_turn_id,
+                unlock_lore=bool(campaign.world_settings.unlock_lore),
+                valid_turn_ids=valid_turn_ids, equipped=equipped, inventory=inventory,
+                action=action, target=target, item=item, clean_item_id=clean_item_id,
+                clean_target=clean_target, raw_item_low=raw_item_low, target_key=target_key,
+                new_name=new_name, note=note, directives=directives, flags=flags,
+                lore_id=lore_id, unlocks_links=unlocks_links,
+                is_secret=is_secret, trigger_keywords=trigger_keywords,
             )
             conn.execute(
                 """

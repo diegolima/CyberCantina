@@ -124,7 +124,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
             <div className="branch-access-actions">
               <button
                 type="button"
-                className="ui-btn ui-btn-ghost ui-btn-compact"
+                className="btn btn-xs"
                 disabled={isMutatingLocked || !fwdRes.effectiveBlocked}
                 onClick={() =>
                   void onUpdateEdgeBranchLock(primary.id, { primary_override: false })
@@ -135,7 +135,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
               </button>
               <button
                 type="button"
-                className="ui-btn ui-btn-ghost ui-btn-compact"
+                className="btn btn-xs"
                 disabled={isMutatingLocked || fwdRes.effectiveBlocked}
                 onClick={() =>
                   void onUpdateEdgeBranchLock(primary.id, { primary_override: true })
@@ -146,7 +146,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
               </button>
               <button
                 type="button"
-                className="ui-btn ui-btn-ghost ui-btn-compact"
+                className="btn btn-xs"
                 disabled={isMutatingLocked || !fwdHasOverride}
                 onClick={() =>
                   void onUpdateEdgeBranchLock(primary.id, { primary_override: null })
@@ -176,7 +176,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
               <div className="branch-access-actions">
                 <button
                   type="button"
-                  className="ui-btn ui-btn-ghost ui-btn-compact"
+                  className="btn btn-xs"
                   disabled={isMutatingLocked || !revRes.effectiveBlocked}
                   onClick={() =>
                     void onUpdateEdgeBranchLock(primary.id, { reciprocal_override: false })
@@ -187,7 +187,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="ui-btn ui-btn-ghost ui-btn-compact"
+                  className="btn btn-xs"
                   disabled={isMutatingLocked || revRes.effectiveBlocked}
                   onClick={() =>
                     void onUpdateEdgeBranchLock(primary.id, { reciprocal_override: true })
@@ -198,7 +198,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="ui-btn ui-btn-ghost ui-btn-compact"
+                  className="btn btn-xs"
                   disabled={isMutatingLocked || !revHasOverride}
                   onClick={() =>
                     void onUpdateEdgeBranchLock(primary.id, { reciprocal_override: null })
@@ -219,7 +219,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
           <span className="branch-access-paired-label">Both Ways:</span>
           <button
             type="button"
-            className="ui-btn ui-btn-ghost ui-btn-compact"
+            className="btn btn-xs"
             disabled={isMutatingLocked}
             onClick={() =>
               void onUpdateEdgeBranchLock(primary.id, {
@@ -232,7 +232,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
           </button>
           <button
             type="button"
-            className="ui-btn ui-btn-ghost ui-btn-compact"
+            className="btn btn-xs"
             disabled={isMutatingLocked}
             onClick={() =>
               void onUpdateEdgeBranchLock(primary.id, {
@@ -245,7 +245,7 @@ export const BranchAccessControl: React.FC<BranchAccessControlProps> = ({
           </button>
           <button
             type="button"
-            className="ui-btn ui-btn-ghost ui-btn-compact"
+            className="btn btn-xs"
             disabled={isMutatingLocked || (!fwdHasOverride && !revHasOverride)}
             onClick={() =>
               void onUpdateEdgeBranchLock(primary.id, {

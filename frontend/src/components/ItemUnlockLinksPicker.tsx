@@ -1,16 +1,28 @@
 import React, { useMemo, useState } from "react";
-import { ArrowLeftRight, ArrowRight, KeyRound, Plus, X } from "lucide-react";
-import type { LocationEdge, LocationNode, MovementLinkOverride } from "../types";
+import { ArrowLeftRight, ArrowRight, KeyRound, MapPin, Plus, X } from "lucide-react";
+import type { LocationContainer, LocationEdge, LocationNode, MovementLinkOverride } from "../types";
+import { MapPassagePickerModal } from "./map/MapPassagePickerModal";
+import {
+  filterEligiblePassages,
+  flipOverrideDirectionAt,
+  formatEdgeEndpointLabel,
+  groupCandidateEdgesByContainer,
+  isEdgeCoveredByOverrides,
+  isEdgeEffectivelyBlocked,
+  isOverrideVisibleInTopology,
+} from "./map/passagePickerHelpers";
 import { buildRevealedEdgeSetAndPairs, isMovementEdgeRevealed } from "../utils/movementHelpers";
-import { resolveEffectiveEdgeBlocked } from "../utils/spatialAccessHelpers";
 
 export interface ItemUnlockLinksPickerProps {
   value: MovementLinkOverride[];
   onChange: (next: MovementLinkOverride[]) => void;
   edges: LocationEdge[];
   locations: LocationNode[];
+  containers?: readonly LocationContainer[];
   unlockLore?: boolean;
   revealedEdgeIds?: string[];
+  visitedLocationIds?: readonly string[];
+  playerLocationId?: string | null;
   allowedLocationIds?: Set<string>;
   disabled?: boolean;
   title?: string;
@@ -25,8 +37,11 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
   onChange,
   edges,
   locations,
+  containers = [],
   unlockLore = true,
   revealedEdgeIds = [],
+  visitedLocationIds = [],
+  playerLocationId = null,
   allowedLocationIds,
   disabled = false,
   title = "Unlocks Passages",
@@ -37,6 +52,7 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
 }) => {
   const [selectedEdgeId, setSelectedEdgeId] = useState("");
   const [showOpenEdges, setShowOpenEdges] = useState(false);
+  const [isMapPickerOpen, setIsMapPickerOpen] = useState(false);
 
   const locNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -67,75 +83,62 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
   const hasReciprocalPair = (fromId: string, toId: string): boolean =>
     edges.some((e) => e.from_location_id === toId && e.to_location_id === fromId);
 
-  const isOverrideVisible = (ov: MovementLinkOverride): boolean => {
-    if (unlockLore) return true;
-    const match = edges.filter(
-      (e) =>
-        (e.from_location_id === ov.from_location_id && e.to_location_id === ov.to_location_id) ||
-        (ov.bidirectional !== false &&
-          e.from_location_id === ov.to_location_id &&
-          e.to_location_id === ov.from_location_id)
-    );
-    if (match.length === 0) return false;
-    return match.every(
-      (e) =>
-        (!e.is_secret || isMovementEdgeRevealed(e, revealedIds, revealedPairs)) &&
-        (!allowedLocationIds ||
-          (allowedLocationIds.has(e.from_location_id) &&
-            allowedLocationIds.has(e.to_location_id)))
-    );
-  };
-
   const visibleValue = useMemo(
-    () => value.filter((ov) => isOverrideVisible(ov)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () =>
+      value.filter((ov) =>
+        isOverrideVisibleInTopology(
+          ov,
+          edges,
+          unlockLore,
+          revealedIds,
+          revealedPairs,
+          allowedLocationIds
+        )
+      ),
     [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
   );
 
   const hiddenSecretOverrides = useMemo(
-    () => (unlockLore ? [] : value.filter((ov) => !isOverrideVisible(ov))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    () =>
+      unlockLore
+        ? []
+        : value.filter(
+            (ov) =>
+              !isOverrideVisibleInTopology(
+                ov,
+                edges,
+                unlockLore,
+                revealedIds,
+                revealedPairs,
+                allowedLocationIds
+              )
+          ),
     [value, edges, unlockLore, revealedIds, revealedPairs, allowedLocationIds]
   );
 
-  const isAlreadyCovered = (edge: LocationEdge): boolean =>
-    value.some(
-      (ov) =>
-        (ov.from_location_id === edge.from_location_id &&
-          ov.to_location_id === edge.to_location_id) ||
-        (ov.bidirectional !== false &&
-          ov.from_location_id === edge.to_location_id &&
-          ov.to_location_id === edge.from_location_id)
-    );
-
-  const isEdgeEffBlocked = (e: LocationEdge): boolean =>
-    resolveEffectiveEdgeBlocked(
-      e.from_location_id,
-      e.to_location_id,
-      Boolean(e.is_blocked),
-      edgeBlockOverrides
-    );
-
   const { candidateEdges, blockedCandidateCount, openCandidateCount } = useMemo(() => {
-    const uncovered = visibleEdgeSet.filter((e) => !isAlreadyCovered(e));
-    const blocked: LocationEdge[] = [];
-    const open: LocationEdge[] = [];
+    const uncovered = visibleEdgeSet.filter((e) => !isEdgeCoveredByOverrides(e, value));
+    let blockedCount = 0;
     for (const e of uncovered) {
-      if (isEdgeEffBlocked(e)) blocked.push(e);
-      else open.push(e);
+      if (isEdgeEffectivelyBlocked(e, edgeBlockOverrides)) blockedCount += 1;
     }
-    const list = onlyBlockedOptions
-      ? blocked
-      : showOpenEdges || blocked.length === 0
-      ? [...blocked, ...open]
-      : blocked;
+    const list = filterEligiblePassages({
+      edges: uncovered,
+      onlyBlockedOptions,
+      showOpenEdges,
+      edgeBlockOverrides,
+    });
     return {
       candidateEdges: list,
-      blockedCandidateCount: blocked.length,
-      openCandidateCount: open.length,
+      blockedCandidateCount: blockedCount,
+      openCandidateCount: uncovered.length - blockedCount,
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleEdgeSet, value, onlyBlockedOptions, edgeBlockOverrides, showOpenEdges]);
+
+  const groupedCandidates = useMemo(
+    () => groupCandidateEdgesByContainer(candidateEdges, locations, containers),
+    [candidateEdges, locations, containers]
+  );
 
   const effectiveSelectedEdgeId = useMemo(() => {
     if (selectedEdgeId && candidateEdges.some((e) => e.id === selectedEdgeId)) {
@@ -152,38 +155,18 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
     const target = candidateEdges.find((e) => e.id === effectiveSelectedEdgeId);
     if (!target || disabled) return;
     const bidi = hasReciprocalPair(target.from_location_id, target.to_location_id);
-    const nextItem: MovementLinkOverride = {
-      from_location_id: target.from_location_id,
-      to_location_id: target.to_location_id,
-      bidirectional: bidi,
-    };
-    commitVisible([...visibleValue, nextItem]);
+    commitVisible([
+      ...visibleValue,
+      {
+        from_location_id: target.from_location_id,
+        to_location_id: target.to_location_id,
+        bidirectional: bidi,
+      },
+    ]);
     setSelectedEdgeId("");
   };
 
-  const handleToggleBidirectional = (idx: number) => {
-    if (disabled) return;
-    const next = visibleValue.map((ov, i) =>
-      i === idx ? { ...ov, bidirectional: ov.bidirectional === false } : ov
-    );
-    commitVisible(next);
-  };
-
-  const handleRemove = (idx: number) => {
-    if (disabled) return;
-    commitVisible(visibleValue.filter((_, i) => i !== idx));
-  };
-
-  const edgeOptionLabel = (e: LocationEdge): string => {
-    const fromName = locNameById[e.from_location_id] ?? e.from_location_id;
-    const toName = locNameById[e.to_location_id] ?? e.to_location_id;
-    const key = `${e.from_location_id}->${e.to_location_id}`;
-    const effBlocked =
-      edgeBlockOverrides && Object.prototype.hasOwnProperty.call(edgeBlockOverrides, key)
-        ? Boolean(edgeBlockOverrides[key])
-        : Boolean(e.is_blocked);
-    return `${fromName} → ${toName}${effBlocked ? " (Blocked)" : ""}${e.is_secret ? " (Secret)" : ""}`;
-  };
+  const canOpenMapPicker = !disabled && visibleEdgeSet.length > 0;
 
   return (
     <div className={`item-unlock-links-picker${compact ? " compact" : ""}`}>
@@ -222,7 +205,9 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
                   className="item-unlock-link-dir-btn"
                   title={isBidi ? "Bidirectional (click for one-way →)" : "One-way → (click for bidirectional ↔)"}
                   disabled={disabled}
-                  onClick={() => handleToggleBidirectional(idx)}
+                  onClick={() => {
+                    if (!disabled) commitVisible(flipOverrideDirectionAt(visibleValue, idx));
+                  }}
                 >
                   {isBidi ? <ArrowLeftRight size={11} /> : <ArrowRight size={11} />}
                 </button>
@@ -231,7 +216,9 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
                   className="item-unlock-link-remove-btn"
                   title="Remove passage key binding"
                   disabled={disabled}
-                  onClick={() => handleRemove(idx)}
+                  onClick={() => {
+                    if (!disabled) commitVisible(visibleValue.filter((_, i) => i !== idx));
+                  }}
                 >
                   <X size={11} />
                 </button>
@@ -243,30 +230,80 @@ export const ItemUnlockLinksPicker: React.FC<ItemUnlockLinksPickerProps> = ({
         <div className="item-unlock-links-empty">{emptyLabel}</div>
       )}
 
-      {!disabled && candidateEdges.length > 0 && (
+      {(candidateEdges.length > 0 || canOpenMapPicker) && !disabled && (
         <div className="item-unlock-links-add-row">
-          <select
-            className="field-select item-unlock-links-select"
-            value={effectiveSelectedEdgeId}
-            onChange={(e) => setSelectedEdgeId(e.target.value)}
-            aria-label={title}
-          >
-            {candidateEdges.map((edge) => (
-              <option key={edge.id} value={edge.id}>
-                {edgeOptionLabel(edge)}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="ui-btn ui-btn-ghost ui-btn-compact item-unlock-links-add-btn"
-            onClick={handleAddSelected}
-            disabled={!effectiveSelectedEdgeId}
-          >
-            <Plus size={12} />
-            <span>Bind</span>
-          </button>
+          {candidateEdges.length > 0 && (
+            <>
+              <select
+                className="field-select item-unlock-links-select"
+                value={effectiveSelectedEdgeId}
+                onChange={(e) => setSelectedEdgeId(e.target.value)}
+                aria-label={title}
+              >
+                {groupedCandidates.map((grp) =>
+                  grp.groupLabel ? (
+                    <optgroup key={grp.groupLabel} label={grp.groupLabel}>
+                      {grp.edges.map((edge) => (
+                        <option key={edge.id} value={edge.id}>
+                          {formatEdgeEndpointLabel(edge, locNameById, edgeBlockOverrides)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : (
+                    grp.edges.map((edge) => (
+                      <option key={edge.id} value={edge.id}>
+                        {formatEdgeEndpointLabel(edge, locNameById, edgeBlockOverrides)}
+                      </option>
+                    ))
+                  )
+                )}
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm item-unlock-links-add-btn"
+                onClick={handleAddSelected}
+                disabled={!effectiveSelectedEdgeId}
+              >
+                <Plus size={12} />
+                <span>Bind</span>
+              </button>
+            </>
+          )}
+          {canOpenMapPicker && (
+            <button
+              type="button"
+              className="btn btn-sm item-unlock-links-map-btn"
+              onClick={() => setIsMapPickerOpen(true)}
+              title="Open visual map to bind or unbind passages"
+            >
+              <MapPin size={12} />
+              <span>Pick on Map</span>
+            </button>
+          )}
         </div>
+      )}
+
+      {canOpenMapPicker && isMapPickerOpen && (
+        <MapPassagePickerModal
+          isOpen={isMapPickerOpen}
+          title={title}
+          value={value}
+          edges={edges}
+          locations={locations}
+          containers={[...containers]}
+          unlockLore={unlockLore}
+          revealedEdgeIds={revealedEdgeIds}
+          visitedLocationIds={[...visitedLocationIds]}
+          playerLocationId={playerLocationId}
+          allowedLocationIds={allowedLocationIds}
+          onlyBlockedOptions={onlyBlockedOptions}
+          edgeBlockOverrides={edgeBlockOverrides}
+          onConfirm={(next) => {
+            onChange(next);
+            setIsMapPickerOpen(false);
+          }}
+          onCancel={() => setIsMapPickerOpen(false)}
+        />
       )}
     </div>
   );

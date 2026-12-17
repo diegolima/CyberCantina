@@ -56,7 +56,7 @@ def _validate_item(
     if not isinstance(raw, dict):
         raise ProposalValidationError("Item entry must be a structured object.")
     merged = existing.model_dump() if existing is not None else {}
-    for key in ("name", "note", "flags", "lore_id"):
+    for key in ("name", "note", "directives", "flags", "lore_id"):
         if key in raw:
             merged[key] = raw[key]
     if existing is not None:
@@ -71,6 +71,7 @@ def _validate_item(
         update={
             "name": sanitize_character_markup(item.name, single_line=True),
             "note": sanitize_character_markup(item.note, single_line=True),
+            "directives": sanitize_character_markup(item.directives, single_line=True)[:300],
         }
     )
     if not item.name.strip():

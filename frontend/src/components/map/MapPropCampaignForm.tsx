@@ -1,6 +1,7 @@
 import React from "react";
 import type {
   ItemFlag,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   LoreNode,
@@ -19,6 +20,8 @@ export interface MapPropCampaignFormProps {
   onChangeName: (v: string) => void;
   note: string;
   onChangeNote: (v: string) => void;
+  directives?: string;
+  onChangeDirectives?: (v: string) => void;
   isHidden: boolean;
   onChangeHidden: (v: boolean) => void;
   flags: ItemFlag[];
@@ -29,6 +32,7 @@ export interface MapPropCampaignFormProps {
   onChangeUnlocksLinks: (next: MovementLinkOverride[]) => void;
   artifactOptions: LoreNode[];
   allLocations: LocationNode[];
+  allContainers?: readonly LocationContainer[];
   allEdges: LocationEdge[];
   revealedEdgeIds: readonly string[];
   unlockLore: boolean;
@@ -46,6 +50,8 @@ export const MapPropCampaignForm: React.FC<MapPropCampaignFormProps> = ({
   onChangeName,
   note,
   onChangeNote,
+  directives = "",
+  onChangeDirectives,
   isHidden,
   onChangeHidden,
   flags,
@@ -56,6 +62,7 @@ export const MapPropCampaignForm: React.FC<MapPropCampaignFormProps> = ({
   onChangeUnlocksLinks,
   artifactOptions,
   allLocations,
+  allContainers = [],
   allEdges,
   revealedEdgeIds,
   unlockLore,
@@ -102,6 +109,22 @@ export const MapPropCampaignForm: React.FC<MapPropCampaignFormProps> = ({
         disabled={disabled}
         onChange={(e) => onChangeNote(e.target.value)}
       />
+      {unlockLore && onChangeDirectives && (
+        <>
+          <label style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>
+            NPC Handling Directives ({directives.length}/300)
+          </label>
+          <textarea
+            className="field-textarea"
+            rows={2}
+            maxLength={300}
+            placeholder="Optional instructions for how NPCs handle or react when carrying this item..."
+            value={directives}
+            disabled={disabled}
+            onChange={(e) => onChangeDirectives(e.target.value)}
+          />
+        </>
+      )}
       <div
         style={{
           display: "flex",
@@ -160,6 +183,7 @@ export const MapPropCampaignForm: React.FC<MapPropCampaignFormProps> = ({
           onChange={onChangeUnlocksLinks}
           edges={allEdges}
           locations={allLocations}
+          containers={allContainers}
           unlockLore={unlockLore}
           revealedEdgeIds={[...revealedEdgeIds]}
           disabled={disabled}

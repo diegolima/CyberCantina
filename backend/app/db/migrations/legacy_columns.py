@@ -192,6 +192,7 @@ LEGACY_COLUMN_PATCHES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "location_props",
         (
             ("unlocks_links_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("directives", "TEXT NOT NULL DEFAULT ''"),
         ),
     ),
     (

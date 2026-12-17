@@ -367,6 +367,7 @@ export const MapDetailsDrawer: React.FC<MapDetailsDrawerProps> = ({
             mode={mode}
             selectedLocation={selectedLocation}
             allLocations={allLocations}
+            allContainers={containers}
             allEdges={allEdges}
             externalPortals={externalPortals}
             parentContainerName={parentContainerName}

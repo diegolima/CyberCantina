@@ -188,6 +188,7 @@ class ItemEquipToggleRequest(BaseModel):
     character_id: str | None = None
     new_name: str | None = None
     note: str | None = None
+    directives: str | None = Field(default=None, max_length=300)
     flags: list[ItemFlag] | None = None
     lore_id: str | None = None
     unlocks_links: list[MovementLinkOverride] | None = Field(default=None, max_length=32)
@@ -200,6 +201,7 @@ class PersonaItemActionRequest(BaseModel):
     target: Literal["equipped", "inventory"] | None = None
     new_name: str | None = None
     note: str | None = None
+    directives: str | None = Field(default=None, max_length=300)
     flags: list[ItemFlag] | None = None
     lore_id: str | None = None
     unlocks_links: list[MovementLinkOverride] | None = Field(default=None, max_length=32)

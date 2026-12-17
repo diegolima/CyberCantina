@@ -344,9 +344,9 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                 conn.execute(
                     """
                     INSERT INTO location_props (
-                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
+                        id, world_id, location_id, campaign_id, name, note, directives, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
                     )
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_prop_id,
@@ -354,6 +354,7 @@ class WorldsSaveFromCampaignMixin(WorldsSaveFromCampaignPreviewMixin):
                         mapped_loc_id,
                         prop.name,
                         prop.note,
+                        getattr(prop, "directives", "") or "",
                         json.dumps(prop_flags),
                         mapped_lore_id,
                         json.dumps(mapped_links),

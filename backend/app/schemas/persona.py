@@ -55,6 +55,11 @@ class PersonaItemInstance(BaseModel):
         max_length=300,
         description="Sensory details, function, or secret properties.",
     )
+    directives: str = Field(
+        default="",
+        max_length=300,
+        description="Authorial NPC handling instructions preserved across transfers (dormant while player-held).",
+    )
     flags: list[ItemFlag] = Field(default_factory=list)
     lore_id: str | None = Field(
         default=None,
@@ -87,6 +92,7 @@ class PersonaItemInstance(BaseModel):
                 "id": deterministic_persona_item_id(clean),
                 "name": clean,
                 "note": "",
+                "directives": "",
                 "flags": [],
                 "lore_id": None,
                 "is_secret": True,
@@ -98,6 +104,9 @@ class PersonaItemInstance(BaseModel):
                 raise ValueError("Item name cannot be empty.")
             item_id = str(data.get("id") or "").strip() or deterministic_persona_item_id(raw_name)
             raw_note = re.sub(r"\s+", " ", str(data.get("note") or "").strip())[:300]
+            raw_directives = sanitize_character_markup(
+                str(data.get("directives") or "").strip(), single_line=True
+            )[:300]
             raw_lore = str(data.get("lore_id") or "").strip() or None
             raw_flags_val = data.get("flags")
             raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
@@ -116,6 +125,7 @@ class PersonaItemInstance(BaseModel):
                 "id": item_id,
                 "name": raw_name,
                 "note": raw_note,
+                "directives": raw_directives,
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
                 "trigger_keywords": [str(k).strip().lower() for k in kws if str(k).strip()],

@@ -390,6 +390,7 @@ def _merge_live_clerk_state_items(
                     update={
                         "id": live.id,
                         "note": live.note,
+                        "directives": live.directives,
                         "flags": list(live.flags),
                         "lore_id": live.lore_id,
                         "unlocks_links": merged_links,

@@ -46,6 +46,7 @@ from app.schemas.world import (
     format_scoped_lore_prompt_lines,
 )
 
+from app.engine.context.item_directives import format_zone4_speaker_item_directives_block
 from app.engine.context.lore_scope import (
     build_container_chain,
     compute_lca_transition_cue,
@@ -442,27 +443,22 @@ def build_zone4_ephemeral_tail_frame(
             anchor_line = "    Behavioral Anchor: Composure is [DISCIPLINED/HIGH]—mask internal feelings behind controlled decorum and professional stillness; do NOT blurt out raw private thoughts.\n"
         else:
             anchor_line = "    Behavioral Anchor: Ground outward speech, cadence, and micro-expressions in the affective state and self-control directives above.\n"
-
-        speaker_phys = format_physical_state_prompt_value(
-            character_state.physical_stance, character_state.physical_context
-        )
+        speaker_phys = format_physical_state_prompt_value(character_state.physical_stance, character_state.physical_context)
         speaker_phys_line = f"    Starting Physical State: {speaker_phys}\n" if speaker_phys else ""
         arc_obj_zone4_line = format_arc_objective_prompt_line(
-            character_state.arc_objective,
-            world_timestamp=world_snapshot.world_timestamp,
-            temperament_archetype=character.baseline_psyche.temperament.archetype,
-            for_cognition=False,
+            character_state.arc_objective, world_timestamp=world_snapshot.world_timestamp,
+            temperament_archetype=character.baseline_psyche.temperament.archetype, for_cognition=False,
+        )
+        speaker_item_directives_block = format_zone4_speaker_item_directives_block(
+            character_state.equipped, character_state.inventory,
+            character_id=character.id, primary_target_id=primary_target_id,
         )
         mind_state_section = (
             f"{indented_affective}\n"
-            f"  <character_equipment_and_goals character=\"{character.name}\">\n"
-            f"{arc_obj_zone4_line}"
-            f"    Previous Want: {character_state.active_want}\n"
-            f"    Previous Plan: {character_state.active_plan}\n"
-            f"{speaker_phys_line}"
-            f"    Equipped / Worn: {equipped_text}\n"
-            f"    Carried Inventory: {inventory_text}\n"
-            f"{anchor_line}"
+            f'  <character_equipment_and_goals character="{character.name}">\n'
+            f"{arc_obj_zone4_line}    Previous Want: {character_state.active_want}\n    Previous Plan: {character_state.active_plan}\n"
+            f"{speaker_phys_line}    Equipped / Worn: {equipped_text}\n    Carried Inventory: {inventory_text}\n"
+            f"{speaker_item_directives_block}{anchor_line}"
             f"    Physical Continuity: Treat any Starting Physical State above or below as where each participant begins this turn (not a frozen pose)—depict stance, orientation, and spatial transitions explicitly in prose rather than skipping or leaving them ambiguous.\n"
             f"  </character_equipment_and_goals>"
         )

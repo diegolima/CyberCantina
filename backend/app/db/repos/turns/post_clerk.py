@@ -225,6 +225,7 @@ class TurnsPostClerkMixin:
                         update={
                             "id": live.id,
                             "note": live.note,
+                            "directives": live.directives,
                             "flags": list(live.flags),
                             "lore_id": live.lore_id,
                             "is_secret": live.is_secret,

@@ -734,17 +734,26 @@
 .item-unlock-links-add-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .item-unlock-links-select {
   flex: 1;
-  min-width: 0;
+  min-width: 150px;
   font-size: 0.74rem;
 }
 
-.item-unlock-links-add-btn {
+.item-unlock-links-add-btn,
+.item-unlock-links-map-btn {
   flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.item-unlock-links-add-btn:hover:not(:disabled),
+.item-unlock-links-map-btn:hover:not(:disabled) {
+  border-color: var(--amber-border);
+  color: var(--amber-fg-soft);
 }
 
 .player-access-overrides-panel {

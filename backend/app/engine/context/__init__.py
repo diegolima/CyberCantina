@@ -39,6 +39,12 @@ from app.engine.context.lore_scope import (
     _truncate_cue_text,
     compute_lca_transition_cue,
 )
+from app.engine.context.item_directives import (
+    collect_npc_item_directives,
+    format_cognition_item_directives_block,
+    format_zone4_inline_item_directives_suffix,
+    format_zone4_speaker_item_directives_block,
+)
 from app.engine.context.item_lore import (
     _item_matches_turn_signal,
     resolve_phase2_item_lore_and_known_personas,
@@ -107,6 +113,10 @@ __all__ = [
     "get_character_working_window",
     "is_lore_substantively_in_working_window",
     "_item_matches_turn_signal",
+    "collect_npc_item_directives",
+    "format_cognition_item_directives_block",
+    "format_zone4_inline_item_directives_suffix",
+    "format_zone4_speaker_item_directives_block",
     "resolve_triggered_item_lore",
     "_select_scoped_lore_for_turn",
     "select_active_location_lore_for_turn",

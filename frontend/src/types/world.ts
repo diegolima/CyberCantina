@@ -19,6 +19,7 @@ export interface LocationProp {
   id?: string;
   name: string;
   note: string;
+  directives?: string;
   flags: ItemFlag[];
   lore_id?: string | null;
   is_hidden: boolean;

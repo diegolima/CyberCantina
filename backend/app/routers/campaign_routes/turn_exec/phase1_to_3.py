@@ -506,6 +506,7 @@ async def _resolve_prop_discovery_for_turn(ctx: TurnExecutionContext) -> None:
         visible_location_props.append(
             LocationProp(
                 id=spawned_crit_prop.id, name=spawned_crit_prop.name, note=spawned_crit_prop.note,
+                directives=getattr(spawned_crit_prop, "directives", "") or "",
                 flags=list(spawned_crit_prop.flags), lore_id=spawned_crit_prop.lore_id,
                 is_hidden=False, auto_spawned=True,
             )

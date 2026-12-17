@@ -87,6 +87,11 @@ class ItemInstance(BaseModel):
         max_length=300,
         description="Brief player note or mini-lore attached to this item.",
     )
+    directives: str = Field(
+        default="",
+        max_length=300,
+        description="Authorial handling instructions injected only when an NPC holds this item.",
+    )
     flags: list[ItemFlag] = Field(default_factory=list)
     lore_id: str | None = Field(
         default=None,
@@ -121,6 +126,7 @@ class ItemInstance(BaseModel):
                 "id": deterministic_item_id(clean),
                 "name": clean,
                 "note": "",
+                "directives": "",
                 "flags": [],
                 "lore_id": None,
                 "trigger_keywords": [],
@@ -132,6 +138,9 @@ class ItemInstance(BaseModel):
                 deterministic_item_id(clean_name) if clean_name else ""
             )
             raw_note = str(data.get("note") or "").strip()[:300]
+            raw_directives = sanitize_character_markup(
+                str(data.get("directives") or "").strip(), single_line=True
+            )[:300]
             raw_lore = str(data.get("lore_id") or "").strip() or None
             raw_flags_val = data.get("flags")
             raw_flags = raw_flags_val if isinstance(raw_flags_val, list) else []
@@ -156,6 +165,7 @@ class ItemInstance(BaseModel):
                 "id": raw_id,
                 "name": clean_name,
                 "note": raw_note,
+                "directives": raw_directives,
                 "flags": dedup_flags,
                 "lore_id": raw_lore,
                 "unlocks_links": raw_links if isinstance(raw_links, list) else [],

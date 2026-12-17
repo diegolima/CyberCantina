@@ -586,12 +586,13 @@ class WorldsUpdateGraphMixin:
                 conn.execute(
                     """
                     INSERT INTO location_props (
-                        id, world_id, location_id, campaign_id, name, note, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
+                        id, world_id, location_id, campaign_id, name, note, directives, flags_json, lore_id, unlocks_links_json, is_hidden, sort_order
                     )
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         prop_id, target_world_id, mapped_loc_id, prop.name, prop.note,
+                        getattr(prop, "directives", "") or "",
                         json.dumps(prop_flags), mapped_lore_id, json.dumps(prop_links),
                         1 if prop.is_hidden else 0, p_idx,
                     ),

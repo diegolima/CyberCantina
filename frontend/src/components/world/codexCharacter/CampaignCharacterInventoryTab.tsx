@@ -10,6 +10,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  ScrollText,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -42,6 +43,7 @@ export interface CampaignCharacterInventoryTabProps {
   locations?: readonly LocationNode[];
   unlockLore?: boolean;
   scheduleContext?: CodexCharacterScheduleContext;
+  isPlayerControlledActor?: boolean;
   onItemAction?: (payload: ItemEquipActionPayload) => Promise<void> | void;
   onJumpToLore?: (loreId: string) => void;
 }
@@ -58,6 +60,7 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
   locations = [],
   unlockLore = true,
   scheduleContext,
+  isPlayerControlledActor = false,
   onItemAction,
   onJumpToLore,
 }) => {
@@ -68,6 +71,7 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
   const [expandedItemId, setExpandedItemId] = useState<string | null>(initialExpandedItemId);
   const [editItemName, setEditItemName] = useState("");
   const [editItemNote, setEditItemNote] = useState("");
+  const [editItemDirectives, setEditItemDirectives] = useState("");
   const [editIsPermanent, setEditIsPermanent] = useState(false);
   const [editIsArtifact, setEditIsArtifact] = useState(false);
   const [editLoreId, setEditLoreId] = useState<string>("");
@@ -93,6 +97,7 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
       setExpandedItemId(draft.expandedItemId);
       setEditItemName(draft.editItemName);
       setEditItemNote(draft.editItemNote);
+      setEditItemDirectives(draft.editItemDirectives);
       setEditIsPermanent(draft.editIsPermanent);
       setEditIsArtifact(draft.editIsArtifact);
       setEditLoreId(draft.editLoreId);
@@ -147,9 +152,14 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
 
   const handleSaveItemUpdate = async (item: ItemInstance) => {
     if (!onItemAction) return;
+    const canShowDirectives = Boolean(
+      unlockLore && (!isPlayerControlledActor || Boolean(item.directives && item.directives.trim()))
+    );
     const result = validateItemUpdateDraft({
       name: editItemName,
       note: editItemNote,
+      directives: editItemDirectives,
+      includeDirectives: canShowDirectives,
       isPermanent: editIsPermanent,
       isArtifact: editIsArtifact,
       loreId: editLoreId,
@@ -211,6 +221,7 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
     const isArt = hasItemFlag(item, "artifact");
     const linkedTitle = item.lore_id ? artifactTitleById.get(item.lore_id) : undefined;
     const hasNote = Boolean(item.note && item.note.trim());
+    const hasDirectives = Boolean(unlockLore && item.directives && item.directives.trim());
 
     return (
       <div
@@ -308,6 +319,16 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
                   title={item.note}
                 >
                   <FileText size={10} /> Lore Note
+                </span>
+              )}
+              {hasDirectives && !isExpanded && (
+                <span
+                  className="item-flag-pill"
+                  style={{ color: "var(--accent-violet)", borderColor: "rgba(139, 92, 246, 0.35)" }}
+                  title={item.directives}
+                >
+                  <ScrollText size={10} />{" "}
+                  {isPlayerControlledActor ? "Directives (dormant)" : "Directives"}
                 </span>
               )}
             </div>
@@ -410,6 +431,7 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
             item={item}
             editItemName={editItemName}
             editItemNote={editItemNote}
+            editItemDirectives={editItemDirectives}
             editIsPermanent={editIsPermanent}
             editIsArtifact={editIsArtifact}
             editLoreId={editLoreId}
@@ -417,15 +439,20 @@ export const CampaignCharacterInventoryTab: React.FC<CampaignCharacterInventoryT
             worldArtifactNodes={worldArtifactNodes}
             activeWorldName={activeWorldName}
             locations={locations}
+            containers={scheduleContext?.containers ?? []}
             edges={scheduleContext?.edges ?? []}
             revealedEdgeIds={scheduleContext?.revealedEdgeIds ?? []}
+            visitedLocationIds={scheduleContext?.visitedLocationIds ?? []}
+            playerLocationId={scheduleContext?.activeLocationId ?? null}
             edgeBlockOverrides={scheduleContext?.edgeBlockOverrides}
             unlockLore={unlockLore}
+            isPlayerControlledActor={isPlayerControlledActor}
             isSavingItemEdit={isSavingItemEdit}
             effectiveLocked={effectiveLocked}
             canEdit={Boolean(onItemAction)}
             onChangeName={setEditItemName}
             onChangeNote={setEditItemNote}
+            onChangeDirectives={setEditItemDirectives}
             onChangePermanent={setEditIsPermanent}
             onChangeArtifact={(checked) => {
               setEditIsArtifact(checked);

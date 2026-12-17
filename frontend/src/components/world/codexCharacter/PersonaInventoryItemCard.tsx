@@ -10,11 +10,13 @@ import {
   FileText,
   Lock,
   Pencil,
+  ScrollText,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import {
   ItemFlag,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   LoreNode,
@@ -63,6 +65,8 @@ export function buildPersonaItemUpdatePayload(args: {
   bucket: "equipped" | "inventory";
   trimmedName: string;
   trimmedNote: string;
+  trimmedDirectives?: string;
+  includeDirectives?: boolean;
   nextFlags: ItemFlag[];
   isArtifact: boolean;
   editLoreId: string;
@@ -75,6 +79,8 @@ export function buildPersonaItemUpdatePayload(args: {
     bucket,
     trimmedName,
     trimmedNote,
+    trimmedDirectives,
+    includeDirectives,
     nextFlags,
     isArtifact,
     editLoreId,
@@ -99,6 +105,9 @@ export function buildPersonaItemUpdatePayload(args: {
     lore_id: isArtifact ? editLoreId : null,
     is_secret: isSecret,
   };
+  if (includeDirectives && trimmedDirectives !== undefined) {
+    payload.directives = trimmedDirectives;
+  }
   if (!keywordsUnchanged) {
     payload.trigger_keywords = nextKeywords;
   }
@@ -120,6 +129,7 @@ export interface PersonaInventoryItemCardProps {
   linkedTitle?: string;
   editItemName: string;
   editItemNote: string;
+  editItemDirectives?: string;
   editIsSecret: boolean;
   editTriggerKeywords: string[];
   editIsPermanent: boolean;
@@ -128,11 +138,15 @@ export interface PersonaInventoryItemCardProps {
   editUnlocksLinks?: MovementLinkOverride[];
   edges?: readonly LocationEdge[];
   locations?: readonly LocationNode[];
+  containers?: readonly LocationContainer[];
   revealedEdgeIds?: readonly string[];
+  visitedLocationIds?: readonly string[];
+  playerLocationId?: string | null;
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   unlockLore?: boolean;
   onChangeEditName: (value: string) => void;
   onChangeEditNote: (value: string) => void;
+  onChangeEditDirectives?: (value: string) => void;
   onToggleEditSecret: () => void;
   onChangeEditTriggerKeywords: (tags: string[]) => void;
   onChangeEditPermanent: (checked: boolean) => void;
@@ -161,6 +175,7 @@ export const PersonaInventoryItemCard: React.FC<
   linkedTitle,
   editItemName,
   editItemNote,
+  editItemDirectives = "",
   editIsSecret,
   editTriggerKeywords,
   editIsPermanent,
@@ -169,11 +184,15 @@ export const PersonaInventoryItemCard: React.FC<
   editUnlocksLinks = [],
   edges = [],
   locations = [],
+  containers = [],
   revealedEdgeIds = [],
+  visitedLocationIds = [],
+  playerLocationId = null,
   edgeBlockOverrides,
   unlockLore = true,
   onChangeEditName,
   onChangeEditNote,
+  onChangeEditDirectives,
   onToggleEditSecret,
   onChangeEditTriggerKeywords,
   onChangeEditPermanent,
@@ -304,6 +323,15 @@ export const PersonaInventoryItemCard: React.FC<
             {hasNote && !isExpanded && (
               <span className="item-flag-pill item-flag-note" title={item.note}>
                 <FileText size={10} /> Lore Note
+              </span>
+            )}
+            {unlockLore && Boolean(item.directives && item.directives.trim()) && !isExpanded && (
+              <span
+                className="item-flag-pill"
+                style={{ color: "var(--accent-violet)", borderColor: "rgba(139, 92, 246, 0.35)" }}
+                title={item.directives}
+              >
+                <ScrollText size={10} /> Directives (dormant)
               </span>
             )}
           </div>
@@ -456,6 +484,45 @@ export const PersonaInventoryItemCard: React.FC<
               onChange={(e) => onChangeEditNote(e.target.value)}
             />
           </div>
+
+          {unlockLore && Boolean(item.directives && item.directives.trim()) && onChangeEditDirectives && (
+            <div className="field-group">
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <label>
+                  NPC Directives (dormant while player-held){" "}
+                  <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                    (activates if an NPC obtains this item)
+                  </span>
+                </label>
+                <span
+                  style={{
+                    fontSize: "0.68rem",
+                    color:
+                      editItemDirectives.length > 280
+                        ? "var(--accent-amber)"
+                        : "var(--text-muted)",
+                  }}
+                >
+                  {editItemDirectives.length}/300
+                </span>
+              </div>
+              <textarea
+                className="field-textarea"
+                rows={2}
+                maxLength={300}
+                placeholder="Optional instructions for how NPCs handle or react when holding this item..."
+                value={editItemDirectives}
+                disabled={isSavingItemEdit || effectiveLocked}
+                onChange={(e) => onChangeEditDirectives(e.target.value)}
+              />
+            </div>
+          )}
 
           <div
             style={{
@@ -651,8 +718,11 @@ export const PersonaInventoryItemCard: React.FC<
               onChange={onChangeEditUnlocksLinks}
               edges={[...edges]}
               locations={[...locations]}
+              containers={containers}
               unlockLore={unlockLore}
               revealedEdgeIds={[...revealedEdgeIds]}
+              visitedLocationIds={visitedLocationIds}
+              playerLocationId={playerLocationId}
               edgeBlockOverrides={edgeBlockOverrides}
               disabled={isSavingItemEdit || effectiveLocked || !canEdit}
               compact

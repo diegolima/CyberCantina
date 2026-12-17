@@ -91,6 +91,7 @@ class CampaignPropsMixin:
                         id=clean_prop.id,
                         name=clean_prop.name,
                         note=clean_prop.note,
+                        directives=clean_prop.directives,
                         flags=list(clean_prop.flags),
                         lore_id=clean_prop.lore_id,
                         unlocks_links=[ov.model_copy() for ov in clean_prop.unlocks_links],
@@ -102,6 +103,7 @@ class CampaignPropsMixin:
                 changed = (
                     clean_prop.name != base_match.name
                     or clean_prop.note != base_match.note
+                    or clean_prop.directives != base_match.directives
                     or list(clean_prop.flags) != list(base_match.flags)
                     or clean_prop.lore_id != base_match.lore_id
                     or list(clean_prop.unlocks_links) != list(base_match.unlocks_links)
@@ -114,6 +116,7 @@ class CampaignPropsMixin:
                             id=clean_prop.id,
                             name=clean_prop.name,
                             note=clean_prop.note,
+                            directives=clean_prop.directives,
                             flags=list(clean_prop.flags),
                             lore_id=clean_prop.lore_id,
                             unlocks_links=[ov.model_copy() for ov in clean_prop.unlocks_links],
@@ -262,6 +265,7 @@ class CampaignPropsMixin:
                         id=found_prop.id,
                         name=found_prop.name,
                         note=found_prop.note,
+                        directives=found_prop.directives,
                         flags=list(found_prop.flags),
                         lore_id=found_prop.lore_id,
                         unlocks_links=[ov.model_copy() for ov in found_prop.unlocks_links],
@@ -368,6 +372,7 @@ class CampaignPropsMixin:
                             id=target_prop.id,
                             name=target_prop.name,
                             note=target_prop.note,
+                            directives=target_prop.directives,
                             flags=list(target_prop.flags),
                             lore_id=target_prop.lore_id,
                             is_secret=False,

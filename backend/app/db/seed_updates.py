@@ -633,9 +633,9 @@ def _clone_world_snapshot_for_copy(
                 """
                 INSERT INTO location_props (
                     id, world_id, location_id, campaign_id,
-                    name, note, flags_json, lore_id, is_hidden, sort_order
+                    name, note, directives, flags_json, lore_id, is_hidden, sort_order
                 )
-                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     f"prop_{uuid.uuid4().hex[:10]}",
@@ -643,6 +643,7 @@ def _clone_world_snapshot_for_copy(
                     new_lid,
                     prop.name,
                     prop.note,
+                    getattr(prop, "directives", "") or "",
                     json.dumps(flags),
                     mapped_lore_id,
                     1 if prop.is_hidden else 0,

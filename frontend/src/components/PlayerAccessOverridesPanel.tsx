@@ -1,14 +1,17 @@
 import React from "react";
 import { ShieldCheck } from "lucide-react";
-import type { LocationEdge, LocationNode, MovementLinkOverride } from "../types";
+import type { LocationContainer, LocationEdge, LocationNode, MovementLinkOverride } from "../types";
 import { ItemUnlockLinksPicker } from "./ItemUnlockLinksPicker";
 
 export interface PlayerAccessOverridesPanelProps {
   value: MovementLinkOverride[];
   edges: LocationEdge[];
   locations: LocationNode[];
+  containers?: readonly LocationContainer[];
   unlockLore: boolean;
   revealedEdgeIds?: string[];
+  visitedLocationIds?: readonly string[];
+  playerLocationId?: string | null;
   allowedLocationIds?: Set<string>;
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   disabled?: boolean;
@@ -21,8 +24,11 @@ export const PlayerAccessOverridesPanel: React.FC<PlayerAccessOverridesPanelProp
   value,
   edges,
   locations,
+  containers = [],
   unlockLore,
   revealedEdgeIds = [],
+  visitedLocationIds = [],
+  playerLocationId = null,
   allowedLocationIds,
   edgeBlockOverrides,
   disabled = false,
@@ -49,8 +55,11 @@ export const PlayerAccessOverridesPanel: React.FC<PlayerAccessOverridesPanelProp
         onChange={(next) => void onSave(next)}
         edges={edges}
         locations={locations}
+        containers={containers}
         unlockLore={unlockLore}
         revealedEdgeIds={revealedEdgeIds}
+        visitedLocationIds={visitedLocationIds}
+        playerLocationId={playerLocationId}
         allowedLocationIds={allowedLocationIds}
         disabled={disabled || !unlockLore || saving}
         title="Cleared Passages"

@@ -74,6 +74,7 @@ export function cleanPersonaItemsForSave(
       ...it,
       name: it.name.trim(),
       note: (it.note || "").trim().slice(0, 300),
+      directives: (it.directives || "").trim().slice(0, 300),
       trigger_keywords:
         it.trigger_keywords && it.trigger_keywords.length > 0
           ? it.trigger_keywords

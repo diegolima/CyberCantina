@@ -60,6 +60,7 @@ export const CampaignPersonaInventoryTab: React.FC<
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState("");
   const [editItemNote, setEditItemNote] = useState("");
+  const [editItemDirectives, setEditItemDirectives] = useState("");
   const [editIsSecret, setEditIsSecret] = useState(true);
   const [editTriggerKeywords, setEditTriggerKeywords] = useState<string[]>([]);
   const [editIsPermanent, setEditIsPermanent] = useState(false);
@@ -82,6 +83,7 @@ export const CampaignPersonaInventoryTab: React.FC<
     setExpandedItemId(item.id);
     setEditItemName(item.name);
     setEditItemNote(item.note || "");
+    setEditItemDirectives(item.directives || "");
     setEditIsSecret(Boolean(item.is_secret));
     setEditTriggerKeywords(item.trigger_keywords ?? []);
     setEditIsPermanent(hasPersonaItemFlag(item, "permanent"));
@@ -134,6 +136,11 @@ export const CampaignPersonaInventoryTab: React.FC<
       setItemError("Mini-lore note cannot exceed 300 characters.");
       return;
     }
+    const canShowDirectives = Boolean(unlockLore && item.directives && item.directives.trim());
+    if (canShowDirectives && editItemDirectives.trim().length > 300) {
+      setItemError("NPC Directives cannot exceed 300 characters.");
+      return;
+    }
     if (editIsArtifact && !editLoreId) {
       setItemError(
         "Please select a World Artifact Lore entry when marking an item as an Artifact."
@@ -154,6 +161,8 @@ export const CampaignPersonaInventoryTab: React.FC<
           bucket,
           trimmedName,
           trimmedNote: editItemNote.trim(),
+          trimmedDirectives: editItemDirectives.trim(),
+          includeDirectives: canShowDirectives,
           nextFlags,
           isArtifact: editIsArtifact,
           editLoreId,
@@ -271,6 +280,7 @@ export const CampaignPersonaInventoryTab: React.FC<
               }
               editItemName={editItemName}
               editItemNote={editItemNote}
+              editItemDirectives={editItemDirectives}
               editIsSecret={editIsSecret}
               editTriggerKeywords={editTriggerKeywords}
               editIsPermanent={editIsPermanent}
@@ -279,11 +289,15 @@ export const CampaignPersonaInventoryTab: React.FC<
               editUnlocksLinks={editUnlocksLinks}
               edges={scheduleContext?.edges}
               locations={locations}
+              containers={scheduleContext?.containers}
               revealedEdgeIds={scheduleContext?.revealedEdgeIds}
+              visitedLocationIds={scheduleContext?.visitedLocationIds}
+              playerLocationId={scheduleContext?.activeLocationId ?? null}
               edgeBlockOverrides={scheduleContext?.edgeBlockOverrides}
               unlockLore={unlockLore}
               onChangeEditName={setEditItemName}
               onChangeEditNote={setEditItemNote}
+              onChangeEditDirectives={setEditItemDirectives}
               onToggleEditSecret={() => setEditIsSecret((prev) => !prev)}
               onChangeEditTriggerKeywords={setEditTriggerKeywords}
               onChangeEditPermanent={setEditIsPermanent}
@@ -434,8 +448,11 @@ export const CampaignPersonaInventoryTab: React.FC<
           value={scheduleContext.playerBypassBlockedLinks ?? []}
           edges={scheduleContext.edges ?? []}
           locations={[...locations]}
+          containers={scheduleContext.containers}
           unlockLore={unlockLore}
           revealedEdgeIds={scheduleContext.revealedEdgeIds}
+          visitedLocationIds={scheduleContext.visitedLocationIds}
+          playerLocationId={scheduleContext.activeLocationId ?? null}
           edgeBlockOverrides={scheduleContext.edgeBlockOverrides}
           disabled={isMutatingLocked}
           saving={scheduleContext.isUpdatingAccess}

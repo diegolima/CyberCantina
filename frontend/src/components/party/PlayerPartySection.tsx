@@ -2,6 +2,7 @@ import React from "react";
 import { Crown, LogOut, MapPin, Trash2, UserMinus, UserPlus } from "lucide-react";
 import type {
   CharacterRecord,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   MovementLinkOverride,
@@ -32,7 +33,9 @@ export interface PlayerPartySectionProps {
   playerBypassBlockedLinks?: MovementLinkOverride[];
   edges?: LocationEdge[];
   locations?: LocationNode[];
+  containers?: readonly LocationContainer[];
   revealedEdgeIds?: string[];
+  visitedLocationIds?: readonly string[];
   allowedLocationIds?: Set<string>;
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   unlockLore?: boolean;
@@ -63,7 +66,9 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
   playerBypassBlockedLinks,
   edges,
   locations,
+  containers = [],
   revealedEdgeIds,
+  visitedLocationIds = [],
   allowedLocationIds,
   edgeBlockOverrides,
   unlockLore = false,
@@ -407,8 +412,11 @@ export const PlayerPartySection: React.FC<PlayerPartySectionProps> = ({
           value={playerBypassBlockedLinks ?? []}
           edges={edges}
           locations={locations}
+          containers={containers}
           unlockLore={unlockLore}
           revealedEdgeIds={revealedEdgeIds}
+          visitedLocationIds={visitedLocationIds}
+          playerLocationId={activeLocationId}
           allowedLocationIds={allowedLocationIds}
           edgeBlockOverrides={edgeBlockOverrides}
           disabled={isLocked}

@@ -20,6 +20,7 @@ from app.schemas.character import (
     coerce_item_list,
     dump_items_json,
     normalize_item_key,
+    sanitize_character_markup,
     strip_item_location_affixes,
 )
 from app.schemas.party import MovementLinkOverride
@@ -128,10 +129,13 @@ class CampaignItemsMixin:
                 ex = dst[existing_idx]
                 if (
                     moved_clean.note
+                    or moved_clean.directives
                     or moved_clean.flags
                     or moved_clean.lore_id
                     or moved_clean.unlocks_links
-                ) and not (ex.note or ex.flags or ex.lore_id or ex.unlocks_links):
+                ) and not (
+                    ex.note or ex.directives or ex.flags or ex.lore_id or ex.unlocks_links
+                ):
                     dst[existing_idx] = moved_clean
         elif clean_target:
             if not any(normalize_item_key(dst_it.name) == target_key for dst_it in dst):
@@ -158,6 +162,7 @@ class CampaignItemsMixin:
         target_char_id: str,
         new_name: str | None | Any,
         note: str | None | Any,
+        directives: str | None | Any,
         flags: list[ItemFlag] | None | Any,
         lore_id: str | None | Any,
         unlocks_links: list[MovementLinkOverride] | None | Any,
@@ -219,9 +224,15 @@ class CampaignItemsMixin:
                 conn, world_id=world_id, base_item=None, note=note, flags=flags, lore_id=lore_id
             )
             next_links = [] if validated_unlocks is UNSET else list(validated_unlocks)
+            next_directives = (
+                ""
+                if directives is UNSET
+                else sanitize_character_markup(str(directives or "").strip(), single_line=True)[:300]
+            )
             new_inst = ItemInstance(
                 name=clean_target[:160],
                 note=next_note,
+                directives=next_directives,
                 flags=next_flags,
                 lore_id=next_lore,
                 unlocks_links=next_links,
@@ -262,10 +273,16 @@ class CampaignItemsMixin:
                 if validated_unlocks is UNSET
                 else list(validated_unlocks)
             )
+            next_directives = (
+                base_item.directives
+                if directives is UNSET
+                else sanitize_character_markup(str(directives or "").strip(), single_line=True)[:300]
+            )
             updated_item = base_item.model_copy(
                 update={
                     "name": updated_label,
                     "note": next_note,
+                    "directives": next_directives,
                     "flags": next_flags,
                     "lore_id": next_lore,
                     "unlocks_links": next_links,
@@ -289,6 +306,7 @@ class CampaignItemsMixin:
             or not parent_turn_id
             or not (
                 parent_backfill_target[1].note
+                or parent_backfill_target[1].directives
                 or parent_backfill_target[1].flags
                 or parent_backfill_target[1].lore_id
                 or parent_backfill_target[1].unlocks_links
@@ -309,11 +327,12 @@ class CampaignItemsMixin:
         for p_bucket in (p_eq, p_inv):
             for i, p_it in enumerate(p_bucket):
                 if p_it.id == orig_it.id or normalize_item_key(p_it.name) == orig_key:
-                    if not p_it.note and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
+                    if not p_it.note and not p_it.directives and not p_it.flags and p_it.lore_id is None and not p_it.unlocks_links:
                         p_bucket[i] = p_it.model_copy(
                             update={
                                 "id": upd_it.id,
                                 "note": upd_it.note,
+                                "directives": upd_it.directives,
                                 "flags": list(upd_it.flags),
                                 "lore_id": upd_it.lore_id,
                                 "unlocks_links": [ov.model_copy() for ov in upd_it.unlocks_links],
@@ -344,6 +363,7 @@ class CampaignItemsMixin:
         character_id: str | None = None,
         new_name: str | None | Any = UNSET,
         note: str | None | Any = UNSET,
+        directives: str | None | Any = UNSET,
         flags: list[ItemFlag] | None | Any = UNSET,
         lore_id: str | None | Any = UNSET,
         unlocks_links: list[MovementLinkOverride] | None | Any = UNSET,
@@ -418,6 +438,7 @@ class CampaignItemsMixin:
                 target_char_id=target_char_id,
                 new_name=new_name,
                 note=note,
+                directives=directives,
                 flags=flags,
                 lore_id=lore_id,
                 unlocks_links=unlocks_links,

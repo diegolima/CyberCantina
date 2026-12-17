@@ -95,6 +95,7 @@ export function sanitizeInspectorItemsForSave(
         ...it,
         name: cleanName,
         note: (it.note ?? "").trim().slice(0, 300),
+        directives: (it.directives ?? "").trim().slice(0, 300),
         flags: cleanFlags,
         lore_id: validArtifact ? it.lore_id ?? null : null,
         unlocks_links: cleanUnlocks,

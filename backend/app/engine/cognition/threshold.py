@@ -22,6 +22,7 @@ from app.engine.phase2_context import (
     can_npc_open_threshold_edge,
     describe_world_timestamp,
     format_arc_objective_prompt_line,
+    format_cognition_item_directives_block,
     format_remote_location_label,
     resolve_character_previous_state,
 )
@@ -225,6 +226,10 @@ def build_threshold_cognition_user_prompt(
         if obs_clean
         else ""
     )
+    item_directives_block = format_cognition_item_directives_block(
+        previous_state.equipped, previous_state.inventory,
+        character_id=character.id, primary_target_id=primary_target_id,
+    )
     prompt = (
         f"Character: {character.name} (id='{character.id}', Role: threshold — behind locked barrier)\n"
         f"- Your Current Room: {loc_label}\n"
@@ -238,7 +243,8 @@ def build_threshold_cognition_user_prompt(
         f"- Active Plan: {clean_prev_plan}\n\n"
         f"Own Physical Possessions (inside {loc_label}):\n"
         f"- Equipped / In-Hand: {', '.join(format_item_names(previous_state.equipped)) or 'None'}\n"
-        f"- Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n\n"
+        f"- Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n"
+        f"{item_directives_block}\n"
         f"Threshold Epistemic & Door Rules:\n"
         f"- You are INSIDE '{loc_label}'. The caller is outside in '{active_location.name}' behind a closed/locked barrier.\n"
         f"{obstacles_line}"

@@ -963,7 +963,7 @@ export const CodexCharacterDetail: React.FC<CodexCharacterDetailProps> = ({
             isMutatingLocked={isMutatingLocked}
             initialExpandedItemId={null}
             isActive={activeCharTab === "inventory"}
-            locations={locations} unlockLore={unlockLore} scheduleContext={scheduleContext}
+            locations={locations} unlockLore={unlockLore} scheduleContext={scheduleContext} isPlayerControlledActor={record.id === effPovId}
             onItemAction={onItemAction}
             onJumpToLore={onJumpToLore}
           />

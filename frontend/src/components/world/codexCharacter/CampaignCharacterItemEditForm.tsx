@@ -2,6 +2,7 @@ import React from "react";
 import { Check, Lock, Sparkles } from "lucide-react";
 import type {
   ItemInstance,
+  LocationContainer,
   LocationEdge,
   LocationNode,
   LoreNode,
@@ -13,6 +14,7 @@ export interface CampaignCharacterItemEditFormProps {
   item: ItemInstance;
   editItemName: string;
   editItemNote: string;
+  editItemDirectives?: string;
   editIsPermanent: boolean;
   editIsArtifact: boolean;
   editLoreId: string;
@@ -20,15 +22,20 @@ export interface CampaignCharacterItemEditFormProps {
   worldArtifactNodes: LoreNode[];
   activeWorldName?: string;
   locations: readonly LocationNode[];
+  containers?: readonly LocationContainer[];
   edges: readonly LocationEdge[];
   revealedEdgeIds: readonly string[];
+  visitedLocationIds?: readonly string[];
+  playerLocationId?: string | null;
   edgeBlockOverrides?: Readonly<Record<string, boolean>> | null;
   unlockLore: boolean;
+  isPlayerControlledActor?: boolean;
   isSavingItemEdit: boolean;
   effectiveLocked: boolean;
   canEdit: boolean;
   onChangeName: (v: string) => void;
   onChangeNote: (v: string) => void;
+  onChangeDirectives?: (v: string) => void;
   onChangePermanent: (v: boolean) => void;
   onChangeArtifact: (checked: boolean) => void;
   onChangeLoreId: (v: string) => void;
@@ -40,8 +47,10 @@ export interface CampaignCharacterItemEditFormProps {
 export const CampaignCharacterItemEditForm: React.FC<
   CampaignCharacterItemEditFormProps
 > = ({
+  item,
   editItemName,
   editItemNote,
+  editItemDirectives = "",
   editIsPermanent,
   editIsArtifact,
   editLoreId,
@@ -49,15 +58,20 @@ export const CampaignCharacterItemEditForm: React.FC<
   worldArtifactNodes,
   activeWorldName,
   locations,
+  containers = [],
   edges,
   revealedEdgeIds,
+  visitedLocationIds = [],
+  playerLocationId = null,
   edgeBlockOverrides,
   unlockLore,
+  isPlayerControlledActor = false,
   isSavingItemEdit,
   effectiveLocked,
   canEdit,
   onChangeName,
   onChangeNote,
+  onChangeDirectives,
   onChangePermanent,
   onChangeArtifact,
   onChangeLoreId,
@@ -66,6 +80,9 @@ export const CampaignCharacterItemEditForm: React.FC<
   onSave,
 }) => {
   const disabled = isSavingItemEdit || effectiveLocked;
+  const canShowDirectives = Boolean(
+    unlockLore && (!isPlayerControlledActor || Boolean(item.directives && item.directives.trim()))
+  );
   return (
     <div
       style={{
@@ -125,6 +142,49 @@ export const CampaignCharacterItemEditForm: React.FC<
           onChange={(e) => onChangeNote(e.target.value)}
         />
       </div>
+
+      {canShowDirectives && onChangeDirectives && (
+        <div className="field-group">
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <label>
+              {isPlayerControlledActor
+                ? "NPC Directives (dormant while player-held)"
+                : "NPC Handling Directives"}{" "}
+              <span style={{ color: "var(--text-muted)", fontWeight: 400 }}>
+                {isPlayerControlledActor
+                  ? "(activates if an NPC obtains this item)"
+                  : "(injected whenever held by an NPC)"}
+              </span>
+            </label>
+            <span
+              style={{
+                fontSize: "0.68rem",
+                color:
+                  editItemDirectives.length > 280
+                    ? "var(--accent-amber)"
+                    : "var(--text-muted)",
+              }}
+            >
+              {editItemDirectives.length}/300
+            </span>
+          </div>
+          <textarea
+            className="field-textarea"
+            rows={2}
+            maxLength={300}
+            placeholder="Optional instructions for how NPCs handle or react when holding this item..."
+            value={editItemDirectives}
+            disabled={disabled}
+            onChange={(e) => onChangeDirectives(e.target.value)}
+          />
+        </div>
+      )}
 
       <div
         style={{
@@ -260,8 +320,11 @@ export const CampaignCharacterItemEditForm: React.FC<
           onChange={onChangeUnlocksLinks}
           edges={[...edges]}
           locations={[...locations]}
+          containers={containers}
           unlockLore={unlockLore}
           revealedEdgeIds={[...revealedEdgeIds]}
+          visitedLocationIds={visitedLocationIds}
+          playerLocationId={playerLocationId}
           edgeBlockOverrides={edgeBlockOverrides}
           disabled={disabled || !canEdit}
           compact

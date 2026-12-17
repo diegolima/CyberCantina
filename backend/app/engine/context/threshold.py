@@ -11,6 +11,7 @@ from app.engine.affective_engine import (
     describe_trust_tier,
     ensure_snapshot_care_state,
 )
+from app.engine.context.item_directives import format_zone4_speaker_item_directives_block
 from app.engine.context.lore_scope import (
     did_character_witness_chunk,
     did_character_witness_turn,
@@ -390,11 +391,20 @@ def _format_threshold_participant_entry(
                 "      </threshold_cognition>\n"
             )
 
+    dir_block = (
+        format_zone4_speaker_item_directives_block(
+            tc_state.equipped, tc_state.inventory,
+            character_id=tc.id, primary_target_id=eff_primary, indent="      ",
+        )
+        if tc_state is not None
+        else ""
+    )
     cap_label = "can_open_from_inside" if can_open else "locked_in_cannot_open"
     entry = (
         f'    <threshold_participant character="{tc.name}" character_id="{tc.id}" location="{loc_label}" access="{cap_label}">\n'
         f"      Tagline: {tc.tagline}\n"
         f"{care_line}"
+        f"{dir_block}"
         f"{cog_block}"
         "    </threshold_participant>"
     )

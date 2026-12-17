@@ -1540,7 +1540,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "Shift+Click any map distance badge to toggle an instant speed-adjusted duration preview; double-click a link badge (when editing is unlocked) to edit metric distance inline.",
       "Containerized Level 0 locations can pin an External Spatial Anchor so upper/outer container distances constrain underground/interior links; open Consistency in the map toolbar to inspect diagnostics, Preview Reconciliation, or enable Auto-Sync Unlocked Links.",
       "During live play, improvising a new room aligns stated walk duration/distance to 70 m/min and enforces the travel-time clock floor, retracing known rooms steps along existing visible routes without spawning duplicates, and improvising a direct shortcut back to a known location clamps to 2D geometry unless described as a vertical shaft or Non-Euclidean portal.",
-      "Props and inventory items (on library Characters, Campaign NPCs, or your Persona) can carry `unlocks_links` bindings to specific blocked passages (one-way or bidirectional), enabling NPC/party schedule planning and player passage without manually clearing the edge lock for everyone.",
+      "Props, inventory items (on library Characters, Campaign NPCs, or your Persona), and Standing Player Clearances support container-grouped passage dropdowns and a visual 'Pick on Map' multi-select topology picker (`MapPassagePickerModal`) to bind `unlocks_links` to specific blocked passages (one-way ↔ or bidirectional ⇄), enabling NPC/party schedule planning and player passage without manually clearing the edge lock for everyone.",
       "In play, succeeding on a discovery roll or searching when dice are Disabled reveals both directions of a Secret Link on the active timeline branch.",
       "Visible non-secret passages display mid-link emerald in-transit pins for traveling solo NPCs and NPC parties during live campaigns (without exposing GM-only route lines), while unrevealed secret passages and secret-only rooms omit occupant badges, Elsewhere names, and Codex map-jump targets until discovered or unlocked in GM Mode.",
       "Fast Move via Connected Exits (toggle in the Exits popover header, on by default) moves you directly into visited, effectively accessible exits (open, key/pass, standing clearance, escort, or branch-unlocked) without calling an LLM when the origin room is clear, the destination has no awake non-party NPCs or NPC parties (and nobody arrives mid-transit), and no draft text, prose guidance, forced dice, /choice, /whisper, or slash command is active. Spoiler-safe exit cues rely solely on visited state, effective passage access, and origin occupancy—never destination occupancy—while any encounter, blocked passage, or override falls back seamlessly to full prose narration while preserving World Clock, CARE decay, off-screen movement, and appointment outcomes across coalesced chat banners (with Undo on the latest hop).",
@@ -2253,6 +2253,7 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
       "branch lock",
       "player access",
       "unlocks_links",
+      "directives",
       "bake lock overrides",
     ],
     inOneLine:
@@ -2280,10 +2281,10 @@ export const MECHANICS_ARTICLES: readonly MechanicsArticle[] = [
         accent: "emerald",
       },
       {
-        label: "Inventory Locks & Keys",
-        rangeOrTag: "permanent · artifact · unlocks_links",
+        label: "Inventory Locks, Keys & NPC Directives",
+        rangeOrTag: "permanent · artifact · unlocks_links · directives",
         meaning:
-          "permanent guards essential items against accidental deletion or Phase 5 drops; artifact links an item to World Codex lore; Key/Pass unlocks_links bind passages a prop or item lets its holder (and active Player Party) traverse.",
+          "permanent guards essential items against accidental deletion or Phase 5 drops; artifact links an item to World Codex lore; Key/Pass unlocks_links bind passages a prop or item lets its holder (and active Player Party) traverse (via grouped dropdown or visual 'Pick on Map'); NPC Handling Directives (up to 300 chars) steer non-player-controlled NPC behavior in Phase 3 Cognition and Zone 4 whenever an NPC holds the item, stay dormant while player/Persona/possessed-POV-held or resting as a Location Prop, stay hidden in Player Mode, and appear as dormant-editable in GM Mode when already populated.",
         accent: "amber",
       },
       {

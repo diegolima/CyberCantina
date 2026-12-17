@@ -43,6 +43,7 @@ async def mutate_campaign_persona_item(
                 target=req.target,
                 new_name=req.new_name if "new_name" in fields_set else UNSET,
                 note=req.note if "note" in fields_set else UNSET,
+                directives=req.directives if "directives" in fields_set else UNSET,
                 flags=req.flags if "flags" in fields_set else UNSET,
                 lore_id=req.lore_id if "lore_id" in fields_set else UNSET,
                 unlocks_links=req.unlocks_links if "unlocks_links" in fields_set else UNSET,

@@ -43,6 +43,7 @@ export interface PersonaItemInstance {
   id: string;
   name: string;
   note: string;
+  directives?: string;
   flags: ItemFlag[];
   lore_id?: string | null;
   is_secret: boolean;
@@ -57,6 +58,7 @@ export interface PersonaItemActionPayload {
   target?: "equipped" | "inventory";
   new_name?: string;
   note?: string;
+  directives?: string | null;
   flags?: ItemFlag[];
   lore_id?: string | null;
   is_secret?: boolean;

@@ -30,6 +30,7 @@ from app.engine.phase2_context import (
     build_cognition_witnessed_synopsis_strip,
     describe_world_timestamp,
     format_arc_objective_prompt_line,
+    format_cognition_item_directives_block,
     format_remote_location_label,
 )
 from app.engine.telemetry import telemetry_phase_scope
@@ -99,6 +100,21 @@ def _render_remote_known_player_facts(
         + "\n".join(lines)
         + "\n\n"
     )
+
+
+def _render_remote_directed_block(char_whisper: CharacterWhisper | None) -> str:
+    directed_sections: list[str] = []
+    if char_whisper:
+        if char_whisper.speech_parts:
+            s_lines = "\n".join(f'  - "{s}"' for s in char_whisper.speech_parts)
+            directed_sections.append(f"Player Dialogue Spoken Over Comms To You:\n{s_lines}")
+        if char_whisper.sensory_parts:
+            sens_lines = "\n".join(f"  - {s}" for s in char_whisper.sensory_parts)
+            directed_sections.append(f"Comms Signal / Vocal Cues Directed To You:\n{sens_lines}")
+        if not directed_sections and char_whisper.raw_lines:
+            r_lines = "\n".join(f"  - {line}" for line in char_whisper.raw_lines)
+            directed_sections.append(f"Incoming Comms Transmission To You:\n{r_lines}")
+    return "\n\n".join(directed_sections) if directed_sections else "Incoming Comms Transmission To You:\n  - (Connected on the line.)"
 
 
 def build_remote_cognition_user_prompt(
@@ -200,27 +216,16 @@ def build_remote_cognition_user_prompt(
     medium_clean = (remote_comms_medium or "").strip()
     medium_desc = f" via {medium_clean}" if medium_clean else " over remote comms"
 
-    directed_sections: list[str] = []
-    if char_whisper:
-        if char_whisper.speech_parts:
-            s_lines = "\n".join(f'  - "{s}"' for s in char_whisper.speech_parts)
-            directed_sections.append(f"Player Dialogue Spoken Over Comms To You:\n{s_lines}")
-        if char_whisper.sensory_parts:
-            sens_lines = "\n".join(f"  - {s}" for s in char_whisper.sensory_parts)
-            directed_sections.append(f"Comms Signal / Vocal Cues Directed To You:\n{sens_lines}")
-        if not directed_sections and char_whisper.raw_lines:
-            r_lines = "\n".join(f"  - {line}" for line in char_whisper.raw_lines)
-            directed_sections.append(f"Incoming Comms Transmission To You:\n{r_lines}")
-    directed_block = (
-        "\n\n".join(directed_sections)
-        if directed_sections
-        else "Incoming Comms Transmission To You:\n  - (Connected on the line.)"
-    )
+    directed_block = _render_remote_directed_block(char_whisper)
     known_facts = _render_remote_known_player_facts(character, known_persona)
     traits_line = f"- Personality Traits: {', '.join(character.personality_traits)}\n" if character.personality_traits else ""
     boundaries_line = f"- Moral Code / Boundaries: {', '.join(character.moral_code)}\n" if character.moral_code else ""
     quirks_line = f"- Quirks & Flaws: {', '.join(character.quirks_flaws)}\n" if character.quirks_flaws else ""
 
+    item_directives_block = format_cognition_item_directives_block(
+        previous_state.equipped, previous_state.inventory,
+        character_id=character.id, primary_target_id=primary_target_id,
+    )
     prompt = (
         f"Character: {character.name} (id='{character.id}', Role in scene: remote_comms — OFF-SITE)\n"
         f"- Current Physical Whereabouts: {loc_label}\n"
@@ -238,7 +243,8 @@ def build_remote_cognition_user_prompt(
         f"*(Anchor guideline: Evolve your emotional stance naturally from this baseline.)*\n\n"
         f"Own Physical Possessions (at {loc_label}):\n"
         f"- Equipped / In-Hand: {', '.join(format_item_names(previous_state.equipped)) or 'None'}\n"
-        f"- Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n\n"
+        f"- Carried Inventory: {', '.join(format_item_names(previous_state.inventory)) or 'None'}\n"
+        f"{item_directives_block}\n"
         f"Remote Comms Reality Constraints:\n"
         f"- You are OFF-SITE at '{loc_label}', communicating strictly{medium_desc}.\n"
         f"- You CANNOT see or physically touch the player's room, its props, or anyone there, "
