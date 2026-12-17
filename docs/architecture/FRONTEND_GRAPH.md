@@ -208,7 +208,7 @@ flowchart TD
 | `components/auth` | 20 | `api`, `components (root)`, `components/chat`, `components/models`, `components/prompts`, `components/providers`, `components/shared`, `hooks`, `providers`, `types`, `utils` |
 | `components/character` | 14 | `api`, `components (root)`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/chat` | 75 | `api`, `components (root)`, `components/inspector`, `components/map`, `components/models`, `components/party`, `components/persona`, `components/shared`, `components/story`, `components/world`, `hooks`, `types`, `utils` |
-| `components/inspector` | 17 | `components/chat`, `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/inspector` | 18 | `components/chat`, `components/map`, `components/party`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/map` | 71 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/models` | 15 | `components/providers`, `components/shared`, `local`, `providers`, `types`, `utils` |
 | `components/newCampaign` | 9 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
