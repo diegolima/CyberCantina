@@ -20,10 +20,13 @@ from app.engine.chapter_novelizer import (
 )
 from app.engine.llm_client import ContentFilterBlockedError
 from app.engine.pov_rewriter import (
+    _MAX_POV_ACTION_SUMMARY_CHARS,
+    _POV_REWRITE_MAX_TOKENS,
     _build_rewriter_messages,
     build_offline_pov_turn_rewrite,
     rewrite_turn_for_pov,
     sanitize_turn_for_pov_rewriter,
+    truncate_at_sentence_or_word_boundary,
 )
 from app.providers.resolver import ProviderUnavailableError
 from app.routers import campaigns as campaigns_facade
@@ -974,12 +977,13 @@ def test_pov_rewriter_uses_first_person_and_invalidates_v1_cache(
     assert "FIRST PERSON ('I', 'me', 'my', 'myself')" in sys_msg
     assert "third-person limited" not in sys_msg.lower()
     assert "NEVER 'Lilly Shepherd exits...'" in sys_msg
+    assert "Field roles:" in sys_msg
 
     prose, summary = build_offline_pov_turn_rewrite(packet)
     assert "Lilly Shepherd:" not in prose
     assert summary.startswith("As I witnessed it:") or summary.startswith("I witnessed")
 
-    assert POV_REWRITE_PROMPT_VERSION == 2
+    assert POV_REWRITE_PROMPT_VERSION == 3
     v1_hash = compute_pov_view_source_hash(
         t1, lilly.id, ancestor_turns=[t0], persona_character_id=p_id, prompt_version=1
     )
@@ -998,3 +1002,124 @@ def test_pov_rewriter_uses_first_person_and_invalidates_v1_cache(
         camp.id, viewer_actor_id=lilly.id, scope="recent_window", owner_id=u.id
     )
     assert [t.id for t in uncached] == [t1.id]
+
+    # Version 2 rows (including legacy 240-char clipped summaries) are also invalidated by v3.
+    v2_hash = compute_pov_view_source_hash(
+        t1, lilly.id, ancestor_turns=[t0], persona_character_id=p_id, prompt_version=2
+    )
+    empty_repo.upsert_turn_pov_view(
+        camp.id,
+        turn_id=t1.id,
+        viewer_actor_id=lilly.id,
+        witness_mode="witnessed",
+        pov_prose="Old v2 prose.",
+        pov_action_summary="Cut off mid-wo",
+        source_hash=v2_hash,
+        prompt_version=2,
+    )
+    uncached_v2 = empty_repo.list_uncached_pov_replay_turns(
+        camp.id, viewer_actor_id=lilly.id, scope="recent_window", owner_id=u.id
+    )
+    assert [t.id for t in uncached_v2] == [t1.id]
+
+
+@pytest.mark.asyncio
+async def test_pov_action_summary_boundary_truncation_and_token_budget(
+    empty_repo: CantinaRepository,
+) -> None:
+    """Summaries up to 800 chars pass intact, oversized ones cut cleanly at boundaries, and max_tokens is 2048."""
+    assert _MAX_POV_ACTION_SUMMARY_CHARS == 800
+    assert _POV_REWRITE_MAX_TOKENS == 2048
+
+    short_summary = "I kept my voice level and walked past the oak desk without glancing back."
+    assert truncate_at_sentence_or_word_boundary(short_summary, 800) == short_summary
+
+    # Multi-sentence text exceeding 800 chars cuts cleanly right after a complete sentence (including quote).
+    s1 = "I pause at the archway, clutching my canvas satchel to my ribs while checking the marble tile. " * 7
+    s2 = 'I told him softly, "Leave it alone." '
+    s3 = "Then I ducked down to gather the scattered notebooks before anyone from the stairwell could notice the tea spill across the stone floor."
+    multi = (s1 + s2 + s3).strip()
+    assert len((s1 + s2).strip()) <= 800
+    assert len(multi) > 800
+    cut_sentence = truncate_at_sentence_or_word_boundary(multi, 800)
+    assert len(cut_sentence) <= 800
+    assert cut_sentence == (s1 + s2).strip()
+    assert not cut_sentence.endswith("…")
+    assert cut_sentence[-1] == '"'
+
+    # Decimals/abbreviations right before the cap are not misread as sentence terminators.
+    decimal_lead = "I checked my 0.5mm drafting lead and "
+    single_long = decimal_lead + " ".join(f"word{i}" for i in range(180))
+    assert len(single_long) > 800
+    cut_word = truncate_at_sentence_or_word_boundary(single_long, 800)
+    assert len(cut_word) <= 800
+    assert cut_word.endswith("…")
+    preceding = cut_word[:-1]
+    assert single_long.startswith(preceding)
+    assert single_long[len(preceding)] == " "
+
+    # Unbroken token longer than ceiling cuts hard with ellipsis at exact cap.
+    unbroken = "x" * 950
+    cut_unbroken = truncate_at_sentence_or_word_boundary(unbroken, 800)
+    assert len(cut_unbroken) == 800
+    assert cut_unbroken.endswith("…")
+
+    # ~400-char summary passes through rewrite_turn_for_pov without 240-char slicing, with max_tokens=2048.
+    seeded = _seed_two_char_campaign(empty_repo)
+    camp = seeded["campaign"]
+    dock = seeded["dock"]
+    persona_id = seeded["persona_char_id"]
+    kira = seeded["kira"]
+    t0 = seeded["t0"]
+    t1 = _append_turn(
+        empty_repo,
+        campaign_id=camp.id,
+        parent_turn=t0,
+        actor_id=kira.id,
+        pov_actor_id=persona_id,
+        user_message="Kira checks the harbor manifest.",
+        raw_prose="Kira tilted the lantern over the wet ink.",
+        active_location_id=dock.id,
+        pre_turn=PreTurnAnalysis(present_character_ids=[persona_id, kira.id]),
+        character_states={
+            persona_id: _snap("t_budget", persona_id, dock.id),
+            kira.id: _snap("t_budget", kira.id, dock.id),
+        },
+    )
+    bundle = empty_repo.get_campaign_state_bundle(camp.id, owner_id=seeded["user"].id)
+    summary_400 = (
+        "I step beside the wooden lectern with my satchel tucked under one arm and study the smeared ink "
+        "along the harbor ledger, noting two altered berth timestamps before lowering the lantern and "
+        "telling Deckard that the third freight manifest was forged after midnight. I keep my hand near "
+        "my coat pocket in case the dock watch approaches from the eastern ramp."
+    )
+    assert 300 < len(summary_400) < 800
+
+    seen_max_tokens: list[int | None] = []
+
+    class _CheckingLLM:
+        async def complete_structured(
+            self,
+            messages: list[dict[str, str]],
+            response_schema: type[Any],
+            *,
+            max_tokens: int | None = None,
+            **kwargs: Any,
+        ) -> Any:
+            seen_max_tokens.append(max_tokens)
+            return response_schema.model_validate(
+                {
+                    "pov_prose": "I lowered the lantern over the harbor ledger as rain ticked against the iron pilings.",
+                    "pov_action_summary": summary_400,
+                }
+            )
+
+    res = await rewrite_turn_for_pov(
+        bundle,
+        t1,
+        viewer_actor_id=kira.id,
+        ancestor_turns=[t0],
+        llm=_CheckingLLM(),  # type: ignore[arg-type]
+    )
+    assert seen_max_tokens == [2048]
+    assert res.pov_action_summary == summary_400

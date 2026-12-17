@@ -26,6 +26,43 @@ from app.security.log_sanitize import sanitize_log_value
 logger = logging.getLogger("cybercantina.engine.pov_rewriter")
 
 _MAX_ANCESTOR_CONTEXT_TURNS = 3
+_MAX_POV_PROSE_CHARS = 12000
+_MAX_POV_ACTION_SUMMARY_CHARS = 800
+_POV_REWRITE_MAX_TOKENS = 2048
+
+
+def truncate_at_sentence_or_word_boundary(text: str, max_chars: int) -> str:
+    """Truncate `text` within `max_chars` at a sentence end or word boundary without mid-word cuts."""
+    clean = (text or "").strip()
+    if max_chars <= 0:
+        return ""
+    if len(clean) <= max_chars:
+        return clean
+    if max_chars == 1:
+        return clean[:1]
+
+    min_sentence_end = max(40, max_chars // 2)
+    scan_limit = min(len(clean), max_chars)
+    for idx in range(scan_limit - 1, -1, -1):
+        if clean[idx] not in {".", "!", "?"}:
+            continue
+        end_idx = idx + 1
+        if end_idx < len(clean) and clean[end_idx] in {'"', "'", "”", "’", ")"}:
+            if end_idx + 1 <= max_chars:
+                end_idx += 1
+            else:
+                continue
+        if end_idx <= max_chars and (end_idx == len(clean) or clean[end_idx].isspace()):
+            if end_idx >= min_sentence_end:
+                return clean[:end_idx].rstrip()
+
+    prefix = clean[: max_chars - 1]
+    last_space = prefix.rfind(" ")
+    if last_space >= max(20, max_chars // 3):
+        trimmed = prefix[:last_space].rstrip(" ,;:-—–")
+        if trimmed:
+            return f"{trimmed}…"
+    return f"{prefix.rstrip()}…"
 
 
 class _PovTurnRewriteLLMOutput(BaseModel):
@@ -33,16 +70,18 @@ class _PovTurnRewriteLLMOutput(BaseModel):
 
     pov_prose: str = Field(
         description=(
-            "Narrative prose for this turn rewritten strictly in FIRST PERSON ('I', 'me', 'my', "
-            "'myself') from the active viewer character's subjective perspective, preserving witnessed "
-            "dialogue, sensory detail, and actions without adding undisclosed spoilers or inventing events."
+            "Complete narrative prose for this turn rewritten strictly in FIRST PERSON ('I', 'me', "
+            "'my', 'myself') from the active viewer character's subjective perspective, containing "
+            "all witnessed spoken dialogue, physical actions, and sensory detail without undisclosed "
+            "spoilers or invented events (never move scene narration into `pov_action_summary` and "
+            "leave only a short fragment here)."
         )
     )
     pov_action_summary: str = Field(
         description=(
-            "One concise FIRST-PERSON past-tense or narrative-present sentence (using 'I' / 'me' / 'my', "
-            "under 220 characters) summarizing what I did or observed on this turn (never refer to the "
-            "viewer character in third person)."
+            "One or two concise FIRST-PERSON sentences (using 'I' / 'me' / 'my') summarizing the "
+            "viewer character's action or stance for the turn header—never a full retelling of "
+            "the scene or dialogue, which belong in `pov_prose`, and never third person."
         )
     )
 
@@ -51,11 +90,14 @@ class _PovTurnRewriteLLMOutput(BaseModel):
         self.pov_prose = sanitize_character_markup(
             self.pov_prose or "",
             preserve_italics=True,
-        )[:12000]
-        self.pov_action_summary = sanitize_character_markup(
-            self.pov_action_summary or "",
-            single_line=True,
-        )[:240]
+        )[:_MAX_POV_PROSE_CHARS]
+        self.pov_action_summary = truncate_at_sentence_or_word_boundary(
+            sanitize_character_markup(
+                self.pov_action_summary or "",
+                single_line=True,
+            ),
+            _MAX_POV_ACTION_SUMMARY_CHARS,
+        )
         return self
 
 
@@ -279,7 +321,9 @@ def build_offline_pov_turn_rewrite(packet: SanitizedPovTurnInput) -> tuple[str, 
             "I received a brief remote transmission."
         )
         summary = "I handled a remote exchange."
-        return prose, summary[:240]
+        return prose, truncate_at_sentence_or_word_boundary(
+            summary, _MAX_POV_ACTION_SUMMARY_CHARS
+        )
 
     body_parts: list[str] = []
     if packet.visible_user_message:
@@ -307,7 +351,9 @@ def build_offline_pov_turn_rewrite(packet: SanitizedPovTurnInput) -> tuple[str, 
         if first_sentence
         else f"I witnessed the exchange with {packet.original_pov_name}."
     )
-    return prose[:12000], summary[:240]
+    return prose[:_MAX_POV_PROSE_CHARS], truncate_at_sentence_or_word_boundary(
+        summary, _MAX_POV_ACTION_SUMMARY_CHARS
+    )
 
 
 def _build_rewriter_messages(packet: SanitizedPovTurnInput) -> list[dict[str, str]]:
@@ -332,7 +378,11 @@ def _build_rewriter_messages(packet: SanitizedPovTurnInput) -> list[dict[str, st
         "Never invent hidden thoughts for other characters, reveal unshown dice/DCs, or leak events "
         "outside this scene.\n"
         "- Keep prose vivid and concise (Markdown, *italics* for emphasis/thought, no HTML tags, "
-        "no out-of-character turn numbers or mechanics)."
+        "no out-of-character turn numbers or mechanics).\n"
+        "- Field roles: put the complete first-person scene narration, actions, and witnessed "
+        "dialogue in `pov_prose`; keep `pov_action_summary` to 1-2 brief first-person sentences "
+        "summarizing my action or stance for the turn header (never put scene narration in "
+        "`pov_action_summary` and leave `pov_prose` as a fragment)."
     )
 
     cog_block = "None recorded."
@@ -425,7 +475,7 @@ async def rewrite_turn_for_pov(
             messages,
             _PovTurnRewriteLLMOutput,
             profile=eff_profile,
-            max_tokens=1536,
+            max_tokens=_POV_REWRITE_MAX_TOKENS,
             required_properties=list(_PovTurnRewriteLLMOutput.model_fields.keys()),
         )
     except ContentFilterBlockedError:
@@ -464,7 +514,9 @@ async def rewrite_turn_for_pov(
     return PovTurnRewriteResult(
         witness_mode="witnessed",
         pov_prose=raw.pov_prose.strip(),
-        pov_action_summary=summary[:240],
+        pov_action_summary=truncate_at_sentence_or_word_boundary(
+            summary, _MAX_POV_ACTION_SUMMARY_CHARS
+        ),
         model_name=model_name,
         prompt_version=POV_REWRITE_PROMPT_VERSION,
     )
