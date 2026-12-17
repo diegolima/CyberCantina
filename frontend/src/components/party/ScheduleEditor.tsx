@@ -31,7 +31,6 @@ import {
   getRouteStopsFromPlan,
   isRouteDepartureEligible,
   sortRoutineEntriesWithDays,
-  toggleMovementLinkOverride,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import {
@@ -710,8 +709,8 @@ export const ScheduleEditor: React.FC<ScheduleEditorProps> = ({
         unlockLore={unlockLore}
         knownSecretLinks={knownSecretLinks}
         bypassBlockedLinks={bypassBlockedLinks}
-        onToggleSecretLink={(edge) => setKnownSecretLinks((prev) => toggleMovementLinkOverride(prev, edge))}
-        onToggleBlockedLink={(edge) => setBypassBlockedLinks((prev) => toggleMovementLinkOverride(prev, edge))}
+        onChangeKnownSecretLinks={setKnownSecretLinks}
+        onChangeBypassBlockedLinks={setBypassBlockedLinks}
         isLocked={isLocked}
       />
 

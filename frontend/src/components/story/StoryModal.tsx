@@ -330,11 +330,10 @@ export const StoryModal: React.FC<StoryModalProps> = ({
 
           <button
             type="button"
-            className="btn btn-ghost"
+            className="btn btn-ghost story-modal-close-btn"
             onClick={handleRequestClose}
             aria-label="Close Story modal"
             title="Close"
-            style={{ padding: "6px" }}
           >
             <X size={16} />
           </button>

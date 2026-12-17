@@ -65,9 +65,18 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
   onTogglePovDrawer,
   isPovSwitchDisabled = false,
 }) => {
+  const showLocationSubline = !isInspectorOpen;
+  const headerClassName = [
+    "stage-header",
+    !onToggleInspector ? "stage-header--no-inspector" : "",
+    showLocationSubline ? "stage-header--with-subline" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <header className="stage-header">
-      <div className="stage-header-left">
+    <header className={headerClassName}>
+      <div className="stage-header-brand">
         {showSidebarToggle && onToggleSidebar && (
           <button
             type="button"
@@ -82,83 +91,25 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
             }
             title="Toggle navigation sidebar"
           >
-            <Menu size={16} />
+            <Menu size={15} />
           </button>
         )}
-        <div className="stage-header-main">
-          <div className="stage-title-row">
-            <h1 className="stage-campaign-title" title={campaignName}>
-              {campaignName}
-            </h1>
-            <ContextHealthPill
-              telemetry={activeTurnTelemetry ?? null}
-              onClick={onOpenTelemetry}
-            />
-            {onOpenProseVariety && (
-              <ProseVarietyPill
-                summary={proseVarietySummary}
-                onClick={onOpenProseVariety}
-              />
-            )}
-          </div>
-          {!isInspectorOpen &&
-            (onToggleInspector ? (
-              <button
-                type="button"
-                className="stage-context-subline stage-context-subline--interactive"
-                onClick={onToggleInspector}
-                aria-controls="live-inspector-aside"
-                aria-label={`${activeLocationName}, ${collapsedPresenceLabel}. Open World & Mind Inspector`}
-                title={`${activeLocationName} · ${collapsedPresenceLabel} — Open World & Mind Inspector`}
-              >
-                <MapPin
-                  size={11}
-                  className="stage-context-subline-icon"
-                  aria-hidden="true"
-                />
-                <span className="stage-context-subline-location">
-                  {activeLocationName}
-                </span>
-                <span className="stage-context-subline-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span
-                  className={`stage-context-subline-presence${
-                    presentCharactersCount === 0 ? " is-alone" : ""
-                  }`}
-                >
-                  {collapsedPresenceLabel}
-                </span>
-              </button>
-            ) : (
-              <div
-                className="stage-context-subline"
-                title={`${activeLocationName} · ${collapsedPresenceLabel}`}
-              >
-                <MapPin
-                  size={11}
-                  className="stage-context-subline-icon"
-                  aria-hidden="true"
-                />
-                <span className="stage-context-subline-location">
-                  {activeLocationName}
-                </span>
-                <span className="stage-context-subline-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span
-                  className={`stage-context-subline-presence${
-                    presentCharactersCount === 0 ? " is-alone" : ""
-                  }`}
-                >
-                  {collapsedPresenceLabel}
-                </span>
-              </div>
-            ))}
-        </div>
+        <h1 className="stage-campaign-title" title={campaignName}>
+          {campaignName}
+        </h1>
       </div>
 
-      <div className="stage-header-actions">
+      <div className="stage-header-controls">
+        <ContextHealthPill
+          telemetry={activeTurnTelemetry ?? null}
+          onClick={onOpenTelemetry}
+        />
+        {onOpenProseVariety && (
+          <ProseVarietyPill
+            summary={proseVarietySummary}
+            onClick={onOpenProseVariety}
+          />
+        )}
         <div className="stage-header-badges">
           <div
             className={`stage-clock-cluster${
@@ -239,40 +190,96 @@ export const ChatStageHeader: React.FC<ChatStageHeaderProps> = ({
             </span>
           </button>
         )}
-        {onToggleInspector && (
+      </div>
+
+      {onToggleInspector && (
+        <button
+          type="button"
+          className={`btn stage-panel-toggle stage-inspector-toggle ${
+            isInspectorOpen ? "active" : ""
+          }`}
+          onClick={onToggleInspector}
+          aria-expanded={isInspectorOpen}
+          aria-controls="live-inspector-aside"
+          aria-label={
+            isInspectorOpen
+              ? "Hide World & Mind Inspector"
+              : "Show World & Mind Inspector"
+          }
+          title={
+            isInspectorOpen
+              ? "Hide World & Mind Inspector"
+              : "Show World & Mind Inspector"
+          }
+        >
+          {isInspectorOpen ? (
+            <PanelRightClose size={15} />
+          ) : (
+            <PanelRightOpen size={15} />
+          )}
+          {hasInspectorAttention && !isInspectorOpen && (
+            <span
+              className="stage-attention-dot"
+              title="Pending location override staged"
+            />
+          )}
+        </button>
+      )}
+
+      {showLocationSubline &&
+        (onToggleInspector ? (
           <button
             type="button"
-            className={`btn stage-panel-toggle stage-inspector-toggle ${
-              isInspectorOpen ? "active" : ""
-            }`}
+            className="stage-context-subline stage-context-subline--interactive"
             onClick={onToggleInspector}
-            aria-expanded={isInspectorOpen}
             aria-controls="live-inspector-aside"
-            aria-label={
-              isInspectorOpen
-                ? "Hide World & Mind Inspector"
-                : "Show World & Mind Inspector"
-            }
-            title={
-              isInspectorOpen
-                ? "Hide World & Mind Inspector"
-                : "Show World & Mind Inspector"
-            }
+            aria-label={`${activeLocationName}, ${collapsedPresenceLabel}. Open World & Mind Inspector`}
+            title={`${activeLocationName} · ${collapsedPresenceLabel} — Open World & Mind Inspector`}
           >
-            {isInspectorOpen ? (
-              <PanelRightClose size={16} />
-            ) : (
-              <PanelRightOpen size={16} />
-            )}
-            {hasInspectorAttention && !isInspectorOpen && (
-              <span
-                className="stage-attention-dot"
-                title="Pending location override staged"
+            <span className="stage-context-subline-loc-cell">
+              <MapPin
+                size={12}
+                className="stage-context-subline-icon"
+                aria-hidden="true"
               />
-            )}
+              <span className="stage-context-subline-location">
+                {activeLocationName}
+              </span>
+            </span>
+            <span className="stage-context-subline-divider" aria-hidden="true" />
+            <span
+              className={`stage-context-subline-presence${
+                presentCharactersCount === 0 ? " is-alone" : ""
+              }`}
+            >
+              {collapsedPresenceLabel}
+            </span>
           </button>
-        )}
-      </div>
+        ) : (
+          <div
+            className="stage-context-subline"
+            title={`${activeLocationName} · ${collapsedPresenceLabel}`}
+          >
+            <span className="stage-context-subline-loc-cell">
+              <MapPin
+                size={12}
+                className="stage-context-subline-icon"
+                aria-hidden="true"
+              />
+              <span className="stage-context-subline-location">
+                {activeLocationName}
+              </span>
+            </span>
+            <span className="stage-context-subline-divider" aria-hidden="true" />
+            <span
+              className={`stage-context-subline-presence${
+                presentCharactersCount === 0 ? " is-alone" : ""
+              }`}
+            >
+              {collapsedPresenceLabel}
+            </span>
+          </div>
+        ))}
     </header>
   );
 };

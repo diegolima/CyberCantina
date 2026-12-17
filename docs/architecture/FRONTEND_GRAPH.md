@@ -212,12 +212,12 @@ flowchart TD
 | `components/map` | 68 | `components (root)`, `components/inspector`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/models` | 15 | `components/providers`, `components/shared`, `local`, `providers`, `types`, `utils` |
 | `components/newCampaign` | 9 | `api`, `components (root)`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |
-| `components/party` | 17 | `components (root)`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
+| `components/party` | 18 | `components (root)`, `components/map`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/persona` | 3 | `components (root)`, `components/shared`, `types` |
 | `components/prompts` | 7 | `api`, `components (root)`, `components/shared`, `hooks`, `types`, `utils` |
 | `components/providers` | 20 | `api`, `components/models`, `components/shared`, `hooks`, `local`, `providers`, `types`, `utils` |
 | `components/shared` | 20 | `hooks`, `providers`, `types`, `utils` |
-| `components/story` | 25 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
+| `components/story` | 26 | `api`, `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/wizard` | 2 | `api`, `components (root)`, `hooks`, `types` |
 | `components/workspaceGm` | 6 | `components (root)`, `components/chat`, `components/shared`, `components/world`, `hooks`, `types`, `utils` |
 | `components/world` | 49 | `api`, `components (root)`, `components/character`, `components/chat`, `components/map`, `components/party`, `components/shared`, `hooks`, `types`, `utils` |

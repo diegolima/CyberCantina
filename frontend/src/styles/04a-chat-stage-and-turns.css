@@ -13,51 +13,107 @@
 }
 
 .stage-header {
+  --stage-header-control-height: 30px;
   position: relative;
   z-index: 2;
   flex-shrink: 0;
-  padding: 13px 22px;
+  padding: 11px 20px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-dark-deep);
   backdrop-filter: blur(8px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "brand controls inspector";
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 0;
+}
+
+.stage-header--no-inspector {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "brand controls";
+}
+
+.stage-header--with-subline {
+  grid-template-areas:
+    "brand controls inspector"
+    "location controls inspector";
+  row-gap: 6px;
+}
+
+.stage-header--no-inspector.stage-header--with-subline {
+  grid-template-areas:
+    "brand controls"
+    "location controls";
+}
+
+.stage-header-brand {
+  grid-area: brand;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stage-header-controls {
+  grid-area: controls;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .stage-context-subline {
+  grid-area: location;
+  justify-self: start;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  height: var(--stage-header-control-height);
+  min-height: var(--stage-header-control-height);
   max-width: 100%;
   min-width: 0;
-  margin-top: 2px;
-  font-size: 0.76rem;
+  box-sizing: border-box;
+  background: var(--bg-deep);
+  border: 1px solid var(--cyan-border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  font-size: 0.74rem;
+  font-weight: 500;
   color: var(--text-secondary);
-  line-height: 1.25;
+  line-height: 1.2;
 }
 
 .stage-context-subline--interactive {
-  border: none;
-  background: transparent;
   padding: 0;
   font: inherit;
-  font-size: 0.76rem;
-  line-height: 1.25;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
-  border-radius: 4px;
-  transition: color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
 .stage-context-subline--interactive:hover {
+  border-color: var(--cyan-border);
+  background: var(--surface-glass-2);
   color: var(--text-primary);
 }
 
 .stage-context-subline--interactive:focus-visible {
-  outline: 1px solid var(--accent-cyan);
-  outline-offset: 2px;
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
+}
+
+.stage-context-subline-loc-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
 }
 
 .stage-context-subline-icon {
@@ -72,14 +128,22 @@
   white-space: nowrap;
 }
 
-.stage-context-subline-sep {
-  color: var(--text-muted);
+.stage-context-subline-divider {
+  width: 1px;
+  align-self: stretch;
+  background: var(--cyan-border-subtle);
   flex-shrink: 0;
 }
 
 .stage-context-subline-presence {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
+  height: 100%;
+  padding: 0 8px;
   color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .stage-context-subline-presence.is-alone {
@@ -90,6 +154,9 @@
 .stage-clock-cluster {
   display: inline-flex;
   align-items: center;
+  height: var(--stage-header-control-height);
+  min-height: var(--stage-header-control-height);
+  box-sizing: border-box;
   background: var(--bg-deep);
   border: 1px solid var(--amber-border-subtle);
   border-radius: var(--radius-md);
@@ -105,9 +172,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
+  height: 100%;
+  padding: 0 8px;
   font-family: "JetBrains Mono", var(--font-mono);
-  font-size: 0.79rem;
+  font-size: 0.77rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--accent-amber);
@@ -138,7 +206,8 @@
 .stage-turn-btn {
   display: inline-flex;
   align-items: center;
-  padding: 4px 8px;
+  height: 100%;
+  padding: 0 8px;
   border: none;
   background: transparent;
   font-family: "JetBrains Mono", var(--font-mono);

@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight, Clock, Loader2, Plus, Sparkles, Trash2 } fro
 import { api } from "../../api";
 import type {
   CharacterDefaultRoutineSpec,
-  LocationEdge,
   MovementPlanSuggestPayload,
   MovementPlanSuggestResponse,
   RoutineEntry,
@@ -15,7 +14,6 @@ import {
   findRoutineScheduleOverlaps,
   normalizeRoutineDays,
   sortRoutineEntriesWithDays,
-  toggleMovementLinkOverride,
 } from "../../utils/scheduleHelpers";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
 import { RoutineStopsEditor } from "../party/RoutineStopsEditor";
@@ -407,22 +405,16 @@ export const CharacterDefaultRoutineSection: React.FC<
                 unlockLore={true}
                 knownSecretLinks={defaultRoutine.known_secret_links}
                 bypassBlockedLinks={defaultRoutine.bypass_blocked_links}
-                onToggleSecretLink={(edge: LocationEdge) =>
+                onChangeKnownSecretLinks={(next) =>
                   commitRoutine({
                     ...defaultRoutine,
-                    known_secret_links: toggleMovementLinkOverride(
-                      defaultRoutine.known_secret_links,
-                      edge
-                    ),
+                    known_secret_links: next,
                   })
                 }
-                onToggleBlockedLink={(edge: LocationEdge) =>
+                onChangeBypassBlockedLinks={(next) =>
                   commitRoutine({
                     ...defaultRoutine,
-                    bypass_blocked_links: toggleMovementLinkOverride(
-                      defaultRoutine.bypass_blocked_links,
-                      edge
-                    ),
+                    bypass_blocked_links: next,
                   })
                 }
                 isLocked={Boolean(readOnly)}

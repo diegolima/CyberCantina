@@ -81,8 +81,9 @@
   }
 
   .stage-header {
-    padding: 9px 10px;
-    gap: 8px;
+    padding: 8px 10px;
+    column-gap: 6px;
+    row-gap: 6px;
   }
 
   .stage-turn-word,
@@ -91,14 +92,28 @@
   }
 
   .stage-clock-time {
-    padding: 3px 6px;
+    padding: 0 6px;
     font-size: 0.72rem;
     gap: 4px;
   }
 
   .stage-turn-btn {
-    padding: 3px 6px;
+    padding: 0 6px;
     font-size: 0.68rem;
+  }
+
+  .stage-pov-switch-btn {
+    min-width: 0;
+    padding: 0 7px;
+  }
+
+  .stage-pov-switch-label {
+    max-width: 78px;
+  }
+
+  .prose-variety-pill {
+    padding: 0 6px;
+    gap: 4px;
   }
 
   .turn-feed {
@@ -311,6 +326,12 @@
   .story-chapter-reader-head {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .story-modal-tab {
+    padding: 5px 9px;
+    font-size: 0.75rem;
+    gap: 4px;
   }
 
   .chapter-create-options-grid,

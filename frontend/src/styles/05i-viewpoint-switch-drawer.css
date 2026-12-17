@@ -4,11 +4,16 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
-  font-size: 0.74rem;
+  height: var(--stage-header-control-height, 30px);
+  min-height: var(--stage-header-control-height, 30px);
+  box-sizing: border-box;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  font-size: 0.73rem;
   border-color: var(--violet-border-subtle);
-  background: var(--violet-bg-subtle);
+  background: var(--bg-deep);
   color: var(--violet-fg);
+  flex-shrink: 0;
 }
 
 .stage-pov-switch-btn:hover:not(:disabled),

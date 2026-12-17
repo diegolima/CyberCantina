@@ -35,6 +35,10 @@ import {
   StoryChaptersEmptyCard,
 } from "./ChapterSubpanels";
 import {
+  StoryChaptersMobileBar,
+  StoryChaptersSidebar,
+} from "./StoryChaptersNavAndBar";
+import {
   formatRoutingSourceLabel,
   isNonPrimaryRoutingDecision,
 } from "../chat/routingHelpers";
@@ -415,7 +419,13 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
     : -1;
 
   return (
-    <div className="story-chapters-panel" role="tabpanel" aria-label="Story Chapters">
+    <div
+      className={`story-chapters-panel${
+        chapters.length > 0 ? " story-chapters-panel--has-chapters" : ""
+      }`}
+      role="tabpanel"
+      aria-label="Story Chapters"
+    >
       <div className="story-chapters-toolbar">
         <div className="story-summary-scope-note" style={{ flex: 1 }}>
           User-curated chapters on the <strong>active branch</strong>. Chapters do not modify{" "}
@@ -498,75 +508,15 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
           }`}
         >
           {!isEditing && (
-            <aside className="story-chapters-sidebar" aria-label="Chapter list">
-              {chapters.map((ch) => {
-                const active = selectedChapter?.id === ch.id;
-                const isStreamingThis = streamingChapterId === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    className={`story-chapter-nav-item ${active ? "active" : ""}`}
-                    onClick={() => onSelectChapterId(ch.id)}
-                  >
-                    <div className="story-chapter-nav-top">
-                      <span className="story-chapter-nav-num">
-                        Ch. {ch.chapter_number}
-                      </span>
-                      <span className="story-chapter-nav-span">
-                        #{ch.start_turn_depth}–#{ch.end_turn_depth}
-                      </span>
-                    </div>
-                    <div className="story-chapter-nav-title">
-                      {ch.title.trim() || `Untitled Chapter ${ch.chapter_number}`}
-                    </div>
-                    {(isStreamingThis || ch.status !== "ready") && (
-                      <div className="story-chapter-nav-status">
-                        {isStreamingThis || ch.status === "generating"
-                          ? "Writing…"
-                          : ch.status === "error"
-                          ? "Error"
-                          : "Draft"}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-              {openTurnSpan &&
-                (onOpenNewChapterModal ? (
-                  <button
-                    type="button"
-                    className="story-chapter-open-footer"
-                    onClick={onOpenNewChapterModal}
-                    disabled={isMutatingLocked || Boolean(streamingChapterId)}
-                    title="Close trailing unchaptered turns into the next chapter"
-                  >
-                    <div className="story-chapter-nav-top">
-                      <span className="story-chapter-open-label">Open Turns</span>
-                      <span className="story-chapter-nav-span">
-                        #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
-                      </span>
-                    </div>
-                    <div className="story-chapter-open-sub">
-                      {openTurnSpan.turnCount} unchaptered{" "}
-                      {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
-                    </div>
-                  </button>
-                ) : (
-                  <div className="story-chapter-open-footer is-static">
-                    <div className="story-chapter-nav-top">
-                      <span className="story-chapter-open-label">Open Turns</span>
-                      <span className="story-chapter-nav-span">
-                        #{openTurnSpan.startTurnDepth}–#{openTurnSpan.endTurnDepth}
-                      </span>
-                    </div>
-                    <div className="story-chapter-open-sub">
-                      {openTurnSpan.turnCount} unchaptered{" "}
-                      {openTurnSpan.turnCount === 1 ? "turn" : "turns"}
-                    </div>
-                  </div>
-                ))}
-            </aside>
+            <StoryChaptersSidebar
+              chapters={chapters}
+              selectedChapterId={selectedChapter?.id ?? null}
+              streamingChapterId={streamingChapterId}
+              openTurnSpan={openTurnSpan}
+              isMutatingLocked={isMutatingLocked}
+              onSelectChapterId={onSelectChapterId}
+              onOpenNewChapterModal={onOpenNewChapterModal}
+            />
           )}
 
           {selectedChapter && (
@@ -701,7 +651,7 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
                       {onAskNeuromancerChapter && (
                         <button
                           type="button"
-                          className="btn"
+                          className="btn story-chapter-reader-ask-btn"
                           onClick={() =>
                             requestGuardedAction(() =>
                               onAskNeuromancerChapter(selectedChapter)
@@ -880,6 +830,24 @@ export const StoryChaptersTab: React.FC<StoryChaptersTabProps> = ({
             </div>
           )}
         </div>
+      )}
+      {chapters.length > 0 && !isEditing && (
+        <StoryChaptersMobileBar
+          selectedChapter={selectedChapter}
+          canCreateNew={canCreateNew}
+          isMutatingLocked={isMutatingLocked}
+          busyAction={busyAction}
+          isExportingMarkdown={isExportingMarkdown}
+          isStreaming={Boolean(streamingChapterId)}
+          onAskNeuromancerChapter={
+            onAskNeuromancerChapter
+              ? (chapter) =>
+                  requestGuardedAction(() => onAskNeuromancerChapter(chapter))
+              : undefined
+          }
+          onOpenNewChapterModal={onOpenNewChapterModal}
+          onExportMarkdown={() => void handleExportMarkdown()}
+        />
       )}
     </div>
   );

@@ -851,10 +851,3 @@
   color: var(--text-muted);
   margin-right: 2px;
 }
-
-.schedule-override-chip--key {
-  background: var(--amber-bg-subtle);
-  border-color: var(--amber-border);
-  color: var(--amber-fg-soft);
-  cursor: default;
-}

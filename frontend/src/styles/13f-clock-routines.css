@@ -490,65 +490,6 @@
   cursor: pointer;
 }
 
-.schedule-settings-accordion {
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-glass-2);
-}
-
-.schedule-settings-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: 0.74rem;
-  cursor: pointer;
-}
-
-.schedule-settings-summary {
-  margin-left: auto;
-  font-size: 0.7rem;
-  color: var(--text-muted);
-}
-
-.schedule-settings-body {
-  padding: 8px 10px 10px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.schedule-overrides-heading {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  margin-bottom: 4px;
-}
-
-.schedule-overrides-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.schedule-override-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  font-size: 0.71rem;
-  cursor: pointer;
-}
-
 .schedule-ai-rationale {
   display: flex;
   align-items: flex-start;

@@ -43,6 +43,7 @@
 @import "./styles/13e-map-canvas-controls.css" layer(features);
 @import "./styles/13b-spatial-consistency.css" layer(features);
 @import "./styles/13f-clock-routines.css" layer(features);
+@import "./styles/13g-travel-passage-settings.css" layer(features);
 @import "./styles/13c-map-location-picker.css" layer(features);
 @import "./styles/13d-appointments.css" layer(features);
 @import "./styles/14a-story-and-branch-graph.css" layer(features);

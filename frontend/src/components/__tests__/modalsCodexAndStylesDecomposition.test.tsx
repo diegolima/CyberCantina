@@ -496,6 +496,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       ["13e-map-canvas-controls.css", "features"],
       ["13b-spatial-consistency.css", "features"],
       ["13f-clock-routines.css", "features"],
+      ["13g-travel-passage-settings.css", "features"],
       ["13c-map-location-picker.css", "features"],
       ["13d-appointments.css", "features"],
       ["14a-story-and-branch-graph.css", "features"],

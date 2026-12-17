@@ -304,13 +304,16 @@
 .prose-variety-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 0.7rem;
+  gap: 5px;
+  height: var(--stage-header-control-height, 30px);
+  min-height: var(--stage-header-control-height, 30px);
+  box-sizing: border-box;
+  font-size: 0.71rem;
   font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--amber-border-subtle);
-  background: var(--amber-bg-subtle);
+  background: var(--bg-deep);
   color: var(--amber-fg);
   cursor: pointer;
   white-space: nowrap;

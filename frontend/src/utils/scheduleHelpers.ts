@@ -490,27 +490,200 @@ export function isGmProposalRouteDepartureEligible(params: {
   });
 }
 
+export type PassagePairSelectionState =
+  | "none"
+  | "both"
+  | "forward_only"
+  | "reverse_only";
+
+export interface PassageOverrideGroup {
+  key: string;
+  forward: LocationEdge;
+  reverse: LocationEdge | null;
+}
+
+function overrideCoversDirection(
+  ov: MovementLinkOverride,
+  fromId: string,
+  toId: string
+): boolean {
+  if (ov.from_location_id === fromId && ov.to_location_id === toId) {
+    return true;
+  }
+  return (
+    ov.bidirectional !== false &&
+    ov.from_location_id === toId &&
+    ov.to_location_id === fromId
+  );
+}
+
+function overrideTouchesPair(
+  ov: MovementLinkOverride,
+  aId: string,
+  bId: string
+): boolean {
+  return (
+    (ov.from_location_id === aId && ov.to_location_id === bId) ||
+    (ov.from_location_id === bId && ov.to_location_id === aId)
+  );
+}
+
+/**
+ * Deduplicate identical directed edges within a section, then pair reciprocal
+ * `(A -> B)` + `(B -> A)` edges into a single group ordered by first appearance.
+ */
+export function groupPassageOverridePairs(
+  edges: readonly LocationEdge[]
+): PassageOverrideGroup[] {
+  const uniqueDirected: LocationEdge[] = [];
+  const seenDirected = new Set<string>();
+  for (const edge of edges) {
+    const dirKey = `${edge.from_location_id}->${edge.to_location_id}`;
+    if (seenDirected.has(dirKey)) continue;
+    seenDirected.add(dirKey);
+    uniqueDirected.push(edge);
+  }
+
+  const edgeByDir = new Map<string, LocationEdge>();
+  for (const edge of uniqueDirected) {
+    edgeByDir.set(`${edge.from_location_id}->${edge.to_location_id}`, edge);
+  }
+
+  const groups: PassageOverrideGroup[] = [];
+  const consumedPairs = new Set<string>();
+  for (const edge of uniqueDirected) {
+    const [a, b] =
+      edge.from_location_id < edge.to_location_id
+        ? [edge.from_location_id, edge.to_location_id]
+        : [edge.to_location_id, edge.from_location_id];
+    const pairKey = `${a}::${b}`;
+    if (consumedPairs.has(pairKey)) continue;
+    consumedPairs.add(pairKey);
+
+    const reverse =
+      edgeByDir.get(`${edge.to_location_id}->${edge.from_location_id}`) ?? null;
+    groups.push({
+      key: pairKey,
+      forward: edge,
+      reverse,
+    });
+  }
+  return groups;
+}
+
+/** Return pair selection state treating `bidirectional !== false` as covering both directions. */
+export function getPassagePairSelectionState(
+  list: readonly MovementLinkOverride[],
+  forward: LocationEdge,
+  reverse: LocationEdge | null
+): PassagePairSelectionState {
+  const hasForward = list.some((ov) =>
+    overrideCoversDirection(ov, forward.from_location_id, forward.to_location_id)
+  );
+  if (!reverse) {
+    return hasForward ? "both" : "none";
+  }
+  const hasReverse = list.some((ov) =>
+    overrideCoversDirection(ov, reverse.from_location_id, reverse.to_location_id)
+  );
+  if (hasForward && hasReverse) return "both";
+  if (hasForward) return "forward_only";
+  if (hasReverse) return "reverse_only";
+  return "none";
+}
+
+/**
+ * Toggle an entire passage pair (`none` / partial -> normalized `bidirectional: true`;
+ * `both` -> cleared), or toggle a single one-way eligible edge cleanly.
+ */
+export function togglePassagePairOverride(
+  list: readonly MovementLinkOverride[],
+  forward: LocationEdge,
+  reverse: LocationEdge | null
+): MovementLinkOverride[] {
+  const aId = forward.from_location_id;
+  const bId = forward.to_location_id;
+  const state = getPassagePairSelectionState(list, forward, reverse);
+
+  if (!reverse) {
+    return togglePassageDirectionOverride(list, aId, bId, false);
+  }
+
+  const withoutPair = list.filter((ov) => !overrideTouchesPair(ov, aId, bId));
+  if (state === "both") {
+    return withoutPair;
+  }
+  return [
+    ...withoutPair,
+    {
+      from_location_id: aId,
+      to_location_id: bId,
+      bidirectional: true,
+    },
+  ];
+}
+
+/**
+ * Toggle one directed passage (`fromId -> toId`), splitting any `bidirectional: true`
+ * entry when unchecking one direction and normalizing complementary `bidirectional: false`
+ * pairs back into a single `bidirectional: true` entry.
+ */
+export function togglePassageDirectionOverride(
+  list: readonly MovementLinkOverride[],
+  fromId: string,
+  toId: string,
+  hasReciprocal: boolean,
+  preferredFromId?: string,
+  preferredToId?: string
+): MovementLinkOverride[] {
+  const hadForward = list.some((ov) => overrideCoversDirection(ov, fromId, toId));
+  const hadReverse = list.some((ov) => overrideCoversDirection(ov, toId, fromId));
+
+  const nextForward = !hadForward;
+  const nextReverse = hadReverse;
+  const existingPair = list.find((ov) => overrideTouchesPair(ov, fromId, toId));
+  const withoutPair = list.filter((ov) => !overrideTouchesPair(ov, fromId, toId));
+
+  if (nextForward && nextReverse && hasReciprocal) {
+    return [
+      ...withoutPair,
+      {
+        from_location_id: preferredFromId ?? existingPair?.from_location_id ?? fromId,
+        to_location_id: preferredToId ?? existingPair?.to_location_id ?? toId,
+        bidirectional: true,
+      },
+    ];
+  }
+
+  const additions: MovementLinkOverride[] = [];
+  if (nextForward) {
+    additions.push({
+      from_location_id: fromId,
+      to_location_id: toId,
+      bidirectional: false,
+    });
+  }
+  if (nextReverse) {
+    additions.push({
+      from_location_id: toId,
+      to_location_id: fromId,
+      bidirectional: false,
+    });
+  }
+  return [...withoutPair, ...additions];
+}
+
 /** Toggle a bidirectional link override (`known_secret_links` or `bypass_blocked_links`) for an edge. */
 export function toggleMovementLinkOverride(
   list: MovementLinkOverride[],
   edge: LocationEdge
 ): MovementLinkOverride[] {
-  const exists = list.some(
-    (ov) =>
-      (ov.from_location_id === edge.from_location_id && ov.to_location_id === edge.to_location_id) ||
-      (ov.bidirectional &&
-        ov.from_location_id === edge.to_location_id &&
-        ov.to_location_id === edge.from_location_id)
+  const exists = list.some((ov) =>
+    overrideCoversDirection(ov, edge.from_location_id, edge.to_location_id)
   );
   if (exists) {
     return list.filter(
-      (ov) =>
-        !(
-          (ov.from_location_id === edge.from_location_id && ov.to_location_id === edge.to_location_id) ||
-          (ov.bidirectional &&
-            ov.from_location_id === edge.to_location_id &&
-            ov.to_location_id === edge.from_location_id)
-        )
+      (ov) => !overrideCoversDirection(ov, edge.from_location_id, edge.to_location_id)
     );
   }
   return [
@@ -524,11 +697,7 @@ function overrideMatchesEdge(
   toId: string,
   overrides: readonly MovementLinkOverride[]
 ): boolean {
-  return overrides.some(
-    (ov) =>
-      (ov.from_location_id === fromId && ov.to_location_id === toId) ||
-      (ov.bidirectional && ov.from_location_id === toId && ov.to_location_id === fromId)
-  );
+  return overrides.some((ov) => overrideCoversDirection(ov, fromId, toId));
 }
 
 /**

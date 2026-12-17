@@ -21,10 +21,14 @@ import {
   formatLingerMinutes,
   formatRoutineCompactDayBadge,
   formatRoutineDaysLabel,
+  getPassagePairSelectionState,
   getRouteStopsFromPlan,
+  groupPassageOverridePairs,
   matchesRoutineDayFilter,
   normalizeRoutineDays,
   parseLingerInput,
+  togglePassageDirectionOverride,
+  togglePassagePairOverride,
 } from "../../utils/scheduleHelpers";
 import { GmMovementProposalCard } from "../chat/GmMovementProposalCard";
 import { MapLocationPickerModal } from "../map/MapLocationPickerModal";
@@ -540,8 +544,8 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
         unlockLore={false}
         knownSecretLinks={[]}
         bypassBlockedLinks={[]}
-        onToggleSecretLink={() => {}}
-        onToggleBlockedLink={() => {}}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
         isLocked={false}
         defaultExpanded={true}
       />
@@ -561,8 +565,8 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
         unlockLore={true}
         knownSecretLinks={[]}
         bypassBlockedLinks={[]}
-        onToggleSecretLink={() => {}}
-        onToggleBlockedLink={() => {}}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
         isLocked={false}
         defaultExpanded={true}
       />
@@ -819,5 +823,100 @@ describe("Off-Screen Schedule Refinement Frontend Helpers & UI", () => {
     );
     expect(partySummaryHtml).toContain('<span class="routine-chip-day-tag">Wkdy</span>');
     expect(partySummaryHtml).not.toContain("Wknd");
+  });
+
+  it("groups reciprocal passage overrides, supports unidirectional splitting/normalization, and renders split/one-way chips", () => {
+    const reciprocalEdges: LocationEdge[] = [
+      { ...EDGES[0], id: "e_ab", from_location_id: HUB.id, to_location_id: DOCK.id, is_blocked: true },
+      { ...EDGES[0], id: "e_ab_dup", from_location_id: HUB.id, to_location_id: DOCK.id, is_blocked: true },
+      { ...EDGES[0], id: "e_ba", from_location_id: DOCK.id, to_location_id: HUB.id, is_blocked: true },
+      { ...EDGES[1], id: "e_dv", from_location_id: DOCK.id, to_location_id: VAULT.id, is_secret: true },
+    ];
+
+    const groups = groupPassageOverridePairs(reciprocalEdges);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].forward.id).toBe("e_ab");
+    expect(groups[0].reverse?.id).toBe("e_ba");
+    expect(groups[1].forward.id).toBe("e_dv");
+    expect(groups[1].reverse).toBeNull();
+
+    // Unchecked -> pair toggle writes a single bidirectional: true entry
+    const bothOn = togglePassagePairOverride([], groups[0].forward, groups[0].reverse);
+    expect(bothOn).toEqual([
+      { from_location_id: HUB.id, to_location_id: DOCK.id, bidirectional: true },
+    ]);
+    expect(getPassagePairSelectionState(bothOn, groups[0].forward, groups[0].reverse)).toBe("both");
+
+    // Unchecking reverse splits bidirectional into forward-only (bidirectional: false)
+    const forwardOnly = togglePassageDirectionOverride(bothOn, DOCK.id, HUB.id, true);
+    expect(forwardOnly).toEqual([
+      { from_location_id: HUB.id, to_location_id: DOCK.id, bidirectional: false },
+    ]);
+    expect(getPassagePairSelectionState(forwardOnly, groups[0].forward, groups[0].reverse)).toBe(
+      "forward_only"
+    );
+
+    // Re-checking reverse merges back into one normalized bidirectional: true entry
+    const reMerged = togglePassageDirectionOverride(forwardOnly, DOCK.id, HUB.id, true);
+    expect(reMerged).toEqual([
+      { from_location_id: HUB.id, to_location_id: DOCK.id, bidirectional: true },
+    ]);
+
+    // Legacy omitted bidirectional defaults to true (ov.bidirectional !== false)
+    const legacyOmitted = [
+      { from_location_id: HUB.id, to_location_id: DOCK.id } as unknown as MovementPlan["known_secret_links"][number],
+    ];
+    expect(getPassagePairSelectionState(legacyOmitted, groups[0].forward, groups[0].reverse)).toBe(
+      "both"
+    );
+
+    // Partial -> main pair toggle promotes to both; both -> clears
+    const promoted = togglePassagePairOverride(forwardOnly, groups[0].forward, groups[0].reverse);
+    expect(promoted).toEqual([
+      { from_location_id: HUB.id, to_location_id: DOCK.id, bidirectional: true },
+    ]);
+    expect(togglePassagePairOverride(promoted, groups[0].forward, groups[0].reverse)).toEqual([]);
+
+    // SSR: paired split chip has expand chevron + bidirectional label; partial shows -> and aria-checked="mixed"; one-way omits chevron
+    const pairedHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={reciprocalEdges}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={bothOn}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(pairedHtml).toContain("schedule-override-split-chip");
+    expect(pairedHtml).toContain("schedule-override-split-expand");
+    expect(pairedHtml).toContain("Central Hub ↔ Skyline Dock");
+    expect(pairedHtml).toContain("Skyline Dock → Secret Vault");
+
+    const partialHtml = renderToStaticMarkup(
+      <TravelSettingsPanel
+        speedInput="1"
+        onChangeSpeed={() => {}}
+        onBlurSpeed={() => {}}
+        edges={reciprocalEdges}
+        locations={[HUB, DOCK, VAULT]}
+        unlockLore={true}
+        knownSecretLinks={[]}
+        bypassBlockedLinks={forwardOnly}
+        onChangeKnownSecretLinks={() => {}}
+        onChangeBypassBlockedLinks={() => {}}
+        isLocked={false}
+        defaultExpanded={true}
+      />
+    );
+    expect(partialHtml).toContain("is-partial");
+    expect(partialHtml).toContain('aria-checked="mixed"');
+    expect(partialHtml).toContain("Central Hub → Skyline Dock");
   });
 });

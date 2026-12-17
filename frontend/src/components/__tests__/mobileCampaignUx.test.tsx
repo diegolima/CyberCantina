@@ -31,6 +31,7 @@ import {
   MIN_GRAPH_ZOOM,
   computeBranchPinchViewport,
 } from "../story/branchGraphLayout";
+import { StoryModal } from "../story/StoryModal";
 import { WorldCodexTab } from "../world/WorldCodexTab";
 import { WorldInspectorModal } from "../world/WorldInspectorModal";
 import { CodexMechanicsDetail } from "../world/mechanics/CodexMechanicsDetail";
@@ -962,5 +963,80 @@ describe("v0.43.0 Mobile Campaign UX & Responsive Controls", () => {
     expect(responsiveCss).toContain('html[data-keyboard-open="true"] .studio-shell');
     expect(responsiveCss).toContain("var(--app-viewport-offset-top, 0px)");
     expect(responsiveCss).toContain("var(--app-viewport-height, 100dvh)");
+  });
+
+  it("renders unified 4-area ChatStageHeader split chip and mobile StoryModal 4-tab + chapter bottom bar", () => {
+    const t0 = makeTurn("t-0", 0, { raw_prose: "Intro." });
+    const t1 = makeTurn("t-1", 1, { raw_prose: "Neon flickers." });
+    const baseBundle = makeBundle([t0, t1]);
+    const bundle: CampaignStateBundle = {
+      ...baseBundle,
+      chapters: [
+        {
+          id: "chap-m1",
+          campaign_id: baseBundle.campaign.id,
+          chapter_number: 1,
+          title: "Neon Rain",
+          summary: "Arrival at the bar.",
+          novel_prose: "Neon flickers across wet glass.",
+          start_turn_id: t1.id,
+          end_turn_id: t1.id,
+          start_turn_depth: 1,
+          end_turn_depth: 1,
+          turn_count: 1,
+          pov_mode: "third_person",
+          length_preset: "standard",
+          steering_note: "",
+          status: "ready",
+          user_edited: false,
+          has_prose: true,
+          prose_loaded: true,
+          is_latest_on_branch: true,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+        },
+      ],
+    };
+
+    const stageHtml = renderToStaticMarkup(
+      <ChatStage
+        bundle={bundle}
+        world={WORLD_FIXTURE}
+        character={CHAR_MIRA}
+        isStreaming={false}
+        liveStream={null}
+        showSidebarToggle={true}
+        isSidebarOpen={false}
+        onToggleSidebar={vi.fn()}
+        isInspectorOpen={false}
+        onToggleInspector={vi.fn()}
+        onSendTurn={vi.fn()}
+        onCheckoutTurn={vi.fn()}
+      />
+    );
+    expect(stageHtml).toContain("stage-header-brand");
+    expect(stageHtml).toContain("stage-header-controls");
+    expect(stageHtml).toContain("stage-inspector-toggle");
+    expect(stageHtml).toContain("stage-context-subline");
+    expect(stageHtml).toContain("stage-context-subline-divider");
+
+    const storyHtml = renderToStaticMarkup(
+      <StoryModal
+        isOpen={true}
+        initialTab="chapters"
+        onClose={vi.fn()}
+        bundle={bundle}
+        onZoomToTurn={vi.fn()}
+        onSwitchTimeline={vi.fn()}
+        onBranchFromTurn={vi.fn()}
+        onOpenNewChapterModal={vi.fn()}
+        onAskNeuromancerChapter={vi.fn()}
+      />
+    );
+    expect(storyHtml).toContain("story-modal-close-btn");
+    expect(storyHtml).toContain("Bookmarks");
+    expect(storyHtml).toContain("story-chapters-panel--has-chapters");
+    expect(storyHtml).toContain("story-chapter-reader-ask-btn");
+    expect(storyHtml).toContain("story-chapters-mobile-bar");
   });
 });

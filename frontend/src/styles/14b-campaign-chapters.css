@@ -285,6 +285,31 @@
   color: var(--cyan-fg);
 }
 
+.story-chapter-nav-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+
+.story-chapter-nav-dot--generating {
+  background: var(--accent-cyan);
+}
+
+.story-chapter-nav-dot--error {
+  background: var(--accent-rose);
+}
+
+.story-chapter-nav-dot--draft {
+  background: var(--text-muted);
+}
+
+.story-chapters-mobile-bar {
+  display: none;
+}
+
 .story-chapters-reader {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);

@@ -1496,6 +1496,7 @@ erDiagram
 | `frontend/src/components/party/NpcPartiesSection.tsx` |
 | `frontend/src/components/party/PartyManagementModal.tsx` |
 | `frontend/src/components/party/PartyPlanSummary.tsx` |
+| `frontend/src/components/party/PassageOverrideChip.tsx` |
 | `frontend/src/components/party/PlayerPartySection.tsx` |
 | `frontend/src/components/party/RouteStopsTable.tsx` |
 | `frontend/src/components/party/RoutineStopsEditor.tsx` |
@@ -1587,6 +1588,7 @@ erDiagram
 | `frontend/src/components/story/ChapterEditWorkspace.tsx` |
 | `frontend/src/components/story/ChapterMarkdown.tsx` |
 | `frontend/src/components/story/ChapterSubpanels.tsx` |
+| `frontend/src/components/story/StoryChaptersNavAndBar.tsx` |
 | `frontend/src/components/story/StoryChaptersTab.tsx` |
 | `frontend/src/components/story/StoryMajorEventsTab.tsx` |
 | `frontend/src/components/story/StoryModal.tsx` |

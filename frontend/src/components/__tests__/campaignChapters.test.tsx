@@ -413,6 +413,7 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(emptyChaptersHtml).toContain("4 open turns");
     expect(emptyChaptersHtml).toContain("New Chapter");
     expect(emptyChaptersHtml).toContain("Inspect AI Episodic Memory");
+    expect(emptyChaptersHtml).not.toContain("story-chapters-mobile-bar");
   });
 
   it("renders immediate streaming banner, Stop button, and placeholder when opened with pendingChapterStream", () => {
@@ -738,6 +739,7 @@ describe("Campaign Chapters helpers & SSR components", () => {
     expect(editHtml).toContain("story-chapters-layout--editing");
     expect(editHtml).toContain("story-chapters-reader--editing");
     expect(editHtml).not.toContain('aria-label="Chapter list"');
+    expect(editHtml).not.toContain("story-chapters-mobile-bar");
     expect(editHtml).toContain("Title &amp; Card Summary");
     // Non-empty chapter title collapses metadata strip by default and disables clean Save buttons
     expect(editHtml).toContain('class="story-chapter-meta-toggle" aria-expanded="false"');
