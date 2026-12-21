@@ -1,15 +1,15 @@
 ---
 feature: prose-tweak-and-replace
-target_version: TBD
+target_version: 0.143.0
 document_type: plan
-status: draft
+status: completed
 last_updated: 2026-12-21
 ---
 
 # Implementation Plan
 ## Manual Prose Tweak & Scoped Mass Search/Replace
 
-**Status:** Draft (post-audit; awaiting explicit user approval before Stage 1)  
+**Status:** Completed (`0.143.0`)  
 
 ---
 
@@ -147,7 +147,7 @@ last_updated: 2026-12-21
 
 ## Stage 8: Planned Sibling Wiki Updates (Deferred Until Merge Time)
 *(Per `AGENTS.md`, apply and verify in `../cybercantina-wiki` on `master` only when merging `feat/prose-tweak-and-replace` to `main`.)*
-- [ ] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` — document per-turn inline `Tweak` prose polish, `Edit Prompt` vs `Tweak`, `Edited` badge & one-click `Revert`, strictly prose-only contract, shared-branch warning, POV Replay canonical-only rule, and closed-chapter immutability.
-- [ ] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` — document Scoped Mass Search & Replace inside **Context Health → Prose Variety** (`Working memory` vs `All unchaptered turns` scope, `Replace…` pre-fill from diagnostics rows, literal matching options, dry-run diff preview with inline overrides, skipped closed-chapter counts, and in-session Undo).
-- [ ] `../cybercantina-wiki/Importing-and-Exporting.md` — note that `.zcc` campaign archives preserve `original_raw_prose` for manually edited turns (while remaining backward-compatible with older archives).
-- [ ] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.
+- [x] `../cybercantina-wiki/Playing-Directing-and-Mechanics.md` — document per-turn inline `Tweak` prose polish, `Edit Prompt` vs `Tweak`, `Edited` badge & one-click `Revert`, strictly prose-only contract, shared-branch warning, POV Replay canonical-only rule, and closed-chapter immutability.
+- [x] `../cybercantina-wiki/Live-Inspector-Map-and-Timeline.md` — document Scoped Mass Search & Replace inside **Context Health → Prose Variety** (`Working memory` vs `All unchaptered turns` scope, `Replace…` pre-fill from diagnostics rows, literal matching options, dry-run diff preview with inline overrides, skipped closed-chapter counts, and in-session Undo).
+- [x] `../cybercantina-wiki/Importing-and-Exporting.md` — note that `.zcc` campaign archives preserve `original_raw_prose` for manually edited turns (while remaining backward-compatible with older archives).
+- [x] Verify `../cybercantina-wiki/_Sidebar.md` and `Home.md` remain accurate.

@@ -104,8 +104,8 @@ class ProseReplaceUndoItem(BaseModel):
     """Exact pre-batch prose snapshot enabling lossless in-session Undo."""
 
     turn_id: str
-    previous_raw_prose: str
-    previous_original_raw_prose: str | None = None
+    previous_raw_prose: str = Field(..., min_length=1, max_length=50000)
+    previous_original_raw_prose: str | None = Field(default=None, max_length=50000)
 
 
 class ProseReplaceApplyResponse(BaseModel):

@@ -73,6 +73,19 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const lastPrefillNonceRef = useRef<number | null>(prefill?.nonce ?? null);
+  const lastContextKeyRef = useRef<string>(`${campaignId ?? ""}|${leafTurnId ?? ""}`);
+
+  useEffect(() => {
+    const nextKey = `${campaignId ?? ""}|${leafTurnId ?? ""}`;
+    if (nextKey === lastContextKeyRef.current) return;
+    lastContextKeyRef.current = nextKey;
+    setPreview(null);
+    setCheckedIds(new Set());
+    setOverridesByTurnId({});
+    setExpandedInlineIds(new Set());
+    setErrorMsg(null);
+    setStatusMsg(null);
+  }, [campaignId, leafTurnId]);
 
   useEffect(() => {
     if (!prefill || prefill.nonce === lastPrefillNonceRef.current) return;
@@ -177,7 +190,11 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
     });
   };
 
-  const { selectedTurns, selectedMatches } = countSelectedMatches(preview, checkedIds);
+  const { selectedTurns, selectedMatches } = countSelectedMatches(
+    preview,
+    checkedIds,
+    overridesByTurnId,
+  );
   const canApply = Boolean(proseReplace && selectedTurns > 0 && !isApplying);
   const undoCount = proseReplace?.lastUndoSnapshot?.length ?? 0;
 
@@ -217,7 +234,7 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
             {proseReplace.onDismissUndo && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="prose-replace-dismiss-btn"
                 aria-label="Dismiss undo banner"
                 onClick={proseReplace.onDismissUndo}
               >
@@ -412,8 +429,7 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
                         turn,
                         overridesByTurnId,
                       );
-                      const effectiveDisabled =
-                        turn.would_become_empty && !overrideValue.trim();
+                      const effectiveDisabled = !overrideValue.trim();
 
                       return (
                         <div key={turn.turn_id} className="prose-replace-turn-card">
@@ -486,8 +502,20 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
                                   ...prev,
                                   [turn.turn_id]: nextVal,
                                 }));
-                                if (nextVal.trim() && !isChecked) {
-                                  toggleChecked(turn.turn_id);
+                                if (nextVal.trim()) {
+                                  if (!isChecked) {
+                                    setCheckedIds((prev) => {
+                                      const next = new Set(prev);
+                                      next.add(turn.turn_id);
+                                      return next;
+                                    });
+                                  }
+                                } else if (isChecked) {
+                                  setCheckedIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.delete(turn.turn_id);
+                                    return next;
+                                  });
                                 }
                               }}
                             />

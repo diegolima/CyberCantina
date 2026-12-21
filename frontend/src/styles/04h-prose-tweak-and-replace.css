@@ -8,9 +8,9 @@
   border-radius: 999px;
   font-size: 0.7rem;
   font-weight: 600;
-  color: var(--accent-amber);
-  background: color-mix(in srgb, var(--accent-amber) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-amber) 34%, transparent);
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
 }
 
 .turn-edited-revert-btn {
@@ -44,8 +44,8 @@
   margin: 8px 0 4px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: var(--surface-2, rgba(15, 23, 42, 0.72));
-  border: 1px solid color-mix(in srgb, var(--accent-cyan) 36%, var(--border-subtle));
+  background: var(--surface-dark-med);
+  border: 1px solid var(--cyan-border-subtle);
 }
 
 .turn-prose-editor-textarea {
@@ -56,7 +56,7 @@
   padding: 9px 11px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-1, rgba(9, 13, 24, 0.85));
+  background: var(--bg-deep);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.94rem;
@@ -66,7 +66,7 @@
 .turn-prose-editor-textarea:focus {
   outline: none;
   border-color: var(--accent-cyan);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-cyan) 22%, transparent);
+  box-shadow: 0 0 0 2px var(--cyan-bg);
 }
 
 .turn-prose-editor-note {
@@ -82,18 +82,18 @@
   padding: 6px 9px;
   border-radius: 7px;
   font-size: 0.76rem;
-  color: var(--accent-amber);
-  background: color-mix(in srgb, var(--accent-amber) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-amber) 32%, transparent);
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
 }
 
 .turn-prose-editor-error {
   padding: 6px 9px;
   border-radius: 7px;
   font-size: 0.76rem;
-  color: var(--accent-rose);
-  background: color-mix(in srgb, var(--accent-rose) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-rose) 34%, transparent);
+  color: var(--rose-fg);
+  background: var(--rose-bg-subtle);
+  border: 1px solid var(--rose-border);
 }
 
 .turn-prose-editor-actions {
@@ -131,8 +131,8 @@
   gap: 4px;
   padding: 3px 8px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent-cyan) 32%, var(--border-subtle));
-  background: color-mix(in srgb, var(--accent-cyan) 8%, transparent);
+  border: 1px solid var(--cyan-border-subtle);
+  background: var(--cyan-bg-subtle);
   color: var(--text-primary);
   font-size: 0.72rem;
   font-weight: 600;
@@ -141,7 +141,7 @@
 
 .prose-diag-replace-btn:hover {
   border-color: var(--accent-cyan);
-  background: color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+  background: var(--cyan-bg);
 }
 
 .prose-replace-panel {
@@ -151,7 +151,7 @@
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-2, rgba(15, 23, 42, 0.56));
+  background: var(--bg-panel);
 }
 
 .prose-replace-header {
@@ -191,15 +191,35 @@
   padding: 7px 10px;
   border-radius: 8px;
   font-size: 0.78rem;
-  color: var(--accent-amber);
-  background: color-mix(in srgb, var(--accent-amber) 11%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-amber) 34%, transparent);
+  color: var(--amber-fg);
+  background: var(--amber-bg-subtle);
+  border: 1px solid var(--amber-border-subtle);
 }
 
 .prose-replace-undo-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.prose-replace-dismiss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--amber-fg);
+  cursor: pointer;
+}
+
+.prose-replace-dismiss-btn:hover {
+  background: var(--amber-bg);
+  border-color: var(--amber-border-subtle);
+  color: var(--text-primary);
 }
 
 .prose-replace-body {
@@ -227,7 +247,7 @@
   padding: 6px 9px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-1, rgba(9, 13, 24, 0.85));
+  background: var(--bg-deep);
   color: var(--text-primary);
   font-size: 0.82rem;
 }
@@ -258,8 +278,8 @@
 
 .prose-replace-variant-chip.active {
   border-color: var(--accent-cyan);
-  color: var(--accent-cyan);
-  background: color-mix(in srgb, var(--accent-cyan) 12%, transparent);
+  color: var(--cyan-fg);
+  background: var(--cyan-bg-subtle);
 }
 
 .prose-replace-controls {
@@ -289,7 +309,7 @@
 }
 
 .prose-replace-scope-btn.active {
-  background: color-mix(in srgb, var(--accent-cyan) 16%, transparent);
+  background: var(--cyan-bg);
   color: var(--text-primary);
 }
 
@@ -299,7 +319,7 @@
   gap: 10px;
   flex-wrap: wrap;
   font-size: 0.74rem;
-  color: var(--text-secondary, var(--text-muted));
+  color: var(--text-secondary);
 }
 
 .prose-replace-toggles label {
@@ -319,7 +339,7 @@
   color: var(--text-muted);
   padding: 6px 9px;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--surface-1, rgba(9, 13, 24, 0.7)) 75%, transparent);
+  background: var(--surface-dark-soft);
   border: 1px solid var(--border-subtle);
 }
 
@@ -338,7 +358,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-1, rgba(9, 13, 24, 0.72));
+  background: var(--bg-card);
 }
 
 .prose-replace-turn-head {
@@ -369,24 +389,24 @@
 .prose-replace-snippet {
   font-size: 0.77rem;
   line-height: 1.45;
-  color: var(--text-muted);
+  color: var(--text-soft);
   padding: 4px 7px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--surface-dark-soft);
   word-break: break-word;
 }
 
 .prose-replace-snippet-del {
-  color: var(--accent-rose);
-  background: color-mix(in srgb, var(--accent-rose) 14%, transparent);
+  color: var(--rose-fg);
+  background: var(--rose-bg-subtle);
   text-decoration: line-through;
   padding: 0 3px;
   border-radius: 3px;
 }
 
 .prose-replace-snippet-ins {
-  color: var(--accent-emerald);
-  background: color-mix(in srgb, var(--accent-emerald) 14%, transparent);
+  color: var(--emerald-fg);
+  background: var(--emerald-bg-subtle);
   padding: 0 3px;
   border-radius: 3px;
 }
@@ -398,7 +418,7 @@
   padding: 7px 9px;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-1, rgba(9, 13, 24, 0.9));
+  background: var(--bg-deep);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.82rem;

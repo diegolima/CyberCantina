@@ -4,12 +4,14 @@ import type {
   CampaignStateBundle,
   CharacterRecord,
   LocationNode,
+  ProseDiagnosticsResponse,
   ProseReplacePreviewResponse,
   TurnNodeRecord,
   TurnProsePatchRecord,
 } from "../../../types";
 import { patchTurnProseEditsInBundle } from "../../../utils/turnDelta";
 import { countTurnDescendantBranches } from "../../../utils/turnTree";
+import { ContextHealthProseTab } from "../ContextHealthProseTab";
 import { TurnFooterBar } from "../turnCard/TurnFooterBar";
 import { TurnProseEditor } from "../turnCard/TurnProseEditor";
 import { ProseReplacePanel } from "../proseDiagnostics/ProseReplacePanel";
@@ -254,8 +256,8 @@ describe("TurnFooterBar & TurnProseEditor SSR", () => {
     expect(html).toContain(">Revert<");
   });
 
-  it("disables Tweak with reason tooltip on rewritten POV cards", () => {
-    const html = ReactDOMServer.renderToStaticMarkup(
+  it("disables Tweak with reason tooltip on rewritten POV cards and phase5_pending turns", () => {
+    const htmlPov = ReactDOMServer.renderToStaticMarkup(
       <TurnFooterBar
         {...baseFooterProps()}
         showTweakButton
@@ -264,8 +266,20 @@ describe("TurnFooterBar & TurnProseEditor SSR", () => {
         onCancelTweak={vi.fn()}
       />,
     );
-    expect(html).toContain("disabled");
-    expect(html).toContain("Switch to canonical view or original POV to edit prose");
+    expect(htmlPov).toContain("disabled");
+    expect(htmlPov).toContain("Switch to canonical view or original POV to edit prose");
+
+    const htmlPending = ReactDOMServer.renderToStaticMarkup(
+      <TurnFooterBar
+        {...baseFooterProps()}
+        showTweakButton
+        tweakDisabledReason="Wait for State Sync to finish before editing prose"
+        onStartTweak={vi.fn()}
+        onCancelTweak={vi.fn()}
+      />,
+    );
+    expect(htmlPending).toContain("disabled");
+    expect(htmlPending).toContain("Wait for State Sync to finish before editing prose");
   });
 
   it("hides Edited pill inside closed chapters", () => {
@@ -365,6 +379,72 @@ describe("ProseReplacePanel & proseReplaceHelpers", () => {
         new_prose: "Custom cedar text.",
       },
     ]);
+
+    // Clearing an inline override to empty excludes that turn from counts & apply payload
+    expect(countSelectedMatches(samplePreview, checked, { t_2: "   " })).toEqual({
+      selectedTurns: 0,
+      selectedMatches: 0,
+    });
+    expect(buildApplyEditsPayload(samplePreview, checked, { t_2: "   " })).toEqual([]);
+  });
+
+  it("renders ProseReplacePanel and Replace… buttons inside ContextHealthProseTab", () => {
+    const diagnostics: ProseDiagnosticsResponse = {
+      campaign_id: "camp_1",
+      leaf_turn_id: "t_3",
+      window_requested: 20,
+      analyzed_turn_count: 5,
+      total_words: 300,
+      total_sentences: 20,
+      lexical_diversity_mattr: 0.72,
+      overall_status: "elevated",
+      repeated_phrases: [
+        {
+          phrase: "neon rain",
+          ngram_size: 2,
+          count: 4,
+          turn_count: 3,
+          turn_depths: [1, 2, 3],
+          sample_snippet: "Neon rain slicked the glass.",
+          severity: "medium",
+          hint_text: "Vary weather imagery.",
+        },
+      ],
+      mannerism_hits: [
+        {
+          family_id: "breath_exhale",
+          family_label: "Breath & Sigh Tics",
+          matched_variants: ["let out a breath"],
+          count: 3,
+          turn_count: 3,
+          turn_depths: [1, 2, 3],
+          speaker_names: ["Kira"],
+          severity: "high",
+          hint_text: "Show tension through posture instead of sighs.",
+        },
+      ],
+      sentence_openers: [
+        {
+          opener: "she felt",
+          count: 5,
+          turn_count: 3,
+          share_pct: 25,
+          turn_depths: [1, 2, 3],
+          severity: "medium",
+          hint_text: "Lead with concrete action or sensory detail.",
+        },
+      ],
+      corrective_hints: [],
+    };
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <ContextHealthProseTab
+        campaignId="camp_1"
+        leafTurnId="t_3"
+        initialDiagnostics={diagnostics}
+      />,
+    );
+    expect(html).toContain("data-prose-replace-panel=\"true\"");
+    expect(html.split(">Replace…<").length - 1).toBe(3);
   });
 
   it("renders preview skip counts, badges, variant chips, and undo banner", () => {

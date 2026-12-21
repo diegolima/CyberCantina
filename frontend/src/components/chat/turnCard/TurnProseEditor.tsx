@@ -59,6 +59,7 @@ export const TurnProseEditor: React.FC<TurnProseEditorProps> = ({
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopImmediatePropagation?.();
       if (!busy) onCancel();
       return;
     }
@@ -69,8 +70,21 @@ export const TurnProseEditor: React.FC<TurnProseEditorProps> = ({
     }
   };
 
+  const handleContainerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopImmediatePropagation?.();
+      if (!busy) onCancel();
+    }
+  };
+
   return (
-    <div className="turn-prose-editor" data-turn-prose-editor={turnId}>
+    <div
+      className="turn-prose-editor"
+      data-turn-prose-editor={turnId}
+      onKeyDown={handleContainerKeyDown}
+    >
       <p className="turn-prose-editor-note">
         Edits prose only — mood, inventory, and world state stay unchanged.
       </p>

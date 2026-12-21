@@ -1,15 +1,15 @@
 ---
 feature: prose-tweak-and-replace
-target_version: TBD
+target_version: 0.143.0
 document_type: frd
-status: draft
+status: completed
 last_updated: 2026-12-21
 ---
 
 # Feature Requirements Document (FRD)
 ## Manual Prose Tweak & Scoped Mass Search/Replace
 
-**Status:** Draft (post-audit; awaiting explicit approval before implementation)  
+**Status:** Completed (`0.143.0`)  
 **Scope:**
 - **Backend:**
   - `backend/app/db/schema.sql`, `backend/app/db/migrations/versions/m0020_turn_original_raw_prose.py`

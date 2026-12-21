@@ -1,15 +1,15 @@
 ---
 feature: prose-tweak-and-replace
-target_version: TBD
+target_version: 0.143.0
 document_type: review
-status: draft
+status: completed
 last_updated: 2026-12-21
 ---
 
 # Pre-Implementation Architectural Review
 ## Manual Prose Tweak & Scoped Mass Search/Replace
 
-**Status:** Draft (post-audit; awaiting explicit approval before implementation)  
+**Status:** Completed (`0.143.0`)  
 
 ---
 

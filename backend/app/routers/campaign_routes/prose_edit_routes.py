@@ -24,6 +24,7 @@ from app.schemas.prose_edit import (
     ProseReplacePreviewResponse,
     ProseReplacePreviewTurn,
     ProseReplaceTurnEditItem,
+    ProseReplaceUndoItem,
     ProseReplaceUndoRequest,
     ProseReplaceUndoResponse,
     TurnProseEditResponse,
@@ -277,6 +278,27 @@ async def undo_campaign_prose_replace(
     current_user: UserProfile = Depends(get_current_user),
 ) -> ProseReplaceUndoResponse:
     """Atomically restore pre-batch prose snapshots from the last mass-replace apply."""
+    normalized_items: list[ProseReplaceUndoItem] = []
+    for item in req.items:
+        prev_prose = normalize_manual_prose(item.previous_raw_prose)
+        if not prev_prose:
+            raise HTTPException(
+                status_code=422,
+                detail="One or more undo snapshots would leave a turn's prose empty.",
+            )
+        prev_orig: str | None = None
+        if item.previous_original_raw_prose is not None:
+            cleaned_orig = normalize_manual_prose(item.previous_original_raw_prose)
+            if cleaned_orig and cleaned_orig != prev_prose:
+                prev_orig = cleaned_orig
+        normalized_items.append(
+            ProseReplaceUndoItem(
+                turn_id=item.turn_id,
+                previous_raw_prose=prev_prose,
+                previous_original_raw_prose=prev_orig,
+            )
+        )
+
     try:
         async with owned_campaign_turn_lock(
             campaign_id,
@@ -286,7 +308,7 @@ async def undo_campaign_prose_replace(
             restored_turns = await asyncio.to_thread(
                 repo.undo_prose_replace_batch,
                 campaign_id,
-                items=req.items,
+                items=normalized_items,
                 owner_id=current_user.id,
             )
             restored_ids = [t.turn_id for t in restored_turns]

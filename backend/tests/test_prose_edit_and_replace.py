@@ -622,3 +622,195 @@ def test_prose_edit_invalid_json_telemetry_does_not_block(tmp_path: Path) -> Non
     patch_rec, _ = repo.update_turn_prose(campaign.id, t1.id, new_prose="After.", owner_id=user.id)
     assert patch_rec.raw_prose == "After."
     assert json.dumps(patch_rec.model_dump())
+
+
+def test_negative_cases_undo_apply_preview_revert_and_state_immutability(
+    api_env: tuple[TestClient, CantinaRepository, Path],
+    api_user_factory,
+) -> None:
+    client, repo, _ = api_env
+    headers_a, user_a, _ = api_user_factory("prose_neg_owner")
+    headers_b, _, _ = api_user_factory("prose_neg_other")
+
+    _, _, char, campaign, root = _seed_campaign(repo, user_a)
+    t1 = _save_turn(repo, turn_id="neg_t1", campaign_id=campaign.id, parent=root, actor_id=char.id, raw_prose="Closed ozone.")
+    t2 = _save_turn(repo, turn_id="neg_t2", campaign_id=campaign.id, parent=t1, actor_id=char.id, raw_prose="Open ozone one.")
+    t3 = _save_turn(repo, turn_id="neg_t3", campaign_id=campaign.id, parent=t2, actor_id=char.id, raw_prose="Open ozone two.")
+    t_syn = _save_turn(repo, turn_id="neg_syn", campaign_id=campaign.id, parent=t3, actor_id="__arrival__", raw_prose="Arrived ozone.")
+    t_pend = _save_turn(
+        repo,
+        turn_id="neg_pend",
+        campaign_id=campaign.id,
+        parent=t_syn,
+        actor_id=char.id,
+        raw_prose="Pending ozone.",
+        telemetry=TurnTelemetry(phase5_pending=True),
+    )
+    _insert_chapter(repo, chapter_id="ch_neg", campaign_id=campaign.id, start_turn_id=t1.id, end_turn_id=t1.id)
+    _set_active_leaf(repo, campaign.id, t_pend.id)
+
+    # Snapshot simulation state before edits to verify strict prose-only immutability
+    with repo._connect() as conn:
+        cs_before = conn.execute(
+            "SELECT * FROM character_states WHERE turn_id IN (?, ?) ORDER BY turn_id, character_id",
+            (t2.id, t3.id),
+        ).fetchall()
+        ws_before = conn.execute(
+            "SELECT * FROM world_state_snapshots WHERE turn_id IN (?, ?) ORDER BY turn_id",
+            (t2.id, t3.id),
+        ).fetchall()
+
+    # 1. Preview negative & skip-count cases
+    r_ws = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/preview",
+        headers=headers_a,
+        json={"search_text": "   ", "replace_text": "salt"},
+    )
+    assert r_ws.status_code == 422
+
+    r_bad_leaf = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/preview",
+        headers=headers_a,
+        json={"search_text": "ozone", "leaf_turn_id": "nonexistent_turn"},
+    )
+    assert r_bad_leaf.status_code == 404
+
+    r_prev_forbid = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/preview",
+        headers=headers_b,
+        json={"search_text": "ozone"},
+    )
+    assert r_prev_forbid.status_code == 404
+
+    r_skips = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/preview",
+        headers=headers_a,
+        json={"search_text": "ozone", "scope": "all_unchaptered"},
+    )
+    assert r_skips.status_code == 200
+    skips = r_skips.json()
+    assert skips["skipped_closed_chapter_count"] == 1
+    assert skips["skipped_synthetic_count"] == 1
+    assert skips["skipped_pending_count"] == 1
+
+    # 2. Revert negative cases (closed chapter + phase5_pending)
+    assert client.post(f"/api/campaigns/{campaign.id}/turns/{t1.id}/prose/revert", headers=headers_a).status_code == 409
+    assert client.post(f"/api/campaigns/{campaign.id}/turns/{t_pend.id}/prose/revert", headers=headers_a).status_code == 409
+
+    # 3. Apply negative cases (duplicate, empty, closed chapter mid-batch rolls back atomically)
+    r_dup_apply = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/apply",
+        headers=headers_a,
+        json={
+            "edits": [
+                {"turn_id": t2.id, "expected_current_prose": t2.raw_prose, "new_prose": "Dup 1."},
+                {"turn_id": t2.id, "expected_current_prose": t2.raw_prose, "new_prose": "Dup 2."},
+            ]
+        },
+    )
+    assert r_dup_apply.status_code == 400
+
+    r_empty_apply = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/apply",
+        headers=headers_a,
+        json={"edits": [{"turn_id": t2.id, "expected_current_prose": t2.raw_prose, "new_prose": "  \x00  "}]},
+    )
+    assert r_empty_apply.status_code == 422
+
+    r_closed_batch = client.post(
+        f"/api/campaigns/{campaign.id}/prose-replace/apply",
+        headers=headers_a,
+        json={
+            "edits": [
+                {"turn_id": t2.id, "expected_current_prose": t2.raw_prose, "new_prose": "Should rollback."},
+                {"turn_id": t1.id, "expected_current_prose": t1.raw_prose, "new_prose": "Locked turn."},
+            ]
+        },
+    )
+    assert r_closed_batch.status_code == 409
+    assert repo.get_turn_node(t2.id).raw_prose == t2.raw_prose
+
+    # 4. API route embedding-failure resilience (200 with verbatim_reindexed=False, no leaked exception text)
+    async def _boom_embed(texts, is_query=False):
+        raise RuntimeError("SECRET_EMBEDDER_STACK_TRACE")
+
+    with patch.object(vs_module, "_resolve_batch_embeddings", side_effect=_boom_embed):
+        r_resilient = client.patch(
+            f"/api/campaigns/{campaign.id}/turns/{t2.id}/prose",
+            headers=headers_a,
+            json={"raw_prose": "Open brine one."},
+        )
+    assert r_resilient.status_code == 200
+    assert r_resilient.json()["verbatim_reindexed"] is False
+    assert "SECRET_EMBEDDER_STACK_TRACE" not in r_resilient.text
+    assert repo.get_turn_node(t2.id).raw_prose == "Open brine one."
+
+    # 5. Undo negative cases & normalization (closed 409, dup 400, empty 422, foreign 404, orig==raw -> None)
+    assert (
+        client.post(
+            f"/api/campaigns/{campaign.id}/prose-replace/undo",
+            headers=headers_b,
+            json={"items": [{"turn_id": t2.id, "previous_raw_prose": "Restore."}]},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/campaigns/{campaign.id}/prose-replace/undo",
+            headers=headers_a,
+            json={"items": [{"turn_id": t1.id, "previous_raw_prose": "Locked restore."}]},
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/campaigns/{campaign.id}/prose-replace/undo",
+            headers=headers_a,
+            json={
+                "items": [
+                    {"turn_id": t2.id, "previous_raw_prose": "A."},
+                    {"turn_id": t2.id, "previous_raw_prose": "B."},
+                ]
+            },
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/api/campaigns/{campaign.id}/prose-replace/undo",
+            headers=headers_a,
+            json={"items": [{"turn_id": t2.id, "previous_raw_prose": "  \x07\r\n  "}]},
+        ).status_code
+        == 422
+    )
+    with patch.object(vs_module, "_resolve_batch_embeddings", side_effect=_boom_embed):
+        r_undo_norm = client.post(
+            f"/api/campaigns/{campaign.id}/prose-replace/undo",
+            headers=headers_a,
+            json={
+                "items": [
+                    {
+                        "turn_id": t2.id,
+                        "previous_raw_prose": "  Open ozone one.\r\n",
+                        "previous_original_raw_prose": "Open ozone one.",
+                    }
+                ]
+            },
+        )
+    assert r_undo_norm.status_code == 200
+    assert r_undo_norm.json()["updated_turns"][0]["raw_prose"] == "Open ozone one."
+    assert r_undo_norm.json()["updated_turns"][0]["original_raw_prose"] is None
+
+    # 6. Verify character_states and world_state_snapshots stayed byte-identical
+    with repo._connect() as conn:
+        cs_after = conn.execute(
+            "SELECT * FROM character_states WHERE turn_id IN (?, ?) ORDER BY turn_id, character_id",
+            (t2.id, t3.id),
+        ).fetchall()
+        ws_after = conn.execute(
+            "SELECT * FROM world_state_snapshots WHERE turn_id IN (?, ?) ORDER BY turn_id",
+            (t2.id, t3.id),
+        ).fetchall()
+    assert [tuple(r) for r in cs_before] == [tuple(r) for r in cs_after]
+    assert [tuple(r) for r in ws_before] == [tuple(r) for r in ws_after]
+

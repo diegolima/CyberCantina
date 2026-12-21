@@ -35,12 +35,19 @@ export function resolveOverrideProse(
 export function countSelectedMatches(
   preview: ProseReplacePreviewResponse | null,
   checkedIds: ReadonlySet<string>,
+  overridesByTurnId?: Readonly<Record<string, string>>,
 ): { selectedTurns: number; selectedMatches: number } {
   if (!preview) return { selectedTurns: 0, selectedMatches: 0 };
   let selectedTurns = 0;
   let selectedMatches = 0;
   for (const m of preview.matches) {
     if (!checkedIds.has(m.turn_id)) continue;
+    if (
+      overridesByTurnId &&
+      !resolveOverrideProse(m, overridesByTurnId).trim()
+    ) {
+      continue;
+    }
     selectedTurns += 1;
     selectedMatches += m.match_count;
   }

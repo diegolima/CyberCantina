@@ -260,6 +260,7 @@ class TurnsProseEditMixin:
             raise DomainUnprocessableError(_ERR_EMPTY_PROSE)
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             camp_row = _require_campaign_row_conn(conn, campaign_id, owner_id)
             row = conn.execute(
                 """
@@ -308,6 +309,9 @@ class TurnsProseEditMixin:
                 ),
                 _format_shared_branch_warning(branch_count),
             )
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -321,6 +325,7 @@ class TurnsProseEditMixin:
         """Restore a tweaked turn's raw_prose back to its original_raw_prose."""
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             camp_row = _require_campaign_row_conn(conn, campaign_id, owner_id)
             row = conn.execute(
                 """
@@ -365,6 +370,9 @@ class TurnsProseEditMixin:
                 ),
                 _format_shared_branch_warning(branch_count),
             )
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -627,8 +635,12 @@ class TurnsProseEditMixin:
                 conn, campaign_id, set(active_branch_ids)
             )
 
+            seen_ids: set[str] = set()
             restored: list[TurnProsePatchRecord] = []
             for item in items:
+                if item.turn_id in seen_ids:
+                    raise DomainBadRequestError("Duplicate turn ID in undo batch.")
+                seen_ids.add(item.turn_id)
                 if not item.previous_raw_prose or not item.previous_raw_prose.strip():
                     raise DomainUnprocessableError(_ERR_EMPTY_PROSE)
                 row = conn.execute(
