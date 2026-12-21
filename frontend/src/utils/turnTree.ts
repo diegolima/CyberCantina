@@ -173,3 +173,39 @@ export function findChapterForTurnIdInTree(
   }
   return null;
 }
+
+/**
+ * Count distinct timeline leaves reachable from `turnId`.
+ * Returns `>= 2` when `turnId` is an ancestor shared by multiple sibling/descendant branches.
+ */
+export function countTurnDescendantBranches(
+  nodes: readonly TurnTreeNodeLike[],
+  turnId: string | null | undefined,
+): number {
+  if (!turnId || nodes.length === 0) return 1;
+  const childrenByParent = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!node.parent_turn_id) continue;
+    const list = childrenByParent.get(node.parent_turn_id);
+    if (list) {
+      list.push(node.id);
+    } else {
+      childrenByParent.set(node.parent_turn_id, [node.id]);
+    }
+  }
+  let leafCount = 0;
+  const stack: string[] = [turnId];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const children = childrenByParent.get(cur);
+    if (!children || children.length === 0) {
+      leafCount += 1;
+    } else {
+      for (const childId of children) stack.push(childId);
+    }
+  }
+  return Math.max(1, leafCount);
+}

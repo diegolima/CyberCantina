@@ -72,6 +72,7 @@ class TurnNodeRecord(BaseModel):
         description="Character ID acting as the POV author on this turn (null on unbackfilled legacy turns).",
     )
     raw_prose: str
+    original_raw_prose: str | None = None
     cognition: CognitionBlock
     cognitions: dict[str, CognitionBlock] = Field(
         default_factory=dict,

@@ -24,6 +24,7 @@ import { useChatTurnInspection } from "./chat/hooks/useLazyTurnInspection";
 import { useComposerSlashAndMentions } from "./chat/hooks/useComposerSlashAndMentions";
 import { useDirectorChoicesState } from "./chat/hooks/useDirectorChoicesState";
 import { useProseGuidanceState } from "./chat/hooks/useProseGuidanceState";
+import { useProseEditActions } from "./chat/hooks/useProseEditActions";
 import { useProseVarietyAutoState } from "./chat/hooks/useProseVarietyAutoState";
 import { useTurnEditAndActions } from "./chat/hooks/useTurnEditAndActions";
 import { useTurnSubmission } from "./chat/hooks/useTurnSubmission";
@@ -249,6 +250,12 @@ export const ChatStage: React.FC<ChatStageProps> = ({
   const proseVarietyAuto = useProseVarietyAutoState({
     bundle,
     onPatchCampaignWorldSettings,
+  });
+  const proseEditActions = useProseEditActions({
+    bundle,
+    onCampaignBundleChange,
+    onCancelPromptEdit: () => handleCancelEditRef.current(),
+    bumpDiagnosticsRefreshNonce: proseVarietyAuto.bumpDiagnosticsRefreshNonce,
   });
 
   const handleOpenProseVarietyModal = () => {
@@ -567,7 +574,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         showJumpToLatest={showJumpToLatest} setShowJumpToLatest={setShowJumpToLatest}
         onToggleArrivalCard={stageEffects.handleToggleArrivalCard} onToggleCognition={stageEffects.toggleCognition}
         onToggleMemories={turnInspection.handleToggleMemories} onCheckoutTurn={onCheckoutTurn}
-        onBranchFromTurn={turnEditActions.handleBranchFromTurn} onStartEdit={turnEditActions.handleStartEdit}
+        onBranchFromTurn={turnEditActions.handleBranchFromTurn} onStartEdit={(t) => { proseEditActions.cancelTweak(); turnEditActions.handleStartEdit(t); }}
         onCancelEdit={turnEditActions.handleCancelEdit} onSwipeRegenerate={turnEditActions.handleSwipeRegenerate}
         onRetryWithRoute={turnEditActions.handleRetryWithRoute} onDeleteLast={turnEditActions.handleDeleteLast}
         setActiveAgentModal={setActiveAgentModal} onUpdateTurnBookmark={onUpdateTurnBookmark}
@@ -577,6 +584,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
         onRetryPhase5={onRetryPhase5} onDismissStreamError={onDismissStreamError}
         gmTalk={gmTalk} povSwitch={povSwitch} gmUnlockLore={gmUnlockLore}
         onOpenCodex={onOpenCodex} onOpenPartyModal={onOpenPartyModal} onOpenMechanicsHelp={onOpenMechanicsHelp}
+        proseEdit={proseEditActions.turnFeedProseEdit}
       />
 
       {/* Quick Action Bar + Composer (Shared between Story Mode and GM Talk Mode) */}
@@ -772,6 +780,7 @@ export const ChatStage: React.FC<ChatStageProps> = ({
           onToggleAutoMode: (enabled) => { void proseVarietyAuto.toggleAutoMode(enabled); },
           onChangeSensitivity: (sensitivity) => { void proseVarietyAuto.setSensitivity(sensitivity); },
           onUnmuteSnooze: (hintId) => { void proseVarietyAuto.unmuteAutoHint(hintId); },
+          proseReplace: proseEditActions.proseReplaceModalConfig,
         }}
       />
     </main>

@@ -5,6 +5,7 @@ from __future__ import annotations
 from app.db.repos.turns.bundles import TurnsBundlesMixin
 from app.db.repos.turns.episodes_and_rollback import TurnsEpisodesRollbackMixin
 from app.db.repos.turns.post_clerk import TurnsPostClerkMixin
+from app.db.repos.turns.prose_edit import TurnsProseEditMixin
 from app.db.repos.turns.props_and_hydration import (
     TurnsHydrationMixin,
     _merge_spawned_props,
@@ -21,6 +22,7 @@ class TurnsBranchesMixin(
     TurnsBundlesMixin,
     TurnsEpisodesRollbackMixin,
     TurnsPostClerkMixin,
+    TurnsProseEditMixin,
     TurnsSaveMixin,
     TurnsHydrationMixin,
     TurnsSlimBundleMixin,
@@ -35,6 +37,7 @@ __all__ = [
     "TurnsEpisodesRollbackMixin",
     "TurnsHydrationMixin",
     "TurnsPostClerkMixin",
+    "TurnsProseEditMixin",
     "TurnsSaveMixin",
     "TurnsSlimBundleMixin",
     "TurnsSubtreeDeleteMixin",

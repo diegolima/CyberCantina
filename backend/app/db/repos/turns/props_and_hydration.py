@@ -765,6 +765,7 @@ class TurnsHydrationMixin:
                 else None
             ),
             raw_prose=r["raw_prose"],
+            original_raw_prose=r["original_raw_prose"] if "original_raw_prose" in keys and r["original_raw_prose"] else None,
             cognition=base_cog,
             cognitions=cognitions_map,
             cognition_character_names=cognition_names,

@@ -607,6 +607,7 @@ export interface TurnNodeRecord {
   actor_id: string;
   pov_actor_id?: string | null;
   raw_prose: string;
+  original_raw_prose?: string | null;
   cognition: CognitionBlock;
   cognitions?: Record<string, CognitionBlock>;
   cognition_character_names?: Record<string, string>;

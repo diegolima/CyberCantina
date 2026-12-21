@@ -3,6 +3,7 @@ import type {
   ModelProfile,
   Phase4BudgetReport,
   ProseAutoSensitivity,
+  ProseReplaceModalConfig,
 } from "../../types";
 import type { ActorSamplerContext } from "./proseDiagnosticsHelpers";
 import { formatTokenCount } from "./contextHealthHelpers";
@@ -18,6 +19,7 @@ export interface ProseVarietyAutoModalConfig {
   onToggleAutoMode?: (enabled: boolean) => void;
   onChangeSensitivity?: (sensitivity: ProseAutoSensitivity) => void;
   onUnmuteSnooze?: (hintId: string) => void;
+  proseReplace?: ProseReplaceModalConfig;
 }
 
 function formatZoneCountSuffix(

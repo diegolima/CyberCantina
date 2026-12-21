@@ -5,8 +5,10 @@ import type {
   CampaignTurnWindowMeta,
   CharacterStateSnapshot,
   PhaseTelemetrySummary,
+  ProseVarietySummary,
   TelemetryPhaseKey,
   TurnNodeRecord,
+  TurnProsePatchRecord,
   TurnSpeakerDisplay,
   TurnTelemetry,
   TurnTreeNodeSummary,
@@ -522,6 +524,52 @@ export function patchTurnBookmarkInBundle(
           }
         : node,
     ),
+  };
+}
+
+/**
+ * Patch only prose fields (raw_prose, original_raw_prose, raw_prose_preview) for edited turns
+ * without overwriting slim projections, speaker displays, or Fog-of-War redacted snapshots.
+ */
+export function patchTurnProseEditsInBundle(
+  prev: CampaignStateBundle | null,
+  updates: readonly TurnProsePatchRecord[],
+  proseVarietySummary?: ProseVarietySummary | null,
+): CampaignStateBundle | null {
+  if (!prev || updates.length === 0) return prev;
+  const byId = new Map<string, TurnProsePatchRecord>();
+  for (const item of updates) {
+    if (item.campaign_id === prev.campaign.id) {
+      byId.set(item.turn_id, item);
+    }
+  }
+  if (byId.size === 0) return prev;
+
+  const patchTurn = (t: TurnNodeRecord): TurnNodeRecord => {
+    const upd = byId.get(t.id);
+    if (!upd) return t;
+    return {
+      ...t,
+      raw_prose: upd.raw_prose,
+      original_raw_prose: upd.original_raw_prose ?? null,
+    };
+  };
+
+  return {
+    ...prev,
+    active_branch_turns: prev.active_branch_turns.map(patchTurn),
+    all_turn_nodes: prev.all_turn_nodes.map(patchTurn),
+    turn_tree: prev.turn_tree?.map((node) => {
+      const upd = byId.get(node.id);
+      if (!upd) return node;
+      return {
+        ...node,
+        raw_prose_preview: upd.raw_prose_preview,
+      };
+    }),
+    ...(proseVarietySummary !== undefined
+      ? { prose_variety_summary: proseVarietySummary }
+      : {}),
   };
 }
 

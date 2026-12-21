@@ -27,6 +27,8 @@ import { MechanicsHelpButton } from "../shared/MechanicsHelpButton";
 import type { ProseVarietyAutoModalConfig } from "./ContextHealthZoneBar";
 import { ProseAutoModeBar } from "./proseDiagnostics/ProseAutoModeBar";
 import { ProseGuidanceImpactPanel } from "./proseDiagnostics/ProseGuidanceImpactPanel";
+import { ProseReplacePanel } from "./proseDiagnostics/ProseReplacePanel";
+import type { ProseReplacePrefill } from "./proseDiagnostics/proseReplaceHelpers";
 import { ProseTrendSparkline } from "./proseDiagnostics/ProseTrendSparkline";
 import { ProseTurnPresenceStrip } from "./proseDiagnostics/ProseTurnPresenceStrip";
 import {
@@ -92,6 +94,15 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(initialDiagnosticsError);
   const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const [batchAddedAny, setBatchAddedAny] = useState(false);
+  const [replacePrefill, setReplacePrefill] = useState<ProseReplacePrefill | null>(null);
+  const prefillReplace = (searchText: string, variants?: string[]) =>
+    setReplacePrefill({ searchText, variants, nonce: Date.now() });
+  const renderReplaceBtn = (searchText: string, variants?: string[]) =>
+    campaignId ? (
+      <button type="button" className="prose-diag-replace-btn" onClick={() => prefillReplace(searchText, variants)}>
+        Replace…
+      </button>
+    ) : null;
   const [providersList, setProvidersList] = useState<LLMProvider[]>([]);
   const reqSeqRef = useRef(0);
   const autoRefreshNonce = proseVarietyAuto?.diagnosticsRefreshNonce ?? 0;
@@ -459,6 +470,13 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
             onChangeSensitivity={proseVarietyAuto?.onChangeSensitivity}
             onUnmuteSnooze={proseVarietyAuto?.onUnmuteSnooze}
           />
+          <ProseReplacePanel
+            campaignId={campaignId}
+            leafTurnId={leafTurnId}
+            proseReplace={proseVarietyAuto?.proseReplace}
+            prefill={replacePrefill}
+            onApplied={() => setRefreshSeq((n) => n + 1)}
+          />
 
           {!effectiveAutoEnabled &&
             diagnostics.overall_status === "elevated" &&
@@ -615,12 +633,15 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
                                 </span>
                                 <span>{hit.family_label}</span>
                               </div>
-                              {renderHintButton(hit.hint_text, {
-                                hintId,
-                                category: "mannerism",
-                                targetTerm: hit.family_label,
-                                label: `${hit.family_label} (${hit.count}x)`,
-                              })}
+                              <div className="prose-diag-card-actions">
+                                {renderReplaceBtn(hit.matched_variants[0] ?? hit.family_label, hit.matched_variants)}
+                                {renderHintButton(hit.hint_text, {
+                                  hintId,
+                                  category: "mannerism",
+                                  targetTerm: hit.family_label,
+                                  label: `${hit.family_label} (${hit.count}x)`,
+                                })}
+                              </div>
                             </div>
                             <div className="prose-diag-meta">
                               <span>
@@ -666,12 +687,15 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
                                 </span>
                                 <span>&ldquo;{item.phrase}&rdquo;</span>
                               </div>
-                              {renderHintButton(item.hint_text, {
-                                hintId,
-                                category: "phrase",
-                                targetTerm: item.phrase,
-                                label: `'${item.phrase}' (${item.count}x)`,
-                              })}
+                              <div className="prose-diag-card-actions">
+                                {renderReplaceBtn(item.phrase)}
+                                {renderHintButton(item.hint_text, {
+                                  hintId,
+                                  category: "phrase",
+                                  targetTerm: item.phrase,
+                                  label: `'${item.phrase}' (${item.count}x)`,
+                                })}
+                              </div>
                             </div>
                             <div className="prose-diag-meta">
                               <span>
@@ -714,12 +738,15 @@ export const ContextHealthProseTab: React.FC<ContextHealthProseTabProps> = ({
                                 </span>
                                 <span>&ldquo;{item.opener}...&rdquo;</span>
                               </div>
-                              {renderHintButton(item.hint_text, {
-                                hintId,
-                                category: "opener",
-                                targetTerm: item.opener,
-                                label: `Opener '${item.opener}' (${item.share_pct.toFixed(1)}%)`,
-                              })}
+                              <div className="prose-diag-card-actions">
+                                {renderReplaceBtn(item.opener)}
+                                {renderHintButton(item.hint_text, {
+                                  hintId,
+                                  category: "opener",
+                                  targetTerm: item.opener,
+                                  label: `Opener '${item.opener}' (${item.share_pct.toFixed(1)}%)`,
+                                })}
+                              </div>
                             </div>
                             <div className="prose-diag-meta">
                               <span>

@@ -211,6 +211,13 @@ from app.routers.campaign_routes.turn_delete_routes import (  # noqa: F401
 from app.routers.campaign_routes.prose_diagnostics_routes import (  # noqa: F401
     get_campaign_prose_diagnostics,
 )
+from app.routers.campaign_routes.prose_edit_routes import (  # noqa: F401
+    apply_campaign_prose_replace,
+    preview_campaign_prose_replace,
+    revert_campaign_turn_prose,
+    undo_campaign_prose_replace,
+    update_campaign_turn_prose,
+)
 from app.routers.campaign_routes.lazy_turns_routes import (  # noqa: F401
     export_campaign_chapters_markdown,
     get_campaign_chapter,

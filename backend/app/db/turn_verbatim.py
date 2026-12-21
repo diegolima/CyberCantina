@@ -390,51 +390,10 @@ def _parse_verbatim_turn_metadata(
     return mentioned, remote_ids, remote_recaps, remote_cogs
 
 
-def collect_missing_turn_verbatim_rows(
+def _build_specs_for_turn_rows(
     conn: sqlite3.Connection,
-    *,
-    campaign_id: str | None = None,
+    turn_rows: Sequence[sqlite3.Row],
 ) -> list[tuple[str, str, TurnVerbatimIndexSpec]]:
-    """Find committed non-arrival turns lacking a turn_verbatim vector row and build their specs."""
-    if campaign_id is not None:
-        turn_rows = conn.execute(
-            """
-            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
-                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
-                   t.post_turn_json, t.cognitions_json
-            FROM turn_nodes t
-            JOIN campaigns c ON c.id = t.campaign_id
-            WHERE t.campaign_id = ?
-              AND t.actor_id NOT IN ('__arrival__', '__fast_travel__')
-              AND NOT EXISTS (
-                  SELECT 1 FROM vector_entries v
-                  WHERE v.campaign_id = t.campaign_id
-                    AND v.source_type = 'turn_verbatim'
-                    AND v.anchor_turn_id = t.id
-              )
-            ORDER BY t.depth_index ASC, t.created_at ASC
-            """,
-            (campaign_id,),
-        ).fetchall()
-    else:
-        turn_rows = conn.execute(
-            """
-            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
-                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
-                   t.post_turn_json, t.cognitions_json
-            FROM turn_nodes t
-            JOIN campaigns c ON c.id = t.campaign_id
-            WHERE t.actor_id NOT IN ('__arrival__', '__fast_travel__')
-              AND NOT EXISTS (
-                  SELECT 1 FROM vector_entries v
-                  WHERE v.campaign_id = t.campaign_id
-                    AND v.source_type = 'turn_verbatim'
-                    AND v.anchor_turn_id = t.id
-              )
-            ORDER BY t.campaign_id ASC, t.depth_index ASC, t.created_at ASC
-            """
-        ).fetchall()
-
     if not turn_rows:
         return []
 
@@ -501,3 +460,84 @@ def collect_missing_turn_verbatim_rows(
             results.append((cid, wid, spec))
 
     return results
+
+
+def collect_turn_verbatim_rows_for_turn_ids(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str,
+    turn_ids: Sequence[str],
+) -> list[tuple[str, str, TurnVerbatimIndexSpec]]:
+    """Build whisper- and remote-comms-safe turn_verbatim specs for explicit turn IDs."""
+    deduped = list(dict.fromkeys(str(tid) for tid in turn_ids if tid))
+    if not deduped:
+        return []
+    collected_rows: list[sqlite3.Row] = []
+    chunk_size = 500
+    for start in range(0, len(deduped), chunk_size):
+        chunk = deduped[start : start + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
+                   t.post_turn_json, t.cognitions_json
+            FROM turn_nodes t
+            JOIN campaigns c ON c.id = t.campaign_id
+            WHERE t.campaign_id = ?
+              AND t.actor_id NOT IN ('__arrival__', '__fast_travel__')
+              AND t.id IN ({placeholders})
+            ORDER BY t.depth_index ASC, t.created_at ASC
+            """,
+            (campaign_id, *chunk),
+        ).fetchall()
+        collected_rows.extend(rows)
+    return _build_specs_for_turn_rows(conn, collected_rows)
+
+
+def collect_missing_turn_verbatim_rows(
+    conn: sqlite3.Connection,
+    *,
+    campaign_id: str | None = None,
+) -> list[tuple[str, str, TurnVerbatimIndexSpec]]:
+    """Find committed non-arrival turns lacking a turn_verbatim vector row and build their specs."""
+    if campaign_id is not None:
+        turn_rows = conn.execute(
+            """
+            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
+                   t.post_turn_json, t.cognitions_json
+            FROM turn_nodes t
+            JOIN campaigns c ON c.id = t.campaign_id
+            WHERE t.campaign_id = ?
+              AND t.actor_id NOT IN ('__arrival__', '__fast_travel__')
+              AND NOT EXISTS (
+                  SELECT 1 FROM vector_entries v
+                  WHERE v.campaign_id = t.campaign_id
+                    AND v.source_type = 'turn_verbatim'
+                    AND v.anchor_turn_id = t.id
+              )
+            ORDER BY t.depth_index ASC, t.created_at ASC
+            """,
+            (campaign_id,),
+        ).fetchall()
+    else:
+        turn_rows = conn.execute(
+            """
+            SELECT t.id, t.campaign_id, c.world_id, c.character_id AS primary_char_id,
+                   t.depth_index, t.actor_id, t.user_message, t.raw_prose, t.pre_turn_json,
+                   t.post_turn_json, t.cognitions_json
+            FROM turn_nodes t
+            JOIN campaigns c ON c.id = t.campaign_id
+            WHERE t.actor_id NOT IN ('__arrival__', '__fast_travel__')
+              AND NOT EXISTS (
+                  SELECT 1 FROM vector_entries v
+                  WHERE v.campaign_id = t.campaign_id
+                    AND v.source_type = 'turn_verbatim'
+                    AND v.anchor_turn_id = t.id
+              )
+            ORDER BY t.campaign_id ASC, t.depth_index ASC, t.created_at ASC
+            """
+        ).fetchall()
+
+    return _build_specs_for_turn_rows(conn, turn_rows)

@@ -465,6 +465,7 @@ describe("Increment #8 decomposition compatibility, helpers, SSR contracts, and 
       ["04c-whispers-and-context-health.css", "features"],
       ["04g-turn-routing-popover.css", "features"],
       ["04d-prose-diagnostics.css", "features"],
+      ["04h-prose-tweak-and-replace.css", "features"],
       ["05a-composer-and-wand.css", "features"],
       ["05d-mentions-and-slash.css", "features"],
       ["05b-gm-talk-drawer.css", "features"],

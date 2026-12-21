@@ -5,7 +5,9 @@ import {
   Edit3,
   GitBranch,
   Globe,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -76,6 +78,15 @@ export interface TurnFooterBarProps {
     turnId: string,
     signal?: AbortSignal
   ) => Promise<string>;
+  showTweakButton?: boolean;
+  tweakDisabledReason?: string | null;
+  isTweakingThisTurn?: boolean;
+  isProseEdited?: boolean;
+  isRevertingProse?: boolean;
+  isInsideClosedChapter?: boolean;
+  onStartTweak?: () => void;
+  onCancelTweak?: () => void;
+  onRevertProse?: () => void;
 }
 
 export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
@@ -113,6 +124,15 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
   onOpenContextHealthForTurn,
   onUpdateTurnBookmark,
   onSummarizeTurnForBookmark,
+  showTweakButton = false,
+  tweakDisabledReason = null,
+  isTweakingThisTurn = false,
+  isProseEdited = false,
+  isRevertingProse = false,
+  isInsideClosedChapter = false,
+  onStartTweak,
+  onCancelTweak,
+  onRevertProse,
 }) => {
   const agentPills = !isRoot
     ? computeAgentPillSpecs(turn, bundle, phase4ProgressByTurn)
@@ -134,6 +154,26 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
               </>
             )}
           </span>
+          {isProseEdited && !isInsideClosedChapter && (
+            <span
+              className="turn-edited-pill"
+              title="Prose was manually edited (simulation state unchanged)"
+            >
+              <span>Edited</span>
+              {onRevertProse && (
+                <button
+                  type="button"
+                  className="turn-edited-revert-btn"
+                  disabled={isBusy || isDeletingTurn || isRevertingProse}
+                  onClick={onRevertProse}
+                  title="Revert prose to the model's original output"
+                >
+                  <RotateCcw size={10} aria-hidden="true" />
+                  <span>{isRevertingProse ? "…" : "Revert"}</span>
+                </button>
+              )}
+            </span>
+          )}
           <TurnProseModelPill
             turn={turn}
             routing={turn.routing}
@@ -282,6 +322,34 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
             </button>
           )}
 
+          {showTweakButton && onStartTweak && onCancelTweak && (
+            <button
+              type="button"
+              className={`btn turn-action-btn ${isTweakingThisTurn ? "btn-amber" : ""}`}
+              disabled={
+                isBusy ||
+                isDeletingTurn ||
+                isRevertingProse ||
+                (!isTweakingThisTurn && Boolean(tweakDisabledReason))
+              }
+              onClick={() => {
+                if (isTweakingThisTurn) {
+                  onCancelTweak();
+                } else {
+                  onStartTweak();
+                }
+              }}
+              title={
+                isTweakingThisTurn
+                  ? "Cancel prose editing"
+                  : tweakDisabledReason || "Edit this turn's prose in place (prose only)"
+              }
+            >
+              <Pencil size={12} />
+              <span>{isTweakingThisTurn ? "Tweaking..." : "Tweak"}</span>
+            </button>
+          )}
+
           {isLastTurn && (
             <button
               type="button"
@@ -301,7 +369,13 @@ export const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
               }
             >
               <Edit3 size={12} />
-              <span>{isEditingThisTurn ? "Editing..." : "Edit"}</span>
+              <span>
+                {isEditingThisTurn
+                  ? "Editing..."
+                  : showTweakButton
+                  ? "Edit Prompt"
+                  : "Edit"}
+              </span>
             </button>
           )}
 

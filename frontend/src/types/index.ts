@@ -8,6 +8,7 @@ export * from "./seed";
 export * from "./mechanics";
 export * from "./telemetry";
 export * from "./proseDiagnostics";
+export * from "./proseEdit";
 export * from "./magicWand";
 export * from "./turn";
 export * from "./fastTravel";

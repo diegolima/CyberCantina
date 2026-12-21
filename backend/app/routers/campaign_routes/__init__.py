@@ -136,6 +136,13 @@ from app.routers.campaign_routes.turn_delete_routes import (
 from app.routers.campaign_routes.prose_diagnostics_routes import (
     get_campaign_prose_diagnostics,
 )
+from app.routers.campaign_routes.prose_edit_routes import (
+    apply_campaign_prose_replace,
+    preview_campaign_prose_replace,
+    revert_campaign_turn_prose,
+    undo_campaign_prose_replace,
+    update_campaign_turn_prose,
+)
 from app.routers.campaign_routes.lazy_turns_routes import (
     export_campaign_chapters_markdown,
     get_campaign_chapter,
@@ -243,6 +250,11 @@ __all__ = [
     "preview_campaign_turn_subtree_delete",
     "delete_campaign_turn_subtree",
     "get_campaign_prose_diagnostics",
+    "update_campaign_turn_prose",
+    "revert_campaign_turn_prose",
+    "preview_campaign_prose_replace",
+    "apply_campaign_prose_replace",
+    "undo_campaign_prose_replace",
     "export_campaign_chapters_markdown",
     "get_campaign_chapter",
     "get_campaign_chapter_turns",

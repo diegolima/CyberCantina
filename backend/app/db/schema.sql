@@ -431,6 +431,7 @@ CREATE TABLE IF NOT EXISTS turn_nodes (
     actor_id TEXT NOT NULL,
     pov_actor_id TEXT NULL REFERENCES characters(id) ON DELETE RESTRICT,
     raw_prose TEXT NOT NULL,
+    original_raw_prose TEXT NULL,
     cognition_json TEXT NOT NULL,
     cognitions_json TEXT NULL,
     whispers_json TEXT NULL,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -14,9 +14,14 @@ import type {
   Phase4TurnProgress,
   RecalledMemoryItem,
   TurnBookmarkUpdatePayload,
+  TurnFeedProseEditConfig,
   TurnNodeRecord,
 } from "../../types";
-import type { TurnTreeNodeLike } from "../../utils/turnTree";
+import {
+  countTurnDescendantBranches,
+  type TurnTreeNodeLike,
+} from "../../utils/turnTree";
+import { getTurnTreeNodes } from "../../utils/turnTree";
 import {
   resolveActivePovActorId,
   resolveActivePovDisplayName,
@@ -37,6 +42,7 @@ import { shouldDeferTurnCardRendering } from "./stage/chatStageHelpers";
 import { TurnPreTurnBadges } from "./turnCard/TurnPreTurnBadges";
 import { TurnCognitionDrawer } from "./turnCard/TurnCognitionDrawer";
 import { TurnFooterBar } from "./turnCard/TurnFooterBar";
+import { TurnProseEditor } from "./turnCard/TurnProseEditor";
 
 export interface TurnCardProps {
   turn: TurnNodeRecord;
@@ -99,6 +105,7 @@ export interface TurnCardProps {
   isLoadingMemories?: boolean;
   memoriesLoadError?: string | null;
   onRetryMemories?: (turnId: string) => Promise<unknown> | void;
+  proseEdit?: TurnFeedProseEditConfig;
 }
 
 export const TurnCard: React.FC<TurnCardProps> = React.memo(({
@@ -153,6 +160,7 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   isLoadingMemories = false,
   memoriesLoadError = null,
   onRetryMemories,
+  proseEdit,
 }) => {
   const [selectedCognitionCharIdByTurn, setSelectedCognitionCharIdByTurn] =
     useState<Record<string, string>>({});
@@ -246,6 +254,28 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
   useEffect(() => {
     setShowCanonicalInGm(false);
   }, [turn.id, activePovId]);
+
+  const isTweakingThisTurn = Boolean(proseEdit && proseEdit.tweakingTurnId === turn.id);
+  const isPhase5Pending = Boolean(turn.telemetry?.phase5_pending);
+  const isProseEdited = Boolean(turn.original_raw_prose);
+  const showTweakButton = Boolean(proseEdit && !isInsideClosedChapter && !isArrivalTurn);
+  const tweakDisabledReason = povDisplay.isRewrittenView
+    ? "Switch to canonical view or original POV to edit prose"
+    : isPhase5Pending
+    ? "Wait for State Sync to finish before editing prose"
+    : null;
+  const cancelTweakRef = useRef(proseEdit?.onCancelTweak);
+  cancelTweakRef.current = proseEdit?.onCancelTweak;
+
+  useEffect(() => {
+    if (isTweakingThisTurn && povDisplay.isRewrittenView) {
+      cancelTweakRef.current?.();
+    }
+  }, [isTweakingThisTurn, povDisplay.isRewrittenView]);
+
+  const sharedBranchCount = isTweakingThisTurn
+    ? countTurnDescendantBranches(getTurnTreeNodes(bundle), turn.id)
+    : 1;
   const effectiveTurnPovId =
     turn.pov_actor_id?.trim() || (turn.depth_index > 0 ? personaCharId : null) || null;
   let personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
@@ -652,7 +682,22 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
             </div>
           )
         )}
-        <div className="prose-body">{renderFormattedProse(povDisplay.displayProse)}</div>
+        {isTweakingThisTurn && proseEdit ? (
+          <TurnProseEditor
+            turnId={turn.id}
+            initialProse={turn.raw_prose}
+            isEdited={isProseEdited}
+            isSaving={proseEdit.isSavingProse}
+            isReverting={proseEdit.revertingTurnId === turn.id}
+            error={proseEdit.proseEditError}
+            sharedBranchCount={sharedBranchCount}
+            onSave={proseEdit.onSaveTweak}
+            onCancel={proseEdit.onCancelTweak}
+            onRevert={isProseEdited ? proseEdit.onRevertTweak : undefined}
+          />
+        ) : (
+          <div className="prose-body">{renderFormattedProse(povDisplay.displayProse)}</div>
+        )}
 
         <TurnFooterBar
           turn={turn}
@@ -689,6 +734,21 @@ export const TurnCard: React.FC<TurnCardProps> = React.memo(({
           onOpenContextHealthForTurn={onOpenContextHealthForTurn}
           onUpdateTurnBookmark={onUpdateTurnBookmark}
           onSummarizeTurnForBookmark={onSummarizeTurnForBookmark}
+          showTweakButton={showTweakButton}
+          tweakDisabledReason={tweakDisabledReason}
+          isTweakingThisTurn={isTweakingThisTurn}
+          isProseEdited={isProseEdited}
+          isRevertingProse={proseEdit?.revertingTurnId === turn.id}
+          isInsideClosedChapter={isInsideClosedChapter}
+          onStartTweak={proseEdit ? () => proseEdit.onStartTweak(turn.id) : undefined}
+          onCancelTweak={proseEdit?.onCancelTweak}
+          onRevertProse={
+            proseEdit && isProseEdited
+              ? () => {
+                  void proseEdit.onRevertTweak(turn.id);
+                }
+              : undefined
+          }
         />
       </div>
       {!isRoot && arrivalNode}

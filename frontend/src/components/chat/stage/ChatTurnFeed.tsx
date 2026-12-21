@@ -17,6 +17,7 @@ import type {
   Phase3TurnProgress,
   Phase4TurnProgress,
   TurnInspectionDetailResponse,
+  TurnFeedProseEditConfig,
   TurnNodeRecord,
 } from "../../../types";
 import type { TurnTreeNodeLike } from "../../../utils/turnTree";
@@ -125,6 +126,7 @@ export interface ChatTurnFeedProps {
   onOpenCodex?: () => void;
   onOpenPartyModal?: () => void;
   onOpenMechanicsHelp?: (topicId: MechanicsTopicId) => void;
+  proseEdit?: TurnFeedProseEditConfig;
 }
 
 export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
@@ -191,6 +193,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
   onOpenCodex,
   onOpenPartyModal,
   onOpenMechanicsHelp,
+  proseEdit,
 }) => {
   const isSlimMode = bundle.bundle_mode === "slim";
   const loadedChaptersById = lazyTurns?.loadedChaptersById;
@@ -457,6 +460,7 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         isLoadingMemories={Boolean(inspectionLoadingByTurnId?.[turn.id])}
         memoriesLoadError={inspectionErrorsByTurnId?.[turn.id] ?? null}
         onRetryMemories={onRetryInspectionTurn}
+        proseEdit={proseEdit}
       />
     );
   };

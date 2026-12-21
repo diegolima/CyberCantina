@@ -12,6 +12,7 @@
 @import "./styles/04c-whispers-and-context-health.css" layer(features);
 @import "./styles/04g-turn-routing-popover.css" layer(features);
 @import "./styles/04d-prose-diagnostics.css" layer(features);
+@import "./styles/04h-prose-tweak-and-replace.css" layer(features);
 @import "./styles/05a-composer-and-wand.css" layer(features);
 @import "./styles/05d-mentions-and-slash.css" layer(features);
 @import "./styles/05b-gm-talk-drawer.css" layer(features);

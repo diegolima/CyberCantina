@@ -448,16 +448,16 @@ def _insert_turn_nodes(
             """
             INSERT INTO turn_nodes (
                 id, campaign_id, parent_turn_id, depth_index, user_message, actor_id, pov_actor_id,
-                raw_prose, cognition_json, cognitions_json, whispers_json,
+                raw_prose, original_raw_prose, cognition_json, cognitions_json, whispers_json,
                 pre_turn_json, post_turn_json, recalled_items_json, telemetry_json,
                 routing_json, is_bookmarked, user_note, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_tid, new_camp_id, new_parent, int(t.get("depth_index") or 0),
                 str(t.get("user_message") or ""), mapped_actor, mapped_pov,
-                str(t.get("raw_prose") or ""), str(t.get("cognition_json") or "{}"),
+                str(t.get("raw_prose") or ""), t.get("original_raw_prose"), str(t.get("cognition_json") or "{}"),
                 cognitions_json, whispers_json, pre_turn_json, post_turn_json,
                 recalled_json, t.get("telemetry_json"), imported_routing_json,
                 1 if t.get("is_bookmarked") else 0, t.get("user_note"),

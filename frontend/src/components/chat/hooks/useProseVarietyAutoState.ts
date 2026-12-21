@@ -153,6 +153,10 @@ export function useProseVarietyAutoState({
     [patchSettings]
   );
 
+  const bumpDiagnosticsRefreshNonce = useCallback(() => {
+    setDiagnosticsRefreshNonce((n) => n + 1);
+  }, []);
+
   return {
     summary,
     autoModeEnabled,
@@ -162,6 +166,7 @@ export function useProseVarietyAutoState({
     activeAutoHintIds,
     isUpdatingSettings,
     diagnosticsRefreshNonce,
+    bumpDiagnosticsRefreshNonce,
     toggleAutoMode,
     setSensitivity,
     snoozeAutoHint,

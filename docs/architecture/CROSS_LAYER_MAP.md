@@ -107,6 +107,9 @@
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/reveal` | `app.routers.campaign_routes.spatial_routes.toggle_campaign_prop_reveal` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/props/{prop_id}/transfer` | `app.routers.campaign_routes.spatial_routes.transfer_campaign_prop` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/prose-diagnostics` | `app.routers.campaign_routes.prose_diagnostics_routes.get_campaign_prose_diagnostics` | `ProseDiagnosticsResponse` | *(backend-only / test / SSE)* |
+| `POST` | `/api/campaigns/{campaign_id}/prose-replace/apply` | `app.routers.campaign_routes.prose_edit_routes.apply_campaign_prose_replace` | `ProseReplaceApplyResponse` | `frontend/src/api/proseEdit.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/prose-replace/preview` | `app.routers.campaign_routes.prose_edit_routes.preview_campaign_prose_replace` | `ProseReplacePreviewResponse` | `frontend/src/api/proseEdit.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/prose-replace/undo` | `app.routers.campaign_routes.prose_edit_routes.undo_campaign_prose_replace` | `ProseReplaceUndoResponse` | `frontend/src/api/proseEdit.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/save-world` | `app.routers.campaign_routes.save_world_routes.save_world_from_campaign` | `CampaignSaveWorldResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/save-world-preview` | `app.routers.campaign_routes.save_world_routes.get_campaign_save_world_preview` | `CampaignSaveWorldPreviewResponse` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/state` | `app.routers.campaign_routes.crud_and_state.get_campaign_state` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
@@ -120,6 +123,8 @@
 | `GET` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-preview` | `app.routers.campaign_routes.turn_delete_routes.preview_campaign_turn_subtree_delete` | `TurnDeletePreviewResponse` | `frontend/src/api/campaigns.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/delete-subtree` | `app.routers.campaign_routes.turn_delete_routes.delete_campaign_turn_subtree` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/campaigns/{campaign_id}/turns/{turn_id}/detail` | `app.routers.campaign_routes.lazy_turns_routes.get_campaign_turn_detail` | `TurnInspectionDetailResponse` | `frontend/src/api/campaigns.ts` |
+| `PATCH` | `/api/campaigns/{campaign_id}/turns/{turn_id}/prose` | `app.routers.campaign_routes.prose_edit_routes.update_campaign_turn_prose` | `TurnProseEditResponse` | `frontend/src/api/proseEdit.ts` |
+| `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/prose/revert` | `app.routers.campaign_routes.prose_edit_routes.revert_campaign_turn_prose` | `TurnProseEditResponse` | `frontend/src/api/proseEdit.ts` |
 | `POST` | `/api/campaigns/{campaign_id}/turns/{turn_id}/retry-phase5` | `app.routers.campaign_routes.turn_streaming.retry_turn_phase5` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `PATCH` | `/api/campaigns/{campaign_id}/world-settings` | `app.routers.campaign_routes.crud_and_state.update_campaign_world_settings` | `CampaignStateBundle` | `frontend/src/api/campaigns.ts` |
 | `GET` | `/api/characters` | `app.routers.characters.list_characters` | `list` | `frontend/src/api/characters.ts` |
@@ -471,6 +476,7 @@ erDiagram
 | `backend/app/db/migrations/versions/m0017_turn_pov_views.py` | Add turn_pov_views prefix-invariant POV projection cache table. |
 | `backend/app/db/migrations/versions/m0018_pov_replay_mode_default.py` | Update default pov_replay_mode from 'cut' to 'replay' for campaigns without a cut anchor. |
 | `backend/app/db/migrations/versions/m0019_item_directives.py` | Add directives column to location_props table. |
+| `backend/app/db/migrations/versions/m0020_turn_original_raw_prose.py` | Add nullable original_raw_prose column to turn_nodes table. |
 
 #### `app.db.repos`
 
@@ -521,6 +527,7 @@ erDiagram
 | `backend/app/db/repos/turns/episodes_and_rollback.py` | Episodic chunk vector persistence, last-turn deletion, and branch rollback. |
 | `backend/app/db/repos/turns/post_clerk.py` | Phase 5 post-clerk turn snapshot and character-state commit mixin. |
 | `backend/app/db/repos/turns/props_and_hydration.py` | Location prop resolution and turn/character snapshot hydration. |
+| `backend/app/db/repos/turns/prose_edit.py` | Repository mixin for manual prose tweaking, revert, and scoped mass search/replace. |
 | `backend/app/db/repos/turns/save_turn.py` | Turn node and initial snapshot persistence mixin. |
 | `backend/app/db/repos/turns/slim_bundle.py` | Slim bundle projections, lightweight turn-tree queries, and lazy-loading endpoints. |
 | `backend/app/db/repos/turns/slim_projections.py` | Pure projection helpers for slim campaign bundles, turn-tree summaries, and Markdown export. |
@@ -1033,6 +1040,7 @@ erDiagram
 | `backend/app/routers/campaign_routes/persona_routes.py` | Campaign player persona inventory endpoints. |
 | `backend/app/routers/campaign_routes/pov_routes.py` | Live viewpoint switching, handover synthesis/refinement, and mid-campaign Persona profile routes. |
 | `backend/app/routers/campaign_routes/prose_diagnostics_routes.py` | Campaign prose slop diagnostics endpoint and router-layer summary/snooze helpers. |
+| `backend/app/routers/campaign_routes/prose_edit_routes.py` | Campaign turn prose tweaking, revert, and scoped literal search/replace routes. |
 | `backend/app/routers/campaign_routes/save_world_routes.py` | Campaign endpoints for saving an evolved campaign world into the World Library. |
 | `backend/app/routers/campaign_routes/schemas_and_gate.py` | Campaign router instance, request schemas, concurrency turn gate, and monkeypatch resolver. |
 | `backend/app/routers/campaign_routes/slim_context.py` | Request-scoped slim bundle projection context and FastAPI APIRoute wrapper. |
@@ -1080,6 +1088,7 @@ erDiagram
 | `backend/app/schemas/pov.py` | Leaf schemas for live viewpoint switching, handover synthesis cache, and autonomy stance. |
 | `backend/app/schemas/prompt.py` | Schemas for Prompt Presets, Template Customization, Governance, and Documentation. |
 | `backend/app/schemas/prose_diagnostics.py` | Leaf Pydantic v2 schemas for clean-room campaign prose repetition diagnostics. |
+| `backend/app/schemas/prose_edit.py` | Leaf Pydantic schemas for manual turn prose editing and scoped mass search/replace. |
 | `backend/app/schemas/provider.py` | Pydantic schemas and domain records for LLM providers. |
 | `backend/app/schemas/routing.py` | Leaf Pydantic v2 schemas and starter templates for situational model routing. |
 | `backend/app/schemas/samplers.py` | Pydantic schema re-exports for Actor prose sampler presets and configuration. |
@@ -1131,6 +1140,7 @@ erDiagram
 | `backend/app/services/prose_diagnostics_impact.py` | Deterministic per-turn attribution, branch trends, and before/after effectiveness scoring. |
 | `backend/app/services/prose_diagnostics_lexicon.py` | Clean-room static stopwords, abbreviations, and roleplay tic-family lexicons for prose diagnostics. |
 | `backend/app/services/prose_diagnostics_scoping.py` | Actor scoping, location-prop exemption, character-card indexing, and Phase 1->4 filtering. |
+| `backend/app/services/prose_replace.py` | Pure deterministic prose hygiene and linear literal search/replace engine. |
 | `backend/app/services/video_processor.py` | Streaming upload staging, ffprobe container/codec validation, and ffmpeg first-frame extraction. |
 | `backend/app/services/zcc/__init__.py` | Modular CyberCantina (.zcc) import, export, staging, and campaign I/O subpackage. |
 | `backend/app/services/zcc/campaign_export.py` | Campaign bundle extraction helpers for .zcc v2 archive export. |
@@ -1195,6 +1205,7 @@ erDiagram
 | `frontend/src/api/notes.ts` |
 | `frontend/src/api/personas.ts` |
 | `frontend/src/api/prompts.ts` |
+| `frontend/src/api/proseEdit.ts` |
 | `frontend/src/api/providers.ts` |
 | `frontend/src/api/settings.ts` |
 | `frontend/src/api/stream.ts` |
@@ -1338,6 +1349,7 @@ erDiagram
 | `frontend/src/components/chat/hooks/useDirectorChoicesState.ts` |
 | `frontend/src/components/chat/hooks/useLazyTurnInspection.ts` |
 | `frontend/src/components/chat/hooks/usePovReplayState.ts` |
+| `frontend/src/components/chat/hooks/useProseEditActions.ts` |
 | `frontend/src/components/chat/hooks/useProseGuidanceState.ts` |
 | `frontend/src/components/chat/hooks/useProseVarietyAutoState.ts` |
 | `frontend/src/components/chat/hooks/useTurnEditAndActions.ts` |
@@ -1348,8 +1360,10 @@ erDiagram
 | `frontend/src/components/chat/pov/PovHandoverCard.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseAutoModeBar.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseGuidanceImpactPanel.tsx` |
+| `frontend/src/components/chat/proseDiagnostics/ProseReplacePanel.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseTrendSparkline.tsx` |
 | `frontend/src/components/chat/proseDiagnostics/ProseTurnPresenceStrip.tsx` |
+| `frontend/src/components/chat/proseDiagnostics/proseReplaceHelpers.ts` |
 | `frontend/src/components/chat/proseDiagnosticsHelpers.ts` |
 | `frontend/src/components/chat/proseTelemetryHelpers.ts` |
 | `frontend/src/components/chat/routingHelpers.ts` |
@@ -1361,6 +1375,7 @@ erDiagram
 | `frontend/src/components/chat/turnCard/TurnCognitionDrawer.tsx` |
 | `frontend/src/components/chat/turnCard/TurnFooterBar.tsx` |
 | `frontend/src/components/chat/turnCard/TurnPreTurnBadges.tsx` |
+| `frontend/src/components/chat/turnCard/TurnProseEditor.tsx` |
 | `frontend/src/components/chat/turnCard/TurnRetryWithRouteMenu.tsx` |
 | `frontend/src/components/chat/turnCard/turnCardHelpers.ts` |
 | `frontend/src/components/chat/worldClockDisplay.ts` |
@@ -1780,6 +1795,7 @@ erDiagram
 | `frontend/src/types/pov.ts` |
 | `frontend/src/types/prompts.ts` |
 | `frontend/src/types/proseDiagnostics.ts` |
+| `frontend/src/types/proseEdit.ts` |
 | `frontend/src/types/providers.ts` |
 | `frontend/src/types/pwa.ts` |
 | `frontend/src/types/routing.ts` |
