@@ -56,7 +56,7 @@ test.describe("05 - Live Campaign SSE Turn Streaming, Cognition, Arrival Cards &
 
     // 3. Type an unsent draft in the composer, enter Edit mode on Turn #1, and cancel via Escape
     await textarea.fill("Draft action before editing");
-    await page.getByRole("button", { name: /^Edit$/i }).click();
+    await page.getByRole("button", { name: /^Edit Prompt$/i }).click();
 
     // Composer now holds the edited turn's user_message
     await expect(textarea).toHaveValue(
