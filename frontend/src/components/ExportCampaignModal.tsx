@@ -314,7 +314,7 @@ export const ExportCampaignModal: React.FC<ExportCampaignModalProps> = ({
                 <div style={{ display: "flex", gap: 6 }}>
                   <input
                     type={showPassword ? "text" : "password"}
-                    className="input"
+                    className="field-input"
                     placeholder="Archive password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -332,7 +332,7 @@ export const ExportCampaignModal: React.FC<ExportCampaignModalProps> = ({
                 </div>
                 <input
                   type={showPassword ? "text" : "password"}
-                  className="input"
+                  className="field-input"
                   placeholder="Confirm archive password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import json
 from typing import Any
 
+from app.db.repos.base import _chunked
+from app.db.repos.character_clone_helpers import parse_character_row_record
 from app.db.repos.fog_of_war import resolve_pov_discovered_state_for_turn
 from app.db.repos.pov_view_helpers import (
     get_turn_pov_views_conn,
@@ -20,7 +23,7 @@ from app.engine.movement import (
     mask_movement_events_for_player,
     mask_movement_plan_for_player,
 )
-from app.schemas.character import CharacterRecord, CharacterStateSnapshot
+from app.schemas.character import CharacterRecord, CharacterStateSnapshot, MemoryShard
 from app.schemas.persona import PersonaTurnStateSnapshot
 from app.schemas.pov import (
     POV_REWRITE_PROMPT_VERSION,
@@ -58,16 +61,16 @@ class TurnsBundlesMixin:
         for loc in world_filtered.locations:
             loc.is_visited = loc.id in visited_set
 
-        active_loc = self.get_location(
-            pov_active_loc_id,
-            campaign_id=campaign_id,
-            valid_turn_ids=valid_turn_ids,
-        )
-        if active_loc.id in loc_by_id:
-            active_loc = loc_by_id[active_loc.id].model_copy(
-                update={"lore_nodes": active_loc.lore_nodes, "is_visited": True}
+        if pov_active_loc_id in loc_by_id:
+            active_loc = loc_by_id[pov_active_loc_id].model_copy(
+                update={"is_visited": True}
             )
         else:
+            active_loc = self.get_location(
+                pov_active_loc_id,
+                campaign_id=campaign_id,
+                valid_turn_ids=valid_turn_ids,
+            )
             active_loc.is_visited = True
 
         revealed_ids, revealed_pairs = self._resolve_revealed_edge_state(
@@ -154,13 +157,47 @@ class TurnsBundlesMixin:
                 char_ids.append(extra_cid)
 
         char_records: dict[str, CharacterRecord] = {}
-        for cid in char_ids:
+        if char_ids:
+            conn_ch = self._connect()
             try:
-                char_records[cid] = self.get_character(
-                    cid, campaign_id=campaign_id, valid_turn_ids=valid_turn_ids
-                )
-            except KeyError:
-                pass
+                rows_by_id: dict[str, Any] = {}
+                mem_by_char: dict[str, str] = {}
+                for batch in _chunked(char_ids):
+                    ph = ",".join("?" for _ in batch)
+                    for row in conn_ch.execute(
+                        f"SELECT * FROM characters WHERE id IN ({ph})", batch
+                    ).fetchall():
+                        rows_by_id[str(row["id"])] = row
+                    for mrow in conn_ch.execute(
+                        f"SELECT character_id, memory_shards_json FROM campaign_character_memories WHERE campaign_id = ? AND character_id IN ({ph})",
+                        [campaign_id, *batch],
+                    ).fetchall():
+                        mem_by_char[str(mrow["character_id"])] = mrow["memory_shards_json"]
+                parsed_recs: list[CharacterRecord] = []
+                for cid in char_ids:
+                    row = rows_by_id.get(cid)
+                    if row is None:
+                        continue
+                    row_keys = row.keys()
+                    shards_json = (
+                        mem_by_char[cid]
+                        if cid in mem_by_char
+                        else (row["memory_shards_json"] if "memory_shards_json" in row_keys else "[]")
+                    )
+                    parsed_shards: list[MemoryShard] = []
+                    for idx, m in enumerate(json.loads(shards_json or "[]")):
+                        shard = MemoryShard.model_validate(m)
+                        if not shard.id:
+                            shard.id = f"shard_{cid}_{idx}"
+                        if self._is_shard_active_on_branch(shard, valid_turn_ids):
+                            parsed_shards.append(shard)
+                    rec = parse_character_row_record(row, parsed_shards)
+                    rec.seed_update = None
+                    parsed_recs.append(rec)
+                for hydrated in self._hydrate_character_records_conn(conn_ch, parsed_recs):
+                    char_records[hydrated.id] = hydrated
+            finally:
+                conn_ch.close()
 
         use_legacy_pts = (
             not active_pov_id

@@ -16,6 +16,7 @@ from app.dependencies import get_repo
 from app.providers.local_relay import local_relay_hub
 from app.schemas.auth import UserProfile
 from app.security.log_sanitize import sanitize_log_value
+from app.security.transport import is_trusted_proxy_ip
 
 router = APIRouter(prefix="/api/local-relay", tags=["local-relay"])
 
@@ -40,7 +41,9 @@ def _allowed_ws_origins(websocket: WebSocket) -> set[str]:
                 "http://testserver",
             }
         )
-    for header_name in ("host", "x-forwarded-host"):
+    peer_host = websocket.client.host if websocket.client else None
+    host_headers = ("host", "x-forwarded-host") if is_trusted_proxy_ip(peer_host) else ("host",)
+    for header_name in host_headers:
         raw_host = (websocket.headers.get(header_name) or "").strip()
         if raw_host:
             for candidate in raw_host.split(","):

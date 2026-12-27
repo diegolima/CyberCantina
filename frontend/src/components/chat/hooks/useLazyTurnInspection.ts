@@ -205,12 +205,20 @@ export function useChatTurnInspection({
     }
   }, [activeHealthTurnId, activeAgentTurnId, loadDetail, clearDetail]);
 
+  const activeAgentTurnIdRef = useRef(activeAgentTurnId);
+  activeAgentTurnIdRef.current = activeAgentTurnId;
+  const activeHealthTurnIdRef = useRef(activeHealthTurnId);
+  activeHealthTurnIdRef.current = activeHealthTurnId;
+
   const handleToggleMemories = useCallback(
     (turnId: string) => {
       const wasOpen = Boolean(openMemoryIdsRef.current[turnId]);
       toggleMemoriesBase(turnId);
       if (wasOpen) {
-        if (turnId !== activeAgentTurnId && turnId !== activeHealthTurnId) {
+        if (
+          turnId !== activeAgentTurnIdRef.current &&
+          turnId !== activeHealthTurnIdRef.current
+        ) {
           clearDetail(turnId);
         }
         return;
@@ -228,7 +236,7 @@ export function useChatTurnInspection({
         void loadDetail(turnId);
       }
     },
-    [toggleMemoriesBase, activeAgentTurnId, activeHealthTurnId, loadDetail, clearDetail],
+    [toggleMemoriesBase, loadDetail, clearDetail],
   );
 
   const resolveModalTelemetryTurn = (

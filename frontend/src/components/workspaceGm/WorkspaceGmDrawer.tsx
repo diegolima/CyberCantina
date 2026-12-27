@@ -493,11 +493,11 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                   </div>
 
                   {isUser && msg.mentions.length > 0 && (
-                    <div className="gm-msg-mentions">
+                    <div className="gm-message-mentions">
                       {msg.mentions.map((ref) => (
                         <span
                           key={`${ref.kind}:${ref.id}`}
-                          className="gm-msg-mention-pill"
+                          className="gm-mention-badge"
                         >
                           @{ref.label}
                         </span>
@@ -531,7 +531,7 @@ export const WorkspaceGmDrawer: React.FC<WorkspaceGmDrawerProps> = ({
                   )}
 
                   {!isUser && msg.sources.length > 0 && (
-                    <div className="gm-sources-wrap">
+                    <div className="gm-sources-bar">
                       <button
                         type="button"
                         className="gm-sources-toggle"

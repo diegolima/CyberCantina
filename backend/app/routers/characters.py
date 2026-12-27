@@ -188,6 +188,45 @@ async def wizard_draft_character(
         raise HTTPException(status_code=502, detail="Failed to generate character draft. Check your model provider and try again.") from exc
 
 
+def _stage_sillytavern_card_media(
+    repo, current_user: UserProfile, draft: CharacterWizardDraft, portrait_webp: bytes, gallery_webp: bytes
+) -> str | None:
+    portrait_id, gallery_id = f"por_{uuid.uuid4().hex[:10]}", f"img_{uuid.uuid4().hex[:10]}"
+    portrait_filename, gallery_filename = f"{portrait_id}.webp", f"{gallery_id}.webp"
+    portrait_path = safe_resolve_asset_path("images", portrait_filename, media_dir=repo.media_dir)
+    gallery_path = safe_resolve_asset_path("images", gallery_filename, media_dir=repo.media_dir)
+    needed_bytes = len(portrait_webp) + len(gallery_webp)
+    registered_ids: list[str] = []
+    with get_user_media_lock(current_user.id):
+        quota = get_user_quota_bytes(current_user)
+        if quota is not None:
+            used = get_user_media_usage_bytes(repo, current_user.id)
+            if used + needed_bytes > quota:
+                return (
+                    f"Card artwork was omitted because staging its media ({format_mb(needed_bytes)}) "
+                    f"exceeds your storage quota ({format_mb(used)} / {format_mb(quota)} used). "
+                    "Character text fields were imported successfully."
+                )
+        portrait_path.parent.mkdir(parents=True, exist_ok=True)
+        portrait_path.write_bytes(portrait_webp)
+        gallery_path.parent.mkdir(parents=True, exist_ok=True)
+        gallery_path.write_bytes(gallery_webp)
+        try:
+            repo.register_media_asset(asset_id=portrait_id, owner_id=current_user.id, entity_scope="character", media_type="image", role="portrait", filename=portrait_filename, mime_type="image/webp", byte_size=len(portrait_webp))
+            registered_ids.append(portrait_id)
+            repo.register_media_asset(asset_id=gallery_id, owner_id=current_user.id, entity_scope="character", media_type="image", role="album", filename=gallery_filename, mime_type="image/webp", byte_size=len(gallery_webp), label="Original Card Artwork")
+            registered_ids.append(gallery_id)
+        except Exception:
+            for aid in registered_ids:
+                repo.delete_media_asset(aid)
+            portrait_path.unlink(missing_ok=True)
+            gallery_path.unlink(missing_ok=True)
+            raise
+    draft.portraits["default"] = build_asset_url(portrait_id)
+    draft.gallery = [GalleryImage(id=gallery_id, url=build_asset_url(gallery_id), caption="Original Card Artwork", created_at=utc_now_iso())]
+    return None
+
+
 @router.post(
     "/api/wizards/character/import-sillytavern",
     response_model=SillyTavernImportResponse,
@@ -242,81 +281,9 @@ async def wizard_import_sillytavern_card(
             )
         else:
             try:
-                portrait_webp = await asyncio.to_thread(
-                    render_webp_bytes,
-                    pkg.image_bytes,
-                    square_crop=True,
-                    max_size=512,
-                )
-                gallery_webp = await asyncio.to_thread(
-                    render_webp_bytes,
-                    pkg.image_bytes,
-                    square_crop=False,
-                    max_size=1920,
-                )
-
-                def _stage_card_media() -> str | None:
-                    portrait_id = f"por_{uuid.uuid4().hex[:10]}"
-                    portrait_filename = f"{portrait_id}.webp"
-                    portrait_path = safe_resolve_asset_path("images", portrait_filename, media_dir=repo.media_dir)
-                    gallery_id = f"img_{uuid.uuid4().hex[:10]}"
-                    gallery_filename = f"{gallery_id}.webp"
-                    gallery_path = safe_resolve_asset_path("images", gallery_filename, media_dir=repo.media_dir)
-                    needed_bytes = len(portrait_webp) + len(gallery_webp)
-                    with get_user_media_lock(current_user.id):
-                        quota = get_user_quota_bytes(current_user)
-                        if quota is not None:
-                            used = get_user_media_usage_bytes(repo, current_user.id)
-                            if used + needed_bytes > quota:
-                                return (
-                                    f"Card artwork was omitted because staging its media ({format_mb(needed_bytes)}) "
-                                    f"exceeds your storage quota ({format_mb(used)} / {format_mb(quota)} used). "
-                                    "Character text fields were imported successfully."
-                                )
-                        portrait_path.parent.mkdir(parents=True, exist_ok=True)
-                        portrait_path.write_bytes(portrait_webp)
-                        gallery_path.parent.mkdir(parents=True, exist_ok=True)
-                        gallery_path.write_bytes(gallery_webp)
-
-                    try:
-                        repo.register_media_asset(
-                            asset_id=portrait_id,
-                            owner_id=current_user.id,
-                            entity_scope="character",
-                            media_type="image",
-                            role="portrait",
-                            filename=portrait_filename,
-                            mime_type="image/webp",
-                            byte_size=len(portrait_webp),
-                        )
-                        repo.register_media_asset(
-                            asset_id=gallery_id,
-                            owner_id=current_user.id,
-                            entity_scope="character",
-                            media_type="image",
-                            role="album",
-                            filename=gallery_filename,
-                            mime_type="image/webp",
-                            byte_size=len(gallery_webp),
-                            label="Original Card Artwork",
-                        )
-                    except Exception:
-                        portrait_path.unlink(missing_ok=True)
-                        gallery_path.unlink(missing_ok=True)
-                        raise
-
-                    draft.portraits["default"] = build_asset_url(portrait_id)
-                    draft.gallery = [
-                        GalleryImage(
-                            id=gallery_id,
-                            url=build_asset_url(gallery_id),
-                            caption="Original Card Artwork",
-                            created_at=utc_now_iso(),
-                        )
-                    ]
-                    return None
-
-                media_warning = await asyncio.to_thread(_stage_card_media)
+                portrait_webp = await asyncio.to_thread(render_webp_bytes, pkg.image_bytes, square_crop=True, max_size=512)
+                gallery_webp = await asyncio.to_thread(render_webp_bytes, pkg.image_bytes, square_crop=False, max_size=1920)
+                media_warning = await asyncio.to_thread(_stage_sillytavern_card_media, repo, current_user, draft, portrait_webp, gallery_webp)
             except Exception as exc:
                 logger.warning("Failed staging card media artwork: %s", exc)
 
@@ -486,9 +453,10 @@ def get_public_character_media(
     _current_user: UserProfile = Depends(get_current_user),
 ) -> FileResponse:
     """Serve an immutable shared public character portrait or gallery image."""
+    repo = get_repo()
     try:
         target = safe_resolve_public_character_media_file_path(
-            settings.media_dir, version_tag, seed_slug, category, filename
+            repo.media_dir, version_tag, seed_slug, category, filename
         )
     except PathTraversalError as exc:
         logger.warning("Public character media path rejected: %s", sanitize_log_value(str(exc)))
@@ -515,11 +483,11 @@ def get_character_media(
     current_user: UserProfile = Depends(get_current_user),
 ) -> FileResponse:
     """Serve a cached static character portrait or photo album image."""
-    target = safe_resolve_media_path(character_id, category, filename)
+    repo = get_repo()
+    target = safe_resolve_media_path(character_id, category, filename, media_dir=repo.media_dir)
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Media asset not found.")
 
-    repo = get_repo()
     if not repo.user_can_access_character(current_user.id, character_id):
         raise HTTPException(status_code=404, detail="Media asset not found.")
 
@@ -528,6 +496,20 @@ def get_character_media(
         media_type="image/webp",
         headers={"Cache-Control": "private, max-age=86400"},
     )
+
+
+def _preflight_media_quota(repo, user: UserProfile, added_bytes: int, *, replaced_bytes: int = 0) -> None:
+    """Reject over-quota uploads before CoW-forking a linked character."""
+    with get_user_media_lock(user.id):
+        quota = get_user_quota_bytes(user)
+        if quota is None:
+            return
+        used = get_user_media_usage_bytes(repo, user.id)
+        if (added_bytes - max(0, int(replaced_bytes))) > 0 and (used + added_bytes - max(0, int(replaced_bytes))) > quota:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Media storage quota exceeded ({format_mb(used)} / {format_mb(quota)} used). Delete existing character, persona, or world media files to free space.",
+            )
 
 
 @router.post("/api/characters/{character_id}/portraits/{emotion}", response_model=CharacterRecord)
@@ -541,79 +523,46 @@ async def upload_character_portrait(
     enforce_upload_policy(current_user, "image")
     clean_emotion = emotion.strip().lower()
     if clean_emotion not in VALID_EMOTIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid emotion '{emotion}'. Must be one of: {', '.join(VALID_EMOTIONS)}.",
-        )
-
+        raise HTTPException(status_code=400, detail=f"Invalid emotion '{emotion}'. Must be one of: {', '.join(VALID_EMOTIONS)}.")
     repo = get_repo()
     with http_error_boundary(not_found_detail="Character not found."):
         char = repo.get_character(character_id, owner_id=current_user.id)
-
     file_bytes = await read_upload_bytes_bounded(file, 20 * 1024 * 1024)
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Empty upload payload.")
-
-    webp_bytes = await asyncio.to_thread(
-        render_webp_bytes, file_bytes, square_crop=True, max_size=512
-    )
-
-    target_char_id = repo._ensure_writable_character_id(
-        character_id, owner_id=current_user.id
-    )
-    char = repo.get_character(target_char_id, owner_id=current_user.id)
-
+    webp_bytes = await asyncio.to_thread(render_webp_bytes, file_bytes, square_crop=True, max_size=512)
     old_url = char.portraits.get(clean_emotion)
-    old_aid = (
-        extract_asset_id_from_url(old_url)
-        if (old_url and not is_public_character_media_url(old_url))
-        else None
-    )
+    old_aid = extract_asset_id_from_url(old_url) if (old_url and not is_public_character_media_url(old_url)) else None
     old_asset = repo.get_media_asset(old_aid) if old_aid else None
     replaced_bytes = int(old_asset.get("byte_size") or 0) if (old_asset and not old_asset.get("is_public")) else 0
-
+    await asyncio.to_thread(_preflight_media_quota, repo, current_user, len(webp_bytes), replaced_bytes=replaced_bytes)
+    target_char_id = repo._ensure_writable_character_id(character_id, owner_id=current_user.id)
+    char = repo.get_character(target_char_id, owner_id=current_user.id)
     asset_id = f"por_{uuid.uuid4().hex[:10]}"
     filename = f"{asset_id}.webp"
     target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
 
-    await asyncio.to_thread(
-        enforce_quota_and_write_webp,
-        repo,
-        current_user,
-        webp_bytes,
-        target_path,
-        replaced_bytes=replaced_bytes,
-    )
+    def _register_and_update() -> CharacterRecord:
+        try:
+            repo.register_media_asset(asset_id=asset_id, owner_id=current_user.id, entity_scope="character", media_type="image", role="portrait", filename=filename, mime_type="image/webp", byte_size=len(webp_bytes))
+            new_portraits = dict(char.portraits)
+            new_portraits[clean_emotion] = build_asset_url(asset_id)
+            return repo.update_character_portraits(target_char_id, new_portraits, owner_id=current_user.id)
+        except Exception:
+            repo.delete_media_asset(asset_id)
+            raise
 
-    try:
-        repo.register_media_asset(
-            asset_id=asset_id,
-            owner_id=current_user.id,
-            entity_scope="character",
-            media_type="image",
-            role="portrait",
-            filename=filename,
-            mime_type="image/webp",
-            byte_size=len(webp_bytes),
-        )
-        new_portraits = dict(char.portraits)
-        new_portraits[clean_emotion] = build_asset_url(asset_id)
-        updated = repo.update_character_portraits(target_char_id, new_portraits, owner_id=current_user.id)
-    except Exception:
-        target_path.unlink(missing_ok=True)
-        repo.delete_media_asset(asset_id)
-        raise
-
+    updated = await asyncio.to_thread(enforce_quota_and_write_webp, repo, current_user, webp_bytes, target_path, replaced_bytes=replaced_bytes, register_fn=_register_and_update)
+    assert updated is not None
     if old_aid and old_asset and not old_asset.get("is_public"):
         repo.delete_media_asset(old_aid, owner_id=current_user.id)
     elif old_url and target_char_id == character_id and not is_public_character_media_url(old_url) and f"/api/media/characters/{target_char_id}/" in old_url:
         try:
-            old_path = safe_resolve_media_path(target_char_id, "portraits", Path(old_url).name)
+            old_path = safe_resolve_media_path(target_char_id, "portraits", Path(old_url).name, media_dir=repo.media_dir)
             if old_path.is_file():
                 old_path.unlink(missing_ok=True)
         except Exception:
             pass
-
     return updated
 
 
@@ -648,7 +597,7 @@ def delete_character_portrait(
             repo.delete_media_asset(old_aid, owner_id=current_user.id)
         elif old_url and target_char_id == character_id and not is_public_character_media_url(old_url) and f"/api/media/characters/{target_char_id}/" in old_url:
             try:
-                old_path = safe_resolve_media_path(target_char_id, "portraits", Path(old_url).name)
+                old_path = safe_resolve_media_path(target_char_id, "portraits", Path(old_url).name, media_dir=repo.media_dir)
                 if old_path.is_file():
                     old_path.unlink(missing_ok=True)
             except Exception:
@@ -679,6 +628,8 @@ async def upload_character_gallery_image(
         render_webp_bytes, file_bytes, square_crop=False, max_size=1920
     )
 
+    await asyncio.to_thread(_preflight_media_quota, repo, current_user, len(webp_bytes))
+
     target_char_id = repo._ensure_writable_character_id(
         character_id, owner_id=current_user.id
     )
@@ -688,38 +639,18 @@ async def upload_character_gallery_image(
     filename = f"{img_id}.webp"
     target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
 
-    await asyncio.to_thread(
-        enforce_quota_and_write_webp,
-        repo,
-        current_user,
-        webp_bytes,
-        target_path,
-    )
+    def _register_and_update() -> CharacterRecord:
+        try:
+            repo.register_media_asset(asset_id=img_id, owner_id=current_user.id, entity_scope="character", media_type="image", role="album", filename=filename, mime_type="image/webp", byte_size=len(webp_bytes), label=caption.strip())
+            item = GalleryImage(id=img_id, url=build_asset_url(img_id), caption=caption.strip(), created_at=utc_now_iso())
+            return repo.update_character_gallery(target_char_id, [*char.gallery, item], owner_id=current_user.id)
+        except Exception:
+            repo.delete_media_asset(img_id)
+            raise
 
-    try:
-        repo.register_media_asset(
-            asset_id=img_id,
-            owner_id=current_user.id,
-            entity_scope="character",
-            media_type="image",
-            role="album",
-            filename=filename,
-            mime_type="image/webp",
-            byte_size=len(webp_bytes),
-            label=caption.strip(),
-        )
-        item = GalleryImage(
-            id=img_id,
-            url=build_asset_url(img_id),
-            caption=caption.strip(),
-            created_at=utc_now_iso(),
-        )
-        new_gallery = [*char.gallery, item]
-        return repo.update_character_gallery(target_char_id, new_gallery, owner_id=current_user.id)
-    except Exception:
-        target_path.unlink(missing_ok=True)
-        repo.delete_media_asset(img_id)
-        raise
+    updated = await asyncio.to_thread(enforce_quota_and_write_webp, repo, current_user, webp_bytes, target_path, register_fn=_register_and_update)
+    assert updated is not None
+    return updated
 
 
 @router.get("/api/characters/{character_id}/gallery/{image_id}/impact")
@@ -861,7 +792,7 @@ def delete_character_gallery_image(
         and f"/api/media/characters/{target_char_id}/" in matching_item.url
     ):
         try:
-            old_path = safe_resolve_media_path(target_char_id, "gallery", Path(matching_item.url).name)
+            old_path = safe_resolve_media_path(target_char_id, "gallery", Path(matching_item.url).name, media_dir=repo.media_dir)
             if old_path.is_file():
                 old_path.unlink(missing_ok=True)
         except Exception:

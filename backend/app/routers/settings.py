@@ -34,7 +34,7 @@ from app.engine.model_router import (
     select_winning_rule,
 )
 from app.providers.local_relay import relay_tab_context, relay_user_context
-from app.providers.probe import probe_service
+from app.providers.probe import ProbeRateLimited, probe_service
 from app.providers.resolver import ProviderUnavailableError, resolve_endpoint
 from app.providers.settings_service import (
     CredentialPurgeRequiredError,
@@ -118,6 +118,19 @@ async def get_ollama_status(
         record = get_repo().providers.get(provider_id)
         if record is None or (record.scope == "user" and record.owner_id != current_user.id):
             raise HTTPException(status_code=404, detail="Provider not found.")
+        if record.scope == "system" and current_user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="Only administrators can check system providers.",
+            )
+        if current_user.role != "admin":
+            try:
+                probe_service.user_limiter.check(current_user.id)
+            except ProbeRateLimited as exc:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many provider probe requests. Please wait and try again.",
+                ) from exc
         probe_profile = ModelProfile(provider_id=provider_id)
         try:
             endpoint = resolve_endpoint(probe_profile, user_id=current_user.id, role="model")
@@ -125,11 +138,48 @@ async def get_ollama_status(
             logger.warning("Provider unavailable during probe: %s", sanitize_log_value(str(exc)))
             raise HTTPException(status_code=409, detail=exc.user_message) from exc
         assert endpoint is not None
-        return await query_ollama_status(endpoint.root_url, bearer_token=endpoint.bearer_token)
+        if record.type not in ("browser_ollama", "webgpu"):
+            try:
+                await assert_url_allowed(
+                    normalize_base_url(endpoint.root_url, provider_type=record.type),
+                    allow_private=(current_user.role == "admin" and not record.network_restricted),
+                )
+            except UrlBlockedError as exc:
+                logger.warning("Blocked provider probe URL: %s", sanitize_log_value(str(exc)))
+                raise HTTPException(status_code=422, detail=exc.user_message) from exc
+        resp = await query_ollama_status(endpoint.root_url, bearer_token=endpoint.bearer_token)
+        return resp if current_user.role == "admin" else resp.model_copy(update={"ollama_root_url": ""})
+    if current_user.role != "admin":
+        try:
+            probe_service.user_limiter.check(current_user.id)
+        except ProbeRateLimited as exc:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many provider probe requests. Please wait and try again.",
+            ) from exc
     eff = resolve_effective_models(current_user.id)
     if eff.actor.resolved is not None:
-        return await query_ollama_status(eff.actor.resolved.root_url, bearer_token=eff.actor.resolved.bearer_token)
-    return await query_ollama_status(eff.actor.base_url if eff.actor.provider_id is None else None)
+        if eff.actor.resolved.type not in ("browser_ollama", "webgpu"):
+            try:
+                await assert_url_allowed(
+                    normalize_base_url(
+                        eff.actor.resolved.root_url,
+                        provider_type=eff.actor.resolved.type,
+                    ),
+                    allow_private=(
+                        current_user.role == "admin"
+                        or not eff.actor.resolved.network_restricted
+                    ),
+                )
+            except UrlBlockedError as exc:
+                logger.warning("Blocked actor probe URL: %s", sanitize_log_value(str(exc)))
+                raise HTTPException(status_code=422, detail=exc.user_message) from exc
+        resp = await query_ollama_status(
+            eff.actor.resolved.root_url, bearer_token=eff.actor.resolved.bearer_token
+        )
+    else:
+        resp = await query_ollama_status(eff.actor.base_url if eff.actor.provider_id is None else None)
+    return resp if current_user.role == "admin" else resp.model_copy(update={"ollama_root_url": ""})
 
 
 @router.get("/api/settings", response_model=AppSettings)

@@ -495,8 +495,8 @@ export const PromptPresetsManager: React.FC<PromptPresetsManagerProps> = ({
 
       {/* Create / Clone Modal */}
       {showCreateModal && (
-        <div className="modal-overlay" style={{ zIndex: 9999 }}>
-          <div className="modal-card prompt-create-modal-card">
+        <div className="modal-backdrop" style={{ zIndex: 9999 }}>
+          <div className="modal-panel prompt-create-modal-card">
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <h3 style={{ fontSize: "1.1rem", fontWeight: 700 }}>Clone / New Prompt Preset</h3>
               <button

@@ -511,7 +511,7 @@ export const ProviderEditor: React.FC<EditorProps> = (props) => {
                     key={item.type}
                     type="button"
                     disabled={deleteOnly || props.mode === "edit"}
-                    className={`btn ${providerType === item.type ? "btn--primary" : "btn--subtle"}`}
+                    className={`btn ${providerType === item.type ? "btn-primary" : "btn-secondary"}`}
                     style={{ padding: "7px 10px", fontSize: "0.8rem" }}
                     onClick={() => selectProviderType(item.type)}
                   >

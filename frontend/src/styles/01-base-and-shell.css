@@ -276,6 +276,118 @@ h4 {
   border-color: var(--accent-purple);
 }
 
+.btn-emerald {
+  background: var(--emerald-bg);
+  border-color: var(--emerald-border);
+  color: var(--emerald-fg);
+}
+
+.btn-emerald:hover:not(:disabled) {
+  background: var(--emerald-bg-hover);
+  border-color: var(--accent-emerald);
+}
+
+.btn-emerald:focus-visible {
+  outline-color: var(--accent-emerald);
+}
+
+.btn-violet {
+  background: var(--violet-bg);
+  border-color: var(--violet-border);
+  color: var(--violet-fg);
+}
+
+.btn-violet:hover:not(:disabled) {
+  background: var(--violet-bg-hover);
+  border-color: var(--accent-violet);
+}
+
+.btn-violet:focus-visible {
+  outline-color: var(--accent-violet);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-glass-3);
+  border-color: var(--border-glass-subtle);
+  color: var(--text-primary);
+}
+
+.btn-ghost:focus-visible {
+  outline-color: var(--accent-cyan);
+}
+
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.btn-icon:hover:not(:disabled) {
+  background: var(--surface-glass-3);
+  border-color: var(--border-glass-subtle);
+  color: var(--text-primary);
+}
+
+.btn-icon:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.btn-icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--cyan-fg);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 500;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color 0.14s ease;
+}
+
+.btn-link:hover:not(:disabled) {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.btn-link:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.btn-link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .btn-sm {
   padding: 4px 10px;
   font-size: 0.76rem;

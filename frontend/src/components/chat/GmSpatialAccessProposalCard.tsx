@@ -208,12 +208,12 @@ export const GmSpatialAccessProposalCard: React.FC<
       )}
 
       {error && (
-        <div className="gm-codex-error-banner" role="alert">
+        <div className="gm-codex-proposal-error" role="alert">
           {error}
         </div>
       )}
 
-      <div className="gm-codex-proposal-actions">
+      <div className="gm-codex-proposal-footer">
         <button
           type="button"
           className="btn btn-sm"

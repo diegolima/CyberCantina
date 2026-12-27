@@ -172,6 +172,12 @@
 .turn-bookmark-note-input:focus {
   outline: none;
   border-color: var(--accent-purple);
+  box-shadow: 0 0 0 2px var(--purple-bg);
+}
+
+.turn-bookmark-note-input:focus-visible {
+  outline: 2px solid var(--accent-purple);
+  outline-offset: 1px;
 }
 
 .turn-bookmark-note-save-btn {

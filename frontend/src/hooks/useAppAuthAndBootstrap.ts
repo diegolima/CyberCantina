@@ -117,6 +117,42 @@ export function useAppAuthAndBootstrap({
   const [profileModels, setProfileModels] =
     useState<ProfileModelSettingsResponse | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const inFlightCampaignIdRef = useRef<string | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
+  currentUserIdRef.current = currentUser?.id ?? null;
+
+  const clearWorkspaceState = useCallback(() => {
+    clearCachedTheme(currentUserIdRef.current ?? undefined);
+    applyThemeToDocument(BUILTIN_SCIFI_FALLBACK);
+    inFlightCampaignIdRef.current = null;
+    setBundle(null);
+    setCampaignWorld(null);
+    setCampaignCharacter(null);
+    setCampaigns([]);
+    setWorlds([]);
+    setCharacters([]);
+    setPersonas([]);
+    setActiveWorld(null);
+    setActiveCharacter(null);
+    setActivePersona(null);
+    setNotes([]);
+    setProfileModels(null);
+    setAppSettings(null);
+    setHomeMessages([]);
+    setRouteNotice(null);
+  }, [
+    setActiveCharacter,
+    setActivePersona,
+    setActiveWorld,
+    setBundle,
+    setCampaignCharacter,
+    setCampaignWorld,
+    setCampaigns,
+    setCharacters,
+    setNotes,
+    setPersonas,
+    setWorlds,
+  ]);
 
   const handleOpenModelSettings = () => {
     if (currentUser?.role === "admin") {
@@ -135,27 +171,34 @@ export function useAppAuthAndBootstrap({
       catalogCharacters?: CharacterRecord[]
     ) => {
       const seq = ++campaignLoadSeqRef.current;
-      resetCampaignUiState();
-      const stateBundle = await api.getCampaignState(campaignId);
-      if (seq !== campaignLoadSeqRef.current) return;
-      const [w, c] = await Promise.all([
-        api.getWorld(stateBundle.campaign.world_id),
-        stateBundle.campaign.character_id
-          ? api.getCharacter(stateBundle.campaign.character_id)
-          : Promise.resolve(null),
-      ]);
-      if (seq !== campaignLoadSeqRef.current) return;
-      setBundle(stateBundle);
-      setCampaignWorld(w);
-      setCampaignCharacter(c);
-      const liveWorlds = (catalogWorlds ?? worlds).filter(
-        (item) => !item.pending_deletion
-      );
-      const liveChars = (catalogCharacters ?? characters).filter(
-        (item) => !item.pending_deletion
-      );
-      setActiveWorld(resolveLiveAssetFallback(w, liveWorlds));
-      setActiveCharacter(c ? resolveLiveAssetFallback(c, liveChars) : null);
+      inFlightCampaignIdRef.current = campaignId;
+      try {
+        resetCampaignUiState();
+        const stateBundle = await api.getCampaignState(campaignId);
+        if (seq !== campaignLoadSeqRef.current) return;
+        const [w, c] = await Promise.all([
+          api.getWorld(stateBundle.campaign.world_id),
+          stateBundle.campaign.character_id
+            ? api.getCharacter(stateBundle.campaign.character_id)
+            : Promise.resolve(null),
+        ]);
+        if (seq !== campaignLoadSeqRef.current) return;
+        setBundle(stateBundle);
+        setCampaignWorld(w);
+        setCampaignCharacter(c);
+        const liveWorlds = (catalogWorlds ?? worlds).filter(
+          (item) => !item.pending_deletion
+        );
+        const liveChars = (catalogCharacters ?? characters).filter(
+          (item) => !item.pending_deletion
+        );
+        setActiveWorld(resolveLiveAssetFallback(w, liveWorlds));
+        setActiveCharacter(c ? resolveLiveAssetFallback(c, liveChars) : null);
+      } finally {
+        if (seq === campaignLoadSeqRef.current) {
+          inFlightCampaignIdRef.current = null;
+        }
+      }
     },
     [
       campaignLoadSeqRef,
@@ -335,20 +378,21 @@ export function useAppAuthAndBootstrap({
       campaignLoadSeqRef.current += 1;
       setWorkspaceLoaded(false);
       setCurrentUser(null);
-      setBundle(null);
-      setCampaignWorld(null);
-      setCampaignCharacter(null);
       setShowProfileModal(false);
       setShowAdminModal(false);
+      clearWorkspaceState();
     });
     void bootstrapSession();
+    return () => {
+      setOnUnauthorizedHandler(null);
+    };
   }, [
     bootstrapSession,
     campaignLoadSeqRef,
-    setBundle,
-    setCampaignCharacter,
-    setCampaignWorld,
+    clearWorkspaceState,
   ]);
+
+  const loadedCampaignId = bundle?.campaign.id ?? null;
 
   // Synchronize browser Back/Forward route transitions with loaded campaign state.
   useEffect(() => {
@@ -357,7 +401,8 @@ export function useAppAuthAndBootstrap({
     }
     if (nav.route.kind === "home") {
       campaignLoadSeqRef.current += 1;
-      if (bundle !== null) {
+      inFlightCampaignIdRef.current = null;
+      if (loadedCampaignId !== null) {
         resetCampaignUiState();
         setBundle(null);
         setCampaignWorld(null);
@@ -365,14 +410,17 @@ export function useAppAuthAndBootstrap({
       }
       return;
     }
-    if (bundle?.campaign.id !== nav.route.campaignId) {
+    if (
+      loadedCampaignId !== nav.route.campaignId &&
+      inFlightCampaignIdRef.current !== nav.route.campaignId
+    ) {
       void openCampaignById(nav.route.campaignId);
     }
   }, [
     authChecking,
-    bundle,
     campaignLoadSeqRef,
     currentUser,
+    loadedCampaignId,
     nav.route,
     openCampaignById,
     resetCampaignUiState,
@@ -399,16 +447,7 @@ export function useAppAuthAndBootstrap({
     const status = await refreshAuthStatus();
     if (!status.authenticated) {
       setCurrentUser(null);
-      setBundle(null);
-      setCampaignWorld(null);
-      setCampaignCharacter(null);
-      setCampaigns([]);
-      setWorlds([]);
-      setCharacters([]);
-      setPersonas([]);
-      setActivePersona(null);
-      setNotes([]);
-      setRouteNotice(null);
+      clearWorkspaceState();
       nav.replaceRoute({ kind: "home" });
     }
   };
@@ -420,16 +459,7 @@ export function useAppAuthAndBootstrap({
     setShowAdminModal(false);
     setStoredSessionToken(null);
     setCurrentUser(null);
-    setBundle(null);
-    setCampaignWorld(null);
-    setCampaignCharacter(null);
-    setCampaigns([]);
-    setWorlds([]);
-    setCharacters([]);
-    setPersonas([]);
-    setActivePersona(null);
-    setNotes([]);
-    setRouteNotice(null);
+    clearWorkspaceState();
     nav.replaceRoute({ kind: "home" });
     try {
       await api.logout();

@@ -239,6 +239,10 @@ async def create_provider(
     return _to_response(record, user)
 
 
+def _origin_tuple(url) -> tuple[str, str, int]:
+    return (url.scheme, url.host, url.port)
+
+
 @router.put("/{provider_id}", response_model=ProviderResponse)
 async def update_provider(
     provider_id: str, payload: ProviderUpdatePayload, user: UserProfile = Depends(get_current_user)
@@ -256,9 +260,13 @@ async def update_provider(
         url = _validate_url(payload.base_url, provider_type=record.type, allow_private=allow_private)
         await _check_url_policy(url, provider_type=record.type, allow_private=allow_private)
         new_url = url.root
-        old_host = normalize_base_url(record.base_url, provider_type=record.type).host if record.base_url else ""
+        old_origin = (
+            _origin_tuple(normalize_base_url(record.base_url, provider_type=record.type))
+            if record.base_url
+            else None
+        )
         if (
-            url.host != old_host
+            _origin_tuple(url) != old_origin
             and record.secret_enc
             and not payload.bearer_token
             and not payload.clear_bearer_token
@@ -538,8 +546,13 @@ async def probe_draft(draft: ProviderDraft, user: UserProfile = Depends(get_curr
         if not _can_manage(record, user):
             raise HTTPException(status_code=403, detail="You are not allowed to test this provider.")
         restricted = restricted or record.network_restricted
-        # Reuse the stored token only for the same host, never to a new destination.
-        if token is None and record.secret_enc and url.host == normalize_base_url(record.base_url, provider_type=record.type).host:
+        # Reuse the stored token only for the exact same origin (scheme, host, port).
+        if (
+            token is None
+            and record.secret_enc
+            and _origin_tuple(url)
+            == _origin_tuple(normalize_base_url(record.base_url, provider_type=record.type))
+        ):
             token = store.bearer_token(record)
     resp = await probe_service.probe_draft(draft.model_copy(update={"base_url": url.root}), store, restricted=restricted, token=token)
     return _public_probe(resp, privileged=True)

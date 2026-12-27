@@ -150,10 +150,13 @@ function parseOllamaTags(payload: any): ProviderModelInfo[] {
     });
 }
 
-function parseOpenAiModels(payload: any): ProviderModelInfo[] {
+function appendUniqueOpenAiModels(
+  payload: any,
+  seen: Set<string>,
+  models: ProviderModelInfo[],
+  forceEmbedding = false
+): void {
   const raw = Array.isArray(payload?.data) ? payload.data : [];
-  const seen = new Set<string>();
-  const models: ProviderModelInfo[] = [];
   for (const m of raw) {
     const name = typeof m?.id === "string" ? m.id.trim() : "";
     if (!name || seen.has(name)) continue;
@@ -164,44 +167,40 @@ function parseOpenAiModels(payload: any): ProviderModelInfo[] {
       parameter_size: "",
       quantization_level: "",
       family: name.includes("/") ? name.split("/")[0] : "",
-      is_embedding: isEmbeddingName(name),
+      is_embedding: forceEmbedding || isEmbeddingName(name),
     });
   }
+}
+
+function parseOpenAiModels(payload: any): ProviderModelInfo[] {
+  const models: ProviderModelInfo[] = [];
+  appendUniqueOpenAiModels(payload, new Set<string>(), models);
   return models;
 }
 
 function parseNanoGptModels(chatPayload: any, embedPayload?: any): ProviderModelInfo[] {
   const seen = new Set<string>();
   const models: ProviderModelInfo[] = [];
-  const chatRaw = Array.isArray(chatPayload?.data) ? chatPayload.data : [];
-  for (const item of chatRaw) {
-    const id = typeof item?.id === "string" ? item.id.trim() : "";
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    models.push({
-      name: id,
-      size_mb: 0,
-      parameter_size: "",
-      quantization_level: "",
-      family: id.includes("/") ? id.split("/")[0] : "",
-      is_embedding: isEmbeddingName(id),
-    });
-  }
-  const embedRaw = Array.isArray(embedPayload?.data) ? embedPayload.data : [];
-  for (const item of embedRaw) {
-    const id = typeof item?.id === "string" ? item.id.trim() : "";
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    models.push({
-      name: id,
-      size_mb: 0,
-      parameter_size: "",
-      quantization_level: "",
-      family: id.includes("/") ? id.split("/")[0] : "",
-      is_embedding: true,
-    });
-  }
+  appendUniqueOpenAiModels(chatPayload, seen, models);
+  appendUniqueOpenAiModels(embedPayload, seen, models, true);
   return models;
+}
+
+function buildProbeFailure(
+  providerId: string | null | undefined,
+  errorCode: ProbeErrorCode,
+  error: string,
+  configVersion?: number
+): ProviderProbeResponse {
+  return buildProbeResponse({
+    providerId,
+    reachable: false,
+    protocol: null,
+    models: [],
+    errorCode,
+    error,
+    configVersion,
+  });
 }
 
 function buildProbeResponse(opts: {
@@ -263,47 +262,20 @@ class OpenAiCompatAdapter {
     ctx: ProbeContext
   ): ProviderProbeResponse {
     if (status === 401) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "unauthorized",
-        error: `Invalid ${this.label} API key.`,
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "unauthorized", `Invalid ${this.label} API key.`, ctx.configVersion);
     }
     if (status === 403) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "forbidden",
-        error: `${this.label} access forbidden.`,
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "forbidden", `${this.label} access forbidden.`, ctx.configVersion);
     }
     if (status === 404) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "not_found",
-        error: `${this.label} /models endpoint was not found.`,
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "not_found", `${this.label} /models endpoint was not found.`, ctx.configVersion);
     }
-    return buildProbeResponse({
-      providerId: ctx.providerId,
-      reachable: false,
-      protocol: null,
-      models: [],
-      errorCode: status === 502 ? "connect_refused" : "unknown",
-      error: `HTTP ${status}`,
-      configVersion: ctx.configVersion,
-    });
+    return buildProbeFailure(
+      ctx.providerId,
+      status === 502 ? "connect_refused" : "unknown",
+      `HTTP ${status}`,
+      ctx.configVersion
+    );
   }
 
   async probe(ctx: ProbeContext): Promise<ProviderProbeResponse> {
@@ -317,26 +289,10 @@ class OpenAiCompatAdapter {
       try {
         payload = await resp.json();
       } catch {
-        return buildProbeResponse({
-          providerId: ctx.providerId,
-          reachable: false,
-          protocol: null,
-          models: [],
-          errorCode: "bad_payload",
-          error: `${this.label} returned a non-JSON model list.`,
-          configVersion: ctx.configVersion,
-        });
+        return buildProbeFailure(ctx.providerId, "bad_payload", `${this.label} returned a non-JSON model list.`, ctx.configVersion);
       }
       if (!payload || !Array.isArray(payload.data)) {
-        return buildProbeResponse({
-          providerId: ctx.providerId,
-          reachable: false,
-          protocol: null,
-          models: [],
-          errorCode: "bad_payload",
-          error: `${this.label} returned an unexpected model list.`,
-          configVersion: ctx.configVersion,
-        });
+        return buildProbeFailure(ctx.providerId, "bad_payload", `${this.label} returned an unexpected model list.`, ctx.configVersion);
       }
       return buildProbeResponse({
         providerId: ctx.providerId,
@@ -503,15 +459,7 @@ class OpenRouterAdapter extends ReasoningObjectOpenAiAdapter {
 
   override async probe(ctx: ProbeContext): Promise<ProviderProbeResponse> {
     if (!ctx.cleanToken) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "browser_credential_missing",
-        error: "OpenRouter API key is missing in this browser.",
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "browser_credential_missing", "OpenRouter API key is missing in this browser.", ctx.configVersion);
     }
     const authResp = await fetch(`${ctx.root}/auth/key`, {
       method: "GET",
@@ -519,37 +467,13 @@ class OpenRouterAdapter extends ReasoningObjectOpenAiAdapter {
       signal: ctx.signal,
     });
     if (authResp.status === 401) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "unauthorized",
-        error: "Invalid OpenRouter API key.",
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "unauthorized", "Invalid OpenRouter API key.", ctx.configVersion);
     }
     if (authResp.status === 403) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "forbidden",
-        error: "OpenRouter API key forbidden or restricted.",
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "forbidden", "OpenRouter API key forbidden or restricted.", ctx.configVersion);
     }
     if (!authResp.ok) {
-      return buildProbeResponse({
-        providerId: ctx.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "unknown",
-        error: `HTTP ${authResp.status}`,
-        configVersion: ctx.configVersion,
-      });
+      return buildProbeFailure(ctx.providerId, "unknown", `HTTP ${authResp.status}`, ctx.configVersion);
     }
     let models: ProviderModelInfo[] = [];
     try {
@@ -914,9 +838,31 @@ export async function probeRemoteProvider(opts: {
   const timer = timeoutCtrl ? setTimeout(() => timeoutCtrl.abort(), 5000) : null;
   const timeoutSignal = hasNativeTimeout ? AbortSignal.timeout(5000) : timeoutCtrl!.signal;
   const canCombineSignal = Boolean(opts.signal && typeof (AbortSignal as any).any === "function");
-  const combinedSignal = canCombineSignal
-    ? (AbortSignal as any).any([opts.signal, timeoutSignal])
-    : timeoutSignal;
+  let fallbackCtrl: AbortController | null = null;
+  let detachFallback: (() => void) | null = null;
+  let combinedSignal: AbortSignal = timeoutSignal;
+  if (canCombineSignal) {
+    combinedSignal = (AbortSignal as any).any([opts.signal, timeoutSignal]);
+  } else if (opts.signal) {
+    if (opts.signal) {
+      fallbackCtrl = new AbortController();
+      const onCallerAbort = () => fallbackCtrl?.abort(opts.signal?.reason);
+      const onTimeoutAbort = () => fallbackCtrl?.abort(timeoutSignal.reason);
+      if (opts.signal.aborted) {
+        fallbackCtrl.abort(opts.signal.reason);
+      } else if (timeoutSignal.aborted) {
+        fallbackCtrl.abort(timeoutSignal.reason);
+      } else {
+        opts.signal.addEventListener("abort", onCallerAbort, { once: true });
+        timeoutSignal.addEventListener("abort", onTimeoutAbort, { once: true });
+        detachFallback = () => {
+          opts.signal?.removeEventListener("abort", onCallerAbort);
+          timeoutSignal.removeEventListener("abort", onTimeoutAbort);
+        };
+      }
+      combinedSignal = fallbackCtrl.signal;
+    }
+  }
 
   try {
     const adapter = getOpenAiCompatAdapter(opts.type);
@@ -950,15 +896,12 @@ export async function probeRemoteProvider(opts: {
       });
     }
     if (resp.status === 401 || resp.status === 403) {
-      return buildProbeResponse({
-        providerId: opts.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: resp.status === 401 ? "unauthorized" : "forbidden",
-        error: `HTTP ${resp.status}`,
-        configVersion: opts.configVersion,
-      });
+      return buildProbeFailure(
+        opts.providerId,
+        resp.status === 401 ? "unauthorized" : "forbidden",
+        `HTTP ${resp.status}`,
+        opts.configVersion
+      );
     }
     if (resp.status === 404) {
       const oaiResp = await fetch(`${root}/v1/models`, {
@@ -978,47 +921,26 @@ export async function probeRemoteProvider(opts: {
         });
       }
       if (oaiResp.status === 401 || oaiResp.status === 403) {
-        return buildProbeResponse({
-          providerId: opts.providerId,
-          reachable: false,
-          protocol: null,
-          models: [],
-          errorCode: oaiResp.status === 401 ? "unauthorized" : "forbidden",
-          error: `HTTP ${oaiResp.status}`,
-          configVersion: opts.configVersion,
-        });
+        return buildProbeFailure(
+          opts.providerId,
+          oaiResp.status === 401 ? "unauthorized" : "forbidden",
+          `HTTP ${oaiResp.status}`,
+          opts.configVersion
+        );
       }
-      return buildProbeResponse({
-        providerId: opts.providerId,
-        reachable: false,
-        protocol: null,
-        models: [],
-        errorCode: "not_found",
-        error: "Neither /api/tags nor /v1/models was found.",
-        configVersion: opts.configVersion,
-      });
+      return buildProbeFailure(
+        opts.providerId,
+        "not_found",
+        "Neither /api/tags nor /v1/models was found.",
+        opts.configVersion
+      );
     }
-    return buildProbeResponse({
-      providerId: opts.providerId,
-      reachable: false,
-      protocol: null,
-      models: [],
-      errorCode: "unknown",
-      error: `HTTP ${resp.status}`,
-      configVersion: opts.configVersion,
-    });
+    return buildProbeFailure(opts.providerId, "unknown", `HTTP ${resp.status}`, opts.configVersion);
   } catch (err) {
-    const classified = classifyFetchError(err, root, Boolean(canCombineSignal && opts.signal?.aborted));
-    return buildProbeResponse({
-      providerId: opts.providerId,
-      reachable: false,
-      protocol: null,
-      models: [],
-      errorCode: classified.code,
-      error: classified.message,
-      configVersion: opts.configVersion,
-    });
+    const classified = classifyFetchError(err, root, Boolean(opts.signal?.aborted));
+    return buildProbeFailure(opts.providerId, classified.code, classified.message, opts.configVersion);
   } finally {
+    detachFallback?.();
     if (timer !== null) clearTimeout(timer);
   }
 }
@@ -1088,7 +1010,12 @@ async function readSseStream(
       nl = buffer.indexOf("\n");
     }
   }
-  if (buffer.trim()) processLine(buffer);
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const rawLine of buffer.split("\n")) {
+      processLine(rawLine);
+    }
+  }
   return {
     content: fullContent,
     done_reason: finishReason,
@@ -1164,8 +1091,10 @@ export async function runRemoteProviderChat(
 
       let activeNativePayload = { ...nativePayload };
       let nativeResp = await postNative(activeNativePayload);
+      let native400Consumed = false;
       for (let retry = 0; retry < 2 && nativeResp.status === 400; retry += 1) {
         const native400 = (await nativeResp.text().catch(() => "")).toLowerCase();
+        native400Consumed = true;
         if (isToolsUnsupportedErrorText(native400)) {
           throw new RemoteDriverError("tools_unsupported", `Ollama model '${req.model}' does not support native tools.`);
         }
@@ -1176,8 +1105,9 @@ export async function runRemoteProviderChat(
         }
         activeNativePayload = retryPayload;
         nativeResp = await postNative(activeNativePayload);
+        native400Consumed = false;
       }
-      if (nativeResp.status === 400) {
+      if (nativeResp.status === 400 && !native400Consumed) {
         const retry400 = (await nativeResp.text().catch(() => "")).toLowerCase();
         if (isToolsUnsupportedErrorText(retry400)) {
           throw new RemoteDriverError("tools_unsupported", `Ollama model '${req.model}' does not support native tools.`);

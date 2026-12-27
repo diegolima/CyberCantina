@@ -385,7 +385,7 @@ def _reconcile_parties_and_member_plans(
             eff_leader = party.leader_id
             if eff_leader == USER_PARTY_MEMBER_ID and persona_character_id in party.member_ids:
                 eff_leader = persona_character_id
-            elif eff_leader not in party.member_ids:
+            elif party.member_ids and eff_leader not in party.member_ids:
                 eff_leader = party.member_ids[0]
             updated_parties.append(party.model_copy(update={"leader_id": eff_leader}))
             for mid in party.member_ids:

@@ -526,7 +526,7 @@ export const ClerkChangesModalView: React.FC<AgentChangesViewCommonProps> = ({
 
           {hasPartyDelta && partyDelta && (
             <AgentModalCard
-              icon={<Users size={13} color="var(--accent-teal)" />}
+              icon={<Users size={13} color="var(--accent-cyan)" />}
               title="Party & Co-Location Resolution"
               bodyStyle={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.78rem" }}
             >

@@ -69,6 +69,11 @@
   box-shadow: 0 0 0 2px var(--cyan-bg);
 }
 
+.turn-prose-editor-textarea:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
+}
+
 .turn-prose-editor-note {
   margin: 0;
   font-size: 0.75rem;
@@ -255,6 +260,12 @@
 .prose-replace-field input:focus {
   outline: none;
   border-color: var(--accent-cyan);
+  box-shadow: 0 0 0 2px var(--cyan-bg);
+}
+
+.prose-replace-field input:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 1px;
 }
 
 .prose-replace-variants {

@@ -399,8 +399,8 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
 
       {/* Ephemeral Unlock Confirmation Modal */}
       {showUnlockModal && (
-        <div className="modal-overlay" style={{ zIndex: 9999 }}>
-          <div className="modal-card prompt-confirm-modal-card">
+        <div className="modal-backdrop" style={{ zIndex: 9999 }}>
+          <div className="modal-panel prompt-confirm-modal-card">
             <div className="prompt-confirm-modal-title">
               <ShieldAlert size={18} color="var(--accent-rose)" />
               <span>Unlock Server-Global System Prompts?</span>
@@ -439,8 +439,8 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
 
       {/* Reset All Confirmation Modal */}
       {showResetAllModal && (
-        <div className="modal-overlay" style={{ zIndex: 9999 }}>
-          <div className="modal-card prompt-confirm-modal-card">
+        <div className="modal-backdrop" style={{ zIndex: 9999 }}>
+          <div className="modal-panel prompt-confirm-modal-card">
             <div className="prompt-confirm-modal-title">
               <RotateCcw size={18} color="var(--accent-rose)" />
               <span>Reset All System Prompts to Defaults?</span>
@@ -473,8 +473,8 @@ export const AdminSystemPromptsPanel: React.FC<AdminSystemPromptsPanelProps> = (
 
       {/* Structural Warning Save Confirmation Modal */}
       {pendingWarningSave && (
-        <div className="modal-overlay" style={{ zIndex: 9999 }}>
-          <div className="modal-card prompt-confirm-modal-card">
+        <div className="modal-backdrop" style={{ zIndex: 9999 }}>
+          <div className="modal-panel prompt-confirm-modal-card">
             <div className="prompt-confirm-modal-title">
               <AlertTriangle size={18} color="var(--accent-amber)" />
               <span>Save With Missing Structural Tokens?</span>

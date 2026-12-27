@@ -95,8 +95,12 @@ class VectorStore:
         self.db_path = db_path
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
         return conn
 
     def upsert_entry(
@@ -443,11 +447,7 @@ class VectorStore:
         if not candidate_rows:
             return [], [], [], 0.0
 
-        active_query_vecs: list[np.ndarray] = (
-            list(query_vecs)
-            if query_vecs is not None
-            else ([query_vec] if query_vec is not None else [])
-        )
+        active_query_vecs: list[np.ndarray] = list(query_vecs) if query_vecs is not None else ([query_vec] if query_vec is not None else [])
         if not active_query_vecs:
             return [], [], [], 0.0
         sub_query_texts = list(effective_queries) if effective_queries is not None else [query_text]
@@ -464,6 +464,8 @@ class VectorStore:
         for row in candidate_rows:
             stype = row["source_type"]
             vec = np.frombuffer(row["embedding_blob"], dtype=np.float32)
+            if vec.size == 0:
+                continue
             per_q_sims: list[float] = []
             for qi, qv in enumerate(active_query_vecs):
                 if vec.shape == qv.shape:
@@ -727,6 +729,81 @@ class VectorStore:
 
         return selected
 
+    def _is_branch_and_lore_row_eligible(
+        self,
+        row: sqlite3.Row,
+        *,
+        active_query_fp: str,
+        valid_turns: set[str],
+        tombstoned_lore_ids: set[str],
+        exclude_location_id: str | None,
+        overridden_locs: set[str],
+        exclude_container_id: str | None,
+        overridden_conts: set[str],
+        campaign_id: str,
+        chars_with_camp_shards: set[str] | None = None,
+    ) -> bool:
+        """Apply vector-space fingerprint, branch isolation, tombstone, lore, and shard overrides."""
+        row_fp = row["embedding_fingerprint"]
+        if row_fp is not None and row_fp != active_query_fp:
+            return False
+        anchor_turn = row["anchor_turn_id"]
+        row_keys = row.keys()
+        if anchor_turn is not None and anchor_turn not in valid_turns:
+            return False
+        if any(tid in valid_turns for tid in _row_superseded_turn_ids(row, row_keys)):
+            return False
+        stype = row["source_type"]
+        if stype in ("lore", "location_lore", "container_lore") and row["id"] in tombstoned_lore_ids:
+            return False
+        if stype == "location_lore":
+            return self._is_scoped_lore_row_eligible(
+                row, row_keys=row_keys, scope_column="location_id",
+                exclude_scope_id=exclude_location_id, overridden_scope_ids=overridden_locs,
+                campaign_id=campaign_id,
+            )
+        if stype == "container_lore":
+            return self._is_scoped_lore_row_eligible(
+                row, row_keys=row_keys, scope_column="container_id",
+                exclude_scope_id=exclude_container_id, overridden_scope_ids=overridden_conts,
+                campaign_id=campaign_id,
+            )
+        if stype == "character_shard" and chars_with_camp_shards is not None:
+            row_camp = row["campaign_id"] or ""
+            return (row_camp == campaign_id) if row["character_id"] in chars_with_camp_shards else (not row_camp)
+        return True
+
+    def _rank_and_select_scope(
+        self,
+        candidate_rows: list[sqlite3.Row],
+        *,
+        query_text: str,
+        query_vecs: Sequence[np.ndarray],
+        effective_queries: Sequence[str],
+        queries: Sequence[str],
+        mentioned_entities: Sequence[str],
+        recent_turn_texts: Sequence[str] | None,
+        remote_lore_min_cosine: float,
+        use_dynamic_max: bool,
+        top_k: int,
+        episodic_chunk_spans: Mapping[str, tuple[int, int]] | None,
+        turn_depth_by_id: Mapping[str, int] | None,
+    ) -> list[RecalledMemoryItem]:
+        """Rank a single isolated epistemic scope and return balanced recalled items."""
+        if not candidate_rows:
+            return []
+        ranked_pairs, kw_ranked, emb_ranked, top_kw_score = self._rank_candidate_rows_hybrid(
+            candidate_rows, query_text=query_text, query_vecs=query_vecs,
+            effective_queries=effective_queries, queries=queries,
+            mentioned_entities=mentioned_entities, recent_turn_texts=recent_turn_texts,
+            remote_lore_min_cosine=remote_lore_min_cosine,
+        )
+        eff_limit = compute_dynamic_max(kw_ranked, emb_ranked, top_k, top_kw_score) if use_dynamic_max else top_k
+        return self._select_balanced_recalled_items(
+            ranked_pairs, eff_limit,
+            episodic_chunk_spans=episodic_chunk_spans, turn_depth_by_id=turn_depth_by_id,
+        )
+
     async def search_memories(
         self,
         *,
@@ -751,11 +828,7 @@ class VectorStore:
         """Perform branch-safe hybrid BM25/IDF + MMR + RRF search across world, location, container, shard, and episodic scopes."""
         valid_turns = set(valid_branch_turn_ids)
         excluded_turns = set(exclude_turn_ids) if exclude_turn_ids is not None else set()
-        present_turns = (
-            set(character_present_turn_ids)
-            if character_present_turn_ids is not None
-            else None
-        )
+        present_turns = set(character_present_turn_ids) if character_present_turn_ids is not None else None
         effective_queries, query_text = self._normalize_effective_queries(queries, mentioned_entities)
         if not effective_queries:
             return []
@@ -765,58 +838,24 @@ class VectorStore:
 
         conn = self._connect()
         try:
-            overridden_locs = (
-                overridden_location_ids
-                if overridden_location_ids is not None
-                else self._load_overridden_location_ids(conn, campaign_id)
-            )
-            overridden_conts = (
-                overridden_container_ids
-                if overridden_container_ids is not None
-                else self._load_overridden_container_ids(conn, campaign_id)
-            )
+            overridden_locs = overridden_location_ids if overridden_location_ids is not None else self._load_overridden_location_ids(conn, campaign_id)
+            overridden_conts = overridden_container_ids if overridden_container_ids is not None else self._load_overridden_container_ids(conn, campaign_id)
             tombstoned_lore_ids = self._load_tombstoned_lore_ids(conn, campaign_id, valid_turns)
             has_campaign_shards = conn.execute(
-                """
-                SELECT 1 FROM vector_entries
-                WHERE campaign_id = ? AND character_id = ? AND source_type = 'character_shard'
-                LIMIT 1
-                """,
+                "SELECT 1 FROM vector_entries WHERE campaign_id = ? AND character_id = ? AND source_type = 'character_shard' LIMIT 1",
                 (campaign_id, character_id),
             ).fetchone() is not None
-
             if has_campaign_shards:
                 char_clause = "(character_id = ? AND campaign_id = ? AND source_type = 'character_shard')"
-                params = (
-                    world_id,
-                    campaign_id,
-                    world_id,
-                    campaign_id,
-                    world_id,
-                    campaign_id,
-                    character_id,
-                    campaign_id,
-                    campaign_id,
-                )
+                params = (world_id, campaign_id, world_id, campaign_id, world_id, campaign_id, character_id, campaign_id, campaign_id)
             else:
                 char_clause = "(character_id = ? AND (campaign_id IS NULL OR campaign_id = '') AND source_type = 'character_shard')"
-                params = (
-                    world_id,
-                    campaign_id,
-                    world_id,
-                    campaign_id,
-                    world_id,
-                    campaign_id,
-                    character_id,
-                    campaign_id,
-                )
-
+                params = (world_id, campaign_id, world_id, campaign_id, world_id, campaign_id, character_id, campaign_id)
             rows = conn.execute(
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
                        anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                       title, content, keywords_json, embedding_blob, embedding_fingerprint,
-                       emotional_weight
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint, emotional_weight
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
@@ -831,88 +870,30 @@ class VectorStore:
 
         candidate_rows: list[sqlite3.Row] = []
         for row in rows:
-            row_fp = row["embedding_fingerprint"]
-            if row_fp is not None and row_fp != active_query_fp:
-                continue  # embedded in a different vector space: stale until reindexed, never garbage-scored
-            anchor_turn = row["anchor_turn_id"]
-            row_keys = row.keys()
-            superseded_turns = _row_superseded_turn_ids(row, row_keys)
-            # Enforce strict timeline branch isolation for turn-anchored or superseded memories
-            if anchor_turn is not None and anchor_turn not in valid_turns:
-                continue
-            if any(tid in valid_turns for tid in superseded_turns):
-                continue
-
-            stype = row["source_type"]
-            if stype in ("lore", "location_lore", "container_lore") and row["id"] in tombstoned_lore_ids:
-                continue
-            if stype == "location_lore":
-                if not self._is_scoped_lore_row_eligible(
-                    row,
-                    row_keys=row_keys,
-                    scope_column="location_id",
-                    exclude_scope_id=exclude_location_id,
-                    overridden_scope_ids=overridden_locs,
-                    campaign_id=campaign_id,
-                ):
-                    continue
-            elif stype == "container_lore":
-                if not self._is_scoped_lore_row_eligible(
-                    row,
-                    row_keys=row_keys,
-                    scope_column="container_id",
-                    exclude_scope_id=exclude_container_id,
-                    overridden_scope_ids=overridden_conts,
-                    campaign_id=campaign_id,
-                ):
-                    continue
-
-            # Enforce working-window exclusion, whisper privacy, and spatial room isolation
-            if stype == "turn_verbatim":
-                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or anchor_turn
-                if tid and tid in excluded_turns:
-                    continue
-                row_cid = row["character_id"]
-                if row_cid and row_cid != character_id:
-                    continue
-                if (
-                    anchor_turn is not None
-                    and present_turns is not None
-                    and anchor_turn not in present_turns
-                    and row_cid != character_id
-                ):
-                    continue
-            elif (
-                stype == "episodic_chunk"
-                and anchor_turn is not None
-                and present_turns is not None
-                and anchor_turn not in present_turns
-                and row["character_id"] != character_id
+            if not self._is_branch_and_lore_row_eligible(
+                row, active_query_fp=active_query_fp, valid_turns=valid_turns,
+                tombstoned_lore_ids=tombstoned_lore_ids, exclude_location_id=exclude_location_id,
+                overridden_locs=overridden_locs, exclude_container_id=exclude_container_id,
+                overridden_conts=overridden_conts, campaign_id=campaign_id,
             ):
                 continue
-
+            stype, anchor_turn, row_cid = row["source_type"], row["anchor_turn_id"], row["character_id"]
+            if stype == "turn_verbatim":
+                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or anchor_turn
+                if (tid and tid in excluded_turns) or (row_cid and row_cid != character_id):
+                    continue
+                if anchor_turn is not None and present_turns is not None and anchor_turn not in present_turns and row_cid != character_id:
+                    continue
+            elif stype == "episodic_chunk" and anchor_turn is not None and present_turns is not None and anchor_turn not in present_turns and row_cid != character_id:
+                continue
             candidate_rows.append(row)
 
-        ranked_pairs, kw_ranked, emb_ranked, top_kw_score = self._rank_candidate_rows_hybrid(
-            candidate_rows,
-            query_text=query_text,
-            query_vecs=query_vecs,
-            effective_queries=effective_queries,
-            queries=queries,
-            mentioned_entities=mentioned_entities,
-            recent_turn_texts=recent_turn_texts,
-            remote_lore_min_cosine=remote_lore_min_cosine,
-        )
-        eff_limit = (
-            compute_dynamic_max(kw_ranked, emb_ranked, top_k, top_kw_score)
-            if use_dynamic_max
-            else top_k
-        )
-        return self._select_balanced_recalled_items(
-            ranked_pairs,
-            eff_limit,
-            episodic_chunk_spans=episodic_chunk_spans,
-            turn_depth_by_id=turn_depth_by_id,
+        return self._rank_and_select_scope(
+            candidate_rows, query_text=query_text, query_vecs=query_vecs,
+            effective_queries=effective_queries, queries=queries,
+            mentioned_entities=mentioned_entities, recent_turn_texts=recent_turn_texts,
+            remote_lore_min_cosine=remote_lore_min_cosine, use_dynamic_max=use_dynamic_max,
+            top_k=top_k, episodic_chunk_spans=episodic_chunk_spans, turn_depth_by_id=turn_depth_by_id,
         )
 
     async def search_memories_for_characters(
@@ -939,58 +920,32 @@ class VectorStore:
         use_dynamic_max: bool = False,
         top_k: int = 4,
     ) -> ScopedMemoryRecallBundle:
-        """
-        Embed queries once, query SQLite once across all present characters,
-        and partition memories strictly by character epistemic scope.
-        """
-        witnessed_by_char = (
-            present_turn_ids_by_char
-            if present_turn_ids_by_char is not None
-            else (character_witnessed_turn_ids or {})
-        )
+        """Embed queries once, query SQLite once, and score each epistemic scope in isolation."""
+        witnessed_by_char = present_turn_ids_by_char if present_turn_ids_by_char is not None else (character_witnessed_turn_ids or {})
         valid_turns = set(valid_branch_turn_ids)
         shared_excluded_turns = set(exclude_turn_ids) if exclude_turn_ids is not None else set()
         char_set = set(character_ids)
         effective_queries, query_text = self._normalize_effective_queries(queries, mentioned_entities)
         if not effective_queries:
-            return ScopedMemoryRecallBundle(
-                shared_scene_items=[],
-                by_character={cid: [] for cid in character_ids},
-            )
+            return ScopedMemoryRecallBundle(shared_scene_items=[], by_character={cid: [] for cid in character_ids})
 
         query_vecs, active_query_fp = await _resolve_batch_embeddings(effective_queries, is_query=True)
         remote_lore_min_cosine = 0.35 if active_query_fp.startswith("local_hash|") else 0.70
 
         conn = self._connect()
         try:
-            overridden_locs = (
-                overridden_location_ids
-                if overridden_location_ids is not None
-                else self._load_overridden_location_ids(conn, campaign_id)
-            )
-            overridden_conts = (
-                overridden_container_ids
-                if overridden_container_ids is not None
-                else self._load_overridden_container_ids(conn, campaign_id)
-            )
+            overridden_locs = overridden_location_ids if overridden_location_ids is not None else self._load_overridden_location_ids(conn, campaign_id)
+            overridden_conts = overridden_container_ids if overridden_container_ids is not None else self._load_overridden_container_ids(conn, campaign_id)
             tombstoned_lore_ids = self._load_tombstoned_lore_ids(conn, campaign_id, valid_turns)
             chunk_witnesses_by_id: dict[str, set[str]] = {}
             if episodic_chunk_witnesses is not None:
-                chunk_witnesses_by_id = {
-                    chunk_id: set(wids) for chunk_id, wids in episodic_chunk_witnesses.items()
-                }
+                chunk_witnesses_by_id = {cid: set(wids) for cid, wids in episodic_chunk_witnesses.items()}
             else:
-                chunk_rows = conn.execute(
-                    "SELECT id, witness_character_ids_json FROM episodic_chunks WHERE campaign_id = ?",
-                    (campaign_id,),
-                ).fetchall()
-                for crow in chunk_rows:
+                for crow in conn.execute("SELECT id, witness_character_ids_json FROM episodic_chunks WHERE campaign_id = ?", (campaign_id,)).fetchall():
                     try:
                         raw_w = json.loads(crow["witness_character_ids_json"] or "[]")
                         if isinstance(raw_w, list):
-                            chunk_witnesses_by_id[crow["id"]] = {
-                                str(w) for w in raw_w if isinstance(w, str) and w.strip()
-                            }
+                            chunk_witnesses_by_id[crow["id"]] = {str(w) for w in raw_w if isinstance(w, str) and w.strip()}
                     except Exception:
                         chunk_witnesses_by_id[crow["id"]] = set()
             chars_with_camp_shards: set[str] = set()
@@ -999,22 +954,17 @@ class VectorStore:
             if char_set:
                 placeholders = ",".join("?" for _ in char_set)
                 camp_shard_rows = conn.execute(
-                    f"""
-                    SELECT DISTINCT character_id FROM vector_entries
-                    WHERE campaign_id = ? AND source_type = 'character_shard' AND character_id IN ({placeholders})
-                    """,
+                    f"SELECT DISTINCT character_id FROM vector_entries WHERE campaign_id = ? AND source_type = 'character_shard' AND character_id IN ({placeholders})",
                     (campaign_id, *char_set),
                 ).fetchall()
                 chars_with_camp_shards = {r["character_id"] for r in camp_shard_rows}
                 shard_clause = f" OR (source_type = 'character_shard' AND character_id IN ({placeholders}))"
                 shard_params = tuple(char_set)
-
             rows = conn.execute(
                 f"""
                 SELECT id, source_type, location_id, container_id, character_id, campaign_id,
                        anchor_turn_id, superseded_at_turn_id, superseded_at_turn_ids_json,
-                       title, content, keywords_json, embedding_blob, embedding_fingerprint,
-                       emotional_weight
+                       title, content, keywords_json, embedding_blob, embedding_fingerprint, emotional_weight
                 FROM vector_entries
                 WHERE (world_id = ? AND source_type = 'lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
                    OR (world_id = ? AND source_type = 'location_lore' AND (campaign_id IS NULL OR campaign_id = '' OR campaign_id = ?))
@@ -1027,151 +977,59 @@ class VectorStore:
         finally:
             conn.close()
 
-        candidate_rows: list[sqlite3.Row] = []
-        for row in rows:
-            row_fp = row["embedding_fingerprint"]
-            if row_fp is not None and row_fp != active_query_fp:
-                continue  # embedded in a different vector space: stale until reindexed, never garbage-scored
-            anchor_turn = row["anchor_turn_id"]
-            row_keys = row.keys()
-            superseded_turns = _row_superseded_turn_ids(row, row_keys)
-            if anchor_turn is not None and anchor_turn not in valid_turns:
-                continue
-            if any(tid in valid_turns for tid in superseded_turns):
-                continue
-
-            stype = row["source_type"]
-            if stype in ("lore", "location_lore", "container_lore") and row["id"] in tombstoned_lore_ids:
-                continue
-            if stype == "location_lore":
-                if not self._is_scoped_lore_row_eligible(
-                    row,
-                    row_keys=row_keys,
-                    scope_column="location_id",
-                    exclude_scope_id=exclude_location_id,
-                    overridden_scope_ids=overridden_locs,
-                    campaign_id=campaign_id,
-                ):
-                    continue
-            elif stype == "container_lore":
-                if not self._is_scoped_lore_row_eligible(
-                    row,
-                    row_keys=row_keys,
-                    scope_column="container_id",
-                    exclude_scope_id=exclude_container_id,
-                    overridden_scope_ids=overridden_conts,
-                    campaign_id=campaign_id,
-                ):
-                    continue
-            elif stype == "character_shard":
-                row_cid = row["character_id"]
-                row_camp = row["campaign_id"] or ""
-                if row_cid in chars_with_camp_shards:
-                    if row_camp != campaign_id:
-                        continue
-                else:
-                    if row_camp:
-                        continue
-
-            candidate_rows.append(row)
-
-        scored_candidates, kw_ranked, emb_ranked, top_kw_score = self._rank_candidate_rows_hybrid(
-            candidate_rows,
-            query_text=query_text,
-            query_vecs=query_vecs,
-            effective_queries=effective_queries,
-            queries=queries,
-            mentioned_entities=mentioned_entities,
-            recent_turn_texts=recent_turn_texts,
-            remote_lore_min_cosine=remote_lore_min_cosine,
-        )
-        eff_limit = (
-            compute_dynamic_max(kw_ranked, emb_ranked, top_k, top_kw_score)
-            if use_dynamic_max
-            else top_k
-        )
-
-        # 1. Shared scene items: world lore + referenced remote location/container lore + witnessed public episodic/turn memories
-        shared_eligible: list[tuple[RecalledMemoryItem, sqlite3.Row]] = []
-        if not char_set:
-            all_present_turn_ids = valid_turns
-        else:
-            all_present_turn_ids = (
-                set().union(*witnessed_by_char.values()) if witnessed_by_char else set()
+        eligible_rows = [
+            row for row in rows
+            if self._is_branch_and_lore_row_eligible(
+                row, active_query_fp=active_query_fp, valid_turns=valid_turns,
+                tombstoned_lore_ids=tombstoned_lore_ids, exclude_location_id=exclude_location_id,
+                overridden_locs=overridden_locs, exclude_container_id=exclude_container_id,
+                overridden_conts=overridden_conts, campaign_id=campaign_id,
+                chars_with_camp_shards=chars_with_camp_shards,
             )
+        ]
+        all_present_turn_ids = valid_turns if not char_set else (set().union(*witnessed_by_char.values()) if witnessed_by_char else set())
+        scope_kwargs = {
+            "query_text": query_text, "query_vecs": query_vecs, "effective_queries": effective_queries,
+            "queries": queries, "mentioned_entities": mentioned_entities, "recent_turn_texts": recent_turn_texts,
+            "remote_lore_min_cosine": remote_lore_min_cosine, "use_dynamic_max": use_dynamic_max, "top_k": top_k,
+            "episodic_chunk_spans": episodic_chunk_spans, "turn_depth_by_id": turn_depth_by_id,
+        }
 
-        for item, row in scored_candidates:
-            stype = row["source_type"]
+        # Partition BEFORE scoring so excluded turns and Character A's shards never pollute Character B's IDF/MMR/RRF.
+        shared_candidates: list[sqlite3.Row] = []
+        for row in eligible_rows:
+            stype, anchor_turn = row["source_type"], row["anchor_turn_id"]
             if stype in ("lore", "location_lore", "container_lore"):
-                shared_eligible.append((item, row))
+                shared_candidates.append(row)
             elif stype == "episodic_chunk":
-                if not char_set:
-                    shared_eligible.append((item, row))
-                elif row["id"] in chunk_witnesses_by_id:
-                    if chunk_witnesses_by_id[row["id"]] & char_set:
-                        shared_eligible.append((item, row))
-                else:
-                    anchor_turn = row["anchor_turn_id"]
-                    if anchor_turn is None or anchor_turn in all_present_turn_ids:
-                        shared_eligible.append((item, row))
-            elif stype == "turn_verbatim":
-                if row["character_id"]:
-                    continue  # Whisper-private verbatim turns never enter shared scene recall
-                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or row["anchor_turn_id"]
-                if tid and tid in shared_excluded_turns:
-                    continue
-                anchor_turn = row["anchor_turn_id"]
-                if anchor_turn is None or anchor_turn in all_present_turn_ids:
-                    shared_eligible.append((item, row))
+                if not char_set or (chunk_witnesses_by_id[row["id"]] & char_set if row["id"] in chunk_witnesses_by_id else (anchor_turn is None or anchor_turn in all_present_turn_ids)):
+                    shared_candidates.append(row)
+            elif stype == "turn_verbatim" and not row["character_id"]:
+                tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or anchor_turn
+                if not (tid and tid in shared_excluded_turns) and (anchor_turn is None or anchor_turn in all_present_turn_ids):
+                    shared_candidates.append(row)
 
-        shared_scene_items = self._select_balanced_recalled_items(
-            shared_eligible,
-            eff_limit,
-            episodic_chunk_spans=episodic_chunk_spans,
-            turn_depth_by_id=turn_depth_by_id,
-        )
-
-        # 2. Per-character items: strictly partitioned by character epistemic scope
-        by_char: dict[str, list[RecalledMemoryItem]] = {cid: [] for cid in character_ids}
+        shared_scene_items = self._rank_and_select_scope(shared_candidates, **scope_kwargs)
+        by_char: dict[str, list[RecalledMemoryItem]] = {}
         for cid in character_ids:
             char_witnessed_turns = witnessed_by_char.get(cid, set())
             char_excluded_turns = set(shared_excluded_turns)
             if exclude_turn_ids_by_char and cid in exclude_turn_ids_by_char:
                 char_excluded_turns.update(exclude_turn_ids_by_char[cid])
-            char_eligible: list[tuple[RecalledMemoryItem, sqlite3.Row]] = []
-            for item, row in scored_candidates:
-                stype = row["source_type"]
-                row_cid = row["character_id"]
-                if stype in ("lore", "location_lore", "container_lore"):
-                    char_eligible.append((item, row))
-                elif stype == "character_shard":
-                    if row_cid == cid:
-                        char_eligible.append((item, row))
+            char_candidates: list[sqlite3.Row] = []
+            for row in eligible_rows:
+                stype, row_cid, anchor_turn = row["source_type"], row["character_id"], row["anchor_turn_id"]
+                if stype in ("lore", "location_lore", "container_lore") or (
+                    stype == "character_shard" and row_cid == cid
+                ):
+                    char_candidates.append(row)
                 elif stype == "episodic_chunk":
-                    if row["id"] in chunk_witnesses_by_id:
-                        if cid in chunk_witnesses_by_id[row["id"]]:
-                            char_eligible.append((item, row))
-                    else:
-                        anchor_turn = row["anchor_turn_id"]
-                        if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
-                            char_eligible.append((item, row))
-                elif stype == "turn_verbatim":
-                    if row_cid and row_cid != cid:
-                        continue
-                    tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or row["anchor_turn_id"]
-                    if tid and tid in char_excluded_turns:
-                        continue
-                    anchor_turn = row["anchor_turn_id"]
-                    if anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid:
-                        char_eligible.append((item, row))
-            by_char[cid] = self._select_balanced_recalled_items(
-                char_eligible,
-                eff_limit,
-                episodic_chunk_spans=episodic_chunk_spans,
-                turn_depth_by_id=turn_depth_by_id,
-            )
+                    if (cid in chunk_witnesses_by_id[row["id"]]) if row["id"] in chunk_witnesses_by_id else (anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid):
+                        char_candidates.append(row)
+                elif stype == "turn_verbatim" and (not row_cid or row_cid == cid):
+                    tid = extract_turn_id_from_vector_entry_id(row["id"], "turn_verbatim") or anchor_turn
+                    if not (tid and tid in char_excluded_turns) and (anchor_turn is None or anchor_turn in char_witnessed_turns or row_cid == cid):
+                        char_candidates.append(row)
+            by_char[cid] = self._rank_and_select_scope(char_candidates, **scope_kwargs)
 
-        return ScopedMemoryRecallBundle(
-            shared_scene_items=shared_scene_items,
-            by_character=by_char,
-        )
+        return ScopedMemoryRecallBundle(shared_scene_items=shared_scene_items, by_character=by_char)

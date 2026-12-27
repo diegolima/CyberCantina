@@ -3,7 +3,9 @@
 /* ==========================================================================
    Providers & model selection (multi-provider UX)
    ========================================================================== */
-.spin {
+.spin,
+.spinning,
+.animate-spin {
   animation: spin 1s linear infinite;
 }
 
@@ -197,7 +199,7 @@
   position: fixed;
   right: 18px;
   bottom: 18px;
-  z-index: 1200;
+  z-index: calc(var(--z-modal) + 280);
   display: flex;
   flex-direction: column;
   gap: 8px;

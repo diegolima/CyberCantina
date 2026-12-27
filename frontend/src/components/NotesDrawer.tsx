@@ -790,7 +790,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                     <div style={{ display: "flex", gap: 4 }}>
                       <button
                         type="button"
-                        className="btn btn-rose"
+                        className="btn btn-danger"
                         style={{ padding: "5px 8px", fontSize: "0.72rem" }}
                         onClick={handleDeleteCurrent}
                       >

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import uuid
 from collections.abc import AsyncIterator
@@ -515,20 +516,21 @@ async def stream_phase4_and_persist_turn(
         except (TypeError, ValueError):
             pass
         try:
-            async for item in p4_streamer(**p4_kwargs):
-                if item["event"] == "actor_finished":
-                    final_cognition = CognitionBlock.model_validate(item["data"]["cognition"])
-                    final_prose = item["data"]["raw_prose"]
-                elif item["event"] == "cognition_complete":
-                    if not cognition_emitted_to_sse:
-                        cognition_emitted_to_sse = True
+            async with contextlib.aclosing(p4_streamer(**p4_kwargs)) as p4_it:
+                async for item in p4_it:
+                    if item["event"] == "actor_finished":
+                        final_cognition = CognitionBlock.model_validate(item["data"]["cognition"])
+                        final_prose = item["data"]["raw_prose"]
+                    elif item["event"] == "cognition_complete":
+                        if not cognition_emitted_to_sse:
+                            cognition_emitted_to_sse = True
+                            yield item
+                    else:
+                        if item["event"] == "prose_delta" and str(
+                            item.get("data", {}).get("delta") or ""
+                        ):
+                            emitted_any_prose = True
                         yield item
-                else:
-                    if item["event"] == "prose_delta" and str(
-                        item.get("data", {}).get("delta") or ""
-                    ):
-                        emitted_any_prose = True
-                    yield item
             break
         except ContentFilterBlockedError:
             assert ctx.route_exec is not None

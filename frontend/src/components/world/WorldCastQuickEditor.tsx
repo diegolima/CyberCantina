@@ -222,7 +222,7 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
       onSubmit={handleFormSubmit}
       className="world-cast-quick-editor"
       style={{
-        border: "1px solid var(--border-color)",
+        border: "1px solid var(--border-subtle)",
         background: "var(--bg-card)",
         borderRadius: 8,
         padding: 14,
@@ -382,7 +382,7 @@ export const WorldCastQuickEditor: React.FC<WorldCastQuickEditorProps> = ({
                 height: 38,
                 borderRadius: 6,
                 objectFit: "cover",
-                border: "1px solid var(--border-color)",
+                border: "1px solid var(--border-subtle)",
               }}
             />
           )}

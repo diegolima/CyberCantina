@@ -1,5 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import mapIconBrowserSource from "../dialogs/MapIconBrowserModal.tsx?raw";
+import groupIntoContainerSource from "../dialogs/GroupIntoContainerModal.tsx?raw";
+import emptyCanvasCreateSource from "../dialogs/EmptyCanvasCreateModal.tsx?raw";
+import mapLinkInspectorSource from "../MapLinkInspectorSection.tsx?raw";
+import topologyProjectionsSource from "../view/useTopologyViewProjections.ts?raw";
 import type { LocationContainer, LocationEdge, LocationNode } from "../../../types";
 import {
   SpatialTopologyView,
@@ -746,5 +751,20 @@ describe("Map Topology Editor decomposition parity & invariants", () => {
       applyStatusNoticeAction(secondSave, (curr) => (curr === "Map saved." ? null : curr), 3)
     ).toBeNull();
     expect(applyStatusNoticeAction(secondSave, null, 4)).toBeNull();
+  });
+
+  it("wires dialog Escape isolation, capture-phase popover Escape, and settled ghost memoization", () => {
+    expect(mapIconBrowserSource).toContain("useModalDialog(");
+    expect(groupIntoContainerSource).toContain("useModalDialog(");
+    expect(emptyCanvasCreateSource).toContain("useModalDialog(");
+
+    expect(mapLinkInspectorSource).toContain('document.addEventListener("keydown", handleKey, true)');
+    expect(mapLinkInspectorSource).toContain("e.preventDefault();");
+    expect(mapLinkInspectorSource).toContain("e.stopPropagation();");
+
+    expect(topologyProjectionsSource).toContain("const settledGhostCoords = useMemo(");
+    expect(topologyProjectionsSource).toMatch(
+      /const ghostCoords = useMemo\(\(\) => \{\s*if \(nodeDrag && nodeDrag\.hasMoved && nodeDrag\.kind === "ghost"\)/
+    );
   });
 });

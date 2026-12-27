@@ -96,7 +96,7 @@ export const ClerkInventoryChangesSection: React.FC<ClerkInventoryChangesSection
 
   return (
     <AgentModalCard
-      icon={<Package size={13} color="var(--accent-teal)" />}
+      icon={<Package size={13} color="var(--accent-cyan)" />}
       title="Inventory, Transfers & Room Props"
       bodyStyle={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.78rem" }}
     >
@@ -117,7 +117,7 @@ export const ClerkInventoryChangesSection: React.FC<ClerkInventoryChangesSection
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <span style={{ color: "var(--text-secondary)" }}>{tr.from_holder_name}</span>
-            <ArrowRight size={12} color="var(--accent-teal)" />
+            <ArrowRight size={12} color="var(--accent-cyan)" />
             <span style={{ color: "var(--text-secondary)" }}>
               {tr.to_holder_name}
               {tr.to_holder_id === "location" ? " (dropped)" : ""}

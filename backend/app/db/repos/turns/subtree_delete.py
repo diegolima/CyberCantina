@@ -503,7 +503,7 @@ class TurnsSubtreeDeleteMixin:
         try:
             conn.execute("BEGIN IMMEDIATE;")
             camp_row = conn.execute(
-                "SELECT active_leaf_turn_id FROM campaigns WHERE id = ?",
+                "SELECT active_leaf_turn_id, pov_cut_anchor_turn_id FROM campaigns WHERE id = ?",
                 (campaign_id,),
             ).fetchone()
             if camp_row is None:
@@ -533,24 +533,21 @@ class TurnsSubtreeDeleteMixin:
                     f"Cannot delete turns belonging to closed chapter(s): {titles}. Reopen or delete those chapters first."
                 )
 
+            cur_anchor = (
+                str(camp_row["pov_cut_anchor_turn_id"])
+                if camp_row["pov_cut_anchor_turn_id"]
+                else None
+            )
             if fresh_leaf_id and fresh_leaf_id in plan.deleted_set:
                 surviving_id = str(plan.surviving_parent["id"])
-                strict_ancestors = [
+                strict_ancestors = {
                     tid
                     for tid in self._load_strict_ancestor_turn_ids_conn(conn, campaign_id, surviving_id)
                     if tid not in plan.deleted_set
-                ]
-                if strict_ancestors:
-                    anc_ph = ",".join("?" for _ in strict_ancestors)
-                    anchor_clause = (
-                        f"CASE WHEN pov_cut_anchor_turn_id IN ({anc_ph}) THEN pov_cut_anchor_turn_id ELSE NULL END"
-                    )
-                    anc_params: tuple[str, ...] = tuple(strict_ancestors)
-                else:
-                    anchor_clause = "NULL"
-                    anc_params = ()
+                }
+                next_anchor = cur_anchor if (cur_anchor and cur_anchor in strict_ancestors) else None
                 conn.execute(
-                    f"""
+                    """
                     UPDATE campaigns
                     SET active_leaf_turn_id = ?,
                         active_pov_actor_id = COALESCE(
@@ -558,21 +555,15 @@ class TurnsSubtreeDeleteMixin:
                             persona_character_id,
                             active_pov_actor_id
                         ),
-                        pov_cut_anchor_turn_id = {anchor_clause}
+                        pov_cut_anchor_turn_id = ?
                     WHERE id = ?
                     """,
-                    (surviving_id, surviving_id, *anc_params, campaign_id),
+                    (surviving_id, surviving_id, next_anchor, campaign_id),
                 )
-            elif plan.deleted_set:
-                del_list = sorted(plan.deleted_set)
-                placeholders = ",".join("?" for _ in del_list)
+            elif cur_anchor and cur_anchor in plan.deleted_set:
                 conn.execute(
-                    f"""
-                    UPDATE campaigns
-                    SET pov_cut_anchor_turn_id = NULL
-                    WHERE id = ? AND pov_cut_anchor_turn_id IN ({placeholders})
-                    """,
-                    [campaign_id, *del_list],
+                    "UPDATE campaigns SET pov_cut_anchor_turn_id = NULL WHERE id = ?",
+                    (campaign_id,),
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(

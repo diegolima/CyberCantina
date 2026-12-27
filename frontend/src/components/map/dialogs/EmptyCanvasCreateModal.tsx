@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Link2, MapPin, X } from "lucide-react";
+import { useModalDialog } from "../../../hooks/useModalDialog";
 import type { CompassDirection } from "../../../types";
 import {
   CONTAINER_DEPTH_LABELS,
@@ -66,6 +67,13 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
     state?.sourceSlot ?? "N"
   );
   const [targetSlot, setTargetSlot] = useState<CompassDirection | undefined>(undefined);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog({
+    isOpen: Boolean(state),
+    onClose: onCancel,
+    dialogRef,
+  });
 
   useEffect(() => {
     if (state) {
@@ -153,6 +161,8 @@ export const EmptyCanvasCreateModal: React.FC<EmptyCanvasCreateModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="map-inner-dialog-backdrop"
       role="dialog"
       aria-modal="true"

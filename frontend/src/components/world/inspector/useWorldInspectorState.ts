@@ -230,6 +230,13 @@ export function useWorldInspectorState({
   const [codexFocusRequest, setCodexFocusRequest] =
     useState<CodexFocusRequest | null>(() => initialCodexFocus ?? null);
 
+  const prevInitialTabRef = useRef<WorldTab | "lore">(initialTab);
+  useEffect(() => {
+    if (prevInitialTabRef.current === initialTab) return;
+    prevInitialTabRef.current = initialTab;
+    setActiveTab(initialTab === "lore" ? "codex" : initialTab);
+  }, [initialTab]);
+
   useEffect(() => {
     if (!initialCodexFocus) return;
     focusNonceRef.current = Math.max(focusNonceRef.current, initialCodexFocus.nonce);

@@ -29,25 +29,31 @@ from app.services.zcc.staging import (
 )
 
 
-def _lookup_and_validate_staged(staged_token: str, user_id: str) -> StagedImport:
+def _claim_staged_for_commit(staged_token: str, user_id: str) -> StagedImport:
     with _staged_imports_lock:
         _cleanup_expired_staged_imports_locked()
         staged = _staged_imports.get(staged_token)
-    if not staged:
-        raise HTTPException(status_code=404, detail="Staged import session expired or not found.")
-    if staged.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Unauthorized access to staged import session.")
-    if not staged.is_native:
-        raise HTTPException(
-            status_code=400,
-            detail="Staged file is a SillyTavern card. SillyTavern cards must be committed via the Character Creation Wizard.",
-        )
-    if staged.requires_password:
-        raise HTTPException(
-            status_code=400,
-            detail="Archive is password-protected and must be unlocked before importing.",
-        )
-    return staged
+        if not staged:
+            raise HTTPException(status_code=404, detail="Staged import session expired or not found.")
+        if staged.user_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized access to staged import session.")
+        if not staged.is_native:
+            raise HTTPException(
+                status_code=400,
+                detail="Staged file is a SillyTavern card. SillyTavern cards must be committed via the Character Creation Wizard.",
+            )
+        if staged.requires_password:
+            raise HTTPException(
+                status_code=400,
+                detail="Archive is password-protected and must be unlocked before importing.",
+            )
+        if staged.in_progress:
+            raise HTTPException(
+                status_code=409,
+                detail="This import is already being processed.",
+            )
+        staged.in_progress = True
+        return staged
 
 
 def _collect_campaign_asset_refs(
@@ -162,15 +168,17 @@ async def commit_staged_import(
     user_id: str,
 ) -> ImportCommitResponse:
     """Execute transactional ingestion of a staged native CyberCantina bundle."""
-    staged = _lookup_and_validate_staged(req.staged_token, user_id)
+    staged = _claim_staged_for_commit(req.staged_token, user_id)
+    committed = False
     zip_source: bytes | Path = (
         staged.decrypted_file_path
         if staged.decrypted_file_path is not None
         else (staged.staged_file_path if staged.staged_file_path is not None else (staged.data_bytes or b""))
     )
-    zf = _open_safe_zip(zip_source)
+    zf: Any = None
     temp_staging_files: list[Path] = []
     try:
+        zf = _open_safe_zip(zip_source)
         characters_data: list[dict[str, Any]] = staged.parsed_payload.get("characters", [])
         worlds_data: list[dict[str, Any]] = staged.parsed_payload.get("worlds", [])
         personas_data: list[dict[str, Any]] = staged.parsed_payload.get("personas", [])
@@ -205,47 +213,50 @@ async def commit_staged_import(
         pending_origin_campaign_remaps: dict[str, str] = {}
         zip_names = set(zf.namelist())
 
-        ingest_worlds(
-            repo, zf, req, prep, worlds_data=worlds_data, user_id=user_id, actor_user=actor_user,
-            has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
-            campaign_world_ids=camp_world_ids, eff_images=eff_images, zip_names=zip_names,
-            id_remap=id_remap, imported_worlds=imported_worlds,
-            campaign_private_world_ids=campaign_private_world_ids,
-            skipped_entities=skipped_entities, errors=errors,
-        )
-        ingest_personas(
-            repo, zf, req, prep, personas_data=personas_data, user_id=user_id, actor_user=actor_user,
-            has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
-            campaign_persona_ids=camp_persona_ids, eff_images=eff_images, zip_names=zip_names,
-            id_remap=id_remap, imported_personas=imported_personas,
-            skipped_entities=skipped_entities, errors=errors,
-        )
-        incoming_campaign_ids = {
-            str(c.get("id") or "").strip()
-            for c in campaigns_data
-            if isinstance(c, dict) and str(c.get("id") or "").strip()
-        }
-        ingest_characters(
-            repo, zf, req, prep, characters_data=characters_data, user_id=user_id, actor_user=actor_user,
-            has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
-            campaign_char_ids=camp_char_ids, eff_images=eff_images, zip_names=zip_names,
-            id_remap=id_remap, imported_characters=imported_characters,
-            campaign_private_char_ids=campaign_private_char_ids,
-            skipped_entities=skipped_entities, errors=errors,
-            pending_origin_campaign_remaps=pending_origin_campaign_remaps,
-            incoming_campaign_ids=incoming_campaign_ids,
-        )
-        if campaigns_data:
-            camp_names, camp_errors = zcc_campaign_io.ingest_campaigns_atomic(
-                repo, campaigns_data=campaigns_data, user_id=user_id, id_remap=id_remap,
-                import_as_standalone=standalone,
+        def _run_sync_ingestion() -> None:
+            ingest_worlds(
+                repo, zf, req, prep, worlds_data=worlds_data, user_id=user_id, actor_user=actor_user,
+                has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
+                campaign_world_ids=camp_world_ids, eff_images=eff_images, zip_names=zip_names,
+                id_remap=id_remap, imported_worlds=imported_worlds,
                 campaign_private_world_ids=campaign_private_world_ids,
-                campaign_private_char_ids=campaign_private_char_ids,
-                pending_origin_campaign_remaps=pending_origin_campaign_remaps,
-                zf=zf, prep=prep, eff_images=eff_images, actor_user=actor_user,
+                skipped_entities=skipped_entities, errors=errors,
             )
-            imported_campaigns.extend(camp_names)
-            errors.extend(camp_errors)
+            ingest_personas(
+                repo, zf, req, prep, personas_data=personas_data, user_id=user_id, actor_user=actor_user,
+                has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
+                campaign_persona_ids=camp_persona_ids, eff_images=eff_images, zip_names=zip_names,
+                id_remap=id_remap, imported_personas=imported_personas,
+                skipped_entities=skipped_entities, errors=errors,
+            )
+            incoming_campaign_ids = {
+                str(c.get("id") or "").strip()
+                for c in campaigns_data
+                if isinstance(c, dict) and str(c.get("id") or "").strip()
+            }
+            ingest_characters(
+                repo, zf, req, prep, characters_data=characters_data, user_id=user_id, actor_user=actor_user,
+                has_campaigns=has_campaigns, standalone_campaign_assets=standalone,
+                campaign_char_ids=camp_char_ids, eff_images=eff_images, zip_names=zip_names,
+                id_remap=id_remap, imported_characters=imported_characters,
+                campaign_private_char_ids=campaign_private_char_ids,
+                skipped_entities=skipped_entities, errors=errors,
+                pending_origin_campaign_remaps=pending_origin_campaign_remaps,
+                incoming_campaign_ids=incoming_campaign_ids,
+            )
+            if campaigns_data:
+                camp_names, camp_errors = zcc_campaign_io.ingest_campaigns_atomic(
+                    repo, campaigns_data=campaigns_data, user_id=user_id, id_remap=id_remap,
+                    import_as_standalone=standalone,
+                    campaign_private_world_ids=campaign_private_world_ids,
+                    campaign_private_char_ids=campaign_private_char_ids,
+                    pending_origin_campaign_remaps=pending_origin_campaign_remaps,
+                    zf=zf, prep=prep, eff_images=eff_images, actor_user=actor_user,
+                )
+                imported_campaigns.extend(camp_names)
+                errors.extend(camp_errors)
+
+        await asyncio.to_thread(_run_sync_ingestion)
 
         if themes_data:
             imported_themes, activated_theme_id, t_skipped, t_errors, t_warn = await asyncio.to_thread(
@@ -258,6 +269,7 @@ async def commit_staged_import(
 
         with _staged_imports_lock:
             popped = _staged_imports.pop(req.staged_token, None)
+        committed = True
         _cleanup_staged_entry_paths(popped)
 
         return _build_commit_response(
@@ -267,5 +279,11 @@ async def commit_staged_import(
             skipped_entities=skipped_entities, errors=errors, commit_warnings=commit_warnings,
         )
     finally:
+        if not committed:
+            with _staged_imports_lock:
+                cur = _staged_imports.get(req.staged_token)
+                if cur is not None and cur is staged:
+                    cur.in_progress = False
         cleanup_staging_paths(*temp_staging_files)
-        zf.close()
+        if zf is not None:
+            zf.close()

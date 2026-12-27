@@ -26,7 +26,7 @@ export const ImportEntityCountsGrid: React.FC<ImportEntityCountsGridProps> = ({
         style={{
           padding: 10,
           background: "var(--bg-card)",
-          border: "1px solid var(--border-color)",
+          border: "1px solid var(--border-subtle)",
           borderRadius: 6,
         }}
       >
@@ -47,7 +47,7 @@ export const ImportEntityCountsGrid: React.FC<ImportEntityCountsGridProps> = ({
         style={{
           padding: 10,
           background: "var(--bg-card)",
-          border: "1px solid var(--border-color)",
+          border: "1px solid var(--border-subtle)",
           borderRadius: 6,
         }}
       >
@@ -79,7 +79,7 @@ export const ImportEntityCountsGrid: React.FC<ImportEntityCountsGridProps> = ({
         style={{
           padding: 10,
           background: "var(--bg-card)",
-          border: "1px solid var(--border-color)",
+          border: "1px solid var(--border-subtle)",
           borderRadius: 6,
         }}
       >

@@ -431,7 +431,13 @@
 
 .model-card-flyout .form-input:focus {
   border-color: var(--card-accent-color, var(--accent-amber));
+  box-shadow: 0 0 0 2px var(--amber-bg-subtle);
   outline: none;
+}
+
+.model-card-flyout .form-input:focus-visible {
+  outline: 2px solid var(--card-accent-color, var(--accent-amber));
+  outline-offset: 1px;
 }
 
 /* Themed Picker Dropdown */

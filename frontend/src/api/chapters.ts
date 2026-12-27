@@ -14,10 +14,9 @@ import type {
 } from "../types";
 import {
   API_BASE,
-  buildAuthHeaders,
   fetchJson,
-  notifyUnauthorized,
   parseApiErrorText,
+  postSseJsonStream,
 } from "./client";
 
 export interface ChapterStreamCallbacks {
@@ -72,53 +71,10 @@ export const chaptersApi = {
     callbacks: ChapterStreamCallbacks,
     signal?: AbortSignal
   ): Promise<void> => {
-    const response = await fetch(
+    await postSseJsonStream(
       `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/chapters/${encodeURIComponent(chapterId)}/generate/stream`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: buildAuthHeaders(),
-        body: JSON.stringify(payload),
-        signal,
-      }
-    );
-
-    if (!response.ok || !response.body) {
-      const text = await response.text();
-      if (response.status === 401) {
-        notifyUnauthorized();
-      }
-      throw new Error(
-        `Chapter stream failed (${response.status}): ${parseApiErrorText(response.status, text)}`
-      );
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() ?? "";
-
-      for (const block of blocks) {
-        if (!block.trim()) continue;
-        let eventName = "message";
-        let dataJson = "";
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice("event:".length).trim();
-          } else if (line.startsWith("data:")) {
-            dataJson += line.slice("data:".length).trim();
-          }
-        }
-        if (!dataJson) continue;
-        const parsed = JSON.parse(dataJson);
-
+      payload,
+      (eventName, parsed) => {
         switch (eventName) {
           case "routing":
             callbacks.onRouting?.(parsed as TurnRoutingDecision);
@@ -154,8 +110,14 @@ export const chaptersApi = {
             );
             break;
         }
+      },
+      signal,
+      {
+        terminalEvents: ["done", "error"],
+        buildHttpError: (status, text) =>
+          new Error(`Chapter stream failed (${status}): ${parseApiErrorText(status, text)}`),
       }
-    }
+    );
   },
 
   updateCampaignChapter: (

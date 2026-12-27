@@ -36,7 +36,7 @@ from app.services.zcc.media_and_serialization import (
     _extract_character_unsupported_fields,
     _extract_persona_unsupported_fields,
 )
-from app.services.zcc.staging import _resolve_zip_member
+from app.services.zcc.staging import _resolve_zip_member, read_zip_member_bounded
 
 logger = logging.getLogger("cybercantina.import_export")
 
@@ -52,34 +52,32 @@ def _write_portrait_asset(
     pre_bytes: bytes | None,
     written_files: list[Path],
     registered_asset_ids: list[str],
+    budget_remaining: list[int] | None = None,
     conn: sqlite3.Connection | None = None,
 ) -> str:
     p_asset_id = f"por_{uuid.uuid4().hex[:10]}"
     filename = f"{p_asset_id}.webp"
     target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
-    webp_bytes = (
-        pre_bytes
-        if pre_bytes is not None
-        else render_webp_bytes(zf.read(zip_member), square_crop=True, max_size=512)
-    )
+    if pre_bytes is not None:
+        webp_bytes = pre_bytes
+    else:
+        raw = read_zip_member_bounded(zf, zip_member, max_bytes=20 * 1024 * 1024, budget_remaining=budget_remaining)
+        webp_bytes = render_webp_bytes(raw, square_crop=True, max_size=512)
+
+    def _register() -> None:
+        repo.register_media_asset(
+            asset_id=p_asset_id, owner_id=user_id, entity_scope=entity_scope, media_type="image",
+            role="portrait", filename=filename, mime_type="image/webp", byte_size=len(webp_bytes), conn=conn,
+        )
+        registered_asset_ids.append(p_asset_id)
+
     if actor_user is not None:
-        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path)
+        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path, register_fn=_register)
     else:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(webp_bytes)
+        _register()
     written_files.append(target_path)
-    repo.register_media_asset(
-        asset_id=p_asset_id,
-        owner_id=user_id,
-        entity_scope=entity_scope,
-        media_type="image",
-        role="portrait",
-        filename=filename,
-        mime_type="image/webp",
-        byte_size=len(webp_bytes),
-        conn=conn,
-    )
-    registered_asset_ids.append(p_asset_id)
     return build_asset_url(p_asset_id)
 
 
@@ -104,70 +102,62 @@ def _write_gallery_asset_and_video(
     filename = f"{g_id}.webp"
     target_path = safe_resolve_asset_path("images", filename, media_dir=repo.media_dir)
     pre = pre_map.get((entity_idx, "gallery", str(g_idx)))
-    webp_bytes = (
-        pre
-        if pre is not None
-        else render_webp_bytes(zf.read(zip_member), square_crop=False, max_size=1920)
-    )
+    if pre is not None:
+        webp_bytes = pre
+    else:
+        raw = read_zip_member_bounded(zf, zip_member, max_bytes=20 * 1024 * 1024, budget_remaining=prep.archive_budget_remaining)
+        webp_bytes = render_webp_bytes(raw, square_crop=False, max_size=1920)
+    caption_str = str(g_item.get("caption") or "")
+
+    def _register_img() -> None:
+        repo.register_media_asset(
+            asset_id=g_id, owner_id=user_id, entity_scope=entity_scope, media_type="image",
+            role="album", filename=filename, mime_type="image/webp", byte_size=len(webp_bytes),
+            label=caption_str, conn=conn,
+        )
+        registered_asset_ids.append(g_id)
+
     if actor_user is not None:
-        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path)
+        enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path, register_fn=_register_img)
     else:
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(webp_bytes)
+        _register_img()
     written_files.append(target_path)
-    caption_str = str(g_item.get("caption") or "")
-    repo.register_media_asset(
-        asset_id=g_id,
-        owner_id=user_id,
-        entity_scope=entity_scope,
-        media_type="image",
-        role="album",
-        filename=filename,
-        mime_type="image/webp",
-        byte_size=len(webp_bytes),
-        label=caption_str,
-        conn=conn,
-    )
-    registered_asset_ids.append(g_id)
     staged_v = prep.staged_videos.get((entity_scope, entity_idx, g_idx))
     if staged_v is not None:
         v_src, v_probe = staged_v
         vid_id = f"vid_{uuid.uuid4().hex[:10]}"
         vid_fname = f"{vid_id}{v_probe.extension}"
         vid_dst = safe_resolve_asset_path("videos", vid_fname, media_dir=repo.media_dir)
+
+        def _register_vid() -> None:
+            if conn is not None:
+                repo.register_media_asset(
+                    asset_id=vid_id, owner_id=user_id, entity_scope=entity_scope,
+                    media_type="video", role="linked_video", filename=vid_fname,
+                    mime_type=v_probe.mime_type, byte_size=v_probe.byte_size,
+                    label=caption_str, parent_image_id=g_id, duration_ms=v_probe.duration_ms,
+                    width=v_probe.width, height=v_probe.height, conn=conn,
+                )
+                registered_asset_ids.append(vid_id)
+            else:
+                repo.attach_or_replace_linked_video(
+                    g_id, video_id=vid_id, owner_id=user_id, entity_scope=entity_scope,
+                    filename=vid_fname, mime_type=v_probe.mime_type, byte_size=v_probe.byte_size,
+                    duration_ms=v_probe.duration_ms, width=v_probe.width, height=v_probe.height,
+                    label=caption_str,
+                )
+
         if actor_user is not None:
-            enforce_quota_and_commit_staged_files(repo, actor_user, [(v_src, vid_dst)])
+            enforce_quota_and_commit_staged_files(repo, actor_user, [(v_src, vid_dst)], register_fn=_register_vid)
         else:
             vid_dst.parent.mkdir(parents=True, exist_ok=True)
             os.replace(v_src, vid_dst)
+            _register_vid()
         written_files.append(vid_dst)
-        if conn is not None:
-            repo.register_media_asset(
-                asset_id=vid_id, owner_id=user_id, entity_scope=entity_scope,
-                media_type="video", role="linked_video", filename=vid_fname,
-                mime_type=v_probe.mime_type, byte_size=v_probe.byte_size,
-                label=caption_str, parent_image_id=g_id, duration_ms=v_probe.duration_ms,
-                width=v_probe.width, height=v_probe.height, conn=conn,
-            )
-            registered_asset_ids.append(vid_id)
-        else:
-            repo.attach_or_replace_linked_video(
-                g_id,
-                video_id=vid_id,
-                owner_id=user_id,
-                entity_scope=entity_scope,
-                filename=vid_fname,
-                mime_type=v_probe.mime_type,
-                byte_size=v_probe.byte_size,
-                duration_ms=v_probe.duration_ms,
-                width=v_probe.width,
-                height=v_probe.height,
-                label=caption_str,
-            )
     return GalleryImage(
-        id=g_id,
-        url=build_asset_url(g_id),
-        caption=caption_str,
+        id=g_id, url=build_asset_url(g_id), caption=caption_str,
         created_at=str(g_item.get("created_at") or utc_now_iso()),
     )
 
@@ -229,6 +219,7 @@ def _ingest_single_persona(
                     pre_bytes=prep.pre_rendered_persona_media.get((p_idx, "portrait", "default")),
                     written_files=written_files,
                     registered_asset_ids=registered_asset_ids,
+                    budget_remaining=prep.archive_budget_remaining,
                 )
             elif raw_portrait.strip().startswith(("http://", "https://")):
                 new_portrait_url = raw_portrait.strip()
@@ -529,6 +520,7 @@ def _resolve_imported_campaign_persona_media(
                     ),
                     written_files=written_files,
                     registered_asset_ids=registered_asset_ids,
+                    budget_remaining=prep.archive_budget_remaining,
                     conn=conn,
                 )
             elif isinstance(rel_path, str) and rel_path.startswith(("http://", "https://")):
@@ -628,6 +620,7 @@ def _ingest_single_character(
                     pre_bytes=prep.pre_rendered_media.get((c_idx, "portrait", clean_emotion)),
                     written_files=written_files,
                     registered_asset_ids=registered_asset_ids,
+                    budget_remaining=prep.archive_budget_remaining,
                 )
             elif isinstance(rel_path, str) and rel_path.startswith(("http://", "https://")):
                 new_portraits[clean_emotion] = rel_path

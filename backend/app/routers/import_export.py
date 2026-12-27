@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -60,7 +61,8 @@ async def export_bundle(
     ):
         raise HTTPException(status_code=400, detail="At least one entity must be selected for export.")
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=req.character_ids,
         world_ids=req.world_ids,
@@ -103,7 +105,8 @@ async def export_single_character(
 
     world_ids = [char.world_id] if (include_world and char.world_id) else []
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=[character_id],
         world_ids=world_ids,
@@ -144,7 +147,8 @@ async def export_single_world(
         )
         character_ids = [c.id for c in all_chars if c.world_id == world_id]
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=character_ids,
         world_ids=[world_id],
@@ -178,7 +182,8 @@ async def export_single_character_post(
         raise HTTPException(status_code=404, detail=f"Character '{character_id}' not found.") from None
 
     world_ids = [char.world_id] if (req.include_world and char.world_id) else []
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=[character_id],
         world_ids=world_ids,
@@ -218,7 +223,8 @@ async def export_single_world_post(
         )
         character_ids = [c.id for c in all_chars if c.world_id == world_id]
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=character_ids,
         world_ids=[world_id],
@@ -248,7 +254,8 @@ async def export_campaign(
     """Export a running campaign (with base world, cast, persona, timelines, CARE, memories) as .zcc v2."""
     repo = get_repo()
     try:
-        tmp_path, camp_name = build_campaign_zcc_export_to_file(
+        tmp_path, camp_name = await asyncio.to_thread(
+            build_campaign_zcc_export_to_file,
             repo=repo,
             campaign_id=campaign_id,
             owner_id=current_user.id,
@@ -285,7 +292,8 @@ async def export_single_theme(
     except KeyError:
         raise HTTPException(status_code=404, detail="Theme not found.") from None
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=[],
         world_ids=[],
@@ -317,7 +325,8 @@ async def export_single_theme_post(
     except KeyError:
         raise HTTPException(status_code=404, detail="Theme not found.") from None
 
-    tmp_path = build_zcc_export_to_file(
+    tmp_path = await asyncio.to_thread(
+        build_zcc_export_to_file,
         repo=repo,
         character_ids=[],
         world_ids=[],
@@ -370,7 +379,8 @@ async def inspect_import(
                 out_f.write(chunk)
         if total == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-        return inspect_uploaded_path(
+        return await asyncio.to_thread(
+            inspect_uploaded_path,
             repo=repo,
             staged_path=staged_path,
             filename=file.filename or "",
@@ -398,7 +408,8 @@ async def unlock_import(
         detail="Too many unlock attempts for this archive. Please wait and try again.",
     )
     repo = get_repo()
-    return unlock_staged_import(
+    return await asyncio.to_thread(
+        unlock_staged_import,
         repo=repo,
         staged_token=req.staged_token,
         password=req.password,

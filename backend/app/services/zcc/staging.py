@@ -70,6 +70,7 @@ class StagedImport:
     staged_file_path: Path | None = None
     requires_password: bool = False
     decrypted_file_path: Path | None = None
+    in_progress: bool = False
 
 
 _staged_imports: dict[str, StagedImport] = {}
@@ -194,8 +195,12 @@ def _open_safe_zip(source: bytes | Path) -> zipfile.ZipFile:
         )
 
     for info in infolist:
-        p = Path(info.filename)
-        if p.is_absolute() or ".." in p.parts:
+        norm_name = info.filename.replace("\\", "/")
+        if (
+            norm_name.startswith("/")
+            or Path(info.filename).is_absolute()
+            or ".." in norm_name.split("/")
+        ):
             zf.close()
             raise HTTPException(
                 status_code=400,
@@ -203,6 +208,40 @@ def _open_safe_zip(source: bytes | Path) -> zipfile.ZipFile:
             )
 
     return zf
+
+
+def read_zip_member_bounded(
+    zf: zipfile.ZipFile,
+    member_name: str,
+    *,
+    max_bytes: int,
+    budget_remaining: list[int] | None = None,
+) -> bytes:
+    """Stream a ZIP member in 64 KB chunks enforcing per-member and cumulative archive byte limits."""
+    info = zf.getinfo(member_name)
+    buf = bytearray()
+    with zf.open(info, "r") as src_f:
+        while True:
+            chunk = src_f.read(65536)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Archive entry exceeds maximum allowed uncompressed size.",
+                )
+            if budget_remaining is not None:
+                if budget_remaining[0] - len(chunk) < 0:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Uncompressed archive exceeds maximum allowed size.",
+                    )
+                budget_remaining[0] -= len(chunk)
+            buf.extend(chunk)
+    return bytes(buf)
+
+
+_read_zip_member_bounded = read_zip_member_bounded
 
 
 def _safe_zip_read(zip_bytes: bytes) -> zipfile.ZipFile:
@@ -229,6 +268,7 @@ def _extract_zip_video_to_staging(
     *,
     media_dir: str | Path,
     max_bytes: int,
+    budget_remaining: list[int] | None = None,
 ) -> tuple[Path, VideoProbeMetadata]:
     """Stream a .zcc video entry in 64 KB chunks to .staging/, enforce max_bytes, and probe."""
     info = zf.getinfo(member_name)
@@ -253,6 +293,13 @@ def _extract_zip_video_to_staging(
                         status_code=413,
                         detail=f"Imported video '{Path(member_name).name}' exceeds the maximum allowed upload size ({max_mb:.1f} MB).",
                     )
+                if budget_remaining is not None:
+                    if budget_remaining[0] - len(chunk) < 0:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Uncompressed archive exceeds maximum allowed size.",
+                        )
+                    budget_remaining[0] -= len(chunk)
                 dst_f.write(chunk)
         probe = probe_video_file(staged_path)
         return staged_path, probe

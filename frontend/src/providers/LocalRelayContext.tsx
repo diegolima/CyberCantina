@@ -103,6 +103,16 @@ export function useOptionalLocalRelay(): LocalRelayContextValue | null {
   return useContext(LocalRelayContext);
 }
 
+function isRemoteProviderDriver(driver: unknown): driver is RemoteProviderDriverType {
+  return (
+    driver === "ollama" ||
+    driver === "openai_compat" ||
+    driver === "openrouter" ||
+    driver === "aihorde" ||
+    driver === "nanogpt"
+  );
+}
+
 function buildWsUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const tabId = encodeURIComponent(getRelayTabId());
@@ -393,28 +403,30 @@ export const LocalRelayProvider: React.FC<{
   const hasWebGpuProvider = allProviders.some((p) => p.type === "webgpu");
   const shouldConnect = Boolean(currentUser && (hasBrowserProviders || forceConnect));
 
+  const applyProvidersList = useCallback((list: LLMProvider[]) => {
+    setAllProviders(list);
+    allProvidersRef.current = list;
+    setBrowserProviders(
+      list.filter((p) => p.type === "browser_ollama" || p.type === "webgpu")
+    );
+  }, []);
+
   const refreshProviders = useCallback(async () => {
-    if (!currentUser) {
+    const reqUserId = currentUser?.id ?? null;
+    if (!reqUserId) {
       setAllProviders([]);
       setBrowserProviders([]);
       return;
     }
     try {
       const list = await api.listProviders();
-      if (!mountedRef.current) return;
-      pruneMissingProviderCredentials(
-        currentUser.id,
-        new Set(list.map((p) => p.id))
-      );
-      setAllProviders(list);
-      allProvidersRef.current = list;
-      setBrowserProviders(
-        list.filter((p) => p.type === "browser_ollama" || p.type === "webgpu")
-      );
+      if (!mountedRef.current || activeUserIdRef.current !== reqUserId) return;
+      pruneMissingProviderCredentials(reqUserId, new Set(list.map((p) => p.id)));
+      applyProvidersList(list);
     } catch {
       // ignore transient provider fetch errors
     }
-  }, [currentUser]);
+  }, [applyProvidersList, currentUser]);
 
   const refreshWebGpuCacheStatus = useCallback(async () => {
     try {
@@ -444,6 +456,22 @@ export const LocalRelayProvider: React.FC<{
     void refreshProviders();
   }, [refreshProviders]);
 
+  const sendRelayHello = useCallback(
+    (ws: WebSocket | null, loadedModel = webGpuDriver.getLoadedModel()) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: "relay.hello",
+            webgpu_supported: webgpuCapRef.current.supported,
+            webgpu_error: webgpuCapRef.current.reason || null,
+            loaded_webgpu_model: loadedModel,
+          })
+        );
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     let cancelled = false;
     void probeWebGpuCapabilities().then((caps) => {
@@ -456,22 +484,12 @@ export const LocalRelayProvider: React.FC<{
       setWebgpuCapabilities(caps);
       setWebgpuSupported(caps.supported);
       setWebgpuError(caps.reason || null);
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({
-            type: "relay.hello",
-            webgpu_supported: caps.supported,
-            webgpu_error: caps.reason || null,
-            loaded_webgpu_model: webGpuDriver.getLoadedModel(),
-          })
-        );
-      }
+      sendRelayHello(wsRef.current);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sendRelayHello]);
 
   useEffect(() => {
     if (!hasWebGpuProvider) return;
@@ -486,29 +504,15 @@ export const LocalRelayProvider: React.FC<{
       onLoadedModelChange: (m) => {
         if (mountedRef.current) {
           setWebgpuLoadedModel(m);
-          if (m) {
-            void refreshWebGpuCacheStatus();
-          }
-          const ws = wsRef.current;
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(
-              JSON.stringify({
-                type: "relay.hello",
-                webgpu_supported: webgpuCapRef.current.supported,
-                webgpu_error: webgpuCapRef.current.reason || null,
-                loaded_webgpu_model: m,
-              })
-            );
-          }
+          if (m) void refreshWebGpuCacheStatus();
+          sendRelayHello(wsRef.current, m);
         }
       },
       onContextClamped: (notice) => {
         if (mountedRef.current) setClampNotice(notice);
       },
       onFailureRecovery: (recovery) => {
-        if (mountedRef.current) {
-          setWebgpuFailureRecovery(recovery);
-        }
+        if (mountedRef.current) setWebgpuFailureRecovery(recovery);
       },
       onSpeedMetrics: (metrics) => {
         if (!mountedRef.current) return;
@@ -532,7 +536,7 @@ export const LocalRelayProvider: React.FC<{
         }
       },
     });
-  }, [refreshWebGpuCacheStatus]);
+  }, [refreshWebGpuCacheStatus, sendRelayHello]);
 
   // Warn before closing tab if a browser-local generation is in progress.
   useEffect(() => {
@@ -688,16 +692,15 @@ export const LocalRelayProvider: React.FC<{
       let provider = match(allProvidersRef.current);
       if (!provider) {
         try {
+          const reqUserId = activeUserId;
           const refreshed = await api.listProviders();
-          if (mountedRef.current) {
-            setAllProviders(refreshed);
-            setBrowserProviders(
-              refreshed.filter((p) => p.type === "browser_ollama" || p.type === "webgpu")
-            );
+          if (disposed || !mountedRef.current || activeUserIdRef.current !== reqUserId) {
+            throw new RemoteDriverError("blocked_by_policy", "Relay session changed while verifying provider.");
           }
-          allProvidersRef.current = refreshed;
+          applyProvidersList(refreshed);
           provider = match(refreshed);
-        } catch {
+        } catch (err) {
+          if (err instanceof RemoteDriverError) throw err;
           // fall through to rejection below
         }
       }
@@ -727,13 +730,7 @@ export const LocalRelayProvider: React.FC<{
       if (req.driver === "browser_ollama") {
         return runBrowserOllamaChat(req, emitChunk, signal);
       }
-      if (
-        req.driver !== "ollama" &&
-        req.driver !== "openai_compat" &&
-        req.driver !== "openrouter" &&
-        req.driver !== "aihorde" &&
-        req.driver !== "nanogpt"
-      ) {
+      if (!isRemoteProviderDriver(req.driver)) {
         throw new RemoteDriverError("inference_failed", "Unsupported relay driver.");
       }
       const remoteDriver = req.driver;
@@ -757,6 +754,10 @@ export const LocalRelayProvider: React.FC<{
     };
 
     const handleLlmRequest = async (ws: WebSocket, req: RelayLlmRequest) => {
+      const prior = inflightRef.current.get(req.request_id);
+      if (prior) {
+        prior.abort();
+      }
       const controller = new AbortController();
       inflightRef.current.set(req.request_id, controller);
       setActiveJobs((n) => n + 1);
@@ -812,12 +813,35 @@ export const LocalRelayProvider: React.FC<{
           });
         }
       } finally {
-        inflightRef.current.delete(req.request_id);
+        if (inflightRef.current.get(req.request_id) === controller) {
+          inflightRef.current.delete(req.request_id);
+        }
         if (mountedRef.current) {
           setActiveJobs((n) => Math.max(0, n - 1));
         }
       }
     };
+
+    const sendProbeResult = (
+      ws: WebSocket,
+      requestId: string,
+      res: {
+        reachable: boolean;
+        protocol: "ollama_native" | "openai_compat" | null;
+        models: unknown[];
+        error_code: string | null;
+        error: string | null;
+      }
+    ) =>
+      sendJson(ws, {
+        type: "probe.result",
+        request_id: requestId,
+        reachable: res.reachable,
+        protocol: res.protocol,
+        models: res.models,
+        error_code: res.error_code,
+        error: res.error,
+      });
 
     const handleProbeRequest = async (ws: WebSocket, req: RelayProbeRequest) => {
       if (req.driver === "webgpu") {
@@ -832,9 +856,7 @@ export const LocalRelayProvider: React.FC<{
           setWebgpuSupported(check.supported);
           setWebgpuError(check.reason || null);
         }
-        sendJson(ws, {
-          type: "probe.result",
-          request_id: req.request_id,
+        sendProbeResult(ws, req.request_id, {
           reachable: check.supported,
           protocol: check.supported ? "openai_compat" : null,
           models: check.supported ? getWebGpuModelInfos() : [],
@@ -845,37 +867,31 @@ export const LocalRelayProvider: React.FC<{
       }
 
       if (req.driver === "browser_ollama") {
-        const res = await probeBrowserOllama(req.base_url);
-        sendJson(ws, {
-          type: "probe.result",
-          request_id: req.request_id,
-          reachable: res.reachable,
-          protocol: res.protocol,
-          models: res.models,
-          error_code: res.error_code,
-          error: res.error,
-        });
+        sendProbeResult(ws, req.request_id, await probeBrowserOllama(req.base_url));
         return;
       }
 
-      const remoteDriver = req.driver as RemoteProviderDriverType;
+      if (!isRemoteProviderDriver(req.driver)) {
+        sendProbeResult(ws, req.request_id, {
+          reachable: false,
+          protocol: null,
+          models: [],
+          error_code: "inference_failed",
+          error: "Unsupported relay driver.",
+        });
+        return;
+      }
+      const remoteDriver = req.driver;
       let authorizedBaseUrl: string | null = null;
       try {
         authorizedBaseUrl = await resolveAuthorizedRemoteBaseUrl(req.provider_id, remoteDriver);
       } catch (err) {
-        const code = err instanceof RemoteDriverError ? err.code : "blocked_by_policy";
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Provider is not authorized for browser-credentialed relay.";
-        sendJson(ws, {
-          type: "probe.result",
-          request_id: req.request_id,
+        sendProbeResult(ws, req.request_id, {
           reachable: false,
           protocol: null,
           models: [],
-          error_code: code,
-          error: message,
+          error_code: err instanceof RemoteDriverError ? err.code : "blocked_by_policy",
+          error: err instanceof Error ? err.message : "Provider is not authorized for browser-credentialed relay.",
         });
         return;
       }
@@ -888,15 +904,7 @@ export const LocalRelayProvider: React.FC<{
         requireToken: remoteDriver === "openrouter" || remoteDriver === "aihorde",
         providerId: req.provider_id,
       });
-      sendJson(ws, {
-        type: "probe.result",
-        request_id: req.request_id,
-        reachable: res.reachable,
-        protocol: res.protocol,
-        models: res.models,
-        error_code: res.error_code,
-        error: res.error,
-      });
+      sendProbeResult(ws, req.request_id, res);
     };
 
     const connect = () => {
@@ -916,12 +924,7 @@ export const LocalRelayProvider: React.FC<{
         if (token) {
           sendJson(ws, { type: "relay.auth", token });
         }
-        sendJson(ws, {
-          type: "relay.hello",
-          webgpu_supported: webgpuCapRef.current.supported,
-          webgpu_error: webgpuCapRef.current.reason || null,
-          loaded_webgpu_model: webGpuDriver.getLoadedModel(),
-        });
+        sendRelayHello(ws);
       };
 
       ws.onmessage = (event) => {
@@ -972,7 +975,7 @@ export const LocalRelayProvider: React.FC<{
         wsRef.current = null;
       }
     };
-  }, [shouldConnect, activeUserId]);
+  }, [applyProvidersList, sendRelayHello, shouldConnect, activeUserId]);
 
   const value = useMemo<LocalRelayContextValue>(
     () => ({
@@ -1006,34 +1009,13 @@ export const LocalRelayProvider: React.FC<{
       ensureConnected,
     }),
     [
-      activeUserId,
-      wsState,
-      hasBrowserProviders,
-      allProviders,
-      browserProviders,
-      activeJobs,
-      webgpuSupported,
-      webgpuError,
-      webgpuCapabilities,
-      cachedWebGpuModels,
-      cachedWebGpuModelsLoaded,
-      refreshWebGpuCacheStatus,
-      webgpuLoadedModel,
-      webgpuProgress,
-      clampNotice,
-      dismissClampNotice,
-      webgpuFailureRecovery,
-      dismissFailureRecovery,
-      webgpuSpeedNudge,
-      dismissSpeedNudge,
-      webgpuAutoDowngradedFrom,
-      dismissAutoDowngradeNotice,
-      canEditWebGpuModel,
-      switchWebGpuModel,
-      preloadWebGpu,
-      unloadWebGpu,
-      refreshProviders,
-      ensureConnected,
+      activeUserId, wsState, hasBrowserProviders, allProviders, browserProviders,
+      activeJobs, webgpuSupported, webgpuError, webgpuCapabilities, cachedWebGpuModels,
+      cachedWebGpuModelsLoaded, refreshWebGpuCacheStatus, webgpuLoadedModel,
+      webgpuProgress, clampNotice, dismissClampNotice, webgpuFailureRecovery,
+      dismissFailureRecovery, webgpuSpeedNudge, dismissSpeedNudge,
+      webgpuAutoDowngradedFrom, dismissAutoDowngradeNotice, canEditWebGpuModel,
+      switchWebGpuModel, preloadWebGpu, unloadWebGpu, refreshProviders, ensureConnected,
     ]
   );
 

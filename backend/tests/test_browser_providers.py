@@ -209,8 +209,16 @@ def test_ws_relay_auth_origin_and_status(env) -> None:
     ):
         pass
 
-    # Origin matching X-Forwarded-Host is accepted
-    with client.websocket_connect(
+    # Origin matching X-Forwarded-Host from an untrusted peer is rejected
+    with pytest.raises(Exception), client.websocket_connect(
+        "/api/local-relay/ws?tab_id=t-xfh-untrusted",
+        headers={"Origin": "https://alpha.cybercantina.io", "X-Forwarded-Host": "alpha.cybercantina.io"},
+    ):
+        pass
+
+    # Origin matching X-Forwarded-Host from a trusted proxy peer is accepted
+    trusted_client = TestClient(main_module.app, client=("127.0.0.1", 50000))
+    with trusted_client.websocket_connect(
         "/api/local-relay/ws?tab_id=t-xfh",
         headers={"Origin": "https://alpha.cybercantina.io", "X-Forwarded-Host": "alpha.cybercantina.io"},
     ) as ws:

@@ -304,15 +304,15 @@ def get_world_media(
     current_user: UserProfile = Depends(get_current_user),
 ) -> FileResponse:
     """Serve a static world media asset (public showcase or legacy world path) when authorized."""
-    target = safe_resolve_world_media_path(category, filename)
+    repo = get_repo()
+    target = safe_resolve_world_media_path(category, filename, media_dir=repo.media_dir)
     if not target.is_file():
-        asset_fallback = safe_resolve_asset_path(category, filename)
+        asset_fallback = safe_resolve_asset_path(category, filename, media_dir=repo.media_dir)
         if asset_fallback.is_file():
             target = asset_fallback
     if not target.is_file():
         raise HTTPException(status_code=404, detail="Media asset not found.")
 
-    repo = get_repo()
     if not repo.user_can_access_world_media(current_user.id, category, filename):
         raise HTTPException(status_code=404, detail="Media asset not found.")
 
@@ -348,18 +348,15 @@ async def upload_world_media(
     webp_bytes = await asyncio.to_thread(
         render_webp_bytes, file_bytes, square_crop=False, max_size=1920
     )
-    await asyncio.to_thread(
+    stem = Path(file.filename or "").stem.strip()
+    effective_label = label.strip() or stem or "World Image"
+    updated = await asyncio.to_thread(
         enforce_quota_and_write_webp,
         repo,
         current_user,
         webp_bytes,
         target_path,
-    )
-
-    stem = Path(file.filename or "").stem.strip()
-    effective_label = label.strip() or stem or "World Image"
-    try:
-        return repo.add_world_media(
+        register_fn=lambda: repo.add_world_media(
             world_id,
             media_id=media_id,
             filename=filename,
@@ -368,10 +365,10 @@ async def upload_world_media(
             byte_size=len(webp_bytes),
             media_type="image",
             owner_id=current_user.id,
-        )
-    except Exception:
-        target_path.unlink(missing_ok=True)
-        raise
+        ),
+    )
+    assert updated is not None
+    return updated
 
 
 @router.post("/api/worlds/{world_id}/media/videos", response_model=WorldRecord)

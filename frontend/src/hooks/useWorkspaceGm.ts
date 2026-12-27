@@ -94,6 +94,9 @@ export function useWorkspaceGm({
   }, []);
 
   const userId = currentUser?.id ?? null;
+  const userIdRef = useRef<string | null>(userId);
+  userIdRef.current = userId;
+  const manualStopCtrlRef = useRef<AbortController | null>(null);
   const userRole = currentUser?.role ?? null;
   const canConfigureProviders =
     userRole === "admin" || allowUserProviders;
@@ -123,13 +126,14 @@ export function useWorkspaceGm({
 
   const refreshStatus = useCallback(
     async (probe = false) => {
-      if (!userId) {
+      const reqUserId = userId;
+      if (!reqUserId) {
         setStatus(null);
         return;
       }
       try {
         const res = await workspaceGmApi.getWorkspaceGmStatus(probe);
-        if (isMountedRef.current) {
+        if (isMountedRef.current && userIdRef.current === reqUserId) {
           setStatus(res);
         }
       } catch {
@@ -140,30 +144,34 @@ export function useWorkspaceGm({
   );
 
   const loadMessages = useCallback(async () => {
-    if (!userId) return;
+    const reqUserId = userId;
+    if (!reqUserId) return;
     setIsLoading(true);
     try {
       const res = await workspaceGmApi.getWorkspaceGmMessages();
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || userIdRef.current !== reqUserId) return;
       setMessages(res.messages);
       setStatus(res.status);
       hasLoadedHistoryRef.current = true;
     } catch (err) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && userIdRef.current === reqUserId) {
         setError(
           err instanceof Error ? err.message : "Failed to load Workspace chat."
         );
       }
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && userIdRef.current === reqUserId) {
         setIsLoading(false);
       }
     }
   }, [userId]);
 
   const resetLocalHistory = useCallback(() => {
+    manualStopCtrlRef.current = null;
     streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
     hasLoadedHistoryRef.current = false;
+    setIsLoading(false);
     setMessages([]);
     setActiveContext(null);
     setDraftText("");
@@ -184,18 +192,13 @@ export function useWorkspaceGm({
 
   // Reset state on user switch/logout
   useEffect(() => {
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
     resetLocalHistory();
     setIsOpen(false);
     setIsClosing(false);
-    if (userId) {
-      void refreshStatus(false);
-    } else {
-      setStatus(null);
-    }
+    if (userId) void refreshStatus(false);
+    else setStatus(null);
   }, [userId, refreshStatus, resetLocalHistory]);
 
   // Refresh availability when effective model settings or relay state change
@@ -517,7 +520,9 @@ export function useWorkspaceGm({
   }, [draftText, focusDraftCursor]);
 
   const stopStreaming = useCallback(() => {
-    streamAbortRef.current?.abort();
+    const active = streamAbortRef.current;
+    manualStopCtrlRef.current = active;
+    active?.abort();
     streamAbortRef.current = null;
     if (isMountedRef.current) {
       setIsStreaming(false);
@@ -530,8 +535,9 @@ export function useWorkspaceGm({
       overrideText?: string,
       overrideMentions?: WorkspaceGmMentionRef[]
     ) => {
+      const reqUserId = userId;
       const text = (overrideText ?? draftText).trim();
-      if (!text || isStreaming || !userId) return;
+      if (!text || isStreaming || !reqUserId) return;
       const mentions = overrideMentions ?? pinnedMentions;
 
       setError(null);
@@ -553,7 +559,7 @@ export function useWorkspaceGm({
 
       const optimisticUser: WorkspaceGmMessage = {
         id: `temp_user_${Date.now()}`,
-        user_id: userId,
+        user_id: reqUserId,
         role: "user",
         content: text,
         active_context: activeContext,
@@ -567,6 +573,8 @@ export function useWorkspaceGm({
       const ctrl = new AbortController();
       streamAbortRef.current = ctrl;
       let settled = false;
+      const isForCurrentUser = () =>
+        isMountedRef.current && userIdRef.current === reqUserId;
 
       try {
         await workspaceGmApi.streamWorkspaceGmChat(
@@ -577,29 +585,29 @@ export function useWorkspaceGm({
           },
           {
             onMeta: (meta) => {
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setStreamingSources(meta.sources ?? []);
             },
             onToolStatus: (ev) => {
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setToolStatus(ev.phase === "running" ? ev.label : null);
             },
             onNotice: (detail) => {
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setToolNotice(detail);
             },
             onProposal: (proposal) => {
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setStreamingProposals((prev) => [...prev, proposal]);
             },
             onToken: (delta) => {
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               streamingTextRef.current += delta;
               setStreamingText(streamingTextRef.current);
             },
             onDone: (done) => {
               settled = true;
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setMessages((prev) => [
                 ...prev.filter((m) => m.id !== optimisticUser.id),
                 done.user_message,
@@ -614,7 +622,7 @@ export function useWorkspaceGm({
             },
             onError: (detail) => {
               settled = true;
-              if (!isMountedRef.current) return;
+              if (!isForCurrentUser() || ctrl.signal.aborted) return;
               setError(detail);
               setFailedPrompt({ tempMessageId: optimisticUser.id, text, mentions });
               setStreamingText("");
@@ -626,7 +634,7 @@ export function useWorkspaceGm({
           },
           ctrl.signal
         );
-        if (!settled && isMountedRef.current) {
+        if (!settled && isForCurrentUser()) {
           if (!ctrl.signal.aborted) {
             setError(
               "Neuromancer stream ended unexpectedly before completing. Large multi-field edits can take longer — try again or split the request into fewer changes at a time."
@@ -642,11 +650,15 @@ export function useWorkspaceGm({
           setIsStreaming(false);
         }
       } catch (err) {
-        if (!isMountedRef.current) return;
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if (!isForCurrentUser()) return;
+        const isAbort =
+          err instanceof Error && err.name === "AbortError";
+        if (isAbort) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
-          setDraftText((curr) => (curr.trim() ? curr : text));
-          setPinnedMentions((curr) => (curr.length > 0 ? curr : mentions));
+          if (manualStopCtrlRef.current === ctrl) {
+            setDraftText((curr) => (curr.trim() ? curr : text));
+            setPinnedMentions((curr) => (curr.length > 0 ? curr : mentions));
+          }
         } else {
           setError(formatGmStreamError(err, "Neuromancer"));
           setFailedPrompt({ tempMessageId: optimisticUser.id, text, mentions });
@@ -657,6 +669,9 @@ export function useWorkspaceGm({
         setToolStatus(null);
         setIsStreaming(false);
       } finally {
+        if (manualStopCtrlRef.current === ctrl) {
+          manualStopCtrlRef.current = null;
+        }
         if (streamAbortRef.current === ctrl) {
           streamAbortRef.current = null;
         }
@@ -675,21 +690,22 @@ export function useWorkspaceGm({
       }, 3000);
       return;
     }
+    const reqUserId = userId;
     setIsClearing(true);
     try {
       await workspaceGmApi.clearWorkspaceGmMessages();
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || userIdRef.current !== reqUserId) return;
       setMessages([]);
       setFailedPrompt(null);
       setClearConfirm(false);
     } catch (err) {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && userIdRef.current === reqUserId) {
         setError(err instanceof Error ? err.message : "Failed to clear chat.");
       }
     } finally {
-      if (isMountedRef.current) setIsClearing(false);
+      if (isMountedRef.current && userIdRef.current === reqUserId) setIsClearing(false);
     }
-  }, [clearConfirm, isClearing, isStreaming]);
+  }, [clearConfirm, isClearing, isStreaming, userId]);
 
   const copyMessage = useCallback((id: string, content: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -733,60 +749,18 @@ export function useWorkspaceGm({
   void WORKSPACE_GM_MENTION_CATEGORIES;
 
   return {
-    isOpen,
-    isClosing,
-    activeContext,
-    messages,
-    status,
-    availability,
-    isLoading,
-    isStreaming,
-    streamingText,
-    streamingSources,
-    streamingProposals,
-    toolStatus,
-    toolNotice,
-    error,
-    failedPrompt,
-    clearConfirm,
-    isClearing,
-    copiedId,
-    expandedSources,
-    draftText,
-    pinnedMentions,
-    mentionTrigger,
-    mentionPopoverOpen,
-    mentionItems,
-    mentionLoading,
-    mentionSelectedIndex,
-    textareaRef,
-    openDrawer,
-    closeDrawer,
-    toggleDrawer,
-    setActiveContext,
-    clearActiveContext,
-    clearActiveContextIfMatch,
-    remapActiveContextId,
-    replaceMessageProposal,
-    refreshStatus,
-    sendMessage,
-    stopStreaming,
-    handleClearChat,
-    copyMessage,
-    toggleSources,
-    resetLocalHistory,
-    dismissError,
-    retryFailedMessage,
-    restoreFailedMessageToDraft,
-    dismissToolNotice,
-    setMentionSelectedIndex,
-    handleDraftChange,
-    handleDraftCursorChange,
-    handleSelectCategory,
-    handleSelectCandidate,
-    handlePopCategoryToBrowse,
-    dismissMentionPopover,
-    handleRemovePinnedMention,
-    insertAtTrigger,
+    isOpen, isClosing, activeContext, messages, status, availability,
+    isLoading, isStreaming, streamingText, streamingSources, streamingProposals,
+    toolStatus, toolNotice, error, failedPrompt, clearConfirm, isClearing,
+    copiedId, expandedSources, draftText, pinnedMentions, mentionTrigger,
+    mentionPopoverOpen, mentionItems, mentionLoading, mentionSelectedIndex,
+    textareaRef, openDrawer, closeDrawer, toggleDrawer, setActiveContext,
+    clearActiveContext, clearActiveContextIfMatch, remapActiveContextId,
+    replaceMessageProposal, refreshStatus, sendMessage, stopStreaming,
+    handleClearChat, copyMessage, toggleSources, resetLocalHistory, dismissError,
+    retryFailedMessage, restoreFailedMessageToDraft, dismissToolNotice,
+    setMentionSelectedIndex, handleDraftChange, handleDraftCursorChange,
+    handleSelectCategory, handleSelectCandidate, handlePopCategoryToBrowse,
+    dismissMentionPopover, handleRemovePinnedMention, insertAtTrigger,
   };
 }

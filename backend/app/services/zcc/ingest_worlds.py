@@ -17,6 +17,7 @@ from app.db.repository import CantinaRepository, format_lore_vector_fields, utc_
 from app.dependencies import (
     enforce_quota_and_commit_staged_files,
     enforce_quota_and_write_webp,
+    get_user_media_lock,
     render_webp_bytes,
     safe_resolve_asset_path,
 )
@@ -36,7 +37,7 @@ from app.schemas.world import (
 from app.security.log_sanitize import sanitize_log_value
 from app.services.zcc.campaign_remap_core import _remap_link_overrides_list
 from app.services.zcc.ingest_media_prep import PreparedImportMedia, _resolve_conflict_strategy
-from app.services.zcc.staging import _resolve_zip_member
+from app.services.zcc.staging import _resolve_zip_member, read_zip_member_bounded
 
 logger = logging.getLogger("cybercantina.import_export")
 
@@ -53,6 +54,7 @@ def _write_world_media_and_videos(
     zip_names: set[str],
     id_remap: dict[str, str],
     written_world_files: list[Path],
+    acquire_lock: bool = True,
     now: str,
 ) -> tuple[list[tuple[str, str, str, str, str, int, int, str]], list[tuple[Any, ...]]]:
     imported_world_media_rows: list[tuple[str, str, str, str, str, int, int, str]] = []
@@ -76,10 +78,21 @@ def _write_world_media_and_videos(
         webp_bytes = (
             pre
             if pre is not None
-            else render_webp_bytes(zf.read(zip_member), square_crop=False, max_size=1920)
+            else render_webp_bytes(
+                read_zip_member_bounded(
+                    zf,
+                    zip_member,
+                    max_bytes=20 * 1024 * 1024,
+                    budget_remaining=prep.archive_budget_remaining,
+                ),
+                square_crop=False,
+                max_size=1920,
+            )
         )
         if actor_user is not None:
-            enforce_quota_and_write_webp(repo, actor_user, webp_bytes, target_path)
+            enforce_quota_and_write_webp(
+                repo, actor_user, webp_bytes, target_path, acquire_lock=acquire_lock
+            )
         else:
             target_path.parent.mkdir(parents=True, exist_ok=True)
             target_path.write_bytes(webp_bytes)
@@ -107,7 +120,9 @@ def _write_world_media_and_videos(
             vid_fname = f"{vid_id}{v_probe.extension}"
             vid_dst = safe_resolve_asset_path("videos", vid_fname, media_dir=repo.media_dir)
             if actor_user is not None:
-                enforce_quota_and_commit_staged_files(repo, actor_user, [(v_src, vid_dst)])
+                enforce_quota_and_commit_staged_files(
+                    repo, actor_user, [(v_src, vid_dst)], acquire_lock=acquire_lock
+                )
             else:
                 vid_dst.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(v_src, vid_dst)
@@ -575,89 +590,98 @@ def _ingest_single_world(
         ) from exc
     canonical_rules = WorldGlobalRules.model_validate(w.get("global_rules") or {})
     now = utc_now_iso()
-    imported_world_media_rows, imported_world_videos = _write_world_media_and_videos(
-        repo,
-        zf,
-        w,
-        w_idx,
-        actor_user=actor_user,
-        eff_images=eff_images,
-        prep=prep,
-        zip_names=zip_names,
-        id_remap=id_remap,
-        written_world_files=written_world_files,
-        now=now,
+    import contextlib
+
+    lock_ctx = (
+        get_user_media_lock(actor_user.id)
+        if (actor_user is not None and eff_images)
+        else contextlib.nullcontext()
     )
-
-    conn = repo._connect()
-    try:
-        conn.execute(
-            "INSERT INTO worlds (id, owner_id, name, global_rules_json, unsupported_fields_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                new_world_id,
-                user_id,
-                final_name,
-                canonical_rules.model_dump_json(),
-                json.dumps(world_unsupported),
-                now,
-            ),
-        )
-        valid_imported_media_ids: set[str] = set()
-        for m_id, m_type, m_fname, m_label, m_mime, m_bytes, m_sort, m_created in imported_world_media_rows:
-            valid_imported_media_ids.add(m_id)
-            conn.execute(
-                """
-                INSERT INTO media_assets (
-                    id, owner_id, entity_scope, media_type, role, filename, label,
-                    mime_type, byte_size, is_public, seed_key, parent_image_id, created_at
-                )
-                VALUES (?, ?, 'world', ?, 'world_scene', ?, ?, ?, ?, 0, NULL, NULL, ?)
-                """,
-                (m_id, user_id, m_type, m_fname, m_label, m_mime, m_bytes, m_created),
-            )
-            conn.execute(
-                "INSERT INTO world_media_links (world_id, media_id, sort_order, created_at) VALUES (?, ?, ?, ?)",
-                (new_world_id, m_id, m_sort, now),
-            )
-        for vid_id, vid_fname, vid_mime, vid_label, vid_bytes, vid_dur, vid_w, vid_h, parent_img_id, vid_created in imported_world_videos:
-            conn.execute(
-                """
-                INSERT INTO media_assets (
-                    id, owner_id, entity_scope, media_type, role, filename, label,
-                    mime_type, byte_size, is_public, seed_key, parent_image_id,
-                    duration_ms, width, height, created_at
-                )
-                VALUES (?, ?, 'world', 'video', 'linked_video', ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)
-                """,
-                (vid_id, user_id, vid_fname, vid_label, vid_mime, vid_bytes, parent_img_id, vid_dur, vid_w, vid_h, vid_created),
-            )
-
-        for loc in w.get("locations", []):
-            old_loc_id = loc.get("id")
-            if old_loc_id:
-                id_remap[old_loc_id] = f"loc_{uuid.uuid4().hex[:10]}"
-
-        _insert_world_containers_and_lore(
+    with lock_ctx:
+        imported_world_media_rows, imported_world_videos = _write_world_media_and_videos(
             repo,
-            conn,
+            zf,
             w,
-            new_world_id=new_world_id,
-            valid_imported_media_ids=valid_imported_media_ids,
+            w_idx,
+            actor_user=actor_user,
+            eff_images=eff_images,
+            prep=prep,
+            zip_names=zip_names,
             id_remap=id_remap,
+            written_world_files=written_world_files,
+            acquire_lock=False,
             now=now,
         )
-        _insert_world_locations_and_lore(
-            repo,
-            conn,
-            w,
-            new_world_id=new_world_id,
-            valid_imported_media_ids=valid_imported_media_ids,
-            id_remap=id_remap,
-        )
-        _insert_world_lore_props_and_edges(repo, conn, w, new_world_id=new_world_id, id_remap=id_remap)
-        conn.commit()
-    finally:
-        conn.close()
+
+        conn = repo._connect()
+        try:
+            conn.execute(
+                "INSERT INTO worlds (id, owner_id, name, global_rules_json, unsupported_fields_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    new_world_id,
+                    user_id,
+                    final_name,
+                    canonical_rules.model_dump_json(),
+                    json.dumps(world_unsupported),
+                    now,
+                ),
+            )
+            valid_imported_media_ids: set[str] = set()
+            for m_id, m_type, m_fname, m_label, m_mime, m_bytes, m_sort, m_created in imported_world_media_rows:
+                valid_imported_media_ids.add(m_id)
+                conn.execute(
+                    """
+                    INSERT INTO media_assets (
+                        id, owner_id, entity_scope, media_type, role, filename, label,
+                        mime_type, byte_size, is_public, seed_key, parent_image_id, created_at
+                    )
+                    VALUES (?, ?, 'world', ?, 'world_scene', ?, ?, ?, ?, 0, NULL, NULL, ?)
+                    """,
+                    (m_id, user_id, m_type, m_fname, m_label, m_mime, m_bytes, m_created),
+                )
+                conn.execute(
+                    "INSERT INTO world_media_links (world_id, media_id, sort_order, created_at) VALUES (?, ?, ?, ?)",
+                    (new_world_id, m_id, m_sort, now),
+                )
+            for vid_id, vid_fname, vid_mime, vid_label, vid_bytes, vid_dur, vid_w, vid_h, parent_img_id, vid_created in imported_world_videos:
+                conn.execute(
+                    """
+                    INSERT INTO media_assets (
+                        id, owner_id, entity_scope, media_type, role, filename, label,
+                        mime_type, byte_size, is_public, seed_key, parent_image_id,
+                        duration_ms, width, height, created_at
+                    )
+                    VALUES (?, ?, 'world', 'video', 'linked_video', ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)
+                    """,
+                    (vid_id, user_id, vid_fname, vid_label, vid_mime, vid_bytes, parent_img_id, vid_dur, vid_w, vid_h, vid_created),
+                )
+
+            for loc in w.get("locations", []):
+                old_loc_id = loc.get("id")
+                if old_loc_id:
+                    id_remap[old_loc_id] = f"loc_{uuid.uuid4().hex[:10]}"
+
+            _insert_world_containers_and_lore(
+                repo,
+                conn,
+                w,
+                new_world_id=new_world_id,
+                valid_imported_media_ids=valid_imported_media_ids,
+                id_remap=id_remap,
+                now=now,
+            )
+            _insert_world_locations_and_lore(
+                repo,
+                conn,
+                w,
+                new_world_id=new_world_id,
+                valid_imported_media_ids=valid_imported_media_ids,
+                id_remap=id_remap,
+            )
+            _insert_world_lore_props_and_edges(repo, conn, w, new_world_id=new_world_id, id_remap=id_remap)
+            conn.commit()
+        finally:
+            conn.close()
     return new_world_id, final_name
 
 

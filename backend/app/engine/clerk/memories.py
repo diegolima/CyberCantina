@@ -463,6 +463,7 @@ async def compact_character_memories(
                 ],
                 CompactedMemorySpec,
                 profile=clerk_prof,
+                required_properties=list(CompactedMemorySpec.model_fields.keys()),
             )
         spec.content = _synthesize_concise_sentences(spec.content, max_sentences=3)
         if not spec.keywords:

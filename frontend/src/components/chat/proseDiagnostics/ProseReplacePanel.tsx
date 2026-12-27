@@ -452,7 +452,7 @@ export const ProseReplacePanel: React.FC<ProseReplacePanelProps> = ({
                                 <span className="turn-edited-pill">Edited</span>
                               )}
                               {turn.would_become_empty && (
-                                <span className="prose-diag-sev-badge prose-diag-sev-badge--high">
+                                <span className="prose-diag-sev-badge is-high">
                                   Would be empty
                                 </span>
                               )}

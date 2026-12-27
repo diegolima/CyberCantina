@@ -376,21 +376,17 @@ export function useTopologyViewProjections({
     : null;
   const currentGhostOverrides = currentScopeContainer?.ghost_coords;
 
-  const ghostCoords = useMemo(() => {
+  const settledGhostCoords = useMemo(() => {
     if (autoLayoutPreview) {
       return autoLayoutPreview.ghostCoords;
     }
-    const computed = computeGhostNodeCoords(
+    return computeGhostNodeCoords(
       projectedTopology.ghostExternalNodes,
       projectedTopology.ghostEdges,
       settledFullMapCoords,
       currentGhostOverrides,
       visibleFootprints
     );
-    if (nodeDrag && nodeDrag.hasMoved && nodeDrag.kind === "ghost") {
-      computed[nodeDrag.id] = { x: nodeDrag.currX, y: nodeDrag.currY };
-    }
-    return computed;
   }, [
     autoLayoutPreview,
     projectedTopology.ghostExternalNodes,
@@ -398,8 +394,17 @@ export function useTopologyViewProjections({
     settledFullMapCoords,
     currentGhostOverrides,
     visibleFootprints,
-    nodeDrag,
   ]);
+
+  const ghostCoords = useMemo(() => {
+    if (nodeDrag && nodeDrag.hasMoved && nodeDrag.kind === "ghost") {
+      return {
+        ...settledGhostCoords,
+        [nodeDrag.id]: { x: nodeDrag.currX, y: nodeDrag.currY },
+      };
+    }
+    return settledGhostCoords;
+  }, [settledGhostCoords, nodeDrag]);
 
   const activeNeighborIds = useMemo(() => {
     if (!activeLoc) return new Set<string>();

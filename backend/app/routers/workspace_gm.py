@@ -7,6 +7,7 @@ import contextlib
 from datetime import UTC, datetime
 import json
 import logging
+import threading
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -70,6 +71,25 @@ from app.security.log_sanitize import sanitize_log_value
 logger = logging.getLogger("cybercantina.routers.workspace_gm")
 router = APIRouter(tags=["workspace-gm"])
 SSE_KEEPALIVE_INTERVAL_SECONDS = DEFAULT_SSE_KEEPALIVE_INTERVAL_SECONDS
+_INFLIGHT_PROPOSAL_LOCK = threading.Lock()
+_INFLIGHT_PROPOSAL_ACTIONS: set[tuple[str, str, str]] = set()
+
+
+def _claim_proposal_action(user_id: str, message_id: str, proposal_id: str) -> tuple[str, str, str]:
+    key = (user_id, message_id, proposal_id)
+    with _INFLIGHT_PROPOSAL_LOCK:
+        if key in _INFLIGHT_PROPOSAL_ACTIONS:
+            raise HTTPException(
+                status_code=409,
+                detail="This proposal is already being processed.",
+            )
+        _INFLIGHT_PROPOSAL_ACTIONS.add(key)
+    return key
+
+
+def _release_proposal_action(key: tuple[str, str, str]) -> None:
+    with _INFLIGHT_PROPOSAL_LOCK:
+        _INFLIGHT_PROPOSAL_ACTIONS.discard(key)
 
 
 def _sse_packet(event: str, data: dict[str, Any]) -> str:
@@ -494,139 +514,143 @@ async def apply_workspace_gm_proposal(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorkspaceGmProposalApplyResponse:
     """Validate selection + optimistic concurrency and atomically commit approved proposal edits."""
-    repo = get_repo()
-    msg, prop_idx, proposal = _find_message_proposal_idx(
-        repo,
-        user_id=current_user.id,
-        message_id=message_id,
-        proposal_id=proposal_id,
-    )
-    if proposal.status != "pending":
-        raise HTTPException(
-            status_code=409,
-            detail="This proposal has already been resolved and cannot be applied again.",
-        )
-
-    valid_ids = {chg.change_id for chg in proposal.changes}
-    selected_ids: list[str] = []
-    seen_ids: set[str] = set()
-    for cid in req.selected_change_ids:
-        if cid not in valid_ids:
-            raise HTTPException(
-                status_code=400,
-                detail="One or more selected change IDs are invalid for this proposal.",
-            )
-        if cid not in seen_ids:
-            seen_ids.add(cid)
-            selected_ids.append(cid)
-    if not selected_ids:
-        raise HTTPException(status_code=400, detail="Select at least one proposed change to apply.")
-
-    selected_items = [chg for chg in proposal.changes if chg.change_id in seen_ids]
+    action_key = _claim_proposal_action(current_user.id, message_id, proposal_id)
     try:
-        if proposal.domain == "asset":
-            forked, applied_target_id, updated_asset = await apply_asset_proposal(
-                repo,
-                current_user,
-                proposal,
-                selected_items=selected_items,
-                edited_values=req.edited_values,
-            )
-        elif proposal.domain == "note":
-            forked, applied_target_id, updated_asset = apply_note_proposal(
-                repo,
-                current_user,
-                proposal,
-                selected_items=selected_items,
-                edited_values=req.edited_values,
-            )
-        elif proposal.domain == "config":
-            forked, applied_target_id, updated_asset = apply_config_proposal(
-                repo,
-                current_user,
-                proposal,
-                selected_items=selected_items,
-                edited_values=req.edited_values,
-                eff=resolve_effective_models(current_user.id),
-                app_settings=settings,
-                effective_dispatch_mode=get_effective_agent_dispatch_mode(current_user.id),
-                effective_disclosure_mode=get_effective_persona_disclosure_mode(current_user.id),
-            )
-        else:
+        repo = get_repo()
+        msg, prop_idx, proposal = _find_message_proposal_idx(
+            repo,
+            user_id=current_user.id,
+            message_id=message_id,
+            proposal_id=proposal_id,
+        )
+        if proposal.status != "pending":
             raise HTTPException(
-                status_code=400,
-                detail="This proposal domain is not supported by apply.",
+                status_code=409,
+                detail="This proposal has already been resolved and cannot be applied again.",
             )
-    except HTTPException:
-        raise
-    except ProposalForbiddenError as exc:
-        raise HTTPException(status_code=403, detail=exc.user_message) from exc
-    except ProposalValidationError as exc:
-        raise HTTPException(status_code=400, detail=exc.user_message) from exc
-    except ProposalNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.user_message) from exc
-    except ProposalConflictError as exc:
-        raise HTTPException(status_code=409, detail=exc.user_message) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Target asset was not found.") from exc
-    except Exception as exc:
-        logger.warning(
-            "Workspace GM proposal apply failed for user '%s' proposal '%s': %s",
-            sanitize_log_value(current_user.id),
-            sanitize_log_value(proposal_id),
-            sanitize_log_value(type(exc).__name__),
-        )
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to apply selected changes. Please review and try again.",
-        ) from exc
 
-    resolved_at = datetime.now(UTC).isoformat()
-    updated_changes = [
-        chg.model_copy(
+        valid_ids = {chg.change_id for chg in proposal.changes}
+        selected_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for cid in req.selected_change_ids:
+            if cid not in valid_ids:
+                raise HTTPException(
+                    status_code=400,
+                    detail="One or more selected change IDs are invalid for this proposal.",
+                )
+            if cid not in seen_ids:
+                seen_ids.add(cid)
+                selected_ids.append(cid)
+        if not selected_ids:
+            raise HTTPException(status_code=400, detail="Select at least one proposed change to apply.")
+
+        selected_items = [chg for chg in proposal.changes if chg.change_id in seen_ids]
+        try:
+            if proposal.domain == "asset":
+                forked, applied_target_id, updated_asset = await apply_asset_proposal(
+                    repo,
+                    current_user,
+                    proposal,
+                    selected_items=selected_items,
+                    edited_values=req.edited_values,
+                )
+            elif proposal.domain == "note":
+                forked, applied_target_id, updated_asset = apply_note_proposal(
+                    repo,
+                    current_user,
+                    proposal,
+                    selected_items=selected_items,
+                    edited_values=req.edited_values,
+                )
+            elif proposal.domain == "config":
+                forked, applied_target_id, updated_asset = apply_config_proposal(
+                    repo,
+                    current_user,
+                    proposal,
+                    selected_items=selected_items,
+                    edited_values=req.edited_values,
+                    eff=resolve_effective_models(current_user.id),
+                    app_settings=settings,
+                    effective_dispatch_mode=get_effective_agent_dispatch_mode(current_user.id),
+                    effective_disclosure_mode=get_effective_persona_disclosure_mode(current_user.id),
+                )
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This proposal domain is not supported by apply.",
+                )
+        except HTTPException:
+            raise
+        except ProposalForbiddenError as exc:
+            raise HTTPException(status_code=403, detail=exc.user_message) from exc
+        except ProposalValidationError as exc:
+            raise HTTPException(status_code=400, detail=exc.user_message) from exc
+        except ProposalNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=exc.user_message) from exc
+        except ProposalConflictError as exc:
+            raise HTTPException(status_code=409, detail=exc.user_message) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Target asset was not found.") from exc
+        except Exception as exc:
+            logger.warning(
+                "Workspace GM proposal apply failed for user '%s' proposal '%s': %s",
+                sanitize_log_value(current_user.id),
+                sanitize_log_value(proposal_id),
+                sanitize_log_value(type(exc).__name__),
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to apply selected changes. Please review and try again.",
+            ) from exc
+
+        resolved_at = datetime.now(UTC).isoformat()
+        updated_changes = [
+            chg.model_copy(
+                update={
+                    "item_status": "applied",
+                    "after": merge_inline_edited_value(chg, req.edited_values),
+                }
+                if chg.change_id in seen_ids
+                else {"item_status": "skipped"}
+            )
+            for chg in proposal.changes
+        ]
+        new_status = "applied" if len(selected_ids) == len(proposal.changes) else "partially_applied"
+        updated_prop = proposal.model_copy(
             update={
-                "item_status": "applied",
-                "after": merge_inline_edited_value(chg, req.edited_values),
+                "status": new_status,
+                "changes": updated_changes,
+                "applied_at": resolved_at,
+                "applied_target_id": applied_target_id,
+                "applied_change_ids": selected_ids,
             }
-            if chg.change_id in seen_ids
-            else {"item_status": "skipped"}
         )
-        for chg in proposal.changes
-    ]
-    new_status = "applied" if len(selected_ids) == len(proposal.changes) else "partially_applied"
-    updated_prop = proposal.model_copy(
-        update={
-            "status": new_status,
-            "changes": updated_changes,
-            "applied_at": resolved_at,
-            "applied_target_id": applied_target_id,
-            "applied_change_ids": selected_ids,
-        }
-    )
-    new_proposals = list(msg.proposals)
-    new_proposals[prop_idx] = updated_prop
-    repo.update_workspace_gm_message_proposals(
-        message_id=msg.id,
-        user_id=current_user.id,
-        proposals=new_proposals,
-    )
-    logger.info(
-        "Workspace GM proposal '%s' (%s) %s by user '%s' (target=%s, forked=%s)",
-        sanitize_log_value(proposal_id),
-        sanitize_log_value(proposal.target_kind),
-        new_status,
-        sanitize_log_value(current_user.id),
-        sanitize_log_value(applied_target_id),
-        forked,
-    )
-    return WorkspaceGmProposalApplyResponse(
-        message_id=msg.id,
-        proposal=updated_prop,
-        forked=forked,
-        target_kind=proposal.target_kind,
-        target_id=applied_target_id,
-        updated_asset=updated_asset,
-    )
+        new_proposals = list(msg.proposals)
+        new_proposals[prop_idx] = updated_prop
+        repo.update_workspace_gm_message_proposals(
+            message_id=msg.id,
+            user_id=current_user.id,
+            proposals=new_proposals,
+        )
+        logger.info(
+            "Workspace GM proposal '%s' (%s) %s by user '%s' (target=%s, forked=%s)",
+            sanitize_log_value(proposal_id),
+            sanitize_log_value(proposal.target_kind),
+            new_status,
+            sanitize_log_value(current_user.id),
+            sanitize_log_value(applied_target_id),
+            forked,
+        )
+        return WorkspaceGmProposalApplyResponse(
+            message_id=msg.id,
+            proposal=updated_prop,
+            forked=forked,
+            target_kind=proposal.target_kind,
+            target_id=applied_target_id,
+            updated_asset=updated_asset,
+        )
+    finally:
+        _release_proposal_action(action_key)
 
 
 @router.post(
@@ -639,37 +663,41 @@ async def dismiss_workspace_gm_proposal(
     current_user: UserProfile = Depends(get_current_user),
 ) -> WorkspaceGmProposalActionResponse:
     """Mark one pending Workspace Neuromancer proposal card as dismissed."""
-    repo = get_repo()
-    msg, prop_idx, proposal = _find_message_proposal_idx(
-        repo,
-        user_id=current_user.id,
-        message_id=message_id,
-        proposal_id=proposal_id,
-    )
-    if proposal.status != "pending":
-        raise HTTPException(
-            status_code=409,
-            detail="This proposal has already been resolved and cannot be dismissed.",
+    action_key = _claim_proposal_action(current_user.id, message_id, proposal_id)
+    try:
+        repo = get_repo()
+        msg, prop_idx, proposal = _find_message_proposal_idx(
+            repo,
+            user_id=current_user.id,
+            message_id=message_id,
+            proposal_id=proposal_id,
         )
+        if proposal.status != "pending":
+            raise HTTPException(
+                status_code=409,
+                detail="This proposal has already been resolved and cannot be dismissed.",
+            )
 
-    resolved_at = datetime.now(UTC).isoformat()
-    updated_prop = proposal.model_copy(
-        update={
-            "status": "dismissed",
-            "applied_at": resolved_at,
-            "changes": [chg.model_copy(update={"item_status": "skipped"}) for chg in proposal.changes],
-        }
-    )
-    new_proposals = list(msg.proposals)
-    new_proposals[prop_idx] = updated_prop
-    repo.update_workspace_gm_message_proposals(
-        message_id=msg.id,
-        user_id=current_user.id,
-        proposals=new_proposals,
-    )
-    logger.info(
-        "Workspace GM proposal '%s' dismissed by user '%s'",
-        sanitize_log_value(proposal_id),
-        sanitize_log_value(current_user.id),
-    )
-    return WorkspaceGmProposalActionResponse(message_id=msg.id, proposal=updated_prop)
+        resolved_at = datetime.now(UTC).isoformat()
+        updated_prop = proposal.model_copy(
+            update={
+                "status": "dismissed",
+                "applied_at": resolved_at,
+                "changes": [chg.model_copy(update={"item_status": "skipped"}) for chg in proposal.changes],
+            }
+        )
+        new_proposals = list(msg.proposals)
+        new_proposals[prop_idx] = updated_prop
+        repo.update_workspace_gm_message_proposals(
+            message_id=msg.id,
+            user_id=current_user.id,
+            proposals=new_proposals,
+        )
+        logger.info(
+            "Workspace GM proposal '%s' dismissed by user '%s'",
+            sanitize_log_value(proposal_id),
+            sanitize_log_value(current_user.id),
+        )
+        return WorkspaceGmProposalActionResponse(message_id=msg.id, proposal=updated_prop)
+    finally:
+        _release_proposal_action(action_key)

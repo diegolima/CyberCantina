@@ -199,12 +199,101 @@ export async function fetchBlob(url: string, init?: RequestInit): Promise<{ blob
   if (disposition) {
     const match = /filename\*?=['"]?(?:UTF-\d['"]*)?([^;\r\n"']*)['"]?/i.exec(disposition);
     if (match?.[1]) {
-      filename = decodeURIComponent(match[1]);
+      try {
+        filename = decodeURIComponent(match[1]);
+      } catch {
+        filename = match[1];
+      }
     }
   }
 
   const blob = await res.blob();
   return { blob, filename };
+}
+
+export interface PostSseJsonStreamOptions {
+  buildHttpError?: (status: number, bodyText: string) => Error;
+  requireTerminalEvent?: boolean;
+  terminalEvents?: readonly string[];
+}
+
+/**
+ * POST a JSON payload and dispatch Server-Sent Events (`event:` / `data:` JSON frames),
+ * supporting CRLF delimiters and flushing trailing buffered bytes at EOF.
+ */
+export async function postSseJsonStream(
+  url: string,
+  payload: unknown,
+  onEvent: (eventName: string, parsed: any) => void,
+  signal?: AbortSignal,
+  options?: PostSseJsonStreamOptions
+): Promise<void> {
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "include",
+    headers: buildAuthHeaders(),
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!response.ok || !response.body) {
+    const text = await response.text();
+    if (response.status === 401) {
+      notifyUnauthorized();
+    }
+    throw options?.buildHttpError
+      ? options.buildHttpError(response.status, text)
+      : parseApiError(response.status, text);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  const terminalEvents = new Set(options?.terminalEvents ?? ["complete", "error"]);
+  let sawTerminalEvent = false;
+  let buffer = "";
+
+  const dispatchBlock = (block: string) => {
+    if (!block.trim()) return;
+    let eventName = "message";
+    let dataJson = "";
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice("event:".length).trim();
+      } else if (line.startsWith("data:")) {
+        dataJson += line.slice("data:".length).trim();
+      }
+    }
+    if (!dataJson) return;
+    const parsed = JSON.parse(dataJson);
+    if (terminalEvents.has(eventName)) {
+      sawTerminalEvent = true;
+    }
+    onEvent(eventName, parsed);
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() ?? "";
+
+    for (const block of blocks) {
+      dispatchBlock(block);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const block of buffer.split(/\r?\n\r?\n/)) {
+      dispatchBlock(block);
+    }
+  }
+
+  if (options?.requireTerminalEvent && !sawTerminalEvent && !signal?.aborted) {
+    throw new Error("Stream ended unexpectedly before completion.");
+  }
 }
 
 export function triggerDownload(blob: Blob, filename: string): void {

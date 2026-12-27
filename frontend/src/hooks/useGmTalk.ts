@@ -132,15 +132,9 @@ export function useGmTalk({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-      }
-      if (clearTimerRef.current !== null) {
-        window.clearTimeout(clearTimerRef.current);
-      }
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       streamAbortRef.current?.abort();
       streamAbortRef.current = null;
     };
@@ -150,10 +144,8 @@ export function useGmTalk({
   useEffect(() => {
     if (prevCampaignIdRef.current === campaignId) return;
     prevCampaignIdRef.current = campaignId;
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     isStreamingRef.current = false;
@@ -384,7 +376,12 @@ export function useGmTalk({
       setStreamingSources([]);
 
       const controller = new AbortController();
+      const reqCampaignId = campaignId;
       streamAbortRef.current = controller;
+      const isActiveStream = () =>
+        !controller.signal.aborted &&
+        prevCampaignIdRef.current === reqCampaignId &&
+        isMountedRef.current;
       const streamedMovementProposals: GmMovementProposal[] = [];
       const streamedChapterProposals: GmChapterProposal[] = [];
       const streamedSpatialAccessProposals: GmSpatialAccessProposal[] = [];
@@ -393,7 +390,7 @@ export function useGmTalk({
       try {
         let receivedDone = false;
         await gmApi.streamGmChat(
-          campaignId,
+          reqCampaignId,
           {
             message: text,
             mentions: effectiveMentions,
@@ -401,7 +398,7 @@ export function useGmTalk({
           },
           {
             onMeta: (meta) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               const effOverride = meta.model_override ?? activeOverride;
               setModelMeta((prev) => ({
                 role: meta.model_role,
@@ -425,11 +422,11 @@ export function useGmTalk({
               setStreamingSources(mergedSources);
             },
             onToolStatus: (status) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               setToolStatus(status.phase === "running" ? status.label : null);
             },
             onNotice: (detail, code) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               if (code === "chapter_model_tools_unsupported") {
                 setToolsUnsupportedNotice(detail);
               } else {
@@ -437,38 +434,38 @@ export function useGmTalk({
               }
             },
             onToken: (delta) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               setToolStatus(null);
               streamingTextRef.current += delta;
               setStreamingText(streamingTextRef.current);
             },
             onMovementProposal: (ev) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               if (ev?.proposal) {
                 streamedMovementProposals.push(ev.proposal);
               }
             },
             onChapterProposal: (ev) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               if (ev?.proposal) {
                 streamedChapterProposals.push(ev.proposal);
               }
             },
             onSpatialAccessProposal: (ev) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               if (ev?.proposal) streamedSpatialAccessProposals.push(ev.proposal);
             },
             onCharacterProposal: (ev) => {
-              if (isMountedRef.current && ev?.proposal) streamedCharacterProposals.push(ev.proposal);
+              if (isActiveStream() && ev?.proposal) streamedCharacterProposals.push(ev.proposal);
             },
             onChapterModelHint: (ev) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               if (ev?.model_name) {
                 setChapterModelHint(ev);
               }
             },
             onDone: (done) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               receivedDone = true;
               setMessages((prev) => {
                 const withoutTemp = prev.filter((m) => m.id !== optimisticUserId);
@@ -479,14 +476,14 @@ export function useGmTalk({
               setToolStatus(null);
             },
             onError: (detail) => {
-              if (!isMountedRef.current) return;
+              if (!isActiveStream()) return;
               setError(detail);
             },
           },
           controller.signal
         );
 
-        if (!receivedDone && !controller.signal.aborted && isMountedRef.current) {
+        if (!receivedDone && isActiveStream()) {
           const partial = streamingTextRef.current.trim();
           if (
             partial || streamedMovementProposals.length > 0 || streamedChapterProposals.length > 0 ||
@@ -495,7 +492,7 @@ export function useGmTalk({
             setMessages((prev) => [
               ...prev,
               {
-                id: `gm-partial-${Date.now()}`, campaign_id: campaignId, anchor_turn_id: activeLeafTurnId,
+                id: `gm-partial-${Date.now()}`, campaign_id: reqCampaignId, anchor_turn_id: activeLeafTurnId,
                 role: "assistant", content: partial, mentions: [], sources: [],
                 proposals: [], movement_proposals: streamedMovementProposals,
                 chapter_proposals: streamedChapterProposals,
@@ -507,7 +504,10 @@ export function useGmTalk({
           }
         }
       } catch (err) {
-        if (controller.signal.aborted || !isMountedRef.current) {
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
+        if (controller.signal.aborted) {
           setMessages((prev) => prev.filter((m) => m.id !== optimisticUserId));
         } else {
           setError(formatGmStreamError(err, "Neuromancer"));
@@ -515,9 +515,9 @@ export function useGmTalk({
       } finally {
         if (streamAbortRef.current === controller) {
           streamAbortRef.current = null;
+          isStreamingRef.current = false;
         }
-        isStreamingRef.current = false;
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setIsStreaming(false);
           setStreamingText("");
           setStreamingSources([]);
@@ -740,9 +740,7 @@ export function useGmTalk({
     if (isStreamingRef.current || isClearing) return;
     if (!clearConfirm) {
       setClearConfirm(true);
-      if (clearTimerRef.current !== null) {
-        window.clearTimeout(clearTimerRef.current);
-      }
+      if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
       clearTimerRef.current = window.setTimeout(() => {
         clearTimerRef.current = null;
         if (isMountedRef.current) setClearConfirm(false);
@@ -801,6 +799,7 @@ export function useGmTalk({
   const { draftCodexEntry, confirmCodexProposal, cancelCodexProposal } =
     useGmCodexProposals({
       campaignId,
+      prevCampaignIdRef,
       isCampaignStreaming,
       isStreamingRef,
       isMountedRef,

@@ -359,6 +359,7 @@ def update_my_profile(
 def change_my_password(
     req: ChangePasswordRequest,
     current_user: UserProfile = Depends(get_current_user),
+    raw_token: str | None = Depends(extract_raw_token),
 ) -> AuthStatusResponse:
     enforce_rate_limit("profile_sensitive_user", current_user.id)
     repo = get_repo()
@@ -398,6 +399,9 @@ def change_my_password(
         bad_request_detail="Invalid password update.",
     ):
         updated_user = repo.update_user_password_hash(current_user.id, new_hash)
+
+    keep_hash = hash_session_token(raw_token) if raw_token else None
+    repo.delete_all_user_sessions(current_user.id, except_session_hash=keep_hash)
 
     return AuthStatusResponse(
         setup_required=False,
@@ -499,6 +503,7 @@ def delete_my_passkey(
     req: PasskeyDeleteRequest,
     current_user: UserProfile = Depends(get_current_user),
 ) -> UserProfile:
+    enforce_rate_limit("profile_sensitive_user", current_user.id)
     repo = get_repo()
     existing_hash = repo.get_user_password_hash(current_user.id)
     if existing_hash is not None and not verify_password(

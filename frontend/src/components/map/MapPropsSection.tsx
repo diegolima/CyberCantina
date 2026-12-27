@@ -301,7 +301,7 @@ export const MapPropsSection: React.FC<MapPropsSectionProps> = ({
           gap: 8,
           position: "sticky",
           top: 0,
-          background: "var(--bg-surface)",
+          background: "var(--bg-card)",
           zIndex: 2,
           paddingBottom: 2,
         }}

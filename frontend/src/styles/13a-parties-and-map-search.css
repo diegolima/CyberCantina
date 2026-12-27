@@ -127,7 +127,7 @@
 .location-override-menu--portal {
   position: fixed;
   top: auto;
-  z-index: 1200;
+  z-index: calc(var(--z-modal) + 210);
   max-width: calc(100vw - 16px);
 }
 

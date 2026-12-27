@@ -237,7 +237,7 @@ export const BranchGraphDeleteModal: React.FC<BranchGraphDeleteModalProps> = ({
                     </span>
                   )}
                   {preview.alternate_branch_turn_count > 0 && (
-                    <span className="ui-pill ui-pill--xs ui-pill--violet">
+                    <span className="ui-pill ui-pill--xs ui-pill--purple">
                       {preview.alternate_branch_turn_count} on alternate branch
                     </span>
                   )}

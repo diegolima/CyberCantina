@@ -9,6 +9,7 @@ import {
   validateExportPassword,
 } from "../../utils/importExportLogic";
 import type { CampaignRecord, ImportInspectResponse } from "../../types";
+import importPreviewSource from "../ImportPreviewModal.tsx?raw";
 
 describe("v0.30.0 Campaign Export/Import & .zcc Encryption", () => {
   it("validates export passwords accurately", () => {
@@ -83,6 +84,8 @@ describe("v0.30.0 Campaign Export/Import & .zcc Encryption", () => {
     );
     expect(html).toContain("Password-Protected Archive");
     expect(html).toContain("Unlock Archive");
+    expect(html).toContain('class="field-input"');
+    expect(html).not.toContain('class="input"');
     expect(html).not.toContain("Confirm Import");
   });
 
@@ -161,5 +164,11 @@ describe("v0.30.0 Campaign Export/Import & .zcc Encryption", () => {
     expect(html).toContain("Vex Mercer");
     expect(html).toContain("Neon Docklands");
     expect(html).toContain("Export campaign Imported Run (.zcc)");
+  });
+
+  it("resets file input, guards stale inspect responses, and shares applyInspectResponse", () => {
+    expect(importPreviewSource).toContain('e.target.value = ""');
+    expect(importPreviewSource).toContain("inspectSeqRef.current");
+    expect(importPreviewSource).toContain("applyInspectResponse(");
   });
 });

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
 import string
 import time
@@ -125,18 +126,72 @@ def _consume_challenge(challenge_id: str) -> PendingWebAuthnChallenge | None:
     )
 
 
-def resolve_rp_id_and_origin(request: Request) -> tuple[str, str]:
-    """Extract WebAuthn Relying Party ID (hostname) and Origin from the HTTP request."""
-    origin = request.headers.get("origin")
-    if origin:
-        parsed = urlparse(origin)
-        rp_id = parsed.hostname or "localhost"
-        return rp_id, origin
+_DEFAULT_WEBAUTHN_ORIGINS = frozenset(
+    {
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://testserver",
+    }
+)
 
-    host_header = request.headers.get("host", "localhost:5173")
-    hostname = host_header.split(":")[0] or "localhost"
-    scheme = request.url.scheme or "http"
-    return hostname, f"{scheme}://{host_header}"
+
+def _normalize_origin(raw: str) -> str | None:
+    parsed = urlparse(raw.strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname or not parsed.netloc:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}".rstrip("/")
+
+
+def resolve_rp_id_and_origin(request: Request) -> tuple[str, str]:
+    """Validate and extract WebAuthn Relying Party ID (hostname) and Origin."""
+    configured_rp_id = os.environ.get("CYBERCANTINA_RP_ID", "").strip() or None
+    configured_origin_raw = os.environ.get("CYBERCANTINA_ORIGIN", "").strip()
+    configured_origin = _normalize_origin(configured_origin_raw) if configured_origin_raw else None
+    env_allowed_raw = os.environ.get("CYBERCANTINA_ALLOWED_ORIGINS", "").strip()
+    allowed: set[str] = set()
+    if configured_origin:
+        allowed.add(configured_origin)
+    if env_allowed_raw:
+        for item in env_allowed_raw.split(","):
+            norm = _normalize_origin(item)
+            if norm:
+                allowed.add(norm)
+    explicit_policy = bool(allowed)
+    if not explicit_policy:
+        allowed.update(_DEFAULT_WEBAUTHN_ORIGINS)
+    host_header = (request.headers.get("host") or "").strip()
+    scheme = (request.url.scheme or "http").lower()
+    host_origin = _normalize_origin(f"{scheme}://{host_header}") if host_header else None
+    if not explicit_policy and host_origin:
+        allowed.add(host_origin)
+
+    origin_header = (request.headers.get("origin") or "").strip()
+    if origin_header:
+        normalized = _normalize_origin(origin_header)
+        if not normalized or normalized not in allowed:
+            raise HTTPException(
+                status_code=400,
+                detail="Untrusted request origin for passkey authentication.",
+            )
+        rp_id = configured_rp_id or (urlparse(normalized).hostname or "localhost")
+        return rp_id, normalized
+
+    if configured_origin:
+        rp_id = configured_rp_id or (urlparse(configured_origin).hostname or "localhost")
+        return rp_id, configured_origin
+
+    fallback_origin = host_origin or "http://localhost:5173"
+    if explicit_policy and fallback_origin not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail="Untrusted request origin for passkey authentication.",
+        )
+    hostname = urlparse(fallback_origin).hostname or "localhost"
+    return (configured_rp_id or hostname), fallback_origin
 
 
 def create_passkey_registration_challenge(

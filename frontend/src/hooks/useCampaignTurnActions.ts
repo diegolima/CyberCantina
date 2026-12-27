@@ -83,6 +83,17 @@ export function useCampaignTurnActions({
   const savedTurnIdRef = useRef<string | null>(null);
 
   const activeCampaignId = bundle?.campaign.id ?? null;
+  const campaignIdRef = useRef<string | null>(activeCampaignId);
+  campaignIdRef.current = activeCampaignId;
+  const prevCampaignIdRef = useRef<string | null>(activeCampaignId);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const applyBundle = useCallback(
     (next: CampaignStateBundle) =>
@@ -91,6 +102,18 @@ export function useCampaignTurnActions({
   );
 
   useEffect(() => {
+    if (prevCampaignIdRef.current !== activeCampaignId) {
+      prevCampaignIdRef.current = activeCampaignId;
+      hasTurnSavedRef.current = false;
+      savedTurnIdRef.current = null;
+      setIsStreaming(false);
+      setPhase3Progress(null);
+      setIsPhase4Running(false);
+      setPhase4ProgressByTurn({});
+      setStreamError(null);
+      setPendingLocationOverrideId(null);
+      setLiveStream(null);
+    }
     return () => {
       if (streamAbortRef.current && !hasTurnSavedRef.current) {
         streamAbortRef.current.abort();
@@ -116,11 +139,18 @@ export function useCampaignTurnActions({
     if (streamAbortRef.current && !hasTurnSavedRef.current) {
       streamAbortRef.current.abort();
     }
+    const submittedCampaignId = bundle.campaign.id;
     const controller = new AbortController();
     streamAbortRef.current = controller;
     hasTurnSavedRef.current = false;
     savedTurnIdRef.current = null;
+    let turnSaved = false;
+    let savedTurnId: string | null = null;
     let streamErrorOccurred = false;
+    const isForActiveCampaign = () =>
+      mountedRef.current && campaignIdRef.current === submittedCampaignId;
+    const isPreSaveActive = () =>
+      isForActiveCampaign() && !controller.signal.aborted;
 
     setIsStreaming(true);
     setStreamError(null);
@@ -144,7 +174,7 @@ export function useCampaignTurnActions({
 
     try {
       await streamCampaignTurn(
-        bundle.campaign.id,
+        submittedCampaignId,
         buildTurnSubmitPayload(
           opts,
           bundle.campaign.active_leaf_turn_id,
@@ -153,9 +183,11 @@ export function useCampaignTurnActions({
         ),
         {
           onFastTravelHop: (data) => {
+            if (!isPreSaveActive()) return;
             setBundle((prev) => applyFastTravelHop(prev, data.turn));
           },
           onFastTravelFallthrough: (data) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               applyFastTravelFallthroughState(prev, data.user_message)
             );
@@ -167,11 +199,13 @@ export function useCampaignTurnActions({
             );
           },
           onRoutingDecision: (decision) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               prev ? { ...prev, routingDecision: decision } : null
             );
           },
           onPhase1Complete: (data) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               prev
                 ? {
@@ -192,6 +226,7 @@ export function useCampaignTurnActions({
             );
           },
           onPhase3Start: (data) => {
+            if (!isPreSaveActive()) return;
             setPhase3Progress(buildPhase3StartProgress(data));
             setLiveStream((prev) =>
               prev
@@ -203,21 +238,25 @@ export function useCampaignTurnActions({
             );
           },
           onPhase3AgentStart: (data) => {
+            if (!isPreSaveActive()) return;
             setPhase3Progress((prev) =>
               applyPhase3AgentUpdate(prev, data, "thinking")
             );
           },
           onPhase3AgentComplete: (data) => {
+            if (!isPreSaveActive()) return;
             setPhase3Progress((prev) =>
               applyPhase3AgentUpdate(prev, data, "completed")
             );
           },
           onPhase3AgentError: (data) => {
+            if (!isPreSaveActive()) return;
             setPhase3Progress((prev) =>
               applyPhase3AgentUpdate(prev, data, "failed")
             );
           },
           onPhase3Complete: (_data) => {
+            if (!isPreSaveActive()) return;
             setPhase3Progress((prev) => (prev ? { ...prev, isComplete: true } : null));
             setLiveStream((prev) =>
               prev
@@ -229,21 +268,27 @@ export function useCampaignTurnActions({
             );
           },
           onCognitionDelta: (rawBuffer) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               prev ? { ...prev, cognitionRaw: rawBuffer } : null
             );
           },
           onCognitionComplete: (cognition) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               prev ? { ...prev, cognitionParsed: cognition } : null
             );
           },
           onProseDelta: (delta) => {
+            if (!isPreSaveActive()) return;
             setLiveStream((prev) =>
               prev ? { ...prev, proseText: prev.proseText + delta } : null
             );
           },
           onTurnSaved: (savedTurn) => {
+            turnSaved = true;
+            savedTurnId = savedTurn.id;
+            if (!isPreSaveActive()) return;
             hasTurnSavedRef.current = true;
             savedTurnIdRef.current = savedTurn.id;
             if (!opts.fastTravelTargetLocationId) {
@@ -256,30 +301,36 @@ export function useCampaignTurnActions({
             setIsPhase4Running(true);
           },
           onPhase5Start: (data) => {
+            if (!isForActiveCampaign()) return;
             setIsPhase4Running(true);
             setPhase4ProgressByTurn((prev) => applyPhase5StartProgress(prev, data));
           },
           onPhase5AgentStart: (data) => {
+            if (!isForActiveCampaign()) return;
             setPhase4ProgressByTurn((prev) =>
               applyPhase5AgentUpdate(prev, data, "running")
             );
           },
           onPhase5AgentComplete: (data) => {
+            if (!isForActiveCampaign()) return;
             setPhase4ProgressByTurn((prev) =>
               applyPhase5AgentUpdate(prev, data, "completed")
             );
           },
           onPhase5AgentError: (data) => {
+            if (!isForActiveCampaign()) return;
             setPhase4ProgressByTurn((prev) =>
               applyPhase5AgentUpdate(prev, data, "failed")
             );
           },
           onPhase5ArbitrationStart: (data) => {
+            if (!isForActiveCampaign()) return;
             setPhase4ProgressByTurn((prev) =>
               applyPhase5ArbitrationStart(prev, data)
             );
           },
           onPhase5Complete: async (data) => {
+            if (!isForActiveCampaign()) return;
             setIsPhase4Running(false);
             setPhase4ProgressByTurn((prev) =>
               applyPhase5CompleteProgress(prev, data.turn.id)
@@ -297,20 +348,32 @@ export function useCampaignTurnActions({
               data.state_delta?.campaign.world_id ??
               data.state_bundle?.campaign.world_id;
             if (worldId) {
-              const updatedWorld = await api.getWorld(worldId);
-              setCampaignWorld(updatedWorld);
+              try {
+                const updatedWorld = await api.getWorld(worldId);
+                if (!isForActiveCampaign()) return;
+                setCampaignWorld(updatedWorld);
+              } catch (err) {
+                console.warn("Failed to refresh world state after Phase 5:", err);
+                if (isForActiveCampaign()) {
+                  setStreamError({
+                    kind: "action",
+                    message: "Turn saved, but refreshing the world view failed.",
+                    retryable: false,
+                  });
+                }
+              }
             }
           },
           onError: (err) => {
             streamErrorOccurred = true;
-            const postSave = hasTurnSavedRef.current;
-            const savedId = savedTurnIdRef.current;
+            if (!isPreSaveActive() && !turnSaved) return;
+            if (!isForActiveCampaign()) return;
             setStreamError({
-              kind: postSave ? "turn_post_save" : "turn_pre_save",
+              kind: turnSaved ? "turn_post_save" : "turn_pre_save",
               message: err,
-              retryable: postSave ? Boolean(savedId) : true,
-              failedTurnOpts: postSave ? null : opts,
-              failedTurnId: postSave ? savedId : null,
+              retryable: turnSaved ? Boolean(savedTurnId) : true,
+              failedTurnOpts: turnSaved ? null : opts,
+              failedTurnId: turnSaved ? savedTurnId : null,
             });
           },
         },
@@ -320,7 +383,7 @@ export function useCampaignTurnActions({
         return "aborted";
       }
       if (streamErrorOccurred) {
-        return hasTurnSavedRef.current ? "failed_post_save" : "failed_pre_save";
+        return turnSaved ? "failed_post_save" : "failed_pre_save";
       }
       return "completed";
     } catch (err) {
@@ -330,24 +393,26 @@ export function useCampaignTurnActions({
       ) {
         return "aborted";
       }
-      const postSave = hasTurnSavedRef.current;
-      const savedId = savedTurnIdRef.current;
-      setStreamError({
-        kind: postSave ? "turn_post_save" : "turn_pre_save",
-        message: formatTurnStreamError(err),
-        retryable: postSave ? Boolean(savedId) : true,
-        failedTurnOpts: postSave ? null : opts,
-        failedTurnId: postSave ? savedId : null,
-      });
-      return postSave ? "failed_post_save" : "failed_pre_save";
+      if (isForActiveCampaign()) {
+        setStreamError({
+          kind: turnSaved ? "turn_post_save" : "turn_pre_save",
+          message: formatTurnStreamError(err),
+          retryable: turnSaved ? Boolean(savedTurnId) : true,
+          failedTurnOpts: turnSaved ? null : opts,
+          failedTurnId: turnSaved ? savedTurnId : null,
+        });
+      }
+      return turnSaved ? "failed_post_save" : "failed_pre_save";
     } finally {
       if (streamAbortRef.current === controller) {
         streamAbortRef.current = null;
       }
-      setIsStreaming(false);
-      setIsPhase4Running(false);
-      setPhase3Progress(null);
-      setLiveStream(null);
+      if (isForActiveCampaign()) {
+        setIsStreaming(false);
+        setIsPhase4Running(false);
+        setPhase3Progress(null);
+        setLiveStream(null);
+      }
     }
   };
 
@@ -356,11 +421,13 @@ export function useCampaignTurnActions({
     options?: LocationOverrideOptions
   ) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     const updated = await api.overrideLocation(
-      bundle.campaign.id,
+      reqCampaignId,
       locationId,
       options
     );
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
     applyBundle(updated);
     setPendingLocationOverrideId(locationId);
   };
@@ -369,15 +436,19 @@ export function useCampaignTurnActions({
     action: (campaignId: string) => Promise<CampaignStateBundle>
   ) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     try {
-      const updated = await action(bundle.campaign.id);
+      const updated = await action(reqCampaignId);
+      if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
       applyBundle(updated);
     } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
+      if (mountedRef.current && campaignIdRef.current === reqCampaignId) {
+        setStreamError({
+          kind: "action",
+          message: err instanceof Error ? err.message : String(err),
+          retryable: false,
+        });
+      }
       throw err;
     }
   };
@@ -425,6 +496,14 @@ export function useCampaignTurnActions({
   const handleDisbandParty = (partyId: string) =>
     runCampaignAction((cid) => api.disbandParty(cid, partyId));
 
+  const applyBundleForCampaign = useCallback(
+    (reqCampaignId: string, next: CampaignStateBundle) => {
+      if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
+      applyBundle(next);
+    },
+    [applyBundle]
+  );
+
   const handlePatchPartyMovementPlan = async (
     partyId: string,
     payload: import("../types").MovementPlanUpdatePayload
@@ -435,19 +514,22 @@ export function useCampaignTurnActions({
     if (isStreaming || isPhase4Running) {
       throw new Error("Wait for the active turn to finish before updating movement routes.");
     }
+    const reqCampaignId = bundle.campaign.id;
     try {
       const updated = await api.patchPartyMovementPlan(
-        bundle.campaign.id,
+        reqCampaignId,
         partyId,
         payload
       );
-      applyBundle(updated);
+      applyBundleForCampaign(reqCampaignId, updated);
     } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
+      if (mountedRef.current && campaignIdRef.current === reqCampaignId) {
+        setStreamError({
+          kind: "action",
+          message: err instanceof Error ? err.message : String(err),
+          retryable: false,
+        });
+      }
       throw err;
     }
   };
@@ -462,19 +544,22 @@ export function useCampaignTurnActions({
     if (isStreaming || isPhase4Running) {
       throw new Error("Wait for the active turn to finish before updating movement routes.");
     }
+    const reqCampaignId = bundle.campaign.id;
     try {
       const updated = await api.patchCharacterMovementPlan(
-        bundle.campaign.id,
+        reqCampaignId,
         characterId,
         payload
       );
-      applyBundle(updated);
+      applyBundleForCampaign(reqCampaignId, updated);
     } catch (err) {
-      setStreamError({
-        kind: "action",
-        message: err instanceof Error ? err.message : String(err),
-        retryable: false,
-      });
+      if (mountedRef.current && campaignIdRef.current === reqCampaignId) {
+        setStreamError({
+          kind: "action",
+          message: err instanceof Error ? err.message : String(err),
+          retryable: false,
+        });
+      }
       throw err;
     }
   };
@@ -483,11 +568,8 @@ export function useCampaignTurnActions({
     worldSettings: CampaignWorldSettingsPatch
   ) => {
     if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateWorldSettings(
-      bundle.campaign.id,
-      worldSettings
-    );
-    applyBundle(updated);
+    const reqCampaignId = bundle.campaign.id;
+    applyBundleForCampaign(reqCampaignId, await api.updateWorldSettings(reqCampaignId, worldSettings));
   };
 
   const handleUpdateCampaignRoutingMode = useCallback(
@@ -496,6 +578,7 @@ export function useCampaignTurnActions({
       pinnedRuleId?: string | null
     ) => {
       if (!bundle || isStreaming || isPhase4Running) return;
+      const reqCampaignId = bundle.campaign.id;
       const nextWorldSettings: CampaignWorldSettings = {
         describe_on_first_visit:
           bundle.campaign.world_settings?.describe_on_first_visit ?? false,
@@ -504,20 +587,16 @@ export function useCampaignTurnActions({
         pinned_routing_rule_id:
           routingMode === "pinned" ? pinnedRuleId ?? null : null,
       };
-      const updated = await api.updateWorldSettings(
-        bundle.campaign.id,
-        nextWorldSettings
-      );
-      applyBundle(updated);
+      applyBundleForCampaign(reqCampaignId, await api.updateWorldSettings(reqCampaignId, nextWorldSettings));
     },
-    [applyBundle, bundle, isPhase4Running, isStreaming]
+    [applyBundleForCampaign, bundle, isPhase4Running, isStreaming]
   );
 
   const handleToggleItemEquip = async (payload: ItemEquipActionPayload) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     try {
-      const updated = await api.toggleItemEquip(bundle.campaign.id, payload);
-      applyBundle(updated);
+      applyBundleForCampaign(reqCampaignId, await api.toggleItemEquip(reqCampaignId, payload));
     } catch (err) {
       console.error("Failed to manage item equipment/inventory:", err);
       if (payload.action === "update" || payload.action === "add") {
@@ -528,12 +607,9 @@ export function useCampaignTurnActions({
 
   const handleMutatePersonaItem = async (payload: PersonaItemActionPayload) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     try {
-      const updated = await api.mutateCampaignPersonaItem(
-        bundle.campaign.id,
-        payload
-      );
-      applyBundle(updated);
+      applyBundleForCampaign(reqCampaignId, await api.mutateCampaignPersonaItem(reqCampaignId, payload));
     } catch (err) {
       console.error("Failed to manage persona inventory:", err);
       throw err;
@@ -545,177 +621,85 @@ export function useCampaignTurnActions({
     memoryShards: MemoryShard[]
   ) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     try {
-      const updated = await api.updateCampaignCharacterMemories(
-        bundle.campaign.id,
-        characterId,
-        memoryShards
+      applyBundleForCampaign(
+        reqCampaignId,
+        await api.updateCampaignCharacterMemories(reqCampaignId, characterId, memoryShards)
       );
-      applyBundle(updated);
     } catch (err) {
       console.error("Failed to update campaign character memories:", err);
       throw err;
     }
   };
 
-  const handleSaveCampaignWorldLore = async (
-    loreNodes: WorldLoreNodeDraft[]
+  const execBundleAction = async (
+    action: (campaignId: string) => Promise<CampaignStateBundle>
   ) => {
     if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignWorldLore(
-      bundle.campaign.id,
-      loreNodes
-    );
-    applyBundle(updated);
+    const reqCampaignId = bundle.campaign.id;
+    applyBundleForCampaign(reqCampaignId, await action(reqCampaignId));
   };
 
-  const handleToggleCampaignLoreReveal = async (
-    loreId: string,
-    revealed: boolean
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.toggleCampaignLoreReveal(
-      bundle.campaign.id,
-      loreId,
-      revealed
-    );
-    applyBundle(updated);
-  };
-
-  const handleToggleCampaignEdgeReveal = async (
-    edgeId: string,
-    revealed: boolean
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.toggleCampaignEdgeReveal(
-      bundle.campaign.id,
-      edgeId,
-      revealed
-    );
-    applyBundle(updated);
-  };
-
-  const handleUpdateCampaignMajorEvent = async (
-    turnId: string,
-    payload: CampaignMajorEventUpdatePayload
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignMajorEvent(
-      bundle.campaign.id,
-      turnId,
-      payload
-    );
-    applyBundle(updated);
-  };
-
-  const handleDeleteCampaignMajorEvent = async (turnId: string) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.deleteCampaignMajorEvent(
-      bundle.campaign.id,
-      turnId
-    );
-    applyBundle(updated);
-  };
-
-  const handleSaveCampaignLocationLore = async (
-    locationId: string,
-    loreNodes: LocationLoreNodeDraft[]
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignLocationLore(
-      bundle.campaign.id,
-      locationId,
-      loreNodes
-    );
-    applyBundle(updated);
-  };
-
-  const handleSaveCampaignContainerLore = async (
-    containerId: string,
-    loreNodes: LocationLoreNodeDraft[]
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignContainerLore(
-      bundle.campaign.id,
-      containerId,
-      loreNodes
-    );
-    applyBundle(updated);
-  };
-
-  const handleSaveCampaignLocationProps = async (
-    locationId: string,
-    props: LocationProp[]
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignLocationProps(
-      bundle.campaign.id,
-      locationId,
-      props
-    );
-    applyBundle(updated);
-  };
-
-  const handleToggleCampaignPropReveal = async (
-    propId: string,
-    revealed: boolean
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.toggleCampaignPropReveal(
-      bundle.campaign.id,
-      propId,
-      revealed
-    );
-    applyBundle(updated);
-  };
-
-  const handleTransferCampaignProp = async (
-    propId: string,
-    holderId: string
-  ) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.transferCampaignProp(
-      bundle.campaign.id,
-      propId,
-      holderId
-    );
-    applyBundle(updated);
-  };
-
-  const handleSaveCampaignMap = async (payload: {
+  const handleSaveCampaignWorldLore = (loreNodes: WorldLoreNodeDraft[]) =>
+    execBundleAction((cid) => api.updateCampaignWorldLore(cid, loreNodes));
+  const handleToggleCampaignLoreReveal = (loreId: string, revealed: boolean) =>
+    execBundleAction((cid) => api.toggleCampaignLoreReveal(cid, loreId, revealed));
+  const handleToggleCampaignEdgeReveal = (edgeId: string, revealed: boolean) =>
+    execBundleAction((cid) => api.toggleCampaignEdgeReveal(cid, edgeId, revealed));
+  const handleUpdateCampaignMajorEvent = (turnId: string, payload: CampaignMajorEventUpdatePayload) =>
+    execBundleAction((cid) => api.updateCampaignMajorEvent(cid, turnId, payload));
+  const handleDeleteCampaignMajorEvent = (turnId: string) =>
+    execBundleAction((cid) => api.deleteCampaignMajorEvent(cid, turnId));
+  const handleSaveCampaignLocationLore = (locationId: string, loreNodes: LocationLoreNodeDraft[]) =>
+    execBundleAction((cid) => api.updateCampaignLocationLore(cid, locationId, loreNodes));
+  const handleSaveCampaignContainerLore = (containerId: string, loreNodes: LocationLoreNodeDraft[]) =>
+    execBundleAction((cid) => api.updateCampaignContainerLore(cid, containerId, loreNodes));
+  const handleSaveCampaignLocationProps = (locationId: string, props: LocationProp[]) =>
+    execBundleAction((cid) => api.updateCampaignLocationProps(cid, locationId, props));
+  const handleToggleCampaignPropReveal = (propId: string, revealed: boolean) =>
+    execBundleAction((cid) => api.toggleCampaignPropReveal(cid, propId, revealed));
+  const handleTransferCampaignProp = (propId: string, holderId: string) =>
+    execBundleAction((cid) => api.transferCampaignProp(cid, propId, holderId));
+  const handleSaveCampaignMap = (payload: {
     containers: LocationContainer[];
     locations: LocationNode[];
     edges: LocationEdge[];
-  }) => {
-    if (!bundle || isStreaming || isPhase4Running) return;
-    const updated = await api.updateCampaignMap(bundle.campaign.id, payload);
-    applyBundle(updated);
-  };
+  }) => execBundleAction((cid) => api.updateCampaignMap(cid, payload));
 
   const handleCheckoutTurn = async (turnId: string) => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     setPendingLocationOverrideId(null);
-    const updated = await api.checkoutBranch(bundle.campaign.id, turnId);
+    const updated = await api.checkoutBranch(reqCampaignId, turnId);
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
     applyBundle(updated);
   };
 
   const handleDeleteLastTurn = async () => {
     if (!bundle || isStreaming || isPhase4Running) return;
+    const reqCampaignId = bundle.campaign.id;
     setStreamError(null);
     setPendingLocationOverrideId(null);
-    const updated = await api.deleteLastTurn(bundle.campaign.id);
+    const updated = await api.deleteLastTurn(reqCampaignId);
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
     applyBundle(updated);
     const updatedWorld = await api.getWorld(updated.campaign.world_id);
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
     setCampaignWorld(updatedWorld);
   };
 
   const handleDeleteTurnSubtree = async (turnId: string, options?: Omit<TurnSubtreeDeleteOptions, "signal">): Promise<CampaignStateBundle | undefined> => {
     if (!bundle || isStreaming || isPhase4Running) return undefined;
+    const reqCampaignId = bundle.campaign.id;
     setStreamError(null);
     setPendingLocationOverrideId(null);
-    const updated = await api.deleteTurnSubtree(bundle.campaign.id, turnId, options);
+    const updated = await api.deleteTurnSubtree(reqCampaignId, turnId, options);
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return updated;
     applyBundle(updated);
-    setCampaignWorld(await api.getWorld(updated.campaign.world_id));
+    const updatedWorld = await api.getWorld(updated.campaign.world_id);
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return updated;
+    setCampaignWorld(updatedWorld);
     return updated;
   };
 
@@ -724,11 +708,13 @@ export function useCampaignTurnActions({
     payload: TurnBookmarkUpdatePayload
   ): Promise<TurnNodeRecord | null> => {
     if (!bundle) return null;
+    const reqCampaignId = bundle.campaign.id;
     const updated = await api.updateTurnBookmark(
-      bundle.campaign.id,
+      reqCampaignId,
       turnId,
       payload
     );
+    if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return updated;
     setBundle((prev) => patchTurnBookmarkInBundle(prev, updated));
     onPatchLoadedTurn?.(updated);
     return updated;
@@ -752,22 +738,29 @@ export function useCampaignTurnActions({
   const handleRetryPhase5 = useCallback(
     async (turnId: string): Promise<void> => {
       if (!bundle || isStreaming || isPhase4Running) return;
+      const reqCampaignId = bundle.campaign.id;
       setIsPhase4Running(true);
       setStreamError(null);
       try {
-        const updated = await api.retryTurnPhase5(bundle.campaign.id, turnId);
+        const updated = await api.retryTurnPhase5(reqCampaignId, turnId);
+        if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
         applyBundle(updated);
         const updatedWorld = await api.getWorld(updated.campaign.world_id);
+        if (!mountedRef.current || campaignIdRef.current !== reqCampaignId) return;
         setCampaignWorld(updatedWorld);
       } catch (err) {
-        setStreamError({
-          kind: "turn_post_save",
-          message: err instanceof Error ? err.message : String(err),
-          retryable: true,
-          failedTurnId: turnId,
-        });
+        if (mountedRef.current && campaignIdRef.current === reqCampaignId) {
+          setStreamError({
+            kind: "turn_post_save",
+            message: err instanceof Error ? err.message : String(err),
+            retryable: true,
+            failedTurnId: turnId,
+          });
+        }
       } finally {
-        setIsPhase4Running(false);
+        if (mountedRef.current && campaignIdRef.current === reqCampaignId) {
+          setIsPhase4Running(false);
+        }
       }
     },
     [applyBundle, bundle, isPhase4Running, isStreaming, setCampaignWorld]

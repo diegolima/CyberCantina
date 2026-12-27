@@ -6,17 +6,13 @@ import type {
   MechanicsTopicId,
   ProfileModelSettingsResponse,
   WorldRecord,
-  WorldTab,
 } from "../types";
 import { slugifyTag } from "./noteSearch";
 
 export const DEFAULT_PERSONA_STORAGE_KEY = "cybercantina_default_persona_id";
 
-export function buildWorldInspectorModalKey(
-  campaignId: string,
-  tab: WorldTab
-): string {
-  return `${campaignId}:${tab}`;
+export function buildWorldInspectorModalKey(campaignId: string): string {
+  return campaignId;
 }
 
 export function buildMechanicsGuideFocusRequest(

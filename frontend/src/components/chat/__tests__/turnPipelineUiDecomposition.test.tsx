@@ -37,6 +37,7 @@ import {
   getEnabledRetryRules,
   getOrderedTurnRolls,
 } from "../turnCard/turnCardHelpers";
+import worldInspectorStateSource from "../../world/inspector/useWorldInspectorState.ts?raw";
 
 const WORLD: WorldRecord = {
   id: "w-decomp-1",
@@ -406,7 +407,11 @@ describe("Increment #3 UI & App Shell Decomposition Helpers", () => {
   });
 
   it("appShellHelpers build modal keys, mechanics requests, active characters, and live fallback assets", () => {
-    expect(buildWorldInspectorModalKey("camp-1", "codex")).toBe("camp-1:codex");
+    expect(buildWorldInspectorModalKey("camp-1")).toBe("camp-1");
+    expect(worldInspectorStateSource).toContain("prevInitialTabRef");
+    expect(worldInspectorStateSource).toContain(
+      'setActiveTab(initialTab === "lore" ? "codex" : initialTab);'
+    );
     expect(buildMechanicsGuideFocusRequest("dice-modes", 7)).toEqual({
       kind: "mechanics",
       topicId: "dice-modes",

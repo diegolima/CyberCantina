@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 
@@ -88,15 +89,18 @@ async def _stream_gm_plain_tokens(
     chunks: list[str],
 ) -> AsyncIterator[str]:
     """Stream and sanitize plain LLM tokens into SSE packets."""
-    async for raw_delta in active_llm.stream_chat(  # type: ignore[attr-defined]
-        messages,
-        profile=gm_profile,
-        disable_reasoning=True,
-    ):
-        clean_delta = tag_filter.feed(raw_delta)
-        if clean_delta:
-            chunks.append(clean_delta)
-            yield _sse_packet("token", {"text": clean_delta})
+    async with contextlib.aclosing(
+        active_llm.stream_chat(  # type: ignore[attr-defined]
+            messages,
+            profile=gm_profile,
+            disable_reasoning=True,
+        )
+    ) as stream_it:
+        async for raw_delta in stream_it:
+            clean_delta = tag_filter.feed(raw_delta)
+            if clean_delta:
+                chunks.append(clean_delta)
+                yield _sse_packet("token", {"text": clean_delta})
     tail = tag_filter.flush()
     if tail:
         chunks.append(tail)
@@ -488,81 +492,44 @@ async def stream_campaign_gm_chat(
 
             if gm_tools_enabled and prep.bundle is not None:
                 try:
-                    async for ev_kind, ev_val in run_gm_tool_loop(
-                        repo,
-                        bundle=prep.bundle,
-                        prep=prep,
-                        gm_profile=gm_profile,
-                        llm_client_override=active_llm,
-                    ):
-                        if ev_kind == "tool_status":
-                            yield _sse_packet("tool_status", ev_val)
-                        elif ev_kind == "extra_sources":
-                            _append_unique_sources(merged_sources, list(ev_val))
-                        elif staged.apply_event(ev_kind, ev_val):
-                            continue
-                        elif ev_kind == "final_text":
-                            if ev_val:
-                                chunks.append(ev_val)
-                                yield _sse_packet("token", {"text": ev_val})
-                        elif ev_kind == "fallback_stream":
-                            stream_messages = list(ev_val)
-                            # Stream final synthesis without triggering Phase 1 auto-draft twice
-                            async for pkt in _stream_gm_plain_tokens(
-                                active_llm=active_llm,
-                                messages=stream_messages,
-                                gm_profile=gm_profile,
-                                tag_filter=tag_filter,
-                                chunks=chunks,
-                            ):
-                                yield pkt
+                    async with contextlib.aclosing(run_gm_tool_loop(repo, bundle=prep.bundle, prep=prep, gm_profile=gm_profile, llm_client_override=active_llm)) as loop_it:
+                        async for ev_kind, ev_val in loop_it:
+                            if ev_kind == "tool_status":
+                                yield _sse_packet("tool_status", ev_val)
+                            elif ev_kind == "extra_sources":
+                                _append_unique_sources(merged_sources, list(ev_val))
+                            elif staged.apply_event(ev_kind, ev_val):
+                                continue
+                            elif ev_kind == "final_text":
+                                if ev_val:
+                                    chunks.append(ev_val)
+                                    yield _sse_packet("token", {"text": ev_val})
+                            elif ev_kind == "fallback_stream":
+                                stream_messages = list(ev_val)
+                                async with contextlib.aclosing(_stream_gm_plain_tokens(active_llm=active_llm, messages=stream_messages, gm_profile=gm_profile, tag_filter=tag_filter, chunks=chunks)) as plain_it:
+                                    async for pkt in plain_it:
+                                        yield pkt
                 except ToolsUnsupportedError:
-                    logger.info(
-                        "GM tools unsupported for model '%s' in campaign '%s'; falling back to Phase 1.",
-                        sanitize_log_value(gm_profile.model),
-                        sanitize_log_value(campaign_id),
-                    )
-                    yield _build_tools_unsupported_notice_packet(
-                        effective_override=effective_override,
-                        model_name=gm_profile.model,
-                    )
-                    fallback_sources = apply_non_tool_mechanics_fallback(prep, req.message)
-                    _append_unique_sources(merged_sources, fallback_sources)
+                    logger.info("GM tools unsupported for model '%s' in campaign '%s'; falling back to Phase 1.", sanitize_log_value(gm_profile.model), sanitize_log_value(campaign_id))
+                    yield _build_tools_unsupported_notice_packet(effective_override=effective_override, model_name=gm_profile.model)
+                    _append_unique_sources(merged_sources, apply_non_tool_mechanics_fallback(prep, req.message))
                     run_phase1_flow = True
                 except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as exc:
                     if is_offline_fallback_enabled() and not chunks:
-                        fallback_sources = apply_non_tool_mechanics_fallback(prep, req.message)
-                        _append_unique_sources(merged_sources, fallback_sources)
+                        _append_unique_sources(merged_sources, apply_non_tool_mechanics_fallback(prep, req.message))
                         run_phase1_flow = True
                     else:
-                        logger.warning(
-                            "GM Talk tool loop failed for campaign '%s': %s",
-                            sanitize_log_value(campaign_id),
-                            sanitize_log_value(type(exc).__name__),
-                        )
-                        yield _sse_packet(
-                            "error",
-                            {
-                                "detail": (
-                                    "Neuromancer could not generate a response. "
-                                    "Check your model provider and try again."
-                                )
-                            },
-                        )
+                        logger.warning("GM Talk tool loop failed for campaign '%s': %s", sanitize_log_value(campaign_id), sanitize_log_value(type(exc).__name__))
+                        yield _sse_packet("error", {"detail": "Neuromancer could not generate a response. Check your model provider and try again."})
                         return
 
             if run_phase1_flow:
                 try:
-                    async for pkt in _stream_gm_plain_tokens(
-                        active_llm=active_llm,
-                        messages=prep.messages,
-                        gm_profile=gm_profile,
-                        tag_filter=tag_filter,
-                        chunks=chunks,
-                    ):
-                        yield pkt
+                    async with contextlib.aclosing(_stream_gm_plain_tokens(active_llm=active_llm, messages=prep.messages, gm_profile=gm_profile, tag_filter=tag_filter, chunks=chunks)) as plain_it:
+                        async for pkt in plain_it:
+                            yield pkt
                 except (RelayUnavailableError, RelayRemoteError, asyncio.CancelledError, httpx.TimeoutException, TimeoutError, EmptyTruncatedOutputError):
                     raise
                 except Exception as exc:

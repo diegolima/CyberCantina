@@ -1225,7 +1225,6 @@ erDiagram
 | `frontend/src/components/CampaignModalsHost.tsx` |
 | `frontend/src/components/CharacterMentionPicker.tsx` |
 | `frontend/src/components/ChatStage.tsx` |
-| `frontend/src/components/CommaSeparatedInput.tsx` |
 | `frontend/src/components/DeleteConfirmationModal.tsx` |
 | `frontend/src/components/EntityEditorModals.tsx` |
 | `frontend/src/components/ExportBundleModal.tsx` |

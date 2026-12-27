@@ -12,6 +12,23 @@ from app.schemas.character import sanitize_character_markup
 logger = logging.getLogger("cybercantina.wizards.character_extractor")
 
 
+async def _complete_required_structured(
+    messages: list[dict[str, str]],
+    schema_cls: type[BaseModel],
+    *,
+    profile: ModelProfile,
+    max_tokens: int,
+) -> BaseModel:
+    """Call complete_structured with all model fields explicitly marked required."""
+    return await llm_client.complete_structured(
+        messages,
+        schema_cls,
+        profile=profile,
+        max_tokens=max_tokens,
+        required_properties=list(schema_cls.model_fields.keys()),
+    )
+
+
 # --- Schemas for Distinctive Features (2-Pass Architecture) ---
 
 class DistinctiveFeaturesExtractionLLMOutput(BaseModel):
@@ -102,7 +119,7 @@ async def extract_features_from_bio(
 
     new_feats: list[str] = []
     try:
-        pass1_out = await llm_client.complete_structured(
+        pass1_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass1},
                 {"role": "user", "content": user_prompt_pass1},
@@ -148,7 +165,7 @@ async def extract_features_from_bio(
     user_prompt_pass2 = f"Original Character Bio:\n{text}"
 
     try:
-        pass2_out = await llm_client.complete_structured(
+        pass2_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass2},
                 {"role": "user", "content": user_prompt_pass2},
@@ -217,7 +234,7 @@ async def extract_persona_traits_from_demeanor(
     new_code: list[str] = []
     new_quirks: list[str] = []
     try:
-        pass1_out = await llm_client.complete_structured(
+        pass1_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass1},
                 {"role": "user", "content": user_prompt_pass1},
@@ -276,7 +293,7 @@ async def extract_persona_traits_from_demeanor(
     user_prompt_pass2 = f"Original Core Persona Demeanor:\n{text}"
 
     try:
-        pass2_out = await llm_client.complete_structured(
+        pass2_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass2},
                 {"role": "user", "content": user_prompt_pass2},
@@ -358,7 +375,7 @@ async def extract_quirks_from_demeanor(
 
     new_quirks: list[str] = []
     try:
-        pass1_out = await llm_client.complete_structured(
+        pass1_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass1},
                 {"role": "user", "content": user_prompt_pass1},
@@ -404,7 +421,7 @@ async def extract_quirks_from_demeanor(
     user_prompt_pass2 = f"Original Core Persona Demeanor:\n{text}"
 
     try:
-        pass2_out = await llm_client.complete_structured(
+        pass2_out = await _complete_required_structured(
             [
                 {"role": "system", "content": system_prompt_pass2},
                 {"role": "user", "content": user_prompt_pass2},

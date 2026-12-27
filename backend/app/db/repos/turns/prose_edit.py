@@ -131,6 +131,36 @@ def _load_active_branch_ids_conn(
     return chain
 
 
+def _compute_descendant_leaf_counts(
+    children_by_parent: dict[str, list[str]],
+    root_ids: Sequence[str],
+) -> dict[str, int]:
+    """Compute distinct reachable leaf counts for all nodes bottom-up in O(N)."""
+    leaf_counts: dict[str, int] = {}
+    visited: set[str] = set()
+    for start in root_ids:
+        if start in leaf_counts:
+            continue
+        stack: list[tuple[str, bool]] = [(start, False)]
+        while stack:
+            node_id, expanded = stack.pop()
+            if expanded:
+                children = children_by_parent.get(node_id, [])
+                if not children:
+                    leaf_counts[node_id] = 1
+                else:
+                    leaf_counts[node_id] = max(1, sum(leaf_counts.get(c, 0) for c in children))
+                continue
+            if node_id in visited or node_id in leaf_counts:
+                continue
+            visited.add(node_id)
+            stack.append((node_id, True))
+            for child in children_by_parent.get(node_id, []):
+                if child not in visited and child not in leaf_counts:
+                    stack.append((child, False))
+    return leaf_counts
+
+
 def _count_descendant_branches_conn(
     conn: sqlite3.Connection,
     campaign_id: str,
@@ -470,6 +500,9 @@ class TurnsProseEditMixin:
             ).fetchall()
             char_names = {str(r["id"]): str(r["name"]) for r in char_rows}
 
+            leaf_counts = _compute_descendant_leaf_counts(
+                children_by_parent, list(parent_by_id.keys())
+            )
             candidates: list[dict[str, Any]] = []
             skipped_closed = 0
             skipped_synthetic = 0
@@ -495,9 +528,7 @@ class TurnsProseEditMixin:
                     if actor_id in ("__narrator__", "__solo__")
                     else char_names.get(actor_id, "Character")
                 )
-                branch_count = _count_descendant_branches_conn(
-                    conn, campaign_id, tid, children_by_parent=children_by_parent
-                )
+                branch_count = max(1, leaf_counts.get(tid, 1))
                 candidates.append(
                     {
                         "turn_id": tid,

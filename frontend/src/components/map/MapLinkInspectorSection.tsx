@@ -161,23 +161,22 @@ export const MapLinkInspectorSection: React.FC<MapLinkInspectorSectionProps> = (
   useEffect(() => {
     if (!speedMenuOpen) return;
     const handleOutside = (e: MouseEvent) => {
-      if (
-        speedDropdownRef.current &&
-        !speedDropdownRef.current.contains(e.target as Node)
-      ) {
+      if (speedDropdownRef.current && !speedDropdownRef.current.contains(e.target as Node)) {
         setSpeedMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         setSpeedMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handleOutside);
-    document.addEventListener("keydown", handleKey);
+    document.addEventListener("keydown", handleKey, true);
     return () => {
       document.removeEventListener("mousedown", handleOutside);
-      document.removeEventListener("keydown", handleKey);
+      document.removeEventListener("keydown", handleKey, true);
     };
   }, [speedMenuOpen]);
 

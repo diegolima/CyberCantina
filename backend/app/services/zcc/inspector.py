@@ -53,6 +53,7 @@ from app.services.zcc.staging import (
     _resolve_zip_member,
     _staged_imports,
     _staged_imports_lock,
+    read_zip_member_bounded,
     resolve_import_export_limit,
 )
 from app.wizards.sillytavern_parser import extract_card_from_bytes
@@ -71,10 +72,20 @@ def _parse_archive_json_members(
     list[dict[str, Any]],
 ]:
     names = set(zf.namelist())
+    max_total_bytes = resolve_import_export_limit(
+        "MAX_TOTAL_UNCOMPRESSED_BYTES", DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES
+    )
+    budget = [max_total_bytes]
+    max_json_bytes = min(max_total_bytes, 64 * 1024 * 1024)
     manifest: ZccManifest | None = None
     if "manifest.json" in names:
         try:
-            manifest = ZccManifest.model_validate(json.loads(zf.read("manifest.json").decode("utf-8")))
+            raw = read_zip_member_bounded(
+                zf, "manifest.json", max_bytes=max_json_bytes, budget_remaining=budget
+            )
+            manifest = ZccManifest.model_validate(json.loads(raw.decode("utf-8")))
+        except HTTPException:
+            raise
         except Exception as exc:
             logger.warning("Manifest parse failure: %s", sanitize_log_value(exc))
 
@@ -82,7 +93,12 @@ def _parse_archive_json_members(
         if member not in names:
             return []
         try:
-            loaded = json.loads(zf.read(member).decode("utf-8"))
+            raw = read_zip_member_bounded(
+                zf, member, max_bytes=max_json_bytes, budget_remaining=budget
+            )
+            loaded = json.loads(raw.decode("utf-8"))
+        except HTTPException:
+            raise
         except Exception as exc:
             logger.warning("%s parse failure: %s", member, sanitize_log_value(exc))
             return []
@@ -491,15 +507,21 @@ def _inspect_zcc_archive(
                 )
             )
         else:
+            old_decrypted: Path | None = None
             with _staged_imports_lock:
                 existing = _staged_imports.get(staged_token)
                 if existing is None:
                     raise HTTPException(
                         status_code=404, detail="Staged import session expired or not found."
                     )
+                if existing.decrypted_file_path is not None and existing.decrypted_file_path != source:
+                    old_decrypted = existing.decrypted_file_path
                 existing.requires_password = False
                 existing.decrypted_file_path = source if isinstance(source, Path) else None
                 existing.parsed_payload = parsed_payload
+                existing.in_progress = False
+            if old_decrypted is not None:
+                cleanup_staging_paths(old_decrypted)
 
         return ImportInspectResponse(
             is_native=True,
@@ -596,34 +618,41 @@ def unlock_staged_import(
     with _staged_imports_lock:
         _cleanup_expired_staged_imports_locked()
         staged = _staged_imports.get(staged_token)
-    if not staged:
-        raise HTTPException(status_code=404, detail="Staged import session expired or not found.")
-    if staged.user_id != user_id:
-        raise HTTPException(status_code=403, detail="Unauthorized access to staged import session.")
-    if not staged.requires_password:
-        raise HTTPException(
-            status_code=400, detail="Staged import is not password-protected or is already unlocked."
-        )
+        if not staged:
+            raise HTTPException(status_code=404, detail="Staged import session expired or not found.")
+        if staged.user_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized access to staged import session.")
+        if not staged.requires_password:
+            raise HTTPException(
+                status_code=400, detail="Staged import is not password-protected or is already unlocked."
+            )
+        if staged.in_progress:
+            raise HTTPException(
+                status_code=409, detail="This archive is already being unlocked."
+            )
+        staged.in_progress = True
 
     src_path = staged.staged_file_path
     temp_enc_path: Path | None = None
-    if src_path is None:
-        if staged.data_bytes is None:
-            raise HTTPException(status_code=404, detail="Encrypted archive payload is no longer available.")
-        temp_enc_path = safe_resolve_staging_file_path(
-            repo.media_dir, f"import_{uuid.uuid4().hex}.part"
-        )
-        temp_enc_path.parent.mkdir(parents=True, exist_ok=True)
-        temp_enc_path.write_bytes(staged.data_bytes)
-        src_path = temp_enc_path
-
-    decrypted_path = safe_resolve_staging_file_path(
-        repo.media_dir, f"unlock_{uuid.uuid4().hex}.zcc"
-    )
-    max_total_bytes = resolve_import_export_limit(
-        "MAX_TOTAL_UNCOMPRESSED_BYTES", DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES
-    )
+    succeeded = False
+    decrypted_path: Path | None = None
     try:
+        if src_path is None:
+            if staged.data_bytes is None:
+                raise HTTPException(status_code=404, detail="Encrypted archive payload is no longer available.")
+            temp_enc_path = safe_resolve_staging_file_path(
+                repo.media_dir, f"import_{uuid.uuid4().hex}.part"
+            )
+            temp_enc_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_enc_path.write_bytes(staged.data_bytes)
+            src_path = temp_enc_path
+
+        decrypted_path = safe_resolve_staging_file_path(
+            repo.media_dir, f"unlock_{uuid.uuid4().hex}.zcc"
+        )
+        max_total_bytes = resolve_import_export_limit(
+            "MAX_TOTAL_UNCOMPRESSED_BYTES", DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES
+        )
         try:
             decrypt_zcc_enc_to_file(
                 src_path,
@@ -645,17 +674,24 @@ def unlock_staged_import(
             ) from None
 
         try:
-            return _inspect_zcc_archive(
+            res = _inspect_zcc_archive(
                 repo,
                 source=decrypted_path,
                 user_id=user_id,
                 staged_token=staged_token,
                 register_entry=False,
             )
+            succeeded = True
+            return res
         except Exception:
             cleanup_staging_paths(decrypted_path)
             raise
     finally:
+        if not succeeded:
+            with _staged_imports_lock:
+                cur = _staged_imports.get(staged_token)
+                if cur is not None and cur is staged:
+                    cur.in_progress = False
         if temp_enc_path is not None:
             cleanup_staging_paths(temp_enc_path)
 

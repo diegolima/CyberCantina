@@ -33,10 +33,8 @@ import type {
 } from "../types";
 import {
   API_BASE,
-  buildAuthHeaders,
   fetchJson,
-  notifyUnauthorized,
-  parseApiError,
+  postSseJsonStream,
 } from "./client";
 
 export interface GmStreamCallbacks {
@@ -96,51 +94,10 @@ export const gmApi = {
     callbacks: GmStreamCallbacks,
     signal?: AbortSignal
   ): Promise<void> => {
-    const response = await fetch(
+    await postSseJsonStream(
       `${API_BASE}/campaigns/${encodeURIComponent(campaignId)}/gm/chat`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: buildAuthHeaders(),
-        body: JSON.stringify(payload),
-        signal,
-      }
-    );
-
-    if (!response.ok || !response.body) {
-      const text = await response.text();
-      if (response.status === 401) {
-        notifyUnauthorized();
-      }
-      throw parseApiError(response.status, text);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() ?? "";
-
-      for (const block of blocks) {
-        if (!block.trim()) continue;
-        let eventName = "message";
-        let dataJson = "";
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice("event:".length).trim();
-          } else if (line.startsWith("data:")) {
-            dataJson += line.slice("data:".length).trim();
-          }
-        }
-        if (!dataJson) continue;
-        const parsed = JSON.parse(dataJson);
-
+      payload,
+      (eventName, parsed) => {
         switch (eventName) {
           case "meta":
             callbacks.onMeta?.(parsed as GmStreamMetaEvent);
@@ -199,8 +156,10 @@ export const gmApi = {
             );
             break;
         }
-      }
-    }
+      },
+      signal,
+      { terminalEvents: ["done", "error"] }
+    );
   },
 
   draftGmCodexEntry: (

@@ -96,7 +96,7 @@
 }
 
 .seed-update-modal-backdrop {
-  z-index: 1250;
+  z-index: calc(var(--z-modal) + 240);
 }
 
 .seed-update-modal-panel {

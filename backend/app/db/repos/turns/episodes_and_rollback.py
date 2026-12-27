@@ -323,20 +323,22 @@ class TurnsEpisodesRollbackMixin:
             conn.execute(
                 f"""
                 DELETE FROM vector_entries
-                WHERE location_id IN (
+                WHERE world_id = ?
+                  AND location_id IN (
                     SELECT id FROM location_nodes WHERE world_id = ? AND created_at_turn_id IN ({placeholders})
-                )
+                  )
                 """,
-                [world_id, *batch],
+                [world_id, world_id, *batch],
             )
             conn.execute(
                 f"""
                 DELETE FROM vector_entries
-                WHERE container_id IN (
+                WHERE world_id = ?
+                  AND container_id IN (
                     SELECT id FROM location_containers WHERE world_id = ? AND created_at_turn_id IN ({placeholders})
-                )
+                  )
                 """,
-                [world_id, *batch],
+                [world_id, world_id, *batch],
             )
         _prune_vector_superseded_turn_ids(conn, deleted_ids, campaign_id=campaign_id)
         cls._prune_deleted_turn_character_memories_conn(
@@ -449,32 +451,59 @@ class TurnsEpisodesRollbackMixin:
     ) -> CampaignStateBundle:
         """Delete the active leaf turn (and its childless same-prompt swipes) without touching sibling or descendant branches."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
-        if not campaign.active_leaf_turn_id:
-            raise ValueError(f"Campaign '{campaign_id}' has no active turn")
-
-        leaf_turn = self.get_turn_node(campaign.active_leaf_turn_id)
-        anchor_turn = leaf_turn
-        if turn_id is not None and turn_id != leaf_turn.id:
-            target_turn = self.get_turn_node(turn_id)
-            if target_turn.campaign_id != campaign_id:
-                raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
-            if target_turn.parent_turn_id != leaf_turn.parent_turn_id:
-                raise ValueError(
-                    f"Turn '{turn_id}' is not the active last message turn of campaign '{campaign_id}'"
-                )
-            anchor_turn = target_turn
-
-        if anchor_turn.parent_turn_id is None or anchor_turn.depth_index == 0:
-            raise ValueError("Cannot delete the root opening scene turn")
-
-        parent_id = anchor_turn.parent_turn_id
         conn = self._connect()
         try:
+            conn.execute("BEGIN IMMEDIATE;")
+            camp_row = conn.execute(
+                "SELECT active_leaf_turn_id, pov_cut_anchor_turn_id FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+            if camp_row is None:
+                conn.rollback()
+                raise KeyError(f"Campaign '{campaign_id}' not found")
+            fresh_leaf_id = str(camp_row["active_leaf_turn_id"]) if camp_row["active_leaf_turn_id"] else None
+            if not fresh_leaf_id:
+                conn.rollback()
+                raise ValueError(f"Campaign '{campaign_id}' has no active turn")
+            leaf_row = conn.execute(
+                "SELECT id, parent_turn_id, depth_index, user_message FROM turn_nodes WHERE id = ? AND campaign_id = ?",
+                (fresh_leaf_id, campaign_id),
+            ).fetchone()
+            if leaf_row is None:
+                conn.rollback()
+                raise KeyError(f"Turn '{fresh_leaf_id}' not found")
+            anchor_row = leaf_row
+            if turn_id is not None and turn_id != fresh_leaf_id:
+                target_row = conn.execute(
+                    "SELECT id, campaign_id, parent_turn_id, depth_index, user_message FROM turn_nodes WHERE id = ?",
+                    (turn_id,),
+                ).fetchone()
+                if target_row is None:
+                    conn.rollback()
+                    raise KeyError(f"Turn '{turn_id}' not found")
+                if target_row["campaign_id"] != campaign_id:
+                    conn.rollback()
+                    raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
+                if target_row["parent_turn_id"] != leaf_row["parent_turn_id"]:
+                    conn.rollback()
+                    raise ValueError(
+                        f"Turn '{turn_id}' is not the active last message turn of campaign '{campaign_id}'"
+                    )
+                anchor_row = target_row
+
+            if anchor_row["parent_turn_id"] is None or int(anchor_row["depth_index"] or 0) == 0:
+                conn.rollback()
+                raise ValueError("Cannot delete the root opening scene turn")
+
+            anchor_id = str(anchor_row["id"])
+            parent_id = str(anchor_row["parent_turn_id"])
+            anchor_user_msg = str(anchor_row["user_message"] or "")
             has_descendants = conn.execute(
                 "SELECT 1 FROM turn_nodes WHERE campaign_id = ? AND parent_turn_id = ? LIMIT 1",
-                (campaign_id, anchor_turn.id),
+                (campaign_id, anchor_id),
             ).fetchone()
             if has_descendants is not None:
+                conn.rollback()
                 raise ValueError("Cannot delete a turn that has descendant branches")
 
             rows = conn.execute(
@@ -496,45 +525,40 @@ class TurnsEpisodesRollbackMixin:
                     )
                   )
                 """,
-                (campaign_id, anchor_turn.id, parent_id, anchor_turn.user_message, campaign_id),
+                (campaign_id, anchor_id, parent_id, anchor_user_msg, campaign_id),
             ).fetchall()
-            deleted_ids = [r["id"] for r in rows]
+            deleted_ids = [str(r["id"]) for r in rows]
             if not deleted_ids:
+                conn.rollback()
                 raise KeyError(f"No turns found to delete under parent '{parent_id}'")
 
-            placeholders = ",".join("?" for _ in deleted_ids)
-            chapter_hit = conn.execute(
-                f"""
-                SELECT id FROM campaign_chapters
-                WHERE campaign_id = ?
-                  AND (end_turn_id IN ({placeholders}) OR start_turn_id IN ({placeholders}))
-                LIMIT 1
-                """,
-                [campaign_id, *deleted_ids, *deleted_ids],
-            ).fetchone()
-            if chapter_hit is not None:
-                raise ChapterBoundaryConflictError(
-                    "Cannot delete a turn that closes a chapter. Reopen or adjust the chapter first."
-                )
-
-            if leaf_turn.id in deleted_ids:
-                deleted_set = set(deleted_ids)
-                strict_ancestors = [
-                    tid
-                    for tid in self._load_strict_ancestor_turn_ids_conn(conn, campaign_id, parent_id)
-                    if tid not in deleted_set
-                ]
-                if strict_ancestors:
-                    anc_ph = ",".join("?" for _ in strict_ancestors)
-                    anchor_clause = (
-                        f"CASE WHEN pov_cut_anchor_turn_id IN ({anc_ph}) THEN pov_cut_anchor_turn_id ELSE NULL END"
-                    )
-                    anc_params: tuple[str, ...] = tuple(strict_ancestors)
-                else:
-                    anchor_clause = "NULL"
-                    anc_params = ()
-                conn.execute(
+            for batch in _chunked(deleted_ids):
+                placeholders = ",".join("?" for _ in batch)
+                chapter_hit = conn.execute(
                     f"""
+                    SELECT id FROM campaign_chapters
+                    WHERE campaign_id = ?
+                      AND (end_turn_id IN ({placeholders}) OR start_turn_id IN ({placeholders}))
+                    LIMIT 1
+                    """,
+                    [campaign_id, *batch, *batch],
+                ).fetchone()
+                if chapter_hit is not None:
+                    conn.rollback()
+                    raise ChapterBoundaryConflictError(
+                        "Cannot delete a turn that closes a chapter. Reopen or adjust the chapter first."
+                    )
+
+            cur_anchor = str(camp_row["pov_cut_anchor_turn_id"]) if camp_row["pov_cut_anchor_turn_id"] else None
+            deleted_set = set(deleted_ids)
+            if fresh_leaf_id in deleted_set:
+                strict_ancestors = {
+                    tid for tid in self._load_strict_ancestor_turn_ids_conn(conn, campaign_id, parent_id)
+                    if tid not in deleted_set
+                }
+                next_anchor = cur_anchor if (cur_anchor and cur_anchor in strict_ancestors) else None
+                conn.execute(
+                    """
                     UPDATE campaigns
                     SET active_leaf_turn_id = ?,
                         active_pov_actor_id = COALESCE(
@@ -542,19 +566,15 @@ class TurnsEpisodesRollbackMixin:
                             persona_character_id,
                             active_pov_actor_id
                         ),
-                        pov_cut_anchor_turn_id = {anchor_clause}
+                        pov_cut_anchor_turn_id = ?
                     WHERE id = ?
                     """,
-                    (parent_id, parent_id, *anc_params, campaign_id),
+                    (parent_id, parent_id, next_anchor, campaign_id),
                 )
-            elif deleted_ids:
+            elif cur_anchor and cur_anchor in deleted_set:
                 conn.execute(
-                    f"""
-                    UPDATE campaigns
-                    SET pov_cut_anchor_turn_id = NULL
-                    WHERE id = ? AND pov_cut_anchor_turn_id IN ({placeholders})
-                    """,
-                    [campaign_id, *deleted_ids],
+                    "UPDATE campaigns SET pov_cut_anchor_turn_id = NULL WHERE id = ?",
+                    (campaign_id,),
                 )
 
             self._prune_deleted_turn_memories_and_spatial_conn(
@@ -565,6 +585,10 @@ class TurnsEpisodesRollbackMixin:
                 deleted_ids=deleted_ids,
             )
             conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -579,14 +603,35 @@ class TurnsEpisodesRollbackMixin:
     ) -> CampaignStateBundle:
         """Switch the campaign's active_leaf_turn_id to any node in the tree, rolling back state."""
         campaign = self.get_campaign(campaign_id, owner_id=owner_id)
-        turn = self.get_turn_node(turn_id)
-        if turn.campaign_id != campaign_id:
-            raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
-        branch_ids = [t.id for t in self.get_branch_turn_chain(turn_id, campaign_id=campaign_id)]
-        strict_ancestors = [bid for bid in branch_ids if bid != turn_id]
         conn = self._connect()
         try:
-            if campaign.persona_character_id:
+            conn.execute("BEGIN IMMEDIATE;")
+            camp_row = conn.execute(
+                "SELECT persona_character_id, pov_cut_anchor_turn_id FROM campaigns WHERE id = ?",
+                (campaign_id,),
+            ).fetchone()
+            if camp_row is None:
+                conn.rollback()
+                raise KeyError(f"Campaign '{campaign_id}' not found")
+            turn_row = conn.execute(
+                "SELECT campaign_id FROM turn_nodes WHERE id = ?",
+                (turn_id,),
+            ).fetchone()
+            if turn_row is None:
+                conn.rollback()
+                raise KeyError(f"Turn '{turn_id}' not found")
+            if turn_row["campaign_id"] != campaign_id:
+                conn.rollback()
+                raise ValueError(f"Turn '{turn_id}' does not belong to campaign '{campaign_id}'")
+            strict_ancestors = set(
+                self._load_strict_ancestor_turn_ids_conn(conn, campaign_id, turn_id)
+            )
+            persona_char_id = (
+                str(camp_row["persona_character_id"])
+                if camp_row["persona_character_id"]
+                else campaign.persona_character_id
+            )
+            if persona_char_id:
                 from app.db.repos.legacy_persona_materialization import (
                     ensure_persona_character_state_for_turn_conn,
                 )
@@ -595,15 +640,12 @@ class TurnsEpisodesRollbackMixin:
                     conn,
                     campaign_id=campaign_id,
                     turn_id=turn_id,
-                    persona_character_id=campaign.persona_character_id,
+                    persona_character_id=persona_char_id,
                 )
-            anchor_clause = (
-                f"CASE WHEN pov_cut_anchor_turn_id IN ({','.join('?' for _ in strict_ancestors)}) THEN pov_cut_anchor_turn_id ELSE NULL END"
-                if strict_ancestors
-                else "NULL"
-            )
+            cur_anchor = str(camp_row["pov_cut_anchor_turn_id"]) if camp_row["pov_cut_anchor_turn_id"] else None
+            next_anchor = cur_anchor if (cur_anchor and cur_anchor in strict_ancestors) else None
             conn.execute(
-                f"""
+                """
                 UPDATE campaigns
                 SET active_leaf_turn_id = ?,
                     active_pov_actor_id = COALESCE(
@@ -611,12 +653,16 @@ class TurnsEpisodesRollbackMixin:
                         persona_character_id,
                         active_pov_actor_id
                     ),
-                    pov_cut_anchor_turn_id = {anchor_clause}
+                    pov_cut_anchor_turn_id = ?
                 WHERE id = ?
                 """,
-                (turn_id, turn_id, *strict_ancestors, campaign_id),
+                (turn_id, turn_id, next_anchor, campaign_id),
             )
             conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
         finally:
             conn.close()
         return self.get_campaign_state_bundle(campaign_id, owner_id=owner_id)

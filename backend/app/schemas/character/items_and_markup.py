@@ -503,16 +503,172 @@ def _strip_html_comments(text: str) -> str:
     return "".join(out)
 
 
-_REASONING_BLOCK_RE = re.compile(
-    r"<(?P<tag>think|thought|reasoning|scratchpad)\b[^>]*>[\s\S]*?</(?P=tag)\s*>",
-    re.IGNORECASE,
-)
+_REASONING_TAGS: frozenset[str] = frozenset({"think", "thought", "reasoning", "scratchpad"})
+_ITALIC_TAGS: frozenset[str] = frozenset({"i", "em"})
 
 
-_ITALIC_TAG_RE = re.compile(
-    r"<(?P<tag>i|em)\b[^>]*>([\s\S]*?)</(?P=tag)\s*>",
-    re.IGNORECASE,
-)
+def _parse_open_tag_end(
+    text: str, lower: str, lt: int, valid_tags: frozenset[str]
+) -> tuple[str, int] | None:
+    """If text[lt:] starts an opening tag in valid_tags, return (tag, index_after_gt)."""
+    n = len(text)
+    i = lt + 1
+    while i < n and lower[i].isalpha():
+        i += 1
+    tag = lower[lt + 1 : i]
+    if tag not in valid_tags:
+        return None
+    if i < n and not (lower[i] in (">", "/") or lower[i].isspace()):
+        return None
+    gt = text.find(">", i)
+    if gt == -1:
+        return None
+    if text.find("<", i, gt) != -1:
+        return None
+    return tag, gt + 1
+
+
+def _parse_close_tag_end(
+    text: str, lower: str, lt: int, valid_tags: frozenset[str]
+) -> tuple[str, int] | None:
+    """If text[lt:] starts a closing </tag> in valid_tags, return (tag, index_after_gt)."""
+    n = len(text)
+    if lt + 2 >= n or text[lt + 1] != "/":
+        return None
+    i = lt + 2
+    while i < n and lower[i].isalpha():
+        i += 1
+    tag = lower[lt + 2 : i]
+    if tag not in valid_tags:
+        return None
+    while i < n and lower[i].isspace():
+        i += 1
+    if i < n and text[i] == ">":
+        return tag, i + 1
+    return None
+
+
+def _strip_reasoning_blocks(text: str) -> str:
+    """Remove closed <think>/<thought>/<reasoning>/<scratchpad> blocks in O(N) time."""
+    if "<" not in text:
+        return text
+    lower = text.lower()
+    out: list[str] = []
+    pos = 0
+    no_close: set[str] = set()
+    n = len(text)
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+        parsed = _parse_open_tag_end(text, lower, lt, _REASONING_TAGS)
+        if parsed is None:
+            out.append(text[pos : lt + 1])
+            pos = lt + 1
+            continue
+        tag, body_start = parsed
+        if tag in no_close:
+            out.append(text[pos : lt + 1])
+            pos = lt + 1
+            continue
+        close_needle = f"</{tag}"
+        tag_set = frozenset({tag})
+        search = body_start
+        close_end = -1
+        while True:
+            cand = lower.find(close_needle, search)
+            if cand == -1:
+                break
+            close_parsed = _parse_close_tag_end(text, lower, cand, tag_set)
+            if close_parsed is not None:
+                close_end = close_parsed[1]
+                break
+            search = cand + 1
+        if close_end == -1:
+            no_close.add(tag)
+            out.append(text[pos : lt + 1])
+            pos = lt + 1
+            continue
+        out.append(text[pos:lt])
+        pos = close_end
+    return "".join(out)
+
+
+def _strip_italic_tag_tokens(text: str) -> str:
+    """Strip <i>/<em> open and close tags from an inner span in O(N) time."""
+    if "<" not in text:
+        return text
+    lower = text.lower()
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+        parsed_open = _parse_open_tag_end(text, lower, lt, _ITALIC_TAGS)
+        if parsed_open is not None:
+            out.append(text[pos:lt])
+            pos = parsed_open[1]
+            continue
+        parsed_close = _parse_close_tag_end(text, lower, lt, _ITALIC_TAGS)
+        if parsed_close is not None:
+            out.append(text[pos:lt])
+            pos = parsed_close[1]
+            continue
+        out.append(text[pos : lt + 1])
+        pos = lt + 1
+    return "".join(out)
+
+
+def _convert_italic_tags_to_markdown(text: str) -> str:
+    """Convert matched HTML <i>/<em> spans into Markdown *italics* in O(N) time."""
+    if "<" not in text:
+        return text
+    lower = text.lower()
+    n = len(text)
+    stacks: dict[str, list[tuple[int, int]]] = {t: [] for t in _ITALIC_TAGS}
+    matched: list[tuple[int, int, int, int]] = []
+    pos = 0
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt == -1:
+            break
+        parsed_open = _parse_open_tag_end(text, lower, lt, _ITALIC_TAGS)
+        if parsed_open is not None:
+            tag, body_start = parsed_open
+            if text[body_start - 2] != "/":
+                stacks[tag].append((lt, body_start))
+            pos = body_start
+            continue
+        parsed_close = _parse_close_tag_end(text, lower, lt, _ITALIC_TAGS)
+        if parsed_close is not None:
+            tag, close_end = parsed_close
+            if stacks[tag]:
+                open_start, body_start = stacks[tag].pop()
+                matched.append((open_start, body_start, lt, close_end))
+            pos = close_end
+            continue
+        pos = lt + 1
+
+    if not matched:
+        return text
+
+    # Keep only outermost non-overlapping spans so nested tags flatten cleanly in O(N).
+    matched.sort(key=lambda sp: (sp[0], -sp[3]))
+    out: list[str] = []
+    cursor = 0
+    for open_start, body_start, close_start, close_end in matched:
+        if open_start < cursor:
+            continue
+        out.append(text[cursor:open_start])
+        inner = _strip_italic_tag_tokens(text[body_start:close_start])
+        out.append(_italic_text_to_markdown(inner))
+        cursor = close_end
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 _PARAGRAPH_BOUNDARY_RE = re.compile(r"</p\s*>\s*<p\b[^>]*>", re.IGNORECASE)
@@ -533,9 +689,26 @@ _LIST_ITEM_CLOSE_RE = re.compile(r"</li\s*>", re.IGNORECASE)
 _ANY_MARKUP_TAG_RE = re.compile(r"</?[a-zA-Z][a-zA-Z0-9_:-]*(?:\s[^<>]*)?/?>")
 
 
+# Kept as non-backtracking compatibility exports for app.schemas.character.__init__;
+# sanitize_character_markup uses the O(N) .find() scanners above instead.
+_REASONING_BLOCK_RE = re.compile(
+    r"<(?P<tag>think|thought|reasoning|scratchpad)\b[^<>]*>",
+    re.IGNORECASE,
+)
+
+_ITALIC_TAG_RE = re.compile(
+    r"<(?P<tag>i|em)\b[^<>]*>([^<>]*)</(?P=tag)\s*>",
+    re.IGNORECASE,
+)
+
+
 def _italic_match_to_markdown(match: re.Match[str]) -> str:
-    """Convert an HTML <i>/<em> match into paragraph-safe Markdown *italics*."""
-    raw_inner = match.group(2)
+    """Backward-compatible wrapper converting an HTML italic regex match to Markdown."""
+    return _italic_text_to_markdown(match.group(2))
+
+
+def _italic_text_to_markdown(raw_inner: str) -> str:
+    """Convert an HTML <i>/<em> inner string into paragraph-safe Markdown *italics*."""
     if not raw_inner or not raw_inner.strip():
         return ""
     lead_ws_match = re.match(r"^\s*", raw_inner)
@@ -571,7 +744,7 @@ def sanitize_character_markup(
     if not text:
         return ""
     cleaned = _strip_html_comments(text)
-    cleaned = _REASONING_BLOCK_RE.sub("", cleaned)
+    cleaned = _strip_reasoning_blocks(cleaned)
 
     cleaned = _PARAGRAPH_BOUNDARY_RE.sub("\n\n", cleaned)
     cleaned = _PARAGRAPH_TAG_RE.sub("\n\n", cleaned)
@@ -580,10 +753,7 @@ def sanitize_character_markup(
     cleaned = _LIST_ITEM_CLOSE_RE.sub("\n", cleaned)
 
     if preserve_italics:
-        prev = None
-        while prev != cleaned:
-            prev = cleaned
-            cleaned = _ITALIC_TAG_RE.sub(_italic_match_to_markdown, cleaned)
+        cleaned = _convert_italic_tags_to_markdown(cleaned)
 
     cleaned = _ANY_MARKUP_TAG_RE.sub("", cleaned)
     cleaned = html.unescape(cleaned).replace("\xa0", " ")

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
+import { useModalDialog } from "../../../hooks/useModalDialog";
 import type { LocationNode } from "../../../types";
 
 export interface GroupIntoContainerState {
@@ -20,6 +21,7 @@ export const GroupIntoContainerModal: React.FC<GroupIntoContainerModalProps> = (
   onConfirm,
 }) => {
   const [name, setName] = useState("");
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (state) {
@@ -27,10 +29,18 @@ export const GroupIntoContainerModal: React.FC<GroupIntoContainerModalProps> = (
     }
   }, [state]);
 
+  useModalDialog({
+    isOpen: Boolean(state),
+    onClose: onCancel,
+    dialogRef,
+  });
+
   if (!state) return null;
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="map-inner-dialog-backdrop"
       role="dialog"
       aria-modal="true"

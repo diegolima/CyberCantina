@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Search, Sparkles, X } from "lucide-react";
+import { useModalDialog } from "../../../hooks/useModalDialog";
 import {
   MAP_ICON_CATEGORIES,
   MAP_ICON_OPTIONS,
@@ -44,6 +45,7 @@ export const MapIconBrowserModal: React.FC<MapIconBrowserModalProps> = ({
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<BrowserScope>("all");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -51,6 +53,12 @@ export const MapIconBrowserModal: React.FC<MapIconBrowserModalProps> = ({
     setScope("all");
     searchInputRef.current?.focus();
   }, [isOpen]);
+
+  useModalDialog({
+    isOpen,
+    onClose,
+    dialogRef,
+  });
 
   const defaultKey = getDefaultMapIconKey(kind, depth);
   const effectiveKey = currentIconKey || defaultKey;
@@ -114,6 +122,8 @@ export const MapIconBrowserModal: React.FC<MapIconBrowserModalProps> = ({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="map-inner-dialog-backdrop"
       role="dialog"
       aria-modal="true"
@@ -131,13 +141,6 @@ export const MapIconBrowserModal: React.FC<MapIconBrowserModalProps> = ({
       onClick={(e) => {
         e.stopPropagation();
         onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-        }
       }}
     >
       <div

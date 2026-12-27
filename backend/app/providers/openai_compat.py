@@ -26,6 +26,7 @@ from app.providers.samplers import (
     strip_unwindowed_penalties_from_payload,
 )
 from app.schemas.provider import ProbeErrorCode, ProviderModelInfo
+from app.security.log_sanitize import sanitize_log_value
 from app.security.url_policy import (
     AIHORDE_DEFAULT_BASE_URL,
     NANOGPT_DEFAULT_BASE_URL,
@@ -177,20 +178,37 @@ class ProbeOutcome:
     error: str | None = None
 
 
+_PROBE_EXCEPTION_MESSAGES: dict[ProbeErrorCode, str] = {
+    "timeout": "Connection timed out while contacting provider.",
+    "tls_error": "TLS/SSL handshake failed while contacting provider.",
+    "dns_failure": "Could not resolve provider hostname.",
+    "connect_refused": "Could not connect to provider endpoint.",
+    "unknown": "Failed to reach provider.",
+}
+
+
 def classify_probe_exception(exc: Exception) -> tuple[ProbeErrorCode, str]:
-    """Map httpx / asyncio network exceptions to a closed set of ProbeErrorCode values."""
+    """Map httpx / asyncio network exceptions to closed ProbeErrorCode values and curated text."""
     text = str(exc) or exc.__class__.__name__
+    logger.warning(
+        "Provider probe failed (%s): %s",
+        exc.__class__.__name__,
+        sanitize_log_value(text),
+    )
     if isinstance(exc, (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.PoolTimeout, asyncio.TimeoutError)):
-        return "timeout", text
-    if isinstance(exc, httpx.ConnectError):
+        code: ProbeErrorCode = "timeout"
+    elif isinstance(exc, httpx.ConnectError):
         cause = exc.__cause__ or exc.__context__
-        if isinstance(cause, ssl.SSLError) or "ssl" in text.lower() or "certificate" in text.lower():
-            return "tls_error", text
         lowered = text.lower()
-        if "name or service not known" in lowered or "nodename nor servname" in lowered or "getaddrinfo" in lowered:
-            return "dns_failure", text
-        return "connect_refused", text
-    return "unknown", text
+        if isinstance(cause, ssl.SSLError) or "ssl" in lowered or "certificate" in lowered:
+            code = "tls_error"
+        elif "name or service not known" in lowered or "nodename nor servname" in lowered or "getaddrinfo" in lowered:
+            code = "dns_failure"
+        else:
+            code = "connect_refused"
+    else:
+        code = "unknown"
+    return code, _PROBE_EXCEPTION_MESSAGES[code]
 
 
 class OpenAICompatProvider:

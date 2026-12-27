@@ -560,7 +560,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
               style={{
                 maxHeight: 190,
                 overflowY: "auto",
-                border: "1px solid var(--border-color)",
+                border: "1px solid var(--border-subtle)",
                 borderRadius: 6,
                 padding: 6,
                 display: "grid",
@@ -699,7 +699,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
               style={{
                 maxHeight: 140,
                 overflowY: "auto",
-                border: "1px solid var(--border-color)",
+                border: "1px solid var(--border-subtle)",
                 borderRadius: 6,
                 padding: 6,
                 display: "grid",
@@ -798,7 +798,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
               style={{
                 maxHeight: 120,
                 overflowY: "auto",
-                border: "1px solid var(--border-color)",
+                border: "1px solid var(--border-subtle)",
                 borderRadius: 6,
                 padding: 6,
                 display: "grid",
@@ -861,7 +861,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                 style={{
                   maxHeight: 110,
                   overflowY: "auto",
-                  border: "1px solid var(--border-color)",
+                  border: "1px solid var(--border-subtle)",
                   borderRadius: 6,
                   padding: 6,
                   display: "grid",
@@ -912,7 +912,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
               alignItems: "center",
               marginTop: 12,
               paddingTop: 12,
-              borderTop: "1px solid var(--border-color)",
+              borderTop: "1px solid var(--border-subtle)",
             }}
           >
             <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
@@ -973,7 +973,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
           {includeVideos && (
             <div
               style={{
-                border: "1px solid var(--border-color)",
+                border: "1px solid var(--border-subtle)",
                 borderRadius: 6,
                 padding: 10,
                 background: "var(--bg-card)",
@@ -1114,7 +1114,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                 <div style={{ display: "flex", gap: 6, flex: "1 1 200px" }}>
                   <input
                     type={showPassword ? "text" : "password"}
-                    className="input"
+                    className="field-input"
                     placeholder="Archive password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -1132,7 +1132,7 @@ export const ExportBundleModal: React.FC<ExportBundleModalProps> = ({
                 </div>
                 <input
                   type={showPassword ? "text" : "password"}
-                  className="input"
+                  className="field-input"
                   placeholder="Confirm password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

@@ -610,6 +610,8 @@ html[data-keyboard-open="true"] .composer-bar {
   .stage-clock-cluster--flash,
   .provider-dot--probing,
   .spin,
+  .spinning,
+  .animate-spin,
   .spin-slow {
     animation: none;
     transition: none;

@@ -10,6 +10,7 @@ import type {
 
 export interface UseGmCodexProposalsOptions {
   campaignId: string;
+  prevCampaignIdRef: React.MutableRefObject<string>;
   isCampaignStreaming: boolean;
   isStreamingRef: React.MutableRefObject<boolean>;
   isMountedRef: React.MutableRefObject<boolean>;
@@ -25,6 +26,7 @@ export interface UseGmCodexProposalsOptions {
 
 export function useGmCodexProposals({
   campaignId,
+  prevCampaignIdRef,
   isCampaignStreaming,
   isStreamingRef,
   isMountedRef,
@@ -55,29 +57,39 @@ export function useGmCodexProposals({
 
   const draftCodexEntry = useCallback(
     async (messageId: string) => {
-      if (isStreamingRef.current || isCampaignStreaming || draftingMessageId) {
+      const reqCampaignId = campaignId;
+      if (
+        isStreamingRef.current ||
+        isCampaignStreaming ||
+        draftingMessageId ||
+        prevCampaignIdRef.current !== reqCampaignId
+      ) {
         return;
       }
       setDraftingMessageId(messageId);
       setError(null);
       try {
-        const res = await gmApi.draftGmCodexEntry(campaignId, {
+        const res = await gmApi.draftGmCodexEntry(reqCampaignId, {
           message_id: messageId,
         });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         updateProposalInMessage(res.message_id, (existing) => [
           ...existing,
           res.proposal,
         ]);
       } catch (err) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         setError(
           err instanceof Error
             ? err.message
             : "Failed to draft a World Codex entry."
         );
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setDraftingMessageId(null);
         }
       }
@@ -88,6 +100,7 @@ export function useGmCodexProposals({
       isCampaignStreaming,
       isMountedRef,
       isStreamingRef,
+      prevCampaignIdRef,
       setDraftingMessageId,
       setError,
       updateProposalInMessage,
@@ -101,7 +114,8 @@ export function useGmCodexProposals({
       draft: WorldLoreNodeDraft,
       replaceLoreId: string | null
     ) => {
-      if (savingProposalId) return;
+      const reqCampaignId = campaignId;
+      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
       setSavingProposalId(proposalId);
       setProposalErrors((prev) => {
         const next = { ...prev };
@@ -109,13 +123,15 @@ export function useGmCodexProposals({
         return next;
       });
       try {
-        const res = await gmApi.saveCampaignWorldLoreEntry(campaignId, {
+        const res = await gmApi.saveCampaignWorldLoreEntry(reqCampaignId, {
           draft,
           replace_lore_id: replaceLoreId,
           proposal_message_id: messageId,
           proposal_id: proposalId,
         });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         updateProposalInMessage(messageId, (existing) =>
           existing.map((prop) =>
             prop.id === proposalId
@@ -131,14 +147,16 @@ export function useGmCodexProposals({
         );
         onCampaignBundleChange?.(res.bundle);
       } catch (err) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         const detail =
           err instanceof Error
             ? err.message
             : "Could not save World Codex entry.";
         setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setSavingProposalId(null);
         }
       }
@@ -147,6 +165,7 @@ export function useGmCodexProposals({
       campaignId,
       isMountedRef,
       onCampaignBundleChange,
+      prevCampaignIdRef,
       savingProposalId,
       setProposalErrors,
       setSavingProposalId,
@@ -156,7 +175,8 @@ export function useGmCodexProposals({
 
   const cancelCodexProposal = useCallback(
     async (messageId: string, proposalId: string) => {
-      if (savingProposalId) return;
+      const reqCampaignId = campaignId;
+      if (savingProposalId || prevCampaignIdRef.current !== reqCampaignId) return;
       setSavingProposalId(proposalId);
       setProposalErrors((prev) => {
         const next = { ...prev };
@@ -164,18 +184,22 @@ export function useGmCodexProposals({
         return next;
       });
       try {
-        const res = await gmApi.cancelGmProposal(campaignId, proposalId);
-        if (!isMountedRef.current) return;
+        const res = await gmApi.cancelGmProposal(reqCampaignId, proposalId);
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         updateProposalInMessage(messageId, (existing) =>
           existing.map((prop) => (prop.id === proposalId ? res.proposal : prop))
         );
       } catch (err) {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || prevCampaignIdRef.current !== reqCampaignId) {
+          return;
+        }
         const detail =
           err instanceof Error ? err.message : "Could not dismiss proposal.";
         setProposalErrors((prev) => ({ ...prev, [proposalId]: detail }));
       } finally {
-        if (isMountedRef.current) {
+        if (isMountedRef.current && prevCampaignIdRef.current === reqCampaignId) {
           setSavingProposalId(null);
         }
       }
@@ -183,6 +207,7 @@ export function useGmCodexProposals({
     [
       campaignId,
       isMountedRef,
+      prevCampaignIdRef,
       savingProposalId,
       setProposalErrors,
       setSavingProposalId,

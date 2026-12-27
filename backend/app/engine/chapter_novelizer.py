@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import contextlib
 import inspect
 import logging
 from collections.abc import AsyncIterator
@@ -535,14 +536,12 @@ async def stream_chapter_novelization(
 
         tag_filter = ChapterTagStreamFilter()
         chap_stream_kwargs = _build_chapter_stream_kwargs(client, chapter_profile)
-        async for raw_delta in client.stream_chat(
-            messages,
-            **chap_stream_kwargs,  # type: ignore[arg-type]
-        ):
-            clean_delta = tag_filter.feed(raw_delta)
-            if clean_delta:
-                all_parts.append(clean_delta)
-                yield {"event": "delta", "text": clean_delta}
+        async with contextlib.aclosing(client.stream_chat(messages, **chap_stream_kwargs)) as stream:  # type: ignore[arg-type]
+            async for raw_delta in stream:
+                clean_delta = tag_filter.feed(raw_delta)
+                if clean_delta:
+                    all_parts.append(clean_delta)
+                    yield {"event": "delta", "text": clean_delta}
         tail_clean = tag_filter.flush()
         if tail_clean:
             all_parts.append(tail_clean)

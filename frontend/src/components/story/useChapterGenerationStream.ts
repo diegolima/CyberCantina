@@ -111,9 +111,10 @@ export function createChapterStreamRunner(
     } catch (err) {
       if (!isCurrent()) return;
       if ((err as Error)?.name === "AbortError") {
+        if (!deps.isMounted()) return;
         try {
           const fresh = await deps.getCampaignState(campaignId);
-          if (isCurrent()) {
+          if (isCurrent() && deps.isMounted()) {
             deps.onBundleRefresh(fresh);
           }
         } catch {
@@ -137,7 +138,9 @@ export function createChapterStreamRunner(
   };
 
   const abortOnUnmount = () => {
-    activeController?.abort();
+    const ctrl = activeController;
+    activeController = null;
+    ctrl?.abort();
   };
 
   return { start, stop, abortOnUnmount };

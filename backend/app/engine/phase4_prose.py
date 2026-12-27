@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import contextlib
 import inspect
 import logging
 import re
@@ -552,8 +553,11 @@ async def stream_phase4_prose(
                 effective_client, actor_prof, cache_breakpoints
             )
             with telemetry_phase_scope("phase4_prose", prose_label):
-                async for delta in effective_client.stream_chat(messages, **stream_kwargs):
-                    yield delta
+                async with contextlib.aclosing(
+                    effective_client.stream_chat(messages, **stream_kwargs)
+                ) as stream:
+                    async for delta in stream:
+                        yield delta
         except (ContentFilterBlockedError, EmptyTruncatedOutputError):
             raise
         except Exception as exc:
@@ -586,98 +590,59 @@ async def stream_phase4_prose(
     guard_active = not is_legacy_single_pass
     guard_buffer = ""
 
-    async for delta in _token_generator():
-        if in_cognition:
-            buffer += delta
-            lower_buf = buffer.lower()
-            close_idx = lower_buf.find("</cognition>")
-            if close_idx != -1:
-                cog_end = close_idx + len("</cognition>")
-                cog_raw = buffer[:cog_end]
-                remainder = re.sub(r"^[\s`]*", "", buffer[cog_end:])
-                primary_cognition = parse_cognition_xml(
-                    cog_raw, previous_state, location_name=active_location.name
-                )
-                in_cognition = False
-                cognition_emitted = True
-                yield {
-                    "event": "cognition_complete",
-                    "data": primary_cognition.model_dump(),
-                }
-                if remainder:
-                    prose_accumulator.append(remainder)
-                    yield {"event": "prose_delta", "data": {"delta": remainder}}
-            elif (
-                len(buffer) > 120
-                and "<cognition" not in lower_buf
-                and "<think" not in lower_buf
-                and "<recall" not in lower_buf
-            ):
-                in_cognition = False
-                cognition_emitted = True
-                primary_cognition = CognitionBlock(
-                    recall="",
-                    feeling=previous_state.mood_label,
-                    valence=previous_state.valence,
-                    arousal=previous_state.arousal,
-                    want=previous_state.active_want,
-                    plan=previous_state.active_plan,
-                    skipped=True,
-                )
-                yield {
-                    "event": "cognition_complete",
-                    "data": primary_cognition.model_dump(),
-                }
-                prose_accumulator.append(buffer)
-                yield {"event": "prose_delta", "data": {"delta": buffer}}
-            else:
-                yield {"event": "cognition_delta", "data": {"raw_buffer": buffer}}
-        elif guard_active:
-            guard_buffer += delta
-            stripped = guard_buffer.lstrip()
-            if not stripped:
-                continue
-            if not stripped.startswith("<"):
-                guard_active = False
-                prose_accumulator.append(guard_buffer)
-                yield {"event": "prose_delta", "data": {"delta": guard_buffer}}
-                guard_buffer = ""
-            else:
-                lower = stripped.lower()
-                if "</cognition>" in lower:
-                    idx = lower.find("</cognition>") + len("</cognition>")
-                    remainder = stripped[idx:].lstrip()
-                    guard_active = False
-                    guard_buffer = ""
+    async with contextlib.aclosing(_token_generator()) as token_stream:
+        async for delta in token_stream:
+            if in_cognition:
+                buffer += delta
+                lower_buf = buffer.lower()
+                close_idx = lower_buf.find("</cognition>")
+                if close_idx != -1:
+                    cog_end = close_idx + len("</cognition>")
+                    remainder = re.sub(r"^[\s`]*", "", buffer[cog_end:])
+                    primary_cognition = parse_cognition_xml(buffer[:cog_end], previous_state, location_name=active_location.name)
+                    in_cognition, cognition_emitted = False, True
+                    yield {"event": "cognition_complete", "data": primary_cognition.model_dump()}
                     if remainder:
                         prose_accumulator.append(remainder)
                         yield {"event": "prose_delta", "data": {"delta": remainder}}
-                elif "</think>" in lower:
-                    idx = lower.find("</think>") + len("</think>")
-                    remainder = stripped[idx:].lstrip()
-                    guard_active = False
-                    guard_buffer = ""
-                    if remainder:
-                        prose_accumulator.append(remainder)
-                        yield {"event": "prose_delta", "data": {"delta": remainder}}
-                elif "</door_decision>" in lower:
-                    idx = lower.find("</door_decision>") + len("</door_decision>")
-                    remainder = stripped[idx:].lstrip()
-                    guard_active = False
-                    guard_buffer = ""
-                    if remainder:
-                        prose_accumulator.append(remainder)
-                        yield {"event": "prose_delta", "data": {"delta": remainder}}
-                elif len(stripped) > 120 and not any(
-                    t in lower for t in ("<cognition", "<think", "<recall", "<door_decision")
-                ):
+                elif len(buffer) > 120 and "<cognition" not in lower_buf and "<think" not in lower_buf and "<recall" not in lower_buf:
+                    in_cognition, cognition_emitted = False, True
+                    primary_cognition = CognitionBlock(
+                        recall="", feeling=previous_state.mood_label, valence=previous_state.valence,
+                        arousal=previous_state.arousal, want=previous_state.active_want, plan=previous_state.active_plan, skipped=True,
+                    )
+                    yield {"event": "cognition_complete", "data": primary_cognition.model_dump()}
+                    prose_accumulator.append(buffer)
+                    yield {"event": "prose_delta", "data": {"delta": buffer}}
+                else:
+                    yield {"event": "cognition_delta", "data": {"raw_buffer": buffer}}
+            elif guard_active:
+                guard_buffer += delta
+                stripped = guard_buffer.lstrip()
+                if not stripped:
+                    continue
+                if not stripped.startswith("<"):
                     guard_active = False
                     prose_accumulator.append(guard_buffer)
                     yield {"event": "prose_delta", "data": {"delta": guard_buffer}}
                     guard_buffer = ""
-        else:
-            prose_accumulator.append(delta)
-            yield {"event": "prose_delta", "data": {"delta": delta}}
+                else:
+                    lower = stripped.lower()
+                    matched_close = next((t for t in ("</cognition>", "</think>", "</door_decision>") if t in lower), None)
+                    if matched_close is not None:
+                        remainder = stripped[lower.find(matched_close) + len(matched_close):].lstrip()
+                        guard_active, guard_buffer = False, ""
+                        if remainder:
+                            prose_accumulator.append(remainder)
+                            yield {"event": "prose_delta", "data": {"delta": remainder}}
+                    elif len(stripped) > 120 and not any(t in lower for t in ("<cognition", "<think", "<recall", "<door_decision")):
+                        guard_active = False
+                        prose_accumulator.append(guard_buffer)
+                        yield {"event": "prose_delta", "data": {"delta": guard_buffer}}
+                        guard_buffer = ""
+            else:
+                prose_accumulator.append(delta)
+                yield {"event": "prose_delta", "data": {"delta": delta}}
 
     if in_cognition and not cognition_emitted:
         lower_buf = buffer.lower()

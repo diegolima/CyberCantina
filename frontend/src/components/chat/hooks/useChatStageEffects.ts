@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOverlayBackHandler } from "../../../hooks/useOverlayBackHandler";
 import type {
   ActiveSlashCommand,
@@ -133,30 +133,38 @@ export function useChatStageEffects({
     Record<string, boolean>
   >({});
 
-  const handleToggleArrivalCard = (
-    cardKey: string,
-    currentlyExpanded: boolean
-  ) => {
-    setArrivalManualOverrides((prev) => ({
-      ...prev,
-      [cardKey]: !currentlyExpanded,
-    }));
-  };
+  const lastIdForToggleRef = useRef<string | undefined>(
+    bundle.campaign.active_leaf_turn_id ??
+      bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id
+  );
+  lastIdForToggleRef.current =
+    bundle.campaign.active_leaf_turn_id ??
+    bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id;
+  const isMobileLayoutRef = useRef(isMobileLayout);
+  isMobileLayoutRef.current = isMobileLayout;
 
-  const toggleCognition = (id: string) => {
-    const lastId =
-      bundle.campaign.active_leaf_turn_id ??
-      bundle.active_branch_turns[bundle.active_branch_turns.length - 1]?.id;
-    const defaultForTurn = !isMobileLayout && id === lastId;
+  const handleToggleArrivalCard = useCallback(
+    (cardKey: string, currentlyExpanded: boolean) => {
+      setArrivalManualOverrides((prev) => ({
+        ...prev,
+        [cardKey]: !currentlyExpanded,
+      }));
+    },
+    []
+  );
+
+  const toggleCognition = useCallback((id: string) => {
+    const defaultForTurn =
+      !isMobileLayoutRef.current && id === lastIdForToggleRef.current;
     setOpenCognitionIds((prev) => ({
       ...prev,
       [id]: !(prev[id] ?? defaultForTurn),
     }));
-  };
+  }, []);
 
-  const toggleMemories = (id: string) => {
+  const toggleMemories = useCallback((id: string) => {
     setOpenMemoryIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  }, []);
   useEffect(() => {
     setNextTurnRouteOverride(null);
     setReleaseStickyRoutePending(false);
@@ -236,7 +244,7 @@ export function useChatStageEffects({
       if (!target) return;
       if (gmDrawerRef.current?.contains(target)) return;
       if (composerBarRef.current?.contains(target)) return;
-      if (target instanceof Element && target.closest(".modal-overlay")) return;
+      if (target instanceof Element && target.closest(".modal-backdrop")) return;
       minimizeGmTalk();
     };
 
@@ -244,7 +252,7 @@ export function useChatStageEffects({
       if (e.key !== "Escape") return;
       if (
         document.activeElement instanceof Element &&
-        document.activeElement.closest(".modal-overlay")
+        document.activeElement.closest(".modal-backdrop")
       ) {
         return;
       }

@@ -397,7 +397,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
       {showCopyFromLib && (
         <div
           style={{
-            border: "1px solid var(--border-color)",
+            border: "1px solid var(--border-subtle)",
             background: "var(--bg-card)",
             borderRadius: 8,
             padding: 12,
@@ -484,7 +484,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
       ) : castList.length === 0 ? (
         <div
           style={{
-            border: "1px dashed var(--border-color)",
+            border: "1px dashed var(--border-subtle)",
             borderRadius: 8,
             padding: 18,
             textAlign: "center",
@@ -510,7 +510,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
                 key={char.id}
                 className="world-cast-card"
                 style={{
-                  border: "1px solid var(--border-color)",
+                  border: "1px solid var(--border-subtle)",
                   background: "var(--bg-card)",
                   borderRadius: 8,
                   padding: "10px 12px",
@@ -543,7 +543,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
                         width: 40,
                         height: 40,
                         borderRadius: 8,
-                        background: "var(--bg-elevated)",
+                        background: "var(--bg-card-hover)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
@@ -620,7 +620,7 @@ export const WorldCastTab: React.FC<WorldCastTabProps> = ({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-rose"
+                    className="btn btn-danger"
                     onClick={() => handleDeleteCastMember(char)}
                     aria-label={`Delete ${char.name}`}
                     title="Remove from World Cast"

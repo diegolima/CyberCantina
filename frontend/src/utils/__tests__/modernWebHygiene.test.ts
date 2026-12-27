@@ -290,16 +290,27 @@ describe("classifyFetchError & probeRemoteProvider", () => {
       expect(cancelledRes.error_code).toBe("unknown");
       expect(cancelledRes.error).toBe("Probe cancelled.");
 
-      // When AbortSignal.any is unavailable, external signal is not combined into fetch signal,
-      // so a timeout AbortError must still report "timeout" rather than "Probe cancelled."
+      // When AbortSignal.any is unavailable, fallback still combines external abort and timeout:
+      // an aborted external signal cancels immediately ("Probe cancelled."), while an active
+      // external signal preserves "timeout" classification on timeout AbortError.
       abortSignalCtor.any = undefined;
-      const fallbackRes = await probeRemoteProvider({
+      const fallbackCancelledRes = await probeRemoteProvider({
         type: "ollama",
         baseUrl: "https://example.test",
         signal: externalCtrl.signal,
       });
-      expect(fallbackRes.reachable).toBe(false);
-      expect(fallbackRes.error_code).toBe("timeout");
+      expect(fallbackCancelledRes.reachable).toBe(false);
+      expect(fallbackCancelledRes.error_code).toBe("unknown");
+      expect(fallbackCancelledRes.error).toBe("Probe cancelled.");
+
+      const activeExternalCtrl = new AbortController();
+      const fallbackTimeoutRes = await probeRemoteProvider({
+        type: "ollama",
+        baseUrl: "https://example.test",
+        signal: activeExternalCtrl.signal,
+      });
+      expect(fallbackTimeoutRes.reachable).toBe(false);
+      expect(fallbackTimeoutRes.error_code).toBe("timeout");
     } finally {
       globalThis.fetch = originalFetch;
       abortSignalCtor.any = originalAny;

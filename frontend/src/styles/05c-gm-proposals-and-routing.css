@@ -195,6 +195,48 @@
   color: var(--text-muted);
 }
 
+.gm-codex-source-turn-pill {
+  font-size: 0.68rem;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-2);
+  border: 1px solid var(--border-glass-subtle);
+  color: var(--text-secondary);
+}
+
+.gm-codex-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-glass-2);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.gm-codex-mode-badge--locked {
+  border-color: var(--status-warning-border);
+  background: var(--status-warning-bg);
+  color: var(--status-warning-fg);
+}
+
+.gm-codex-lock-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  background: var(--status-warning-bg-subtle);
+  border: 1px solid var(--status-warning-border-subtle);
+  color: var(--status-warning-fg-soft);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
 .gm-codex-proposal-dupes {
   display: flex;
   flex-direction: column;

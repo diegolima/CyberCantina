@@ -214,7 +214,7 @@ class LocalRelayHub:
 
         req_id = str(raw.get("request_id") or "")
         pend = self._pending.get(req_id)
-        if pend is None:
+        if pend is None or pend.user_id != session.user_id or pend.tab_id != session.tab_id:
             return
 
         if msg_type == "llm.chunk":
@@ -463,12 +463,12 @@ class LocalRelayHub:
     ) -> ProviderProbeResponse:
         try:
             session = self._pick_session(user_id, relay_tab_context.get())
-        except RelayUnavailableError as exc:
+        except RelayUnavailableError:
             return ProviderProbeResponse(
                 provider_id=provider_id,
                 reachable=False,
                 error_code="relay_offline",
-                error=str(exc),
+                error="Browser inference relay is offline. Keep CyberCantina open in your browser tab.",
                 config_version=config_version,
                 probed_at=probed_at,
             )
@@ -506,11 +506,16 @@ class LocalRelayHub:
             )
         except Exception as exc:  # noqa: BLE001
             self._pending.pop(request_id, None)
+            logger.warning(
+                "Local relay probe failed (%s): %s",
+                exc.__class__.__name__,
+                sanitize_log_value(str(exc)),
+            )
             return ProviderProbeResponse(
                 provider_id=provider_id,
                 reachable=False,
                 error_code="unknown",
-                error=str(exc),
+                error="Failed to reach browser inference relay.",
                 config_version=config_version,
                 probed_at=probed_at,
             )

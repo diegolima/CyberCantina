@@ -304,10 +304,7 @@ export const CampaignModalsHost: React.FC<CampaignModalsHostProps> = ({
         campaignWorld &&
         shellModals.campaignWorldSheetTab !== null && (
           <WorldInspectorModal
-            key={buildWorldInspectorModalKey(
-              bundle.campaign.id,
-              shellModals.campaignWorldSheetTab
-            )}
+            key={buildWorldInspectorModalKey(bundle.campaign.id)}
             world={{
               ...campaignWorld,
               containers: bundle.containers ?? campaignWorld.containers ?? [],

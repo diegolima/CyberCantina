@@ -236,6 +236,8 @@ def compute_dynamic_max(
 
 def compute_local_hash_embedding(text: str, dims: int = 384) -> np.ndarray:
     """Compute a normalized n-gram + word feature-hashed embedding vector."""
+    if dims <= 0:
+        return np.zeros(0, dtype=np.float32)
     vec = np.zeros(dims, dtype=np.float32)
     tokens = _tokenize(text)
     if not tokens:
@@ -265,6 +267,8 @@ def compute_local_hash_embedding(text: str, dims: int = 384) -> np.ndarray:
 
 def _normalize_vector(raw: Any) -> np.ndarray:
     arr = np.asarray(raw, dtype=np.float32)
+    if not np.isfinite(arr).all():
+        raise ValueError("Embedding vector contains non-finite values.")
     norm = float(np.linalg.norm(arr))
     if norm > 1e-8:
         arr = arr / norm

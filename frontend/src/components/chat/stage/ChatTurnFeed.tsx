@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { ArrowDown, ChevronUp, GitBranch, Loader2 } from "lucide-react";
 import type { UseCampaignLazyTurnsResult } from "../../../hooks/useCampaignLazyTurns";
 
@@ -197,48 +197,84 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
 }) => {
   const isSlimMode = bundle.bundle_mode === "slim";
   const loadedChaptersById = lazyTurns?.loadedChaptersById;
-  const povProjection = computePovFeedProjection({
-    bundle,
-    allCharacters: allCampaignCharacters,
-    visibleLocations: bundle.visible_locations,
-    gmUnlockLore,
-    loadedChaptersById,
-  });
+  const povProjection = useMemo(
+    () =>
+      computePovFeedProjection({
+        bundle,
+        allCharacters: allCampaignCharacters,
+        visibleLocations: bundle.visible_locations,
+        gmUnlockLore,
+        loadedChaptersById,
+      }),
+    [bundle, allCampaignCharacters, gmUnlockLore, loadedChaptersById]
+  );
   const cutAnchorDepth = povProjection.cutAnchorDepth;
-  const postCutBranchTurns = povProjection.isPovCutActive
-    ? bundle.active_branch_turns.filter(
-        (t) =>
-          !povProjection.archivedTurnIds.has(t.id) &&
-          (cutAnchorDepth === null || t.depth_index > cutAnchorDepth)
-      )
-    : bundle.active_branch_turns;
-  const preCutChapters =
-    isSlimMode && povProjection.isPovCutActive && cutAnchorDepth !== null
-      ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth <= cutAnchorDepth)
-      : [];
-  const postCutChapters =
-    povProjection.isPovCutActive && cutAnchorDepth !== null
-      ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth > cutAnchorDepth)
-      : bundle.chapters;
-  const feedSegments = groupBranchTurnsByChapters(
-    postCutBranchTurns,
-    postCutChapters,
-    {
-      isSlimMode,
-      loadedChaptersById,
-    }
+  const { postCutBranchTurns, preCutChapters, postCutChapters } = useMemo(() => {
+    const nextPostCutTurns = povProjection.isPovCutActive
+      ? bundle.active_branch_turns.filter(
+          (t) =>
+            !povProjection.archivedTurnIds.has(t.id) &&
+            (cutAnchorDepth === null || t.depth_index > cutAnchorDepth)
+        )
+      : bundle.active_branch_turns;
+    const nextPreCutChapters =
+      isSlimMode && povProjection.isPovCutActive && cutAnchorDepth !== null
+        ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth <= cutAnchorDepth)
+        : [];
+    const nextPostCutChapters =
+      povProjection.isPovCutActive && cutAnchorDepth !== null
+        ? (bundle.chapters ?? []).filter((ch) => ch.end_turn_depth > cutAnchorDepth)
+        : bundle.chapters;
+    return {
+      postCutBranchTurns: nextPostCutTurns,
+      preCutChapters: nextPreCutChapters,
+      postCutChapters: nextPostCutChapters,
+    };
+  }, [
+    bundle.active_branch_turns,
+    bundle.chapters,
+    cutAnchorDepth,
+    isSlimMode,
+    povProjection.archivedTurnIds,
+    povProjection.isPovCutActive,
+  ]);
+  const { coalescedFeed, firstTurnSegmentIdx, unchapteredCount } = useMemo(() => {
+    const segments = groupBranchTurnsByChapters(
+      postCutBranchTurns,
+      postCutChapters,
+      {
+        isSlimMode,
+        loadedChaptersById,
+      }
+    );
+    const coalesced = coalesceFeedSegments(segments);
+    return {
+      coalescedFeed: coalesced,
+      firstTurnSegmentIdx: coalesced.findIndex((s) => s.kind !== "chapter"),
+      unchapteredCount: coalesced.reduce(
+        (acc, s) =>
+          acc +
+          (s.kind === "chapter"
+            ? 0
+            : s.kind === "fast_travel_group"
+              ? s.turns.length
+              : 1),
+        0
+      ),
+    };
+  }, [isSlimMode, loadedChaptersById, postCutBranchTurns, postCutChapters]);
+  const unrewrittenWitnessedCount = useMemo(
+    () => countUncachedWitnessedTurns(bundle, gmUnlockLore, loadedChaptersById),
+    [bundle, gmUnlockLore, loadedChaptersById]
+  );
+  const backfillReplayOptions = useMemo(
+    () => resolveBackfillReplayRequest(bundle, gmUnlockLore, loadedChaptersById),
+    [bundle, gmUnlockLore, loadedChaptersById]
   );
   const hasUnchapteredEarlier = Boolean(
     isSlimMode && bundle.turn_window?.has_more_earlier
   );
   const hiddenEarlierCount = bundle.turn_window?.hidden_unchaptered_count ?? 0;
-  const coalescedFeed = coalesceFeedSegments(feedSegments);
-
-  const firstTurnSegmentIdx = coalescedFeed.findIndex((s) => s.kind !== "chapter");
-  const unchapteredCount = coalescedFeed.reduce(
-    (acc, s) => acc + (s.kind === "chapter" ? 0 : s.kind === "fast_travel_group" ? s.turns.length : 1),
-    0
-  );
   let unchapteredCursor = 0;
 
   const prePrependScrollRef = useRef<{
@@ -593,19 +629,11 @@ export const ChatTurnFeed: React.FC<ChatTurnFeedProps> = ({
         <PovCutBannerAndArchive
           projection={povProjection}
           replay={povSwitch?.replay}
-          unrewrittenWitnessedCount={countUncachedWitnessedTurns(
-            bundle,
-            gmUnlockLore,
-            loadedChaptersById
-          )}
+          unrewrittenWitnessedCount={unrewrittenWitnessedCount}
           hasMoreUncachedHistory={Boolean(
             isSlimMode && (bundle.turn_window?.has_more_earlier || (bundle.chapters?.length ?? 0) > 0)
           )}
-          backfillReplayOptions={resolveBackfillReplayRequest(
-            bundle,
-            gmUnlockLore,
-            loadedChaptersById
-          )}
+          backfillReplayOptions={backfillReplayOptions}
           preCutChapterCount={preCutChapters.length}
           preCutChapterNodes={
             preCutChapters.length > 0

@@ -238,6 +238,7 @@ CREATE TABLE IF NOT EXISTS location_edges (
 );
 
 CREATE INDEX IF NOT EXISTS idx_location_edges_from ON location_edges(from_location_id);
+CREATE INDEX IF NOT EXISTS idx_location_edges_world ON location_edges(world_id);
 
 CREATE TABLE IF NOT EXISTS characters (
     id TEXT PRIMARY KEY,

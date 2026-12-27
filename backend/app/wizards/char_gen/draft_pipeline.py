@@ -118,13 +118,9 @@ async def generate_character_draft(
         )
         try:
             llm_out = await llm_client.complete_structured(
-                [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                CharacterWizardLLMOutput,
-                profile=actor_prof,
-                max_tokens=4096,
+                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+                CharacterWizardLLMOutput, profile=actor_prof, max_tokens=4096,
+                required_properties=list(CharacterWizardLLMOutput.model_fields.keys()),
             )
             draft = (
                 llm_out.to_draft()

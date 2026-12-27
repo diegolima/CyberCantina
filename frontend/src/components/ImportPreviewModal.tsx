@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -72,6 +72,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
   const [activateThemeId, setActivateThemeId] = useState<string | null>(null);
   const [commitResult, setCommitResult] =
     useState<ImportCommitResponse | null>(null);
+  const inspectSeqRef = useRef(0);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   useModalDialog({
@@ -81,35 +82,14 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
     dialogRef,
   });
 
-  // Auto-inspect if file provided
-  useEffect(() => {
-    if (initialFile) {
-      handleInspect(initialFile);
-    }
-  }, [initialFile]);
-
-  const handleInspect = async (targetFile: File) => {
-    setFile(targetFile);
-    setInspecting(true);
-    setError("");
-    setInspectResult(null);
-    setCommitResult(null);
-
-    try {
-      const res = await api.inspectImport(targetFile);
+  const applyInspectResponse = useCallback(
+    (res: ImportInspectResponse, opts?: { resetStandalone?: boolean }) => {
       setInspectResult(res);
       setUnlockPassword("");
-      setImportCampaignAssetsAsStandalone(false);
-      setImportMediaSelection({
-        importImages: true,
-        importVideos: (res.videos_count ?? 0) > 0,
-      });
-
-      // Initialize default conflict strategies
+      if (opts?.resetStandalone) setImportCampaignAssetsAsStandalone(false);
+      setImportMediaSelection({ importImages: true, importVideos: (res.videos_count ?? 0) > 0 });
       const initStrategies: Record<string, ImportConflictStrategy> = {};
-      res.conflicts.forEach((c) => {
-        initStrategies[c.incoming_id] = "copy";
-      });
+      for (const c of res.conflicts) initStrategies[c.incoming_id] = "copy";
       setConflictStrategies(initStrategies);
       const themes = res.themes ?? [];
       const isThemeOnly =
@@ -119,12 +99,35 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         res.personas.length === 0 &&
         (res.campaigns?.length ?? 0) === 0;
       setActivateThemeId(isThemeOnly ? themes[0].id || themes[0].name : null);
-    } catch (err: any) {
-      setError(err?.message || String(err));
-    } finally {
-      setInspecting(false);
-    }
-  };
+    },
+    []
+  );
+
+  const handleInspect = useCallback(
+    async (targetFile: File) => {
+      const seq = ++inspectSeqRef.current;
+      setFile(targetFile);
+      setInspecting(true);
+      setError("");
+      setInspectResult(null);
+      setCommitResult(null);
+      try {
+        const res = await api.inspectImport(targetFile);
+        if (seq !== inspectSeqRef.current) return;
+        applyInspectResponse(res, { resetStandalone: true });
+      } catch (err: any) {
+        if (seq !== inspectSeqRef.current) return;
+        setError(err?.message || String(err));
+      } finally {
+        if (seq === inspectSeqRef.current) setInspecting(false);
+      }
+    },
+    [applyInspectResponse]
+  );
+
+  useEffect(() => {
+    if (initialFile) void handleInspect(initialFile);
+  }, [initialFile, handleInspect]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,6 +136,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
       setError("Enter the archive password to unlock.");
       return;
     }
+    const seq = inspectSeqRef.current;
     setUnlocking(true);
     setError("");
     try {
@@ -140,36 +144,20 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
         staged_token: inspectResult.staged_token,
         password: unlockPassword,
       });
-      setInspectResult(res);
-      setUnlockPassword("");
-      setImportMediaSelection({
-        importImages: true,
-        importVideos: (res.videos_count ?? 0) > 0,
-      });
-      const initStrategies: Record<string, ImportConflictStrategy> = {};
-      res.conflicts.forEach((c) => {
-        initStrategies[c.incoming_id] = "copy";
-      });
-      setConflictStrategies(initStrategies);
-      const themes = res.themes ?? [];
-      const isThemeOnly =
-        themes.length === 1 &&
-        res.characters.length === 0 &&
-        res.worlds.length === 0 &&
-        res.personas.length === 0 &&
-        (res.campaigns?.length ?? 0) === 0;
-      setActivateThemeId(isThemeOnly ? themes[0].id || themes[0].name : null);
+      if (seq !== inspectSeqRef.current) return;
+      applyInspectResponse(res);
     } catch (err: any) {
+      if (seq !== inspectSeqRef.current) return;
       setError(err?.message || String(err));
     } finally {
-      setUnlocking(false);
+      if (seq === inspectSeqRef.current) setUnlocking(false);
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      handleInspect(e.target.files[0]);
-    }
+    const nextFile = e.target.files?.[0];
+    e.target.value = "";
+    if (nextFile) void handleInspect(nextFile);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -291,7 +279,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
               style={{
-                border: "2px dashed var(--border-color)",
+                border: "2px dashed var(--border-subtle)",
                 borderRadius: 8,
                 padding: "36px 20px",
                 textAlign: "center",
@@ -477,7 +465,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                         padding: 12,
                         background: "var(--bg-card)",
                         borderRadius: 6,
-                        border: "1px solid var(--border-color)",
+                        border: "1px solid var(--border-subtle)",
                       }}
                     >
                       <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>
@@ -541,7 +529,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                   <div style={{ display: "flex", gap: 6 }}>
                     <input
                       type={showUnlockPassword ? "text" : "password"}
-                      className="input"
+                      className="field-input"
                       placeholder="Enter archive password"
                       value={unlockPassword}
                       onChange={(e) => setUnlockPassword(e.target.value)}
@@ -762,7 +750,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                     (inspectResult.videos_count ?? 0) > 0) && (
                     <div
                       style={{
-                        border: "1px solid var(--border-color)",
+                        border: "1px solid var(--border-subtle)",
                         background: "var(--bg-card)",
                         borderRadius: 6,
                         padding: 12,
@@ -992,7 +980,7 @@ export const ImportPreviewModal: React.FC<ImportPreviewModalProps> = ({
                       gap: 8,
                       marginTop: 8,
                       paddingTop: 12,
-                      borderTop: "1px solid var(--border-color)",
+                      borderTop: "1px solid var(--border-subtle)",
                     }}
                   >
                     <button type="button" className="btn" onClick={onClose} disabled={committing}>

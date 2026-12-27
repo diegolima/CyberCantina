@@ -32,6 +32,7 @@ from app.db.repos.character_routine_helpers import (
 )
 from app.db.repos.base import (
     _build_character_version_snapshot,
+    _chunked,
     _load_valid_world_edge_pairs_conn,
     _resolve_character_update_world_and_default_loc,
     _sanitize_world_character_items_conn,
@@ -194,11 +195,11 @@ class CharacterVersionsMixin:
                 for shard in final_shards
             }
             stale_ids = [rid for rid in existing_by_id if rid not in desired_ids]
-            if stale_ids:
-                placeholders = ",".join("?" for _ in stale_ids)
+            for batch in _chunked(stale_ids):
+                placeholders = ",".join("?" for _ in batch)
                 conn.execute(
                     f"DELETE FROM vector_entries WHERE id IN ({placeholders})",
-                    stale_ids,
+                    batch,
                 )
 
             for idx, shard in enumerate(final_shards):
@@ -229,18 +230,11 @@ class CharacterVersionsMixin:
                 precomputed_vec: np.ndarray | None = None
                 precomputed_fp: str | None = None
                 if shard_embeddings:
-                    if shard_key in shard_embeddings:
-                        val = shard_embeddings[shard_key]  # type: ignore[index]
-                        if isinstance(val, tuple):
-                            precomputed_vec, precomputed_fp = val
-                        else:
-                            precomputed_vec = val
-                    elif idx in shard_embeddings:
-                        val_i = shard_embeddings[idx]  # type: ignore[index]
-                        if isinstance(val_i, tuple):
-                            precomputed_vec, precomputed_fp = val_i
-                        else:
-                            precomputed_vec = val_i
+                    val = shard_embeddings.get(shard_key, shard_embeddings.get(idx))  # type: ignore[arg-type]
+                    if isinstance(val, tuple):
+                        precomputed_vec, precomputed_fp = val
+                    elif val is not None:
+                        precomputed_vec = val
 
                 if precomputed_vec is None and content_key in existing_by_content:
                     precomputed_vec, precomputed_fp = existing_by_content[content_key]
@@ -327,6 +321,94 @@ class CharacterVersionsMixin:
             preserve_other_branches=False,
         )
 
+    @staticmethod
+    def _load_cached_shard_blobs_conn(
+        conn: Any, character_id: str, current_fp: str
+    ) -> dict[tuple[str, str, str], bytes]:
+        """Cache non-empty shard vector blobs matching the active embedding fingerprint."""
+        vec_rows = conn.execute(
+            """
+            SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
+            FROM vector_entries
+            WHERE character_id = ? AND source_type = 'character_shard'
+            """,
+            (character_id,),
+        ).fetchall()
+        return {
+            (r["title"], r["content"], r["keywords_json"]): bytes(r["embedding_blob"])
+            for r in vec_rows
+            if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]
+        }
+
+    def _reindex_character_shards_conn(
+        self,
+        conn: Any,
+        *,
+        target_char_id: str,
+        target_world_id: str | None,
+        shards: list[MemoryShard],
+        existing_shard_blobs: dict[tuple[str, str, str], bytes],
+        current_fp: str,
+        shard_embeddings: dict[int, tuple[np.ndarray, str]] | dict[int, np.ndarray] | None = None,
+    ) -> None:
+        """Upsert base character shard vectors, reusing content-matched blobs when valid."""
+        for idx, shard in enumerate(shards):
+            shard_id = f"shard_{target_char_id}_{idx}"
+            kw_json = json.dumps(shard.keywords)
+            blob_key = (shard.title, shard.content, kw_json)
+            if blob_key in existing_shard_blobs:
+                conn.execute(
+                    """
+                    INSERT INTO vector_entries (
+                        id, source_type, world_id, character_id, campaign_id,
+                        anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint,
+                        emotional_weight
+                    )
+                    VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        shard_id, target_world_id, target_char_id, shard.title, shard.content,
+                        kw_json, existing_shard_blobs[blob_key], current_fp,
+                        round(max(0.0, min(1.0, float(shard.emotional_weight))), 4),
+                    ),
+                )
+            else:
+                precomputed = shard_embeddings.get(idx) if shard_embeddings else None
+                pre_vec, pre_fp = precomputed if isinstance(precomputed, tuple) else (precomputed, None)
+                self.vector_store.upsert_entry(
+                    entry_id=shard_id, source_type="character_shard",
+                    character_id=target_char_id, world_id=target_world_id,
+                    title=shard.title, content=shard.content, keywords=shard.keywords,
+                    embedding=pre_vec, embedding_fingerprint=pre_fp,
+                    emotional_weight=shard.emotional_weight, conn=conn,
+                )
+
+    async def _precompute_shard_embeddings_async(
+        self, character_id: str, shards: list[MemoryShard]
+    ) -> dict[int, tuple[np.ndarray, str]]:
+        """Asynchronously compute embeddings only for shards not cached in the active space."""
+        if not shards:
+            return {}
+        current_fp = current_embedding_fingerprint()
+        conn = self._connect()
+        try:
+            cached_keys = set(self._load_cached_shard_blobs_conn(conn, character_id, current_fp).keys())
+        finally:
+            conn.close()
+        to_embed = [
+            (idx, combine_entry_text(shard.title, shard.content, shard.keywords))
+            for idx, shard in enumerate(shards)
+            if (shard.title, shard.content, json.dumps(shard.keywords)) not in cached_keys
+        ]
+        shard_embeddings: dict[int, tuple[np.ndarray, str]] = {}
+        if to_embed:
+            computed_vecs, actual_fp = await _resolve_batch_embeddings(
+                [txt for _idx, txt in to_embed], is_query=False
+            )
+            for (idx, _txt), vec in zip(to_embed, computed_vecs, strict=True):
+                shard_embeddings[idx] = (vec, actual_fp)
+        return shard_embeddings
+
     def update_character(
         self,
         character_id: str,
@@ -339,7 +421,6 @@ class CharacterVersionsMixin:
         now = utc_now_iso()
 
         conn = self._connect()
-        copied_media_for: str | None = None
         try:
             target_world_id, target_default_loc_id = _resolve_character_update_world_and_default_loc(
                 conn, orig, payload
@@ -368,23 +449,13 @@ class CharacterVersionsMixin:
                 else None
             )
 
+            current_fp = current_embedding_fingerprint()
+            existing_shard_blobs = self._load_cached_shard_blobs_conn(conn, character_id, current_fp)
             campaigns_using = count_character_campaign_usage_conn(conn, character_id)
 
             # Cache existing shard vector blobs matching the active embedding space
             current_fp = current_embedding_fingerprint()
-            vec_rows = conn.execute(
-                """
-                SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
-                FROM vector_entries
-                WHERE character_id = ? AND source_type = 'character_shard'
-                """,
-                (character_id,),
-            ).fetchall()
-            existing_shard_blobs: dict[tuple[str, str, str], bytes] = {
-                (r["title"], r["content"], r["keywords_json"]): bytes(r["embedding_blob"])
-                for r in vec_rows
-                if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]
-            }
+            existing_shard_blobs = self._load_cached_shard_blobs_conn(conn, character_id, current_fp)
 
             orig_lore_ids = {
                 it.lore_id
@@ -580,7 +651,7 @@ class CharacterVersionsMixin:
                     ),
                 )
                 conn.execute(
-                    "DELETE FROM vector_entries WHERE character_id = ? AND source_type = 'character_shard'",
+                    "DELETE FROM vector_entries WHERE character_id = ? AND source_type = 'character_shard' AND campaign_id IS NULL",
                     (target_char_id,),
                 )
 
@@ -708,60 +779,16 @@ class CharacterVersionsMixin:
                     (f"cver_{target_char_id}_{new_version}", target_char_id, new_version, json.dumps(version_snapshot), now),
                 )
 
-            for idx, shard in enumerate(payload.memory_shards):
-                shard_id = f"shard_{target_char_id}_{idx}"
-                kw_json = json.dumps(shard.keywords)
-                blob_key = (shard.title, shard.content, kw_json)
-                if blob_key in existing_shard_blobs:
-                    conn.execute(
-                        """
-                        INSERT INTO vector_entries (
-                            id, source_type, world_id, character_id, campaign_id,
-                            anchor_turn_id, title, content, keywords_json, embedding_blob, embedding_fingerprint,
-                            emotional_weight
-                        )
-                        VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            shard_id,
-                            target_world_id,
-                            target_char_id,
-                            shard.title,
-                            shard.content,
-                            kw_json,
-                            existing_shard_blobs[blob_key],
-                            current_fp,
-                            round(max(0.0, min(1.0, float(shard.emotional_weight))), 4),
-                        ),
-                    )
-                else:
-                    precomputed = shard_embeddings.get(idx) if shard_embeddings else None
-                    pre_vec: np.ndarray | None = None
-                    pre_fp: str | None = None
-                    if isinstance(precomputed, tuple):
-                        pre_vec, pre_fp = precomputed
-                    elif precomputed is not None:
-                        pre_vec = precomputed
-                    self.vector_store.upsert_entry(
-                        entry_id=shard_id,
-                        source_type="character_shard",
-                        character_id=target_char_id,
-                        world_id=target_world_id,
-                        title=shard.title,
-                        content=shard.content,
-                        keywords=shard.keywords,
-                        embedding=pre_vec,
-                        embedding_fingerprint=pre_fp,
-                        emotional_weight=shard.emotional_weight,
-                        conn=conn,
-                    )
-
+            self._reindex_character_shards_conn(
+                conn,
+                target_char_id=target_char_id,
+                target_world_id=target_world_id,
+                shards=payload.memory_shards,
+                existing_shard_blobs=existing_shard_blobs,
+                current_fp=current_fp,
+                shard_embeddings=shard_embeddings,
+            )
             conn.commit()
-            copied_media_for = None
-        except Exception:
-            if copied_media_for:
-                self._delete_character_media(copied_media_for)
-            raise
         finally:
             conn.close()
 
@@ -774,37 +801,9 @@ class CharacterVersionsMixin:
         owner_id: str | None = None,
     ) -> CharacterRecord:
         """Asynchronously pre-compute embeddings for new/modified memory shards and update character."""
-        shard_embeddings: dict[int, tuple[np.ndarray, str]] = {}
-        if payload.memory_shards:
-            current_fp = current_embedding_fingerprint()
-            cached_keys: set[tuple[str, str, str]] = set()
-            conn = self._connect()
-            try:
-                rows = conn.execute(
-                    """
-                    SELECT title, content, keywords_json, embedding_blob, embedding_fingerprint
-                    FROM vector_entries
-                    WHERE character_id = ? AND source_type = 'character_shard'
-                    """,
-                    (character_id,),
-                ).fetchall()
-                for r in rows:
-                    if r["embedding_fingerprint"] == current_fp and r["embedding_blob"]:
-                        cached_keys.add((r["title"], r["content"], r["keywords_json"]))
-            finally:
-                conn.close()
-
-            to_embed: list[tuple[int, str]] = [
-                (idx, combine_entry_text(shard.title, shard.content, shard.keywords))
-                for idx, shard in enumerate(payload.memory_shards)
-                if (shard.title, shard.content, json.dumps(shard.keywords)) not in cached_keys
-            ]
-            if to_embed:
-                computed_vecs, actual_fp = await _resolve_batch_embeddings(
-                    [txt for _idx, txt in to_embed], is_query=False
-                )
-                for (idx, _txt), vec in zip(to_embed, computed_vecs, strict=True):
-                    shard_embeddings[idx] = (vec, actual_fp)
+        shard_embeddings = await self._precompute_shard_embeddings_async(
+            character_id, payload.memory_shards
+        )
         return self.update_character(
             character_id,
             payload,
@@ -866,7 +865,11 @@ class CharacterVersionsMixin:
             conn.close()
 
     def restore_character_version(
-        self, character_id: str, version: int, owner_id: str | None = None
+        self,
+        character_id: str,
+        version: int,
+        owner_id: str | None = None,
+        shard_embeddings: dict[int, tuple[np.ndarray, str]] | dict[int, np.ndarray] | None = None,
     ) -> CharacterRecord:
         """Restore a historical snapshot by making it the active version without creating a new version entry."""
         snap = self.get_character_version(character_id, version, owner_id=owner_id)
@@ -874,7 +877,6 @@ class CharacterVersionsMixin:
         now = utc_now_iso()
 
         conn = self._connect()
-        copied_media_for: str | None = None
         try:
             c_owner_row = conn.execute(
                 "SELECT owner_id, seed_key, seed_version, seed_modified, dismissed_seed_version FROM characters WHERE id = ?",
@@ -896,6 +898,8 @@ class CharacterVersionsMixin:
                 else None
             )
 
+            current_fp = current_embedding_fingerprint()
+            existing_shard_blobs = self._load_cached_shard_blobs_conn(conn, character_id, current_fp)
             campaigns_using = count_character_campaign_usage_conn(conn, character_id)
 
             clean_p, clean_g = _sanitize_character_media(
@@ -929,7 +933,7 @@ class CharacterVersionsMixin:
                     (*core_snap_fields, portraits_json, gallery_json, unsupported_fields_json, next_seed_modified, snap.version, target_char_id),
                 )
                 conn.execute(
-                    "DELETE FROM vector_entries WHERE character_id = ? AND source_type = 'character_shard'",
+                    "DELETE FROM vector_entries WHERE character_id = ? AND source_type = 'character_shard' AND campaign_id IS NULL",
                     (target_char_id,),
                 )
             else:
@@ -992,34 +996,17 @@ class CharacterVersionsMixin:
                         (f"cver_{target_char_id}_{ov['version']}", target_char_id, ov["version"], ov["data_json"], ov["created_at"]),
                     )
 
-            # Re-index vector entries for snap memory shards
-            for idx, shard in enumerate(snap.memory_shards):
-                shard_id = f"shard_{target_char_id}_{idx}"
-                conn.execute(
-                    """
-                    INSERT INTO vector_entries (
-                        id, source_type, world_id, character_id, campaign_id,
-                        anchor_turn_id, title, content, keywords_json, embedding_blob, emotional_weight
-                    )
-                    VALUES (?, 'character_shard', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        shard_id,
-                        snap.world_id,
-                        target_char_id,
-                        shard.title,
-                        shard.content,
-                        json.dumps(shard.keywords),
-                        b"",
-                        round(max(0.0, min(1.0, float(shard.emotional_weight))), 4),
-                    ),
-                )
+            # Re-index vector entries for snap memory shards with valid embeddings and sanitized world_id
+            self._reindex_character_shards_conn(
+                conn,
+                target_char_id=target_char_id,
+                target_world_id=core_snap_fields[0],
+                shards=snap.memory_shards,
+                existing_shard_blobs=existing_shard_blobs,
+                current_fp=current_fp,
+                shard_embeddings=shard_embeddings,
+            )
             conn.commit()
-            copied_media_for = None
-        except Exception:
-            if copied_media_for:
-                self._delete_character_media(copied_media_for)
-            raise
         finally:
             conn.close()
 
@@ -1028,5 +1015,11 @@ class CharacterVersionsMixin:
     async def arestore_character_version(
         self, character_id: str, version: int, owner_id: str | None = None
     ) -> CharacterRecord:
-        """Asynchronously restore a historical snapshot as active version."""
-        return self.restore_character_version(character_id, version, owner_id=owner_id)
+        """Asynchronously pre-compute missing shard embeddings and restore a historical snapshot."""
+        snap = self.get_character_version(character_id, version, owner_id=owner_id)
+        shard_embeddings = await self._precompute_shard_embeddings_async(
+            character_id, snap.memory_shards
+        )
+        return self.restore_character_version(
+            character_id, version, owner_id=owner_id, shard_embeddings=shard_embeddings
+        )

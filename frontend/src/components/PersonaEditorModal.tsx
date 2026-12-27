@@ -1334,7 +1334,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
             className="modal-footer"
             style={{
               padding: "12px 20px",
-              borderTop: "1px solid var(--border-color)",
+              borderTop: "1px solid var(--border-subtle)",
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
@@ -1344,8 +1344,7 @@ export const PersonaEditorModal: React.FC<PersonaEditorModalProps> = ({
               {isEditing && !isDefaultPersonaRecord && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-rose"
-                  style={{ color: "var(--accent-rose)" }}
+                  className="btn btn-sm btn-danger-subtle"
                   onClick={handleDelete}
                   disabled={deleting || saving}
                 >

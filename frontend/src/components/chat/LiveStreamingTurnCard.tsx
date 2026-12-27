@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Brain,
@@ -58,12 +58,37 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
   const isSoloStream = isLiveStreamSolo(liveStream);
   const personaPortraitUrl = resolveActivePovPortraitUrl(bundle);
   const activePovName = resolveActivePovDisplayName(bundle);
-  const liveBubbleOptions = {
-    allowRemote:
-      (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0 ||
-      (bundle.campaign.world_settings?.remote_comms_enabled ?? true),
-    thresholdCharacterIds: liveStream.preTurn?.threshold_target_character_ids,
-  };
+  const allowRemote =
+    (liveStream.preTurn?.remote_comms_character_ids?.length ?? 0) > 0 ||
+    (bundle.campaign.world_settings?.remote_comms_enabled ?? true);
+  const thresholdCharacterIds = liveStream.preTurn?.threshold_target_character_ids;
+  const trimmedUserMessage = liveStream.userMessage.trim();
+  const isNarratorCueBubble =
+    trimmedUserMessage.startsWith("[") && trimmedUserMessage.endsWith("]");
+  const liveBubble = useMemo(
+    () =>
+      !trimmedUserMessage || isNarratorCueBubble
+        ? null
+        : renderUserMessageBubble(
+            liveStream.userMessage,
+            allCampaignCharacters,
+            presentCharacterIds,
+            undefined,
+            {
+              allowRemote,
+              thresholdCharacterIds,
+            }
+          ),
+    [
+      allowRemote,
+      allCampaignCharacters,
+      isNarratorCueBubble,
+      liveStream.userMessage,
+      presentCharacterIds,
+      thresholdCharacterIds,
+      trimmedUserMessage,
+    ]
+  );
   const showPersonaPortrait = Boolean(
     personaPortraitUrl && brokenPersonaPortraitUrl !== personaPortraitUrl
   );
@@ -72,22 +97,15 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
             className="turn-card"
             style={{ borderColor: "var(--accent-amber)" }}
           >
-            {liveStream.userMessage.trim() ? (
-              liveStream.userMessage.startsWith("[") &&
-              liveStream.userMessage.endsWith("]") ? (
+            {trimmedUserMessage ? (
+              isNarratorCueBubble ? (
                 <div className="user-bubble user-bubble-narrator-cue">
                   <Sparkles size={12} color="var(--accent-amber)" />
                   <span>{liveStream.userMessage}</span>
                 </div>
               ) : showPersonaPortrait ? (
                 <div className="user-prompt-row">
-                  {renderUserMessageBubble(
-                    liveStream.userMessage,
-                    allCampaignCharacters,
-                    presentCharacterIds,
-                    undefined,
-                    liveBubbleOptions
-                  )}
+                  {liveBubble}
                   <img
                     src={personaPortraitUrl!}
                     alt={activePovName}
@@ -98,13 +116,7 @@ export const LiveStreamingTurnCard: React.FC<LiveStreamingTurnCardProps> = ({
                   />
                 </div>
               ) : (
-                renderUserMessageBubble(
-                  liveStream.userMessage,
-                  allCampaignCharacters,
-                  presentCharacterIds,
-                  undefined,
-                  liveBubbleOptions
-                )
+                liveBubble
               )
             ) : null}
             {liveStream.proseGuidance && (

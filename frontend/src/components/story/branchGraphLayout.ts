@@ -477,17 +477,21 @@ export function buildBranchGraphModel({
       grp.push(child);
     }
 
-    const visibleForParent: TurnTreeNodeLike[] = [...primary];
+    const primaryByKey = new Map<string, { active?: TurnTreeNodeLike; any: TurnTreeNodeLike }>();
+    for (const p of primary) {
+      const pKey = getSwipeGroupKey(p);
+      const isActive = activeBranchSet.has(p.id);
+      const existing = primaryByKey.get(pKey);
+      if (!existing) primaryByKey.set(pKey, { active: isActive ? p : undefined, any: p });
+      else if (isActive && !existing.active) existing.active = p;
+    }
 
+    const visibleForParent: TurnTreeNodeLike[] = [...primary];
     for (const promptKey of promptOrder) {
       const group = promptGroups.get(promptKey) ?? [];
       if (group.length === 0) continue;
-
-      const activePrimaryMatch = primary.find(
-        (p) => getSwipeGroupKey(p) === promptKey && activeBranchSet.has(p.id)
-      );
-      const anyPrimaryMatch =
-        activePrimaryMatch ?? primary.find((p) => getSwipeGroupKey(p) === promptKey);
+      const matchEntry = primaryByKey.get(promptKey);
+      const anyPrimaryMatch = matchEntry?.active ?? matchEntry?.any;
 
       if (anyPrimaryMatch) {
         const existing = hiddenSwipesByAnchorId.get(anyPrimaryMatch.id) ?? [];
@@ -533,13 +537,9 @@ export function buildBranchGraphModel({
       tips = [nodeId];
       underlyingBranchTipCount += 1;
     } else {
-      const acc: string[] = [];
-      for (const child of children) {
-        for (const tipId of computeTips(child.id, stack)) {
-          if (!acc.includes(tipId)) acc.push(tipId);
-        }
-      }
-      tips = acc;
+      const acc = new Set<string>();
+      for (const child of children) for (const tipId of computeTips(child.id, stack)) acc.add(tipId);
+      tips = Array.from(acc);
     }
 
     stack.delete(nodeId);

@@ -239,7 +239,7 @@
 
 .prose-sampler-clear-btn:hover:not(:disabled) {
   color: var(--text-primary);
-  border-color: var(--border-strong, var(--border-subtle));
+  border-color: var(--border-glass-strong);
   background: var(--surface-glass-2);
 }
 

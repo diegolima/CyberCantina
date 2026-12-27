@@ -15,10 +15,8 @@ import type {
 } from "../types";
 import {
   API_BASE,
-  buildAuthHeaders,
   fetchJson,
-  notifyUnauthorized,
-  parseApiError,
+  postSseJsonStream,
 } from "./client";
 
 export interface WorkspaceGmStreamCallbacks {
@@ -76,48 +74,10 @@ export const workspaceGmApi = {
     callbacks: WorkspaceGmStreamCallbacks,
     signal?: AbortSignal
   ): Promise<void> => {
-    const response = await fetch(`${API_BASE}/workspace/gm/chat`, {
-      method: "POST",
-      credentials: "include",
-      headers: buildAuthHeaders(),
-      body: JSON.stringify(payload),
-      signal,
-    });
-
-    if (!response.ok || !response.body) {
-      const text = await response.text();
-      if (response.status === 401) {
-        notifyUnauthorized();
-      }
-      throw parseApiError(response.status, text);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() ?? "";
-
-      for (const block of blocks) {
-        if (!block.trim()) continue;
-        let eventName = "message";
-        let dataJson = "";
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) {
-            eventName = line.slice("event:".length).trim();
-          } else if (line.startsWith("data:")) {
-            dataJson += line.slice("data:".length).trim();
-          }
-        }
-        if (!dataJson) continue;
-        const parsed = JSON.parse(dataJson) as Record<string, unknown>;
-
+    await postSseJsonStream(
+      `${API_BASE}/workspace/gm/chat`,
+      payload,
+      (eventName, parsed: Record<string, unknown>) => {
         switch (eventName) {
           case "meta":
             callbacks.onMeta?.(parsed as unknown as WorkspaceGmStreamMetaEvent);
@@ -153,8 +113,10 @@ export const workspaceGmApi = {
           default:
             break;
         }
-      }
-    }
+      },
+      signal,
+      { terminalEvents: ["done", "error"] }
+    );
   },
 
   applyWorkspaceGmProposal: (

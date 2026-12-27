@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import io
 import logging
@@ -55,6 +56,7 @@ from app.security.media_path import (
 from app.security.transport import resolve_client_ip, should_set_secure_cookie
 
 logger = logging.getLogger("cybercantina.dependencies")
+MAX_IMAGE_PIXELS = 40_000_000
 
 
 def get_repo() -> CantinaRepository:
@@ -627,6 +629,12 @@ def render_webp_bytes(
         raise HTTPException(status_code=400, detail="Image exceeds 20MB limit.")
     try:
         with Image.open(io.BytesIO(file_bytes)) as img:
+            w_raw, h_raw = img.size
+            if w_raw <= 0 or h_raw <= 0 or (w_raw * h_raw) > MAX_IMAGE_PIXELS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Image dimensions exceed maximum allowed pixel limit.",
+                )
             if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
                 img = img.convert("RGBA")
             else:
@@ -671,7 +679,7 @@ def remove_character_media_dir(media_dir: str, character_id: str) -> None:
         shutil.rmtree(c_dir, ignore_errors=True)
 
 
-def enforce_quota_and_write_webp(
+def enforce_quota_and_write_webp[T](
     repo: CantinaRepository,
     user: UserProfile,
     webp_bytes: bytes,
@@ -679,9 +687,12 @@ def enforce_quota_and_write_webp(
     *,
     replacing_path: Path | None = None,
     replaced_bytes: int = 0,
-) -> None:
+    register_fn: Callable[[], T] | None = None,
+    acquire_lock: bool = True,
+) -> T | None:
     """Enforce per-user media storage quota atomically and write WebP bytes to ``target_path``."""
-    with get_user_media_lock(user.id):
+    lock_ctx = get_user_media_lock(user.id) if acquire_lock else contextlib.nullcontext()
+    with lock_ctx:
         quota = get_user_quota_bytes(user)
         if quota is not None:
             used = get_user_media_usage_bytes(repo, user.id)
@@ -701,19 +712,29 @@ def enforce_quota_and_write_webp(
                 )
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_bytes(webp_bytes)
+        if register_fn is not None:
+            try:
+                return register_fn()
+            except Exception:
+                target_path.unlink(missing_ok=True)
+                raise
+        return None
 
 
-def enforce_quota_and_commit_staged_files(
+def enforce_quota_and_commit_staged_files[T](
     repo: CantinaRepository,
     user: UserProfile,
     staged_moves: list[tuple[Path, Path]],
     *,
     replaced_bytes: int = 0,
-) -> None:
+    register_fn: Callable[[], T] | None = None,
+    acquire_lock: bool = True,
+) -> T | None:
     """Atomically check per-user media quota (net of replaced_bytes) and move staged files into active storage."""
     import os
 
-    with get_user_media_lock(user.id):
+    lock_ctx = get_user_media_lock(user.id) if acquire_lock else contextlib.nullcontext()
+    with lock_ctx:
         quota = get_user_quota_bytes(user)
         added = sum(src.stat().st_size for src, _ in staged_moves)
         if quota is not None:
@@ -733,6 +754,9 @@ def enforce_quota_and_commit_staged_files(
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(src, dst)
                 moved_targets.append(dst)
+            if register_fn is not None:
+                return register_fn()
+            return None
         except Exception:
             for dst in moved_targets:
                 try:

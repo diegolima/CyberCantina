@@ -297,19 +297,17 @@ export function computeShortestPathForPlan(
   const distD = new Map<string, number>([[startId, 0]]);
   const prevNode = new Map<string, string>();
   const visited = new Set<string>();
+  const inQueue = new Set<string>([startId]);
   const queue: string[] = [startId];
-
   while (queue.length > 0) {
     let bestIdx = 0;
     let bestW = distW.get(queue[0]) ?? Infinity;
     for (let i = 1; i < queue.length; i++) {
       const cw = distW.get(queue[i]) ?? Infinity;
-      if (cw < bestW) {
-        bestW = cw;
-        bestIdx = i;
-      }
+      if (cw < bestW) { bestW = cw; bestIdx = i; }
     }
     const cur = queue.splice(bestIdx, 1)[0];
+    inQueue.delete(cur);
     if (visited.has(cur)) continue;
     visited.add(cur);
     if (cur === goalId) {
@@ -328,7 +326,10 @@ export function computeShortestPathForPlan(
         distW.set(nxt.to, candW);
         distD.set(nxt.to, curD + nxt.dur);
         prevNode.set(nxt.to, cur);
-        queue.push(nxt.to);
+        if (!inQueue.has(nxt.to)) {
+          inQueue.add(nxt.to);
+          queue.push(nxt.to);
+        }
       }
     }
   }
@@ -590,6 +591,20 @@ export function evaluateRoutinePlanDisplay(params: {
   let lookaheadApproaching: number | null = null;
 
   if (nowDt) {
+    const pathCache = new Map<string, { waypoints: string[]; minutes: number } | null>();
+    const pathOpts = {
+      unitSpeedModifier: plan.unit_speed_modifier,
+      bypassBlockedLinks: plan.bypass_blocked_links,
+      knownSecretLinks: plan.known_secret_links,
+    };
+    const getCachedPath = (fromId: string, toId: string) => {
+      const key = `${fromId}\0${toId}`;
+      if (pathCache.has(key)) return pathCache.get(key) ?? null;
+      const res = computeShortestPathForPlan(fromId, toId, edges, pathOpts);
+      pathCache.set(key, res);
+      return res;
+    };
+
     const anchor = resolveClientNextOccurrence(
       entries,
       nowDt,
@@ -611,11 +626,7 @@ export function evaluateRoutinePlanDisplay(params: {
         break;
       }
       if (currentLocationId && !isSecretRoutineLocationId(cur.location_id)) {
-        const curPath = computeShortestPathForPlan(currentLocationId, cur.location_id, edges, {
-          unitSpeedModifier: plan.unit_speed_modifier,
-          bypassBlockedLinks: plan.bypass_blocked_links,
-          knownSecretLinks: plan.known_secret_links,
-        });
+        const curPath = getCachedPath(currentLocationId, cur.location_id);
         if (curPath) {
           const curDepMs = activeArrDt.getTime() - Math.round(curPath.minutes * 60_000);
           if (nowDt.getTime() < curDepMs) {
@@ -627,11 +638,7 @@ export function evaluateRoutinePlanDisplay(params: {
       const nxtLocId = entries[nxt.idx].location_id;
       let nxtDepMs = nxt.arrDt.getTime();
       if (currentLocationId && nxtLocId !== currentLocationId && !isSecretRoutineLocationId(nxtLocId)) {
-        const pRes = computeShortestPathForPlan(currentLocationId, nxtLocId, edges, {
-          unitSpeedModifier: plan.unit_speed_modifier,
-          bypassBlockedLinks: plan.bypass_blocked_links,
-          knownSecretLinks: plan.known_secret_links,
-        });
+        const pRes = getCachedPath(currentLocationId, nxtLocId);
         if (!pRes) {
           break;
         }
@@ -658,11 +665,7 @@ export function evaluateRoutinePlanDisplay(params: {
       activeEntry.location_id !== currentLocationId &&
       !isSecretRoutineLocationId(activeEntry.location_id)
     ) {
-      const pRes = computeShortestPathForPlan(currentLocationId, activeEntry.location_id, edges, {
-        unitSpeedModifier: plan.unit_speed_modifier,
-        bypassBlockedLinks: plan.bypass_blocked_links,
-        knownSecretLinks: plan.known_secret_links,
-      });
+      const pRes = getCachedPath(currentLocationId, activeEntry.location_id);
       if (pRes) {
         depDt = new Date(activeArrDt.getTime() - Math.round(pRes.minutes * 60_000));
       }
@@ -681,11 +684,7 @@ export function evaluateRoutinePlanDisplay(params: {
           if (scanEntry.location_id === currentLocationId) continue;
           let nxtDepMs = scanArrDt.getTime();
           if (!isSecretRoutineLocationId(scanEntry.location_id)) {
-            const pRes = computeShortestPathForPlan(currentLocationId, scanEntry.location_id, edges, {
-              unitSpeedModifier: plan.unit_speed_modifier,
-              bypassBlockedLinks: plan.bypass_blocked_links,
-              knownSecretLinks: plan.known_secret_links,
-            });
+            const pRes = getCachedPath(currentLocationId, scanEntry.location_id);
             if (!pRes) break;
             nxtDepMs = scanArrDt.getTime() - Math.round(pRes.minutes * 60_000);
           }

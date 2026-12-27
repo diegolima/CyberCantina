@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from app.db.repos.base import (
     _CHARACTER_MEDIA_URL_RE,
     _PUBLIC_CHARACTER_MEDIA_URL_RE,
+    _chunked,
     build_world_media_url,
     utc_now_iso,
 )
@@ -941,22 +942,13 @@ class MediaAssetsMixin:
             deleted_ids = {str(r["id"]) for r in deleted_rows}
             deleted_urls = {build_asset_url(aid) for aid in deleted_ids}
 
-            if deleted_ids:
-                id_ph = ",".join("?" for _ in deleted_ids)
-                id_list = list(deleted_ids)
+            for batch in _chunked(list(deleted_ids)):
+                id_ph = ",".join("?" for _ in batch)
                 if eff_images:
-                    conn.execute(
-                        f"UPDATE location_nodes SET image_media_id = NULL WHERE image_media_id IN ({id_ph})",
-                        id_list,
-                    )
-                    conn.execute(
-                        f"UPDATE location_containers SET image_media_id = NULL WHERE image_media_id IN ({id_ph})",
-                        id_list,
-                    )
-                conn.execute(
-                    f"DELETE FROM media_assets WHERE id IN ({id_ph}) AND is_public = 0",
-                    id_list,
-                )
+                    conn.execute(f"UPDATE location_nodes SET image_media_id = NULL WHERE image_media_id IN ({id_ph})", batch)
+                    conn.execute(f"UPDATE location_containers SET image_media_id = NULL WHERE image_media_id IN ({id_ph})", batch)
+                conn.execute(f"DELETE FROM media_assets WHERE id IN ({id_ph}) AND is_public = 0", batch)
+            if deleted_ids:
 
                 if eff_images:
                     for c_row in conn.execute(
